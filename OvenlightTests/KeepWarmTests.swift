@@ -3575,7 +3575,7 @@ final class KeepWarmSessionTests: XCTestCase {
         coordinator.openGate()
         for _ in 0..<50 where coordinator.gate != .unreachable { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(coordinator.gate, .unreachable, "a computer listed offline shows Can't Reach at once")
-        for _ in 1...StaleNode.outOfPollLimit { node.pretend(polled: stale) }
+        for _ in 1...StaleNode.outOfPollLimit { await node.pretend(polled: stale) }
         for _ in 0..<50 where node.state == .ready { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNotEqual(node.state, .ready, "the stale node never restarted")
         // The fresh node starts, and comes up with its computer listed and answering.

@@ -724,7 +724,7 @@ final class MembershipNode: ObservableObject {
                     }
                 }
                 send(status.event)
-                checkStale(status)
+                await checkStale(status)
                 if isOwner {
                     watchOwnerLogin(status)
                 } else {
@@ -826,6 +826,7 @@ final class MembershipNode: ObservableObject {
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
         if isOwner, outcome.reachable { seenHosts.formUnion(hosts) }
         lastProbeMissed = watched.contains { outcome.answered[$0] != true }
+        stale.looked(answered: outcome.reachable)
         onLooked(Set(outcome.answered.filter(\.value).keys))
         return outcome
     }
@@ -900,12 +901,13 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
-    /// A ready node's poll: one out of its map poll for a minute, in front with a network, restarts
-    /// (see `StaleNode`).
-    private func checkStale(_ status: TailnetStatus) {
+    /// A ready node's poll: one out of its map poll for a minute, in front with a network, whose
+    /// computers stopped answering restarts (see `StaleNode`).
+    private func checkStale(_ status: TailnetStatus) async {
         let outOfMapPoll = state == .ready && status.backendState == "Running" && status.selfNode?.online == false
         let canHear = isInFront() && NetworkPath.shared.isSatisfied
         if stale.polled(outOfMapPoll: outOfMapPoll, canHear: canHear, now: now()) { Task { await restartStale() } }
+        if stale.needsLook { await rediscover() }
     }
 
     /// Each time Ovenlight comes back to the front (see `StaleNode`).
@@ -946,9 +948,9 @@ final class MembershipNode: ObservableObject {
     func pretend(status: TailnetStatus?) { self.status = status }
 
     /// For tests: a poll that read `status`, as far as `StaleNode` goes.
-    func pretend(polled status: TailnetStatus) {
+    func pretend(polled status: TailnetStatus) async {
         self.status = status
-        checkStale(status)
+        await checkStale(status)
     }
 
     /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
@@ -1229,22 +1231,38 @@ struct PeerAbsence {
     }
 }
 
-/// A ready node out of its map poll, which only a restart cures: one that ended and hasn't come
-/// back, leaving its computers listed as they were. Nothing in the node's status tells that from
-/// a slow return, so the restarts are bounded: a minute out of the poll, only while Ovenlight is
-/// in front with a network (`canHear`), and one per node every `spacing`, counted from a restart
-/// that ran.
+/// A ready node out of its map poll whose computers stopped answering, which only a restart
+/// cures: one whose poll ended and hasn't come back, leaving its computers listed as they were.
+/// One whose computers still answer, as in an outage of Tailscale's coordination servers, keeps
+/// working on the map it holds, and a restart would start it with none (Ovenlight saves no map),
+/// so it is left alone. Nothing in the node's status tells a stuck node from a slow return, so
+/// the restarts are bounded: a minute out of the poll, only while Ovenlight is in front with a
+/// network (`canHear`), after a look since it left the poll that heard no computer, and one per
+/// node every `spacing`, counted from a restart that ran.
 struct StaleNode {
     /// Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds.
     static let outOfPollLimit = 6
     static let spacing: Duration = .seconds(600)
     private var lastRestart: ContinuousClock.Instant?
     private var outOfPoll = 0
+    /// Whether the last look since the node left its map poll heard a computer, nil before one.
+    private var answered: Bool?
 
     /// Records a poll of a ready node; true when the node should restart.
     mutating func polled(outOfMapPoll: Bool, canHear: Bool, now: ContinuousClock.Instant) -> Bool {
         outOfPoll = outOfMapPoll && canHear ? outOfPoll + 1 : 0
-        return outOfPoll >= Self.outOfPollLimit && lastRestart.map { now - $0 >= Self.spacing } ?? true
+        if outOfPoll == 0 { answered = nil }
+        return outOfPoll >= Self.outOfPollLimit && answered == false && lastRestart.map { now - $0 >= Self.spacing } ?? true
+    }
+
+    /// Whether the node looks at its computers now: no look has since it left its map poll, and
+    /// the next poll could restart it, so that poll knows whether they answer.
+    var needsLook: Bool { outOfPoll >= Self.outOfPollLimit - 1 && answered == nil }
+
+    /// The node looked at its computers, and `answered` says whether any did. Only a look while
+    /// the node is out of its map poll counts.
+    mutating func looked(answered: Bool) {
+        if outOfPoll > 0 { self.answered = answered }
     }
 
     /// A restart `polled` asked for ran: the next waits `spacing`.
@@ -1252,7 +1270,10 @@ struct StaleNode {
 
     /// Ovenlight came back to the front, or the node started: the polls out of the map poll
     /// count again from none.
-    mutating func reset() { outOfPoll = 0 }
+    mutating func reset() {
+        outOfPoll = 0
+        answered = nil
+    }
 }
 
 /// The parts of the node's status a stale restart logs (see `StaleNode`).
