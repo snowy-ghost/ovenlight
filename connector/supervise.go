@@ -77,6 +77,15 @@ func appLogDir(stateDir string) string {
 	return filepath.Join(stateDir, "logs")
 }
 
+// separateLogDir is the app log folder where it isn't inside the state folder, as the
+// installed connector's isn't on macOS, or "".
+func separateLogDir(stateDir string) string {
+	if logs := appLogDir(stateDir); logs != filepath.Join(stateDir, "logs") {
+		return logs
+	}
+	return ""
+}
+
 func appLogPath(stateDir, slug string) string {
 	return filepath.Join(appLogDir(stateDir), slug+".log")
 }
