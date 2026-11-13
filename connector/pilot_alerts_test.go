@@ -1116,11 +1116,13 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 		go func() { answer <- w.sleepsWithLid(at) }()
 		return answer
 	}
+	// A caller that wrongly waits on a check hears nothing until the test ends it, so this
+	// bounds only a hang: an answer due comes however busy the run.
 	answered := func(answer chan bool) (bool, bool) {
 		select {
 		case got := <-answer:
 			return got, true
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(10 * time.Second):
 			return false, false
 		}
 	}
@@ -1129,8 +1131,10 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	first := ask(wireT0)
 	<-started
 	waiting := ask(wireT0)
-	if _, ok := answered(waiting); ok {
+	select {
+	case <-waiting:
 		t.Fatal("a caller didn't wait for the first lid check")
+	case <-time.After(200 * time.Millisecond):
 	}
 	results <- errors.New("timed out")
 	if got, ok := answered(first); !ok || got {
@@ -1184,7 +1188,7 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	select {
 	case <-started:
 		results <- nil
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("no check an hour after a failed one")
 	}
 	<-retry
