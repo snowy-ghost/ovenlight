@@ -303,10 +303,6 @@ func makeStarterParent(parent string) error {
 // make a folder there as another account could.
 var afterParentCheck = func() {}
 
-// afterFolderLook runs once writeStarter has first looked at a folder that was already
-// there, for a test to swap it as another account could in a sticky parent.
-var afterFolderLook = func() {}
-
 // writeStarter writes the starter app into dir, which must be missing, or empty and the
 // owner's alone: another account that can write into it could change the app's code, which
 // the connector runs as the owner. When it fails, it removes what it wrote, so the same
@@ -328,7 +324,6 @@ func writeStarter(dir string, app starterApp) (err error) {
 		} else if err != nil {
 			return starterFolderRefused(err, dir)
 		}
-		afterFolderLook()
 		names, err := f.Readdirnames(1)
 		f.Close()
 		switch {

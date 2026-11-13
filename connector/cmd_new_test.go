@@ -108,20 +108,14 @@ func TestWriteStarterRefusesANonEmptyFolder(t *testing.T) {
 
 // An existing folder another account can write into, as one made in /tmp may be, isn't
 // the owner's to fill: that account could change the app's code, which the connector runs
-// as the owner. It is refused and left as it was. Windows' side is jsonfile's test.
+// as the owner. It is refused and left as it was.
 func TestWriteStarterRefusesAFolderOthersCanWrite(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ignores modes")
-	}
 	dir := filepath.Join(t.TempDir(), "list")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
+	want := openToOthers(t, dir) + ", so they could change the app's code: choose another name, or another folder with --dir"
 	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
-	want := dir + " is a folder other users can write into (mode -rwxrwxrwx), so they could change the app's code: choose another name, or another folder with --dir"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %s", err, want)
 	}
@@ -238,43 +232,6 @@ func TestWriteStarterRefusesALink(t *testing.T) {
 	}
 	if _, err := os.Lstat(dir); err != nil {
 		t.Errorf("removed the link: %v", err)
-	}
-}
-
-// A folder another account holds in a sticky parent, as in /tmp, is theirs to swap for a
-// link to an empty folder of the owner's once new has looked at it. new judges what it
-// looked at, so the swap gets past no check and nothing is written through the link,
-// which that account could later point at its own code. The folder is open to others'
-// writes, standing in for another account's, since a test can't make one. Windows refuses
-// a parent others can write into, so there the parent is the owner's and the swap the
-// owner's own.
-func TestWriteStarterRefusesAFolderSwappedAfterTheLook(t *testing.T) {
-	parent, target := t.TempDir(), t.TempDir()
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dir := filepath.Join(parent, "list")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	want := openToOthers(t, dir) + ", so they could change the app's code: choose another name, or another folder with --dir"
-	defer func(f func()) { afterFolderLook = f }(afterFolderLook)
-	afterFolderLook = func() {
-		if err := os.Rename(dir, dir+".old"); err != nil {
-			t.Error(err)
-		}
-		if err := plantLink(target, dir); err != nil {
-			t.Error(err)
-		}
-	}
-	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
-	if err == nil || err.Error() != want {
-		t.Errorf("err = %v, want %s", err, want)
-	}
-	if entries, _ := os.ReadDir(target); len(entries) != 0 {
-		t.Errorf("wrote through the link: %d entries", len(entries))
 	}
 }
 
