@@ -49,7 +49,8 @@ class GuestCleanupTests {
         }
     }
 
-    private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
+    private fun app(host: String, membershipID: String?, slug: String? = null) =
+        WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID, slug = slug)
 
     @Test
     fun testOrphansHaveNoAppsAndNoInviteWaiting() {
@@ -297,9 +298,11 @@ class GuestCleanupTests {
         assertEquals("the invite's where the answer has none", listOf("Riley", "Echo Board", "echo-board"), listOf(blank.owner, blank.appName, blank.app))
     }
 
-    /** A guest node's status, as the node reports it, with these peers online or not. */
-    private fun status(backend: String = "Running", peers: Map<String, Boolean>): TailnetStatus {
-        val list = peers.entries.joinToString(",") { """"${it.key}":{"DNSName":"${it.key}.","Online":${it.value}}""" }
+    /** A guest node's status, as the node reports it, with these peers online or not, and the tag each carries. */
+    private fun status(backend: String = "Running", peers: Map<String, Boolean>, tags: Map<String, String> = emptyMap()): TailnetStatus {
+        val list = peers.entries.joinToString(",") { (host, online) ->
+            """"$host":{"DNSName":"$host.","Online":$online,"Tags":[${tags[host]?.let { "\"$it\"" } ?: ""}]}"""
+        }
         return TailnetStatus.decode("""{"BackendState":"$backend","Peer":{$list}}""")!!
     }
 
@@ -320,6 +323,95 @@ class GuestCleanupTests {
         repeat(PeerAbsence.pollsToEnd - 1) { absence.record(setOf(notes)) }
         absence.record(emptySet())
         assertEquals("back in the list starts over", emptySet<String>(), absence.record(setOf(notes)))
+    }
+
+    /** Echo Board's computer under the name Tailscale gives it after the owner renamed it. */
+    private val renamed = "echo-board-1.taildef456.ts.net"
+
+    /** One poll of a guest node holding [apps], as its peers-gone path runs it: the hosts of the apps it takes away. */
+    private fun poll(absence: PeerAbsence, apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
+        val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
+        val absent = GuestProbe.absentHosts(hosts, status) ?: return emptyList()
+        val slugs = apps.mapNotNull { app -> app.slug?.let { Discovery.normalizedHost(app.host) to it } }.toMap()
+        val gone = absence.record(absent, slugs, status)
+        return GuestCleanup.revokedApps(membership, apps, gone).map { it.host }
+    }
+
+    /** The apps the poll count of polls with this status takes away. */
+    private fun peersGone(apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
+        val absence = PeerAbsence()
+        var gone = emptyList<String>()
+        repeat(PeerAbsence.pollsToEnd) { gone = poll(absence, apps, membership, status) }
+        return gone
+    }
+
+    /**
+     * The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the new
+     * name, and the guest's access grant points at the tag, so the app stays.
+     */
+    @Test
+    fun testARenamedAppNodeKeepsItsApp() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val now = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        assertEquals("its old name left the peers", setOf(echo), GuestProbe.absentHosts(setOf(echo, notes), now))
+        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), now))
+    }
+
+    /**
+     * Removed from Echo Board while keeping Notes, the guest's device is retagged, which takes Echo
+     * Board's node out of its peers under any name: the app goes.
+     */
+    @Test
+    fun testAGuestRemovedFromAnAppDropsIt() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val retagged = status(peers = mapOf(notes to true), tags = mapOf(notes to "tag:ovenlight-app-notes"))
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), retagged))
+    }
+
+    /** An unpublished app's node is deleted, so no peer carries its tag. Another app's tag that only begins with it doesn't count. */
+    @Test
+    fun testAnUnpublishedAppDrops() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val other = "echo-board-2.taildef456.ts.net"
+        val unpublished = status(
+            peers = mapOf(notes to true, other to true),
+            tags = mapOf(notes to "tag:ovenlight-app-notes", other to "tag:ovenlight-app-echo-board-2"),
+        )
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), unpublished))
+    }
+
+    /**
+     * A kept app waits out the poll count like any other: one list that misses its renamed node,
+     * as a reshare's new login or a moment's partial list, takes nothing. Its tag gone for good,
+     * as after the guest's removal, it goes after the poll count.
+     */
+    @Test
+    fun testAKeptAppSurvivesAPollThatMissesItsNode() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val kept = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        val missed = status(peers = mapOf(notes to true), tags = mapOf(notes to "tag:ovenlight-app-notes"))
+        val absence = PeerAbsence()
+        repeat(PeerAbsence.pollsToEnd + 1) { assertEquals(emptyList<String>(), poll(absence, apps, membership("a"), kept)) }
+        assertEquals("one poll without its node", emptyList<String>(), poll(absence, apps, membership("a"), missed))
+        repeat(PeerAbsence.pollsToEnd - 2) { assertEquals(emptyList<String>(), poll(absence, apps, membership("a"), missed)) }
+        assertEquals("missing for the poll count", listOf(echo), poll(absence, apps, membership("a"), missed))
+    }
+
+    /** An app saved with no slug has no tag to look for: its host decides, as before. */
+    @Test
+    fun testAnAppWithNoSlugGoesByItsHost() {
+        val apps = listOf(app(echo, "a"), app(notes, "a", "notes"))
+        val now = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), now))
     }
 
     /**

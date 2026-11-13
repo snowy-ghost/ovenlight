@@ -521,6 +521,30 @@ class KeepWarmTests {
     }
 
     /**
+     * A copy whose whoami's `userId` is empty names no one, as whoami reads no one: the first copy
+     * into a store leaves it no one's, read again too, so the next copy names its person and
+     * another person's is refused after it. Taken for a person, `""` would spend the record's
+     * create-only write on no one: the next copy couldn't name Sam, and Annie's would come in over his.
+     */
+    @Test
+    fun testACopyWithAnEmptyUserIdNamesNoOne() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        recipeBox.forEach { store.writeBody(it.body.toByteArray(), sha(it.body), id) }
+        store.commit(manifest(recipeBox, person = ""), Instant.now(), id)
+        assertNull(store.person(id))
+        val relaunched = CopyStore(store.root, seal).readStamp(id)
+        assertNotNull(relaunched)
+        assertNull("read again, the copy is someone's", relaunched?.person)
+        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
+        assertEquals("the copy naming no one took the record", "guest:p-sam", store.person(id))
+        assertThrows("Annie's copy came in over Sam's", IllegalArgumentException::class.java) {
+            store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z", person = "guest:p-annie"), Instant.now(), id)
+        }
+    }
+
+    /**
      * A store made since launch outlives the sweep, which can run while a starter copy is filled
      * and before its app names the store; the sweep at the next launch takes it.
      */
@@ -1822,11 +1846,12 @@ class KeepWarmTests {
                 when (move) {
                     0 -> who = people[1 - people.indexOf(who)]
                     1 -> {
-                        // The connector's round: the off record or the person's copy, under a higher seq.
+                        // The connector's round: the off record or the person's copy, under a higher seq,
+                        // each for the person it takes the phone for.
                         slotPerson = if (random.nextBoolean()) null else who
                         slotSeq++
                         val person = slotPerson
-                        if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq)
+                        if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq, who)
                     }
                     2, 3 -> {
                         phone.person = who
@@ -1887,8 +1912,8 @@ class KeepWarmTests {
         /** Serves the vectors' copy as the app's computer would make it at [made], under [seq], built for [person]. */
         fun serveCopy(made: String, seq: Long, person: String) = serve(remade("copy", made, seq, person, app.host), seq)
 
-        /** Serves an `off` record made at [made], under [seq]. */
-        fun serveOff(made: String, seq: Long) = serve(remade("off", made, seq, host = app.host), seq)
+        /** Serves an `off` record for [person], made at [made], under [seq]. */
+        fun serveOff(made: String, seq: Long, person: String) = serve(remade("off", made, seq, person, app.host), seq)
 
         private fun serve(plain: ByteArray, seq: Long) {
             answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(plain, key), mapOf("ETag" to "\"$seq\""))

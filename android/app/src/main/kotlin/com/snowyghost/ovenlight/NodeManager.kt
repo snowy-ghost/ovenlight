@@ -323,6 +323,9 @@ class MembershipNode(
     /** For a guest: the app hosts to probe, its apps and the invites being claimed. */
     var guestHosts: () -> List<String> = { emptyList() }
 
+    /** For a guest: the slug of each of its apps that has one, by normalized host (see [PeerAbsence]). */
+    var guestSlugs: () -> Map<String, String> = { emptyMap() }
+
     /** For the owner: the launcher's apps (see [Discovery.watchedHosts]). */
     var launcherApps: () -> List<WebApp> = { emptyList() }
 
@@ -705,7 +708,7 @@ class MembershipNode(
             absence = PeerAbsence()
             return
         }
-        val gone = absence.record(absent)
+        val gone = absence.record(absent, guestSlugs(), status)
         if (gone.isNotEmpty()) onPeersGone(gone)
     }
 
@@ -1535,6 +1538,18 @@ class PeerAbsence {
     fun record(absent: Set<String>): Set<String> {
         polls = absent.associateWith { (polls[it] ?: 0) + 1 }
         return polls.filterValues { it >= pollsToEnd }.keys
+    }
+
+    /**
+     * Records one poll as [record] does, taking as present each host whose app's tag ([slugs]
+     * gives each host's app) a peer in [status] carries. Renaming an app's node in Tailscale keeps
+     * its tag, which the guest's access grant points at, while removing the guest from the app
+     * retags their device, which takes every node with that tag out of its peers. A host with no
+     * slug goes by its name.
+     */
+    fun record(absent: Set<String>, slugs: Map<String, String>, status: TailnetStatus): Set<String> {
+        val tags = status.peers.flatMap { it.tags }.toSet()
+        return record(absent.filter { host -> slugs[host]?.let { OvenlightTag.app(it) !in tags } ?: true }.toSet())
     }
 
     companion object {

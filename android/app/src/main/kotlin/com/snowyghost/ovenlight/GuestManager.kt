@@ -79,6 +79,10 @@ class GuestManager(
     private fun wire(node: MembershipNode) {
         val id = node.id
         node.guestHosts = { GuestCleanup.guestHosts(store[id], id, registry.apps) }
+        // A node renamed in Tailscale leaves under its old name and stays under its app's tag.
+        node.guestSlugs = {
+            registry.apps.filter { it.membershipID == id }.mapNotNull { app -> app.slug?.let { Discovery.normalizedHost(app.host) to it } }.toMap()
+        }
         node.onNotInvited = { hosts ->
             store[id]?.let { membership ->
                 for (app in GuestCleanup.revokedApps(membership, registry.apps, hosts)) scope.launch { verifyAccess(app) }

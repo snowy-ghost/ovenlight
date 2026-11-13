@@ -35,6 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -393,7 +395,7 @@ class MailboxTests {
             JsonObject(
                 mapOf(
                     "version" to JsonPrimitive(1), "kind" to JsonPrimitive(kind), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(seq),
-                    "made" to JsonPrimitive(made), "entries" to JsonArray(emptyList()),
+                    "made" to JsonPrimitive(made), "whoami" to JsonObject(mapOf("userId" to JsonPrimitive(MailboxVectors.person))), "entries" to JsonArray(emptyList()),
                 ),
             ).toString().toByteArray(),
             to,
@@ -421,7 +423,7 @@ class MailboxTests {
             JsonObject(
                 mapOf(
                     "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(1),
-                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "whoami" to JsonObject(mapOf("userId" to JsonPrimitive(MailboxVectors.person))), "entries" to JsonArray(emptyList()),
                 ),
             ).toString().toByteArray(),
             key,
@@ -493,7 +495,7 @@ class MailboxTests {
             JsonObject(
                 mapOf(
                     "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(seq),
-                    "made" to JsonPrimitive(made), "entries" to JsonArray(emptyList()),
+                    "made" to JsonPrimitive(made), "whoami" to JsonObject(mapOf("userId" to JsonPrimitive(MailboxVectors.person))), "entries" to JsonArray(emptyList()),
                 ),
             ).toString().toByteArray(),
             key,
@@ -539,7 +541,7 @@ class MailboxTests {
             JsonObject(
                 mapOf(
                     "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(3),
-                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "whoami" to JsonObject(mapOf("userId" to JsonPrimitive(MailboxVectors.person))), "entries" to JsonArray(emptyList()),
                 ),
             ).toString().toByteArray(),
             key,
@@ -879,16 +881,29 @@ class MailboxTests {
     }
 
     /**
-     * A copy without the start page for the person this phone was before a move, made before the
-     * new person's copy came direct at the look, deletes nothing, as such an `off` doesn't.
+     * A copy without the start page for the person this phone is, made before their copy came
+     * direct, deletes nothing, as such an `off` doesn't.
      */
     @Test
-    fun testACopyWithoutTheStartPageForAnotherPersonDeletesNothing() = runTest {
+    fun testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesNothing() = runTest {
+        look("guest:p-annie")
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", person = "guest:p-annie", path = "/other")
+        mailbox.refresh(target, unlocked = true, now)
+        assertEquals("an older copy took the one here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
+    /**
+     * A copy without the start page for the person this phone was before a move, made before the
+     * new person's copy came direct at the look, takes it, as such an `off` does.
+     */
+    @Test
+    fun testACopyWithoutTheStartPageForAnotherPersonDeletesTheCopyHere() = runTest {
         look("guest:p-annie")
         assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
         serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
-        mailbox.refresh(target, unlocked = true, now)
-        assertEquals("Sam's copy took Annie's", "guest:p-annie", store.stamp(storeID, now)?.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
     }
 
     /**
@@ -915,7 +930,26 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-23T20:00:00Z"), copy.manifest.made)
     }
 
-    /** An `off` made before the copy here, as a move's before the new person's copy came direct at the look, is refused by fetch and by wake. */
+    /** An `off` record for [person] (none for null), made at [made], under [seq], sealed to this phone's key: the vectors' unless given. */
+    private fun offRecord(person: String?, made: String = "2026-10-23T18:32:00Z", seq: Long = 1761244320000, whoami: JsonElement? = null): ByteArray {
+        val plain = Json.parseToJsonElement(remade("off", made, seq, person).decodeToString()).jsonObject
+        val record = when {
+            whoami != null -> plain + ("whoami" to whoami)
+            person == null -> plain - "whoami"
+            else -> plain
+        }
+        return sealing.seal(JsonObject(record).toString().toByteArray(), key)
+    }
+
+    /** Serves an `off` record for [person] (none for null), or with [whoami] as given, made at [made], under [seq], sealed to this phone's key. */
+    private fun serveOff(made: String, seq: Long, person: String?, whoami: JsonElement? = null) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, offRecord(person, made, seq, whoami), mapOf("ETag" to "\"$seq\""))
+    }
+
+    /**
+     * An `off` for the person this phone is, made before the copy here, as a move's before the new
+     * person's copy came direct at the look, is refused by fetch and by wake.
+     */
     @Test
     fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
         commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
@@ -923,6 +957,82 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
         assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /**
+     * An `off` for someone other than the person this phone is at its computer, as after a move
+     * while it was away, wipes the copy here whatever its clock, by fetch and by a locked phone's
+     * wake, which says first that it would: the copy is the person's before.
+     */
+    @Test
+    fun testAnOffForSomeoneElseWipesTheCopyWhateverItsClock() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, "guest:p-annie")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+
+        tearDown()
+        setUp()
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        val record = offRecord("guest:p-annie")
+        assertTrue("a wake's leaves the copy on screen", mailbox.ends(record, target))
+        assertEquals(Mailbox.Outcome.Off, mailbox.revoke(record, target, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * A phone moved twice while it was away, from Sam to Annie and on to Riley, takes the `off`
+     * naming each, made before its copy, and holds no copy after: it is Sam's still, until a look
+     * says otherwise.
+     */
+    @Test
+    fun testAPhoneMovedTwiceWhileAwayTakesEachOff() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, "guest:p-annie")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        serveOff("2026-10-23T18:20:00Z", 1761244320001, "guest:p-riley")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertFalse("the copy outlived the moves", store.exists(storeID))
+        assertEquals(MailboxVectors.person, store.person(storeID))
+    }
+
+    /**
+     * An `off` that names no one, as whoami reads no one, is a manifest this phone can't use, as
+     * one it can't decode: by fetch and by wake it fails, the copy and the ledger stay as they
+     * were, and a wake's leaves the copy on screen.
+     */
+    @Test
+    fun testAnOffNamingNoOneIsNotTaken() = runTest {
+        mailbox.refresh(target, unlocked = true, now)
+        val noOne = listOf(
+            "no whoami" to null, "a null whoami" to JsonNull, "an empty whoami" to JsonObject(emptyMap()),
+            "a userId that isn't a string" to JsonObject(mapOf("userId" to JsonPrimitive(7))), "an empty userId" to JsonObject(mapOf("userId" to JsonPrimitive(""))),
+        )
+        for ((says, whoami) in noOne) {
+            serveOff("2026-10-23T18:45:00Z", 1761244320000, null, whoami)
+            assertEquals(says, Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+            val record = offRecord(null, made = "2026-10-23T18:45:00Z", whoami = whoami)
+            assertFalse(says, mailbox.ends(record, target))
+            assertEquals(says, Mailbox.Outcome.Failed, mailbox.revoke(record, target, now))
+            assertEquals(says, MailboxVectors.bodyPlain, bodyText())
+        }
+        serveOff("2026-10-23T18:45:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals("the one naming no one moved the ledger", Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+    }
+
+    /**
+     * A copy held while this phone is no one yet, as an invite's starter is (`names = false`),
+     * goes with an `off` made before it: it may be anyone's, so no clock keeps it.
+     */
+    @Test
+    fun testAnOffWipesACopyHeldBeforeThePhoneHasAPerson() = runTest {
+        val body = MailboxVectors.bodyPlain
+        store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, storeID)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = "2026-10-24T08:00:00Z", person = MailboxVectors.person), now, storeID, names = false)
+        assertNull(store.person(storeID))
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
     }
 
     /** A `removed` made before the copy here, as by a computer whose clock was set back since, still ends access, by fetch and by wake: its `seq` alone orders it. */
