@@ -1725,8 +1725,8 @@ final class TypingTests: XCTestCase {
 final class CoordinatorLoadTests: XCTestCase {
     private var windows: [UIWindow] = []
 
-    /// Ovenlight unlocked and in front, as for a person looking at its pages, whatever the test
-    /// host launched as: over saved data, it launches locked. The lock window comes with its
+    /// Ovenlight unlocked and in front, as for a person looking at its pages. The test host
+    /// launches unlocked (`OvenlightApp`'s lock skips it), but its lock window comes with its
     /// first screen, which may come after the first tests start.
     override func setUp() async throws {
         _ = await within(30) { OverlayPresenter.installed != nil }
