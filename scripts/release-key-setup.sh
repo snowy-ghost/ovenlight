@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/zsh -f
 # Key setup, on the Air, in Terminal (not over ssh): makes the paper backup key, prints it
 # twice, checks a typed-back copy, and files both public keys and a test index's signature by
 # each key in the key folder, never in ~/Sync, where a link an agent syncs would write into
@@ -14,8 +14,12 @@ keys=~/.ssh/ovenlight-release-keys
 [[ -e $keys/backup.pub ]] && { echo "$keys/backup.pub already exists; stopping so nothing is replaced"; exit 1; }
 
 work=$(mktemp -d)
-job=
-trap '[[ ! -t 0 ]] || stty echo; rm -r "$work"; [[ -n $job ]] && cancel -x "$job" 2>/dev/null' EXIT
+job= step3= onscreen= printed=
+# A failing command ends a trap under -e, so the private key's folder goes first and nothing
+# after it can fail. The clipboard is emptied once step 3 has asked for the block, in case it
+# was pasted, the screen is cleared while it shows the block, and pages printed by a run that
+# files nothing are named as useless.
+trap 'rm -r "$work" || true; [[ ! -t 0 ]] || stty echo || true; [[ -z $onscreen ]] || { clear; print "Stopped. The screen was cleared, since it showed the key block."; } || true; [[ -z $printed ]] || print "Nothing was filed, so the pages this run printed hold a key no release will trust: shred them before running this again." || true; [[ -z $step3 ]] || pbcopy < /dev/null 2> /dev/null || true; [[ -z $job ]] || cancel -x "$job" 2> /dev/null || true' EXIT
 trap 'exit 130' INT TERM HUP # zsh skips the EXIT trap on a signal otherwise
 mkdir -p "$keys"
 chmod 700 "$keys"
@@ -52,31 +56,38 @@ pub=$(<"$work/backup.pub")
 
 print -P "\n%B2. Printing two copies%b on $(lpstat -d | sed 's/.*: //')."
 job=$(lp -n 2 -o cpi=12 -o lpi=7 -t ovenlight-backup "$work/page.txt" | awk '{print $4}')
+printed=1
 read -r "?Press Return once both copies are out of the printer: "
 # The print system's copy of the page, which it otherwise keeps after printing.
 if cancel -x "$job" 2>/dev/null; then job=; else echo "Couldn't delete the print system's copy of the page: once both copies are out, run cancel -x $job"; fi
 
-print -P "\n%B3. Check one printed copy.%b Type or scan the private key block back in,"
-echo "from -----BEGIN to -----END, then press Ctrl-D on a new line. It isn't shown as you type,"
-echo "so no copy of it stays on screen."
-while true; do
-  : > "$work/typed"
-  chmod 600 "$work/typed"
-  [[ ! -t 0 ]] || stty -echo
-  cat > "$work/typed"
-  [[ ! -t 0 ]] || stty echo
-  if diff -q <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") >/dev/null; then
-    echo "Matches the key. Now its passphrase:"
-    if [[ "$(ssh-keygen -y -f "$work/typed" | cut -d' ' -f1-2)" == "$(cut -d' ' -f1-2 <<< "$pub")" ]]; then
-      pbcopy < /dev/null # in case the block was pasted
-      break
-    fi
-    echo "That passphrase didn't open it. Paste the block again to retry."
+step3=1
+print -P "\n%B3. Check one printed copy.%b Type the private key block back in from paper, a line at"
+echo "a time, from -----BEGIN (line 1) to -----END. Each line is checked when you press Return,"
+echo "and a wrong one is asked for again. The screen is cleared once the block is in."
+# Each typed line is checked against the key's line, both without spaces, and the key's own
+# line is filed, since the header's spaces are part of the format.
+want=("${(@f)$(cat "$work/backup")}")
+: > "$work/typed"
+chmod 600 "$work/typed"
+onscreen=1 i=1
+while ((i <= $#want)); do
+  read -r "line?$i/$#want: " || [[ -n $line ]] || { print "\nStopped before the end of the block."; exit 1; }
+  line=${line//[[:space:]]/}
+  if [[ $line == "${want[i]//[[:space:]]/}" ]]; then
+    print -r -- "$want[i]" >> "$work/typed"
+    i=$((i + 1))
   else
-    echo "Differs from the key around these lines, counting -----BEGIN as line 1:"
-    { diff <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") || true; } | awk -F '[acd]' '/^[0-9]/ { sub(",", " to ", $1); print "  line " $1 }'
-    echo "Fix them on paper if the print is unclear, then paste the whole block again."
+    echo "Line $i isn't what the key holds there. Check it on paper and type it again."
   fi
+done
+# /usr/bin/clear also clears the scrollback where the terminal type defines E3, as
+# Terminal's default, xterm-256color, does.
+clear || echo "Couldn't clear the screen, which shows the block: close this window once the script ends."
+onscreen=
+echo "The block matches the key, and the screen is cleared. Now its passphrase:"
+until [[ "$(ssh-keygen -y -f "$work/typed" | cut -d' ' -f1-2)" == "$(cut -d' ' -f1-2 <<< "$pub")" ]]; do
+  echo "That passphrase didn't open it. Try again."
 done
 
 print -P "\n%B4. Test signatures%b in namespace ovenlight-test, which nothing that ships accepts."
@@ -119,6 +130,7 @@ done
 cp "$work/backup.pub" "$keys/backup.pub"
 cp "$touchid.pub" "$keys/touchid.pub"
 cp "$work/index.json.release-1.sig" "$work/index.json.release-2.sig" "$keys/"
+printed=
 
 print -P "\n%BDone.%b Public keys and test signatures in $keys. docs/development.md says which go into the repo."
 echo "The temporary folder with the backup's private key is deleted now."
