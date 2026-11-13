@@ -117,6 +117,20 @@ func besideConfig(configPath, file string) string {
 	return filepath.Join(filepath.Dir(configPath), name+file)
 }
 
+// configFolderPrivate refuses a config folder that anyone but the owner (and on Windows,
+// SYSTEM and the Administrators) can write into, as stateFolderPrivate refuses the state
+// folder: they could rename commands.json away and put their own in its place, which the
+// connector runs as the owner. A folder not made yet holds nothing to run.
+func configFolderPrivate(configPath string) error {
+	err := jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w%s", err, configFolderAdvice)
+	}
+	return nil
+}
+
+const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
+
 // appCommand is an app's command and the directory it runs in, as the commands file
 // keeps them by slug.
 type appCommand struct {

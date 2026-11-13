@@ -1453,6 +1453,28 @@ func TestReloadFailedStartDeletesKey(t *testing.T) {
 	}
 }
 
+// A config folder others can write into, where they could put their own commands in
+// place of the owner's, is refused at each load before anything in it is read, and the
+// apps already running keep the config they were given.
+func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, _ := testDaemon(t)
+	cfg := d.cfg
+	cfg.Apps = append(slices.Clone(cfg.Apps), App{Name: "Notes", Slug: "notes", Port: 4400, Run: "./planted", Dir: t.TempDir()})
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Fatalf("reload: %v, want %s", err, want)
+	}
+	if len(d.config().Apps) != 1 || d.node("notes") != nil {
+		t.Errorf("the refused config was applied: %+v", d.config().Apps)
+	}
+}
+
 // While a reload waits on the API for a new node's key, readers still answer, and a
 // conversion and the next reload wait for it, so the second reload mints only after the
 // first is done. (Unit tests run no tsnet, so the new node fails to start and its keys

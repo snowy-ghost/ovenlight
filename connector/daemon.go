@@ -339,6 +339,9 @@ func (d *daemon) reload() error {
 	if d.isStopping() {
 		return nil
 	}
+	if err := configFolderPrivate(d.configPath); err != nil {
+		return err
+	}
 	cfg, found, err := loadConfigFile(d.configPath)
 	if err != nil {
 		return err
