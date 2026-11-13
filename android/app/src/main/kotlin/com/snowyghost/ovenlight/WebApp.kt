@@ -336,16 +336,30 @@ object NavigationPolicy {
      * Claude reaches: [onClaude] at /customize/connectors with no fragment, and a query of exactly
      * `modal=add-custom-connector`, `connectorName=Ovenlight` and `connectorUrl`, each once, so
      * Claude's universal link (which a `step` key leaves out) always takes it. The connectorUrl,
-     * percent-decoded once and never parsed, must match [boxConnectorURL]. Claude's modal still
-     * waits for the person's Add.
+     * percent-decoded once and never parsed, must match [boxConnectorURL], on the tailnet of the
+     * page's own app ([appHost], [isOnTailnet]): the box's Claude node sits beside its app.
+     * Claude's modal still waits for the person's Add.
      */
-    fun isClaudeConnectorAdd(url: URI): Boolean {
+    fun isClaudeConnectorAdd(url: URI, appHost: String): Boolean {
         if (!onClaude(url, "/customize/connectors") || url.rawFragment != null) return false
         val pairs = url.rawQuery?.split("&")?.map { it.substringBefore("=") to it.substringAfter("=", "") } ?: return false
         val query = pairs.toMap()
         if (pairs.size != 3 || query.size != 3 || query["modal"] != "add-custom-connector" || query["connectorName"] != "Ovenlight") return false
         val box = query["connectorUrl"]?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() } ?: return false
-        return boxConnectorURL.matches(box)
+        if (!boxConnectorURL.matches(box)) return false
+        // The pattern allows no user, port or other slash, so the host runs from the scheme to /mcp.
+        return isOnTailnet(box.removePrefix("https://").substringBefore("/"), appHost)
+    }
+
+    /**
+     * Whether [host] is a node on the tailnet of [appHost], itself a node under ts.net (a label
+     * before `<tailnet>.ts.net`): it ends in a dot and the app host's last three labels,
+     * compared normalized.
+     */
+    internal fun isOnTailnet(host: String, appHost: String): Boolean {
+        val labels = Discovery.normalizedHost(appHost).split(".")
+        if (labels.size < 4 || labels.last() != "net" || labels[labels.size - 2] != "ts" || "" in labels) return false
+        return Discovery.normalizedHost(host).endsWith("." + labels.takeLast(3).joinToString("."))
     }
 
     /**
@@ -356,8 +370,8 @@ object NavigationPolicy {
      */
     internal val boxConnectorURL = Regex("""^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""")
 
-    /** A link PageEdges hands to Claude's app when the phone has it: Claude's composer (Fix with Claude, or the box page's Open Claude), or a box's Add to Claude. */
-    fun opensInClaude(url: URI): Boolean = isClaudeComposer(url) || isClaudeConnectorAdd(url)
+    /** A link PageEdges hands to Claude's app when the phone has it, from a page of the app at [appHost]: Claude's composer (Fix with Claude, or the box page's Open Claude), or a box's Add to Claude. */
+    fun opensInClaude(url: URI, appHost: String): Boolean = isClaudeComposer(url) || isClaudeConnectorAdd(url, appHost)
 
     /** https, claude.ai exactly, [path] exactly, and no port or user. */
     private fun onClaude(url: URI, path: String): Boolean =

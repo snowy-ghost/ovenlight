@@ -30,10 +30,13 @@ class NavigationPolicyTests {
     )
 
     /** The box page's Add to Claude, built as connect.js builds it: the box's MCP URL with the code as its last segment, encodeURIComponent'd. */
-    private fun connectorAdd(box: String = "https://box.example.ts.net/mcp/123456", prefix: String = "https://claude.ai/customize/connectors?", query: String? = null): String =
+    private fun connectorAdd(box: String = "https://claude-y.tail1234.ts.net/mcp/123456", prefix: String = "https://claude.ai/customize/connectors?", query: String? = null): String =
         prefix + (query ?: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + URLEncoder.encode(box, "UTF-8"))
 
-    private val box = URLEncoder.encode("https://box.example.ts.net/mcp/123456", "UTF-8")
+    private val box = URLEncoder.encode("https://claude-y.tail1234.ts.net/mcp/123456", "UTF-8")
+
+    /** The app the page is of: a node on the tailnet of [connectorAdd]'s connector. */
+    private val tailnetApp = "app-x.tail1234.ts.net"
 
     /** The box's TestBoxConnectorURL cases (connector/box_signin_test.go): a connectorUrl, and whether a box could have it. The iPhone runs the same table. */
     private val boxConnectorURLs = listOf(
@@ -121,9 +124,9 @@ class NavigationPolicyTests {
     /** Add to Claude goes to Claude's app only as the box page builds it: three keys once each, and a box's own .ts.net /mcp address. */
     @Test
     fun testOnlyOurConnectorAddOpensInClaude() {
-        assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456", connectorAdd())
-        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd()))
-        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector")))
+        assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fclaude-y.tail1234.ts.net%2Fmcp%2F123456", connectorAdd())
+        assertTrue(takes({ NavigationPolicy.isClaudeConnectorAdd(it, tailnetApp) }, connectorAdd()))
+        assertTrue(takes({ NavigationPolicy.isClaudeConnectorAdd(it, tailnetApp) }, connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector")))
         assertEquals(
             "the box's own pattern text, connector/box_signin.go:44",
             """^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""",
@@ -131,21 +134,44 @@ class NavigationPolicyTests {
         )
         assertEquals(40, boxConnectorURLs.size)
         for ((raw, passes) in boxConnectorURLs) {
-            assertEquals(raw, passes, takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(raw)))
+            // Each address with an app on its own tailnet.
+            val tailnet = runCatching { URI(raw).host }.getOrNull().orEmpty().split(".").takeLast(3).joinToString(".")
+            assertEquals(raw, passes, takes({ NavigationPolicy.isClaudeConnectorAdd(it, "app-x.$tailnet") }, connectorAdd(raw)))
         }
         val phoneOnly = phoneOnlyConnectorURLs.map { connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$it") }
         for (text in notOurConnectorAdd + phoneOnly) {
-            assertFalse(text, takes(NavigationPolicy::isClaudeConnectorAdd, text))
+            for (appHost in listOf(tailnetApp, "app-x.example.ts.net", "evil.com")) {
+                assertFalse(text, takes({ NavigationPolicy.isClaudeConnectorAdd(it, appHost) }, text))
+            }
         }
+    }
+
+    /** A connector add opens Claude's app only for a node on the tailnet of the page's own app, itself a node under ts.net: where a box's Claude node sits beside its app. */
+    @Test
+    fun testAConnectorAddOpensInClaudeOnlyOnTheAppsTailnet() {
+        fun opens(box: String, from: String = tailnetApp) = takes({ NavigationPolicy.isClaudeConnectorAdd(it, from) }, connectorAdd(box))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp/123456"))
+        assertTrue(opens("https://CLAUDE-Y.Tail1234.TS.NET/mcp"))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from = "app-x.tail1234.ts.net."))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from = "APP-X.TAIL1234.TS.NET"))
+        assertTrue("a deeper name on the same tailnet", opens("https://a.claude-y.tail1234.ts.net/mcp"))
+        assertFalse("another tailnet, a Funnel name", opens("https://evil.tail9999.ts.net/mcp"))
+        assertFalse(opens("https://evil-tail1234.ts.net/mcp"))
+        assertFalse(opens("https://eviltail1234.ts.net/mcp"))
+        assertFalse("the tailnet's own name, no node", opens("https://tail1234.ts.net/mcp"))
+        for (appHost in listOf("100.101.102.103", "localhost", "192.168.1.20", "10.0.2.2", "app-x.example.com", "ts.net", "x.ts.net", "tail1234.ts.net", ".tail1234.ts.net", "", "app-x.tail1234.ts.net.evil.com", "app-x..ts.net")) {
+            assertFalse(appHost, opens("https://claude-y.tail1234.ts.net/mcp", from = appHost))
+        }
+        assertTrue("the composer, whatever the app's host", takes({ NavigationPolicy.opensInClaude(it, "100.101.102.103") }, "https://claude.ai/new?q=x"))
     }
 
     /** One question for the hand-off to Claude's app: the composer or our connector add, and nothing either refuses. */
     @Test
     fun testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
-        assertTrue(takes(NavigationPolicy::opensInClaude, "https://claude.ai/new?q=x"))
-        assertTrue(takes(NavigationPolicy::opensInClaude, connectorAdd()))
+        assertTrue(takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, "https://claude.ai/new?q=x"))
+        assertTrue(takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, connectorAdd()))
         for (text in notTheComposer + notOurConnectorAdd) {
-            assertFalse(text, takes(NavigationPolicy::opensInClaude, text))
+            assertFalse(text, takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, text))
         }
     }
 

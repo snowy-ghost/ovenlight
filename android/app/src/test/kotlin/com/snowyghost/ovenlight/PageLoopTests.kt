@@ -601,7 +601,10 @@ class PageLoopTests {
     }
 
     private val composer = "https://claude.ai/new?q=hi"
-    private val connectorAdd = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456"
+    /** Claude's add-connector page for a connector on [tailnet], whose page's app is on e2e.ts.net. */
+    private fun connectorAdd(tailnet: String = "e2e") =
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fclaude-y.$tailnet.ts.net%2Fmcp%2F123456"
+    private val connectorAdd = connectorAdd()
 
     /** The app the last start named: Claude's, or none for the tab, since Robolectric has no browser to name. */
     private fun startedPackage(): String? = shadowOf(activity).nextStartedActivity.`package`
@@ -654,6 +657,32 @@ class PageLoopTests {
         pass(2_000)
         edges.pageStarted(connectorAdd)
         assertEquals("com.anthropic.claude", startedPackage())
+    }
+
+    /**
+     * A box's Connect Claude is a form POST its app node answers with a 303 to Claude's
+     * add-connector page, which reaches PageEdges as the page starts, or as a redirect: a
+     * connector on another node of the app's tailnet hands to Claude's app, one on another
+     * tailnet takes the tab, within the same touch.
+     */
+    @Test
+    fun testABoxsConnectRedirectHandsToClaudeOnlyOnItsOwnTailnet() {
+        val arrivals = listOf<(String) -> Unit>({ edges.pageStarted(it) }, { edges.shouldOverrideUrlLoading(Trip(it, redirect = true)) })
+        for ((index, arrive) in arrivals.withIndex()) {
+            touch()
+            arrive(connectorAdd("e2e"))
+            assertEquals("$index: the app's own tailnet", "com.anthropic.claude", startedPackage())
+            edges.inFront()
+            pass(2_000)
+            touch()
+            arrive(connectorAdd("tail9999"))
+            val started = shadowOf(activity).nextStartedActivity
+            assertNull("$index: another tailnet takes the tab", started.`package`)
+            assertEquals(connectorAdd("tail9999"), started.dataString)
+            assertNull(edges.dialog.value)
+            edges.inFront()
+            pass(2_000)
+        }
     }
 
     /** "Open" on a trip that asked first earns no touch of its own: Claude's app only when the trip itself would have gone there. */

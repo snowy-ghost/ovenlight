@@ -390,7 +390,7 @@ class PageEdges(
      * Otherwise, or when the start fails (no app, or a SecurityException), it's false, and the tab
      * opens as for any site. An explicit package needs no `<queries>` entry.
      */
-    private fun openInClaude(url: URI, tapped: Boolean): Boolean = NavigationPolicy.opensInClaude(url) &&
+    private fun openInClaude(url: URI, tapped: Boolean): Boolean = NavigationPolicy.opensInClaude(url, app.host) &&
         handsToClaude(tapped, mayRaise, (view as? PageWebView)?.lastTouch, SystemClock.elapsedRealtime()) &&
         context.startOrFalse(
             Intent(Intent.ACTION_VIEW, url.toString().toUri()).setPackage(CLAUDE_PACKAGE).addCategory(Intent.CATEGORY_BROWSABLE)
