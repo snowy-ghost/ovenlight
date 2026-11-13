@@ -573,16 +573,18 @@ func TestCheckRestore(t *testing.T) {
 }
 
 // A policy with neither acls nor grants is refused with the rule that makes Tailscale's
-// default explicit, and once it is added the plan narrows it like any allow-all rule.
+// default explicit, and once it is added the plan narrows it like any allow-all rule, with
+// the app's node and a guest device already on the tailnet.
 func TestFollowingTheNoRulesSuggestion(t *testing.T) {
 	in := readCase(t, "no-rules", "")
-	_, _, _, err := Plan(in, untaggedDevices, caseConfig(oneApp, nil))
+	devices := []Device{{Name: "alex-laptop"}, {Name: "coach", Tags: []string{AppTag("coach")}}, {Name: "sam-iphone", Tags: []string{GuestTag("coach")}}}
+	_, _, _, err := Plan(in, devices, caseConfig(oneApp, nil))
 	line := regexp.MustCompile(`\n    ("grants": \[.*\],)\n`).FindStringSubmatch(fmt.Sprint(err))
 	if line == nil {
 		t.Fatalf("err = %v, want a refusal suggesting a grants rule", err)
 	}
 	edited := strings.Replace(string(in), "{\n", "{\n\t"+line[1]+"\n", 1)
-	_, _, report, err := Plan([]byte(edited), untaggedDevices, caseConfig(oneApp, nil))
+	_, _, report, err := Plan([]byte(edited), devices, caseConfig(oneApp, nil))
 	if err != nil || !slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow grants rule 1") }) {
 		t.Errorf("after the suggested edit: err = %v, changes %v\n%s", err, report.Changes, edited)
 	}

@@ -421,7 +421,8 @@ func TestRestoreRefusesABackupWithoutRules(t *testing.T) {
 	if err := run.restore(t.Context()); !errors.Is(err, errRefused) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
-	if string(f.Policy) != defaultPolicy || !strings.Contains(out.String(), "neither acls nor grants") {
+	if string(f.Policy) != defaultPolicy || !strings.Contains(out.String(), "neither acls nor grants") ||
+		!strings.Contains(out.String(), policy.AllowAllGrant) || strings.Contains(out.String(), "the backup's rules") {
 		t.Errorf("restore output:\n%s", out)
 	}
 }

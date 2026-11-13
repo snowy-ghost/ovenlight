@@ -252,9 +252,14 @@ type rule struct {
 	extra    bool          // it has a key Ovenlight doesn't write, such as srcPosture
 }
 
-// noRulesReason is why a policy with neither acls nor grants counts as letting
-// everything in: Tailscale may apply its default to it.
-const noRulesReason = "the policy has neither acls nor grants, which Tailscale may read as everything reaching everything, guest devices included"
+// NoRulesReason is why a policy with neither acls nor grants counts as letting everything
+// in: Tailscale applies its default allow-all policy to it
+// (https://tailscale.com/kb/1018/acls).
+const NoRulesReason = "the policy has neither acls nor grants, so Tailscale applies its default of every device reaching every other, guest devices included"
+
+// AllowAllGrant is the rule a new tailnet starts with, which spells out that default and
+// which Ovenlight narrows.
+const AllowAllGrant = `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]`
 
 // noRules reports a policy with neither acls nor grants.
 func (d *doc) noRules() bool { return d.sections["acls"] == nil && d.sections["grants"] == nil }
@@ -1001,7 +1006,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	}
 
 	if d.noRules() {
-		unsafe = append(unsafe, noRulesReason+"; Ovenlight narrows only a rule written in the policy, and adding its own rules could end that default for your devices")
+		unsafe = append(unsafe, NoRulesReason+"; Ovenlight narrows only a rule written in the policy, and adding its own rules could end that default for your devices")
 	}
 	unsafe = append(unsafe, narrowingBlockers(d, devices, narrows)...)
 	if len(hazards)+len(unsafe) > 0 {
@@ -1237,7 +1242,11 @@ func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
 	if err != nil || len(reasons) == 0 {
 		return err
 	}
-	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(DefaultPort) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n  or edit the backup's rules like that and restore it by hand in the admin console (Access controls)."}
+	edit := "  or edit the backup's rules like that and restore it by hand in the admin console (Access controls)."
+	if slices.Contains(reasons, NoRulesReason) {
+		edit = "  or add " + AllowAllGrant + " to the backup, restore it by hand in the admin\n  console (Access controls), and run `ovenlight setup-sharing`, which narrows it."
+	}
+	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(DefaultPort) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n" + edit}
 }
 
 // GuestExposure says, one reason each, what in a policy lets guest devices reach more
@@ -1258,7 +1267,7 @@ func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, e
 	}
 	reasons := d.hazards()
 	if d.noRules() {
-		reasons = append(reasons, noRulesReason)
+		reasons = append(reasons, NoRulesReason)
 	}
 	for _, r := range d.rules {
 		src, _, err := d.guestSources(r)
@@ -1431,8 +1440,8 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 	}
 	switch {
 	case d.noRules():
-		b.WriteString("  In the admin console (Access controls), add the rule a new tailnet starts with, which spells out Tailscale's default:\n" +
-			"    \"grants\": [{\"src\": [\"*\"], \"dst\": [\"*\"], \"ip\": [\"*\"]}],\n" +
+		b.WriteString("  In the admin console (Access controls), add the rule a new tailnet starts with, which spells out that default:\n" +
+			"    " + AllowAllGrant + ",\n" +
 			"  Ovenlight then narrows it as it would on a new tailnet, so guest devices get none of it.\n")
 	case rules:
 		b.WriteString("  If a rule above lets guest devices or unknown sources reach more, remove or narrow it.\n")

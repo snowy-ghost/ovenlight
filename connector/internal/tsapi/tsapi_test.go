@@ -270,7 +270,7 @@ func TestStoredHTTPAPIURLNeedsDev(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("OVENLIGHT_DEV", "")
-	if _, err := tsapi.LoadCredentials(path); err == nil || !strings.Contains(err.Error(), "OVENLIGHT_DEV=1") {
+	if _, err := tsapi.LoadCredentials(path); err == nil || !strings.Contains(err.Error(), "OVENLIGHT_DEV=1") || !strings.Contains(err.Error(), "ovenlight auth set") {
 		t.Errorf("http API URL without OVENLIGHT_DEV: err = %v", err)
 	}
 	t.Setenv("OVENLIGHT_DEV", "1")

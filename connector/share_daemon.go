@@ -422,7 +422,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
 	case len(risks) > 0:
 		d.sh.mu.Lock()
-		fix := policyFix(&d.sh.st)
+		fix := policyFix(&d.sh.st, risks)
 		d.sh.mu.Unlock()
 		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
 	}
@@ -965,7 +965,7 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 // gone already, or the credential may be another tailnet's.
 func deviceFailure(id, change string, err error) string {
 	if tsapi.IsNotFound(err) {
-		return fmt.Sprintf("device %s isn't in the tailnet your Tailscale API credential reaches: it's gone already, or the credential is for another tailnet. Look for it in the Tailscale admin console (Machines): if it's there, run `ovenlight auth set` with a credential for this tailnet, and the guest sync makes the change within a few minutes", id)
+		return fmt.Sprintf("device %s isn't in the tailnet your Tailscale API credential reaches. If the admin console still lists it under Machines, run `ovenlight auth set` on your computer with a credential for the tailnet it's in", id)
 	}
 	return fmt.Sprintf("%s failed (retried every few minutes): %v", change, withAuthHint(err))
 }
@@ -1391,11 +1391,18 @@ func policyWarning(risks []string) string {
 // phonePolicyWarning is the admin API's policyWarning, short enough for a phone to show.
 const phonePolicyWarning = "Your tailnet policy lets guest devices reach more than their apps: run ovenlight doctor on your computer to see what to change."
 
-// policyFix is the manual edit that keeps guest devices to their apps again, naming the
-// open links anyone holding them can join with.
-func policyFix(st *sharingState) string {
-	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. " +
-		"Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
+// policyFix is the manual edit that keeps guest devices to their apps again, for the risks
+// policy.GuestExposure found, naming the open links anyone holding them can join with.
+func policyFix(st *sharingState, risks []string) string {
+	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
+	if slices.Contains(risks, policy.NoRulesReason) {
+		fix = "In the Tailscale admin console (Access controls), add the rule a new tailnet starts with, " + policy.AllowAllGrant +
+			", and run `ovenlight setup-sharing`, which narrows it to your own devices. Or revoke every guest (`ovenlight revoke <name>`) and cancel their open invites (`ovenlight share --cancel <id>`). "
+		if len(risks) > 1 {
+			fix += "Make the change each other finding names. "
+		}
+	}
+	fix += "Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
 	var links []string
 	for _, inv := range st.openLinks() {
 		kind := "review invite"
