@@ -359,7 +359,7 @@ class NavigationPolicyTests {
 
     /**
      * The ask never hides the site: what follows the host goes first, and a host too long for the
-     * ask keeps its right-hand end, the site that owns it, with its left cut.
+     * ask keeps as much of its right-hand end, the site that owns it, as fits.
      */
     @Test
     fun testTheAskKeepsTheSiteWholeAndCutsWhatFollowsIt() {
@@ -374,6 +374,15 @@ class NavigationPolicyTests {
         assertTrue(longHost, longHost.startsWith("\u201Chttps://\u2026"))
         assertTrue(longHost, longHost.endsWith(".abcd.evil.example\u2026\u201D"))
         assertTrue(longHost, longHost.graphemeCount() <= 82)
+        // Cut at a label's start while two labels still show, and otherwise inside the label.
+        assertEquals(
+            "“https://…example.com…”",
+            NavigationPolicy.target(URI("https://" + "a".repeat(75) + ".example.com/path")),
+        )
+        assertEquals(
+            "“https://…" + "b".repeat(66) + ".com…”",
+            NavigationPolicy.target(URI("https://" + "b".repeat(80) + ".com/x")),
+        )
         assertEquals("a short one whole", "\u201Chttps://example.com/a\u201D", NavigationPolicy.target(URI("https://example.com/a")))
     }
 

@@ -448,8 +448,9 @@ object NavigationPolicy {
 
     /**
      * The link as the confirmation names it, cut short without hiding the site: what follows
-     * the host goes first, and a host too long for the room keeps its right-hand end, the site
-     * that owns it, from a label's start.
+     * the host goes first, and a host too long for the room keeps as much of its right-hand end,
+     * the site that owns it, as fits: from a label's start while two labels still show, and
+     * otherwise from inside the label.
      */
     fun target(url: URI): String {
         val text = url.toString()
@@ -465,7 +466,8 @@ object NavigationPolicy {
         if (head.length <= room) return head + text.removePrefix(head).graphemePrefix(room - head.length) + "\u2026"
         val start = "${url.scheme}://\u2026"
         val tail = authority.takeLast(room - start.length)
-        val end = tail.substring(tail.indexOf('.').takeIf { it in 0 until tail.length - 1 }?.plus(1) ?: 0)
+        val boundary = tail.substring(tail.indexOf('.') + 1)
+        val end = if ('.' in boundary.dropLast(1)) boundary else tail
         return start + end + if (text.length > head.length) "\u2026" else ""
     }
 
