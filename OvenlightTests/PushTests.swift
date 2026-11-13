@@ -2063,6 +2063,30 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNotEqual(group, PushKeys.accessGroup)
     }
 
+    /// The push keys and the relay binding open only on this iPhone, after its first unlock: no
+    /// backup or transfer brings them to another phone.
+    func testPushKeysStayOnThisDevice() throws {
+        PushKeys.deleteAll()
+        defer {
+            PushKeys.deleteAll()
+            PushKeys.setBinding(nil)
+        }
+        let host = "chores.example.ts.net"
+        XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true))
+        XCTAssertTrue(PushKeys.setBinding(Data([0xab])))
+        var key: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                  kSecAttrAccount as String: PushKeys.account(host)]
+        if let group = PushKeys.accessGroup { key[kSecAttrAccessGroup as String] = group }
+        for (name, item) in [("the push key", key), ("the binding", PushKeys.bindingItem)] {
+            var lookup = item
+            lookup[kSecReturnAttributes as String] = true
+            var found: CFTypeRef?
+            XCTAssertEqual(SecItemCopyMatching(lookup as CFDictionary, &found), errSecSuccess, name)
+            XCTAssertEqual((found as? [String: Any])?[kSecAttrAccessible as String] as? String,
+                           kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String, name)
+        }
+    }
+
     /// Defaults that read empty, as at a launch prewarmed before the first unlock, are no
     /// sign of a new install: the binding stays, and goes untrusted, and no step reaches the
     /// relay, which would otherwise take a set with no app in it.

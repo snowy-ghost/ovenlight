@@ -5164,6 +5164,34 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
+    /// Stopping sharing deletes the app's website data store, and the copy kept with it, at once.
+    func testRemovingASharedAppDeletesItsDataStore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1", sharedBy: "Riley"))
+        let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: appHost, .path: "/", .name: "session", .value: "1"]))
+        _ = WKWebsiteDataStore.default()
+        await WKWebsiteDataStore(forIdentifier: storeID).httpCookieStore.setCookie(cookie)
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        let before = await stores()
+        XCTAssertTrue(before.contains(storeID))
+        await registry.remove(app.id)
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
+        // WebKit may still list a store for a moment after removing it.
+        var after = await stores()
+        for _ in 0..<100 where after.contains(storeID) {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it")
+    }
+
     /// Clear App Data keeps the app and its notification key, so the computer takes this
     /// iPhone for the same person: the record moves to the new store, and the old one goes.
     func testClearingAnAppsDataKeepsItsPersonRecord() async throws {
@@ -5179,6 +5207,7 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNotEqual(newID, storeID)
         XCTAssertEqual(CopyStore.shared.person(of: newID), "guest:p-annie", "a mailbox copy for Sam would come in")
         XCTAssertNil(CopyStore.shared.person(of: storeID))
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived the data it was cleared with")
     }
 
     /// Removing a starter app withdraws its invite, so its claim can't open it again.

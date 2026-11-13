@@ -116,6 +116,7 @@ struct ShareHandoff {
     }
 
     var file: URL? { directory?.appendingPathComponent("item.json") }
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
 
     func write(_ item: ShareItem) throws {
         guard var directory, let file else { throw CocoaError(.fileNoSuchFile) }
@@ -124,7 +125,7 @@ struct ShareHandoff {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
-        try JSONEncoder().encode(item).write(to: file, options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(item).write(to: file, options: Self.writeOptions)
     }
 
     func read() -> ShareItem? {

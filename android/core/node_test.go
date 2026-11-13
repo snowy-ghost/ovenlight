@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logpolicy"
 	"tailscale.com/tsnet"
@@ -36,6 +37,14 @@ func TestNodesGiveLogpolicyADirectory(t *testing.T) {
 	}
 	if _, err := NewNode("logs", filepath.Join(parent, "logs"), "test", "", ""); err == nil {
 		t.Error("a second open node for one membership was allowed")
+	}
+}
+
+// No node uploads its logs to Tailscale: the knob that turns the upload off is set as the
+// package loads, before any node starts.
+func TestTailscalesLogUploadIsOff(t *testing.T) {
+	if !envknob.NoLogsNoSupport() {
+		t.Error("Tailscale's log upload is on")
 	}
 }
 
