@@ -165,6 +165,7 @@ testTheNodesScreenIsAnnouncedBeforeTheFirstLoad  # iPhone only: VoiceOver's anno
 testAWaitingShareIsUnreadableWhileLocked  # iPhone only: iOS file protection. The Android privacy page makes no such promise, and its hand-off sits in the app's own storage
 testPushKeysStayOnThisDevice  # iPhone only: Keychain accessibility. Android keeps its keys out of backups (verify-bundle.sh) and Keystore keys can't be exported
 testATextFileTooLongToReadWholeIsUnread  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
+testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so PushSeen's record in the app's preferences never leaves the phone
 EOF
 }
 
