@@ -448,9 +448,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
 
             val open = stringResource(R.string.join_open, invite.name)
             when {
-                phase is JoinPhase.Joined -> primary(open) { added?.let(state.open) ?: close() }
+                phase is JoinPhase.Joined -> primary(stringResource(R.string.join_open, added?.name ?: invite.name)) { added?.let(state.open) ?: close() }
                 phase == null && preflight is Preflight.AlreadyAdded -> {
-                    primary(open) { state.open(preflight.app) }
+                    primary(stringResource(R.string.join_open, preflight.app.name)) { state.open(preflight.app) }
                     // A new invite after the owner removed the app must reach its connector. A
                     // group link names the person, as this phone's claim answered or whoami says.
                     TextButton(
@@ -524,8 +524,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
 
                         when {
                             phase is JoinPhase.Joined || (phase == null && preflight is Preflight.AlreadyAdded) -> {
-                                title(ConnectionCopy.joined(invite.name))
-                                detail(ConnectionCopy.joinedDetail(invite.owner, state.knownName(invite)))
+                                // The app's own names, which its owner's computer gave, not the link's.
+                                title(ConnectionCopy.joined(added?.name ?: invite.name))
+                                detail(ConnectionCopy.joinedDetail(added?.sharedBy ?: invite.owner, state.knownName(invite)))
                             }
                             phase is JoinPhase.NameTaken -> {
                                 title(ConnectionCopy.nameTakenTitle)

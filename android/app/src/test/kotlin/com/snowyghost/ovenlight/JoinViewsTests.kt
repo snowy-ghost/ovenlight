@@ -435,6 +435,23 @@ class JoinViewsTests {
         assertEquals(listOf(echo), opened)
     }
 
+    /**
+     * A link's names are whatever its sender wrote, so once the app is here, joined now or before,
+     * the screen names it as its own computer did and says who shares it.
+     */
+    @Test
+    fun testAJoinedAppShowsItsOwnNamesNotTheLinks() {
+        val doctored = invite.copy(name = "Bank Login", owner = "Your Bank")
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })
+        show(JoinRequest(Result.success(doctored)))
+        inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
+        assertTrue(shownText().none { "Bank" in it })
+
+        state = JoinState(phases = mapOf(JoinKey(doctored) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
+        assertTrue(shownText().none { "Bank" in it })
+    }
+
     /** A label that wraps, at twice the text size, grows its button rather than losing its second line. */
     @Test
     fun testALongButtonLabelGrowsItsButton() {
