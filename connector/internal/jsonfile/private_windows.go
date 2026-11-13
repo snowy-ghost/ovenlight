@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -364,7 +365,8 @@ func createTemp(dir, pattern string) (*os.File, error) {
 
 // rename, remove and readFile retry for a moment, since Windows refuses to replace or
 // delete a file another process has open, as a reader or a virus scanner may for an
-// instant, and to open a file while another process replaces it. A rename is written
+// instant, and to open a file while another process replaces it. A rename over a folder
+// fails at once, as on Unix, since waiting won't move the folder. A rename is written
 // through to disk before it returns, so a power loss can't undo it.
 func rename(from, to string) error {
 	from16, err := windows.UTF16PtrFromString(from)
@@ -376,10 +378,14 @@ func rename(from, to string) error {
 		return err
 	}
 	return retry(func() error {
-		if err := windows.MoveFileEx(from16, to16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-			return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+		err := windows.MoveFileEx(from16, to16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil {
+			return nil
 		}
-		return nil
+		if info, statErr := os.Lstat(to); statErr == nil && info.IsDir() {
+			err = syscall.EISDIR
+		}
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
 	})
 }
 

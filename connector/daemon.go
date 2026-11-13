@@ -691,6 +691,9 @@ type controlReply struct {
 	// StillJoined is, in a share-cancel reply, how many of the devices that joined with the
 	// invite still have the app (Invite.Joined counts removed ones too).
 	StillJoined int `json:"stillJoined,omitempty"`
+	// CancelErrors are, in a share-cancel reply, what the cancel couldn't change in the
+	// tailnet, worded as a revoke's Errors.
+	CancelErrors []string `json:"cancelErrors,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as

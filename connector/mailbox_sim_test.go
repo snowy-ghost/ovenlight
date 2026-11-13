@@ -807,7 +807,7 @@ func (m *sim) cancel() {
 		return
 	}
 	id := open[m.rng.IntN(len(open))]
-	_, err := m.d.cancelInvite(id)
+	_, _, err := m.d.cancelInvite(id)
 	m.note("cancel %s: %v", id, err)
 }
 

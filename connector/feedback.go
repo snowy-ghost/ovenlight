@@ -265,7 +265,7 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 // sweepScreenshots removes the files in the feedback folder that no record in st names: a
 // screenshot is written before its record is saved, so a crash in between, or a save that
 // failed, leaves one the inbox's bound doesn't count. Only the connector's start runs it,
-// before any feedback can arrive.
+// before any feedback can arrive, and only when it read the records file.
 func sweepScreenshots(stateDir string, st *sharingState) {
 	entries, _ := os.ReadDir(feedbackDir(stateDir))
 	for _, e := range entries {

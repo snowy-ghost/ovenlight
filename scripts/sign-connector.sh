@@ -53,7 +53,8 @@ set -euo pipefail
 system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin clt=/Library/Developer/CommandLineTools
 PATH="$system:$gobin"
 export DEVELOPER_DIR="$clt"
-# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows.
+# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows
+# (git 2.41 and later, which the Command Line Tools' git must be).
 export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
@@ -89,7 +90,69 @@ if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" cl
 /usr/bin/codesign -v -R='anchor apple' "$clt"/usr/bin/{git,clang,ld} 2> "$tmp/clt" ||
   refuse "$(/bin/cat "$tmp/clt")
 the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
+gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
+[[ "$gv" =~ $re ]] && [ $((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]})) -ge 2041 ] ||
+  refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them on this Air (Software Update, which may need a newer macOS), then sign again"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
+
+# paths <commit> <what to do>: refuses a commit whose tree git would write here other than its
+# paths say. This Air's volume ignores case and folds Unicode in names, and git's trees don't, so
+# two paths that differ only so land on one file, the last written, which no diff shows. So
+# every path is printable ASCII, where case is all the volume folds, and no two paths, or
+# folders along them, are the same but for case. The list is NUL-separated, so a newline in a
+# name hides no path. And each is a plain file, as every path here is: a link or a submodule
+# would put on disk what no diff shows.
+paths() {
+  /usr/bin/git -C "$root" ls-tree -r -z --name-only "$1" > "$tmp/paths"
+  if [ "$(LC_ALL=C /usr/bin/tr -d '\0 -~' < "$tmp/paths" | /usr/bin/wc -c)" -ne 0 ]; then
+    refuse "$1 holds paths with bytes other than printable ASCII, shown as ?, which this Air's volume may write over another path's file: $2
+$(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '[^ -~]' | /usr/bin/sed 's/^/  /')"
+  fi
+  /usr/bin/git -C "$root" ls-tree -r -z "$1" | LC_ALL=C /usr/bin/tr '\0' '\n' |
+    LC_ALL=C /usr/bin/awk '!/^100644 / && !/^100755 / { sub(/ [^\t]*\t/, " "); print "  " $0 }' > "$tmp/modes"
+  [ ! -s "$tmp/modes" ] || refuse "$1 holds links, submodules or other paths that aren't plain files, which no diff shows as what lands on disk: $2
+$(/bin/cat "$tmp/modes")"
+  LC_ALL=C /usr/bin/tr '\0' '\n' < "$tmp/paths" | LC_ALL=C /usr/bin/awk '{
+      n = split($0, p, "/"); s = ""
+      for (i = 1; i <= n; i++) {
+        s = s (i > 1 ? "/" : "") p[i]; k = tolower(s)
+        if (!(k in seen)) seen[k] = s; else if (seen[k] != s) print "  " seen[k] " and " s
+      }
+    }' | /usr/bin/sort -u > "$tmp/same"
+  [ ! -s "$tmp/same" ] || refuse "$1 holds paths that are the same but for case, which this Air's volume writes as one file, so what lands there shows in no diff: $2
+$(/bin/cat "$tmp/same")"
+}
+
+# written <clone> <commit>: whether the clone's files are the blobs of the commit it's at and
+# it's clean, so whatever wrote them, nothing runs here but what was shown. Each file's raw
+# bytes, through no filter, hash to its blob's id, the id every check here already trusts, in
+# one git for the whole tree, each path after ./, since it unquotes a line starting with ".
+# When not, $wrong says what isn't.
+written() {
+  local e m o f
+  wrong="couldn't list $2 in $1"
+  /usr/bin/git -C "$1" ls-tree -r -z "$2" > "$tmp/tree" || return 1
+  : > "$tmp/want"
+  : > "$tmp/files"
+  while IFS= read -r -d '' e; do
+    m="${e%% *}" o="${e%%$'\t'*}" f="${e#*$'\t'}"
+    o="${o##* }"
+    wrong="$f in $1 isn't what $2 holds there"
+    case "$m" in 100644 | 100755) ;; *) return 1 ;; esac
+    if [ ! -f "$1/$f" ] || [ -L "$1/$f" ]; then return 1; fi
+    printf '%s\n' "$o" >> "$tmp/want"
+    printf './%s\n' "$f" >> "$tmp/files"
+  done < "$tmp/tree"
+  wrong="couldn't read the files in $1"
+  /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || return 1
+  if ! /usr/bin/cmp -s "$tmp/want" "$tmp/got"; then
+    f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* \.\//, ""); print }')"
+    wrong="${f%%$'\n'*} in $1 isn't what $2 holds there"
+    return 1
+  fi
+  wrong="$1 has changes git didn't make from $2"
+  [ -z "$(/usr/bin/git -C "$1" status --porcelain --untracked-files=no)" ]
+}
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
@@ -114,9 +177,10 @@ if [ "$here" != "$there" ]; then
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
   for f in "${gated[@]}"; do
     if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
-      refuse "$f is gone from $there, so whatever this clone would run in its place shows in no diff: read the new head and update this clone by hand"
+      refuse "$f is gone from $there, and whatever this clone would run in its place shows in no diff, so this clone stays at $here. A listed file leaves master in two pushes (a commit taking it off this script's list, which a signing run shows and takes, then the one deleting it): tell the lead"
     fi
   done
+  paths "$there" "put it right on master"
   n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
   echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
   /usr/bin/git -C "$root" --no-pager diff --text --no-ext-diff --no-textconv "$here" "$there" -- "${gated[@]}" | shown
@@ -129,8 +193,18 @@ if [ "$here" != "$there" ]; then
   a=
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
-  /usr/bin/git -C "$root" merge -q --ff-only "$there"
-  # git writes each changed file anew, so this shell's open script is still the old one.
+  # A refused write goes back, and so does a merge that failed after writing some files, so no
+  # later run executes what git wrote.
+  wrong="git couldn't update this clone to $there"
+  if ! /usr/bin/git -C "$root" merge -q --ff-only "$there" || ! written "$root" "$there"; then
+    w="$wrong" wrong="git couldn't reset it"
+    { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
+      refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
+    refuse "$w, so this clone is back at $here: find out why on this Air, then sign again"
+  fi
+  # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
+  # anew, so this shell's open script is still the old one.
+  /bin/rm -r "${tmp:?}"
   exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
 fi
 
@@ -456,9 +530,11 @@ checkbuild() {
     [ "$(/usr/bin/git -C "$root" rev-parse -q --verify "$commit:$f")" = "$(/usr/bin/git -C "$root" rev-parse -q --verify "HEAD:$f")" ] ||
       refuse "$f at $commit isn't the copy at this clone's HEAD: a release is cut from a commit carrying master's current copies of what builds it"
   done
+  paths "$commit" "take them out in a new commit and build again"
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
+  written "$s" "$commit" || refuse "$wrong: find what changed it on this Air, then sign again"
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
     refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"

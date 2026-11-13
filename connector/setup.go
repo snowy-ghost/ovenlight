@@ -652,7 +652,9 @@ func (s *setupRun) recordOwner(p *paths, owner, label string) error {
 }
 
 // chooseOwner picks the owner login and label: the flags, else the config, else the
-// user who owns the running (untagged) app nodes.
+// user who owns the running (untagged) app nodes. A new label follows the rules of every
+// name the owner types (validGuestName); a saved one is kept as it is, and doctor names one
+// that breaks them.
 func chooseOwner(ownerFlag, labelFlag string, cfg *Config, reply *controlReply) (string, string, error) {
 	owner, label := strings.TrimSpace(ownerFlag), strings.TrimSpace(labelFlag)
 	nodeUsers := map[string]string{} // login -> display name
@@ -686,6 +688,11 @@ func chooseOwner(ownerFlag, labelFlag string, cfg *Config, reply *controlReply) 
 	if label == "" {
 		label, _, _ = strings.Cut(owner, "@")
 	}
+	if label != cfg.OwnerLabel {
+		if _, err := validGuestName(label); err != nil {
+			return "", "", fmt.Errorf("guests would see you as %q, but %v: choose another with --owner-label \"Name\"", label, err)
+		}
+	}
 	return owner, label, nil
 }
 
@@ -711,7 +718,7 @@ func shareableSlugs(cfg *Config, extra ...string) []string {
 // answers from the terminal. When the connector runs, the check after a change also
 // asks it what its app nodes see.
 func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil {
 		return nil, nil, err
 	}

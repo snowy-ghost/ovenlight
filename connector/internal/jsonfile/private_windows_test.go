@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -208,6 +209,18 @@ func TestRemoveWaitsForAReader(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("after Remove: %v", err)
+	}
+}
+
+// A save over a folder fails at once, as on Unix, rather than waiting as for a file
+// another process holds, since no wait moves the folder.
+func TestWriteFileOverAFolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path, []byte("{}\n")); !errors.Is(err, syscall.EISDIR) {
+		t.Errorf("WriteFile over a folder: %v, want EISDIR", err)
 	}
 }
 
