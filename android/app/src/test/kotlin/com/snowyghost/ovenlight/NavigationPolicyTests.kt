@@ -30,10 +30,13 @@ class NavigationPolicyTests {
     )
 
     /** The box page's Add to Claude, built as connect.js builds it: the box's MCP URL with the code as its last segment, encodeURIComponent'd. */
-    private fun connectorAdd(box: String = "https://box.example.ts.net/mcp/123456", prefix: String = "https://claude.ai/customize/connectors?", query: String? = null): String =
+    private fun connectorAdd(box: String = "https://claude-y.tail1234.ts.net/mcp/123456", prefix: String = "https://claude.ai/customize/connectors?", query: String? = null): String =
         prefix + (query ?: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + URLEncoder.encode(box, "UTF-8"))
 
-    private val box = URLEncoder.encode("https://box.example.ts.net/mcp/123456", "UTF-8")
+    private val box = URLEncoder.encode("https://claude-y.tail1234.ts.net/mcp/123456", "UTF-8")
+
+    /** The app the page is of: a node on the tailnet of [connectorAdd]'s connector. */
+    private val tailnetApp = "app-x.tail1234.ts.net"
 
     /** The box's TestBoxConnectorURL cases (connector/box_signin_test.go): a connectorUrl, and whether a box could have it. The iPhone runs the same table. */
     private val boxConnectorURLs = listOf(
@@ -121,9 +124,9 @@ class NavigationPolicyTests {
     /** Add to Claude goes to Claude's app only as the box page builds it: three keys once each, and a box's own .ts.net /mcp address. */
     @Test
     fun testOnlyOurConnectorAddOpensInClaude() {
-        assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456", connectorAdd())
-        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd()))
-        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector")))
+        assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fclaude-y.tail1234.ts.net%2Fmcp%2F123456", connectorAdd())
+        assertTrue(takes({ NavigationPolicy.isClaudeConnectorAdd(it, tailnetApp) }, connectorAdd()))
+        assertTrue(takes({ NavigationPolicy.isClaudeConnectorAdd(it, tailnetApp) }, connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector")))
         assertEquals(
             "the box's own pattern text, connector/box_signin.go:44",
             """^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""",
@@ -131,38 +134,61 @@ class NavigationPolicyTests {
         )
         assertEquals(40, boxConnectorURLs.size)
         for ((raw, passes) in boxConnectorURLs) {
-            assertEquals(raw, passes, takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(raw)))
+            // Each address with an app on its own tailnet.
+            val tailnet = runCatching { URI(raw).host }.getOrNull().orEmpty().split(".").takeLast(3).joinToString(".")
+            assertEquals(raw, passes, takes({ NavigationPolicy.isClaudeConnectorAdd(it, "app-x.$tailnet") }, connectorAdd(raw)))
         }
         val phoneOnly = phoneOnlyConnectorURLs.map { connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$it") }
         for (text in notOurConnectorAdd + phoneOnly) {
-            assertFalse(text, takes(NavigationPolicy::isClaudeConnectorAdd, text))
+            for (appHost in listOf(tailnetApp, "app-x.example.ts.net", "evil.com")) {
+                assertFalse(text, takes({ NavigationPolicy.isClaudeConnectorAdd(it, appHost) }, text))
+            }
         }
+    }
+
+    /** A connector add opens Claude's app only for a node on the tailnet of the page's own app, itself a node under ts.net: where a box's Claude node sits beside its app. */
+    @Test
+    fun testAConnectorAddOpensInClaudeOnlyOnTheAppsTailnet() {
+        fun opens(box: String, from: String = tailnetApp) = takes({ NavigationPolicy.isClaudeConnectorAdd(it, from) }, connectorAdd(box))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp/123456"))
+        assertTrue(opens("https://CLAUDE-Y.Tail1234.TS.NET/mcp"))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from = "app-x.tail1234.ts.net."))
+        assertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from = "APP-X.TAIL1234.TS.NET"))
+        assertTrue("a deeper name on the same tailnet", opens("https://a.claude-y.tail1234.ts.net/mcp"))
+        assertFalse("another tailnet, a Funnel name", opens("https://evil.tail9999.ts.net/mcp"))
+        assertFalse(opens("https://evil-tail1234.ts.net/mcp"))
+        assertFalse(opens("https://eviltail1234.ts.net/mcp"))
+        assertFalse("the tailnet's own name, no node", opens("https://tail1234.ts.net/mcp"))
+        for (appHost in listOf("100.101.102.103", "localhost", "192.168.1.20", "10.0.2.2", "app-x.example.com", "ts.net", "x.ts.net", "tail1234.ts.net", ".tail1234.ts.net", "", "app-x.tail1234.ts.net.evil.com", "app-x..ts.net")) {
+            assertFalse(appHost, opens("https://claude-y.tail1234.ts.net/mcp", from = appHost))
+        }
+        assertTrue("the composer, whatever the app's host", takes({ NavigationPolicy.opensInClaude(it, "100.101.102.103") }, "https://claude.ai/new?q=x"))
     }
 
     /** One question for the hand-off to Claude's app: the composer or our connector add, and nothing either refuses. */
     @Test
     fun testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
-        assertTrue(takes(NavigationPolicy::opensInClaude, "https://claude.ai/new?q=x"))
-        assertTrue(takes(NavigationPolicy::opensInClaude, connectorAdd()))
+        assertTrue(takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, "https://claude.ai/new?q=x"))
+        assertTrue(takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, connectorAdd()))
         for (text in notTheComposer + notOurConnectorAdd) {
-            assertFalse(text, takes(NavigationPolicy::opensInClaude, text))
+            assertFalse(text, takes({ NavigationPolicy.opensInClaude(it, tailnetApp) }, text))
         }
     }
 
     /**
-     * A link for Claude goes to Claude's app only on a tapped navigation (a redirect, or a POST's,
-     * carries no gesture and counts on the touch alone), the person's own touch on the page under
+     * A link for Claude goes to Claude's app only on the person's navigation (a redirect, or a POST's,
+     * carries no gesture and counts as the request that started its chain did), the person's own tap on the page under
      * 10 s old, and the page on top (PageEdges.mayRaise). Anything else takes the tab, with its asks.
      */
     @Test
     fun testOnlyAFreshTouchOnTopHandsToClaude() {
         val touch = 50_000L
-        assertTrue("a tap on Add to Claude", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 300))
-        assertTrue("a box page's form POST, then its redirect", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 9_999))
-        assertFalse("a script's click with no touch", handsToClaude(tapped = true, onTop = true, lastTouch = null, now = touch))
-        assertFalse("a script's timer after a touch", handsToClaude(tapped = false, onTop = true, lastTouch = touch, now = touch + 300))
-        assertFalse("a touch gone stale", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 10_000))
-        assertFalse("not in front, or under Ovenlight's own", handsToClaude(tapped = true, onTop = false, lastTouch = touch, now = touch + 300))
+        assertTrue("a tap on Add to Claude", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 300))
+        assertTrue("a box page's form POST, then its redirect", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 9_999))
+        assertFalse("a script's click with no touch", handsToClaude(tapped = true, onTop = true, lastTap = null, now = touch))
+        assertFalse("a script's timer after a touch", handsToClaude(tapped = false, onTop = true, lastTap = touch, now = touch + 300))
+        assertFalse("a touch gone stale", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 10_000))
+        assertFalse("not in front, or under Ovenlight's own", handsToClaude(tapped = true, onTop = false, lastTap = touch, now = touch + 300))
     }
 
     @Test
@@ -329,6 +355,35 @@ class NavigationPolicyTests {
         assertFalse("the dialer asks before a call", NavigationPolicy.asksBeforeOpening(URI("tel:+15550100")))
         val long = URI("shortcuts://run-shortcut?name=" + "x".repeat(100))
         assertEquals("quoted and cut short", 82, NavigationPolicy.target(long).graphemeCount())
+    }
+
+    /**
+     * The ask never hides the site: what follows the host goes first, and a host too long for the
+     * ask keeps as much of its right-hand end, the site that owns it, as fits.
+     */
+    @Test
+    fun testTheAskKeepsTheSiteWholeAndCutsWhatFollowsIt() {
+        val spoof = "https://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in?next=" + "x".repeat(40)
+        assertEquals(
+            "\u201Chttps://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in\u2026\u201D",
+            NavigationPolicy.target(URI(spoof)),
+        )
+        val host = (1..40).joinToString(".") { "abcd" } + ".evil.example"
+        assertTrue(host.length >= 200)
+        val longHost = NavigationPolicy.target(URI("https://$host/path?q=1"))
+        assertTrue(longHost, longHost.startsWith("\u201Chttps://\u2026"))
+        assertTrue(longHost, longHost.endsWith(".abcd.evil.example\u2026\u201D"))
+        assertTrue(longHost, longHost.graphemeCount() <= 82)
+        // Cut at a label's start while two labels still show, and otherwise inside the label.
+        assertEquals(
+            "“https://…example.com…”",
+            NavigationPolicy.target(URI("https://" + "a".repeat(75) + ".example.com/path")),
+        )
+        assertEquals(
+            "“https://…" + "b".repeat(66) + ".com…”",
+            NavigationPolicy.target(URI("https://" + "b".repeat(80) + ".com/x")),
+        )
+        assertEquals("a short one whole", "\u201Chttps://example.com/a\u201D", NavigationPolicy.target(URI("https://example.com/a")))
     }
 
     /** Android only: links that would start another app's activity, read the phone's files or open a web page in a browser. */

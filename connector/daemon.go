@@ -337,10 +337,14 @@ func (d *daemon) reload() error {
 	if d.isStopping() {
 		return nil
 	}
-	if err := readyConfigFolder(d.configPath); err != nil {
+	missing, err := readyConfigFolder(d.configPath)
+	if err != nil {
 		return err
 	}
 	cfg, found, err := loadConfigFile(d.configPath)
+	if missing && found {
+		return madeAfterCheck(d.configPath)
+	}
 	if err != nil {
 		return err
 	}

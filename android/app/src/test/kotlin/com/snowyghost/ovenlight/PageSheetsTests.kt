@@ -154,13 +154,35 @@ class PageSheetsTests {
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
         composeRule.tap(window(), "Allow", obscured = true)
         assertEquals("a tap through an overlay doesn't allow", emptyList<Boolean>(), answers)
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.saidWhyTheTapWasDropped()
         composeRule.tap(window(), "Allow", obscured = false)
         assertEquals(listOf(true), answers)
         prompt = PageCapture.Prompt(MediaCaptureType.Microphone, null, DialogAnswer(false) { answers += it })
         composeRule.waitForIdle()
         composeRule.tap(window(), "Don’t allow", obscured = true)
         assertEquals(listOf(true, false), answers)
+    }
+
+    /**
+     * Android only: below 12, another app's window over the question's words but away from Allow
+     * drops the tap too, since it could hide what Allow allows. Why shows in the question's own
+     * window, with no toast, whose window would itself be over the screen and drop the retry.
+     */
+    @Test
+    @Config(sdk = [29, 30])
+    fun testAllowDropsATapWithAnOverlayElsewhereOnAndroid11() {
+        val answers = mutableListOf<Boolean>()
+        val window = showPrompt { PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }) }
+        composeRule.focus(window(), true)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        composeRule.tap(window(), "Allow", obscured = true, overlay = MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertEquals("a tap with an overlay elsewhere doesn't allow", emptyList<Boolean>(), answers)
+        composeRule.saidWhyTheTapWasDropped()
+        composeRule.tap(window(), "Allow", obscured = true, overlay = MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertEquals("nor a second while it's still there", emptyList<Boolean>(), answers)
+        composeRule.tap(window(), "Allow", obscured = false)
+        assertEquals("the retry with nothing on top, at once", listOf(true), answers)
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 
     /** A tap outside the capture question, where a double tap's second can land, leaves it up and unanswered. */
@@ -238,8 +260,18 @@ internal fun ComposeTestRule.focus(window: View, focused: Boolean) {
     waitForIdle()
 }
 
-/** A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's overlay when [obscured]. */
-internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean) {
+/**
+ * A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's
+ * overlay when [obscured], or with one elsewhere on the screen when [overlay] is
+ * FLAG_WINDOW_IS_PARTIALLY_OBSCURED.
+ */
+/** A guarded button dropped a tap and says why in its own window, with no toast ([OverlayGuard.Reason]). */
+internal fun ComposeTestRule.saidWhyTheTapWasDropped() {
+    onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap)).assertExists()
+    assertEquals("no toast", 0, ShadowToast.shownToastCount())
+}
+
+internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean, overlay: Int = MotionEvent.FLAG_WINDOW_IS_OBSCURED) {
     val at = onNodeWithText(label).fetchSemanticsNode().boundsInWindow.center
     val start = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -247,7 +279,7 @@ internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean) {
         val coords = MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f }
         val event = MotionEvent.obtain(
             start, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
-            InputDevice.SOURCE_TOUCHSCREEN, if (obscured) MotionEvent.FLAG_WINDOW_IS_OBSCURED else 0,
+            InputDevice.SOURCE_TOUCHSCREEN, if (obscured) overlay else 0,
         )
         runOnUiThread { root.dispatchTouchEvent(event) }
         event.recycle()

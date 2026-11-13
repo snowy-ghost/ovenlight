@@ -16,6 +16,7 @@ import android.os.Process
 import android.provider.Settings
 import android.webkit.PermissionRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -413,14 +414,24 @@ internal fun capturePromptTitle(prompt: PageCapture.Prompt, appName: String): St
 
 @Composable
 internal fun CapturePromptDialog(title: String, quiet: (@Composable () -> Unit)? = null, answer: (Boolean) -> Unit) {
+    val guard = rememberOverlayGuard(answer)
     AlertDialog(
         onDismissRequest = { answer(false) },
         title = {
             Text(title)
             GuardedFromOverlays()
         },
-        text = quiet,
-        confirmButton = { GoAheadButton(answer, stringResource(R.string.capture_allow)) { answer(true) } },
+        text = if (quiet == null && !guard.dropped) {
+            null
+        } else {
+            {
+                Column {
+                    quiet?.invoke()
+                    guard.Reason()
+                }
+            }
+        },
+        confirmButton = { GoAheadButton(answer, stringResource(R.string.capture_allow), guard) { answer(true) } },
         dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.capture_dont_allow)) } },
         // Back still answers no, but a tap outside, where a page's double tap can land its second, does nothing.
         properties = DialogProperties(dismissOnClickOutside = false),

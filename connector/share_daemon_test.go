@@ -33,6 +33,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
@@ -516,6 +517,68 @@ func TestCancelDeletesTheKey(t *testing.T) {
 	}
 }
 
+// A cancel sweeps the invite's starter copy and pokes the mailbox before it waits on the
+// Tailscale API, as a revoke does, so a hung API doesn't hold them.
+func TestCancelSweepsBeforeTheAPI(t *testing.T) {
+	d, f := testDaemon(t)
+	res, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, now := d.node("coach"), time.Now()
+	starter := starterMember(res.Invite.ID)
+	n.copies.SetRequests(starter, []copies.Request{{Path: "/", Seen: now, Opened: true}}, now)
+	if rs, _ := n.copies.Requests(starter); len(rs) == 0 {
+		t.Fatal("no starter copy to sweep")
+	}
+
+	reached, release := make(chan struct{}, 1), make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		http.Error(w, "hung", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(hung.Close)
+	creds := f.TokenCredentials()
+	creds.BaseURL = hung.URL
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), creds); err != nil {
+		t.Fatal(err)
+	}
+	box := d.pilot.box
+	box.mu.Lock()
+	poked := box.poked
+	box.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.cancelInvite(res.Invite.ID)
+	}()
+	select {
+	case <-reached:
+	case <-done:
+		t.Fatal("the cancel never called the API")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the cancel never reached the API")
+	}
+	if rs, _ := n.copies.Requests(starter); len(rs) != 0 {
+		t.Error("the starter copy waits on the API")
+	}
+	box.mu.Lock()
+	if box.poked == poked {
+		t.Error("the mailbox poke waits on the API")
+	}
+	box.mu.Unlock()
+	close(release)
+	<-done
+}
+
 func TestSyncRemovesDeletedGuests(t *testing.T) {
 	d, f := testDaemon(t)
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -588,7 +651,9 @@ func TestSyncRemovesAGuestOnlyOnALaterList(t *testing.T) {
 // writtenPolicy is the policy Ovenlight writes for apps on the fake's first one.
 func writtenPolicy(t *testing.T, apps ...string) []byte {
 	t.Helper()
-	body, _, _, err := policy.Plan(tsapitest.New().Policy, nil, policy.Config{Owner: "alex@example.com", Apps: apps})
+	f := tsapitest.New()
+	defer f.Close()
+	body, _, _, err := policy.Plan(f.Policy, nil, policy.Config{Owner: "alex@example.com", Apps: apps})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1666,6 +1731,63 @@ func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
 	}
 	if n := f.RequestCount("DELETE"); n != 0 {
 		t.Errorf("%d deletes reached the API", n)
+	}
+}
+
+// A config folder that wasn't there for the check but is there for the read was made in
+// between, perhaps by another account that can write into its parent, so neither the
+// config nor the credential in it is taken. A folder the connector makes for a first
+// publish is there for the check, so a first run loads as before.
+func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
+	d, f := testDaemon(t)
+	parent := t.TempDir()
+	d.configPath = filepath.Join(parent, "later", "config.json")
+	want := filepath.Dir(d.configPath) + " appeared after the connector checked it" + configFolderAdvice
+
+	// A prepared folder moves into place right after the check.
+	prepared := filepath.Join(t.TempDir(), "prepared")
+	planted := Config{Apps: []App{{Name: "Notes", Slug: "notes", Port: 4400, Run: "./planted", Dir: t.TempDir()}}}
+	if err := planted.Save(filepath.Join(prepared, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(filepath.Join(prepared, "config.json")), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func()) { afterConfigCheck = f }(afterConfigCheck)
+	moveIn := func() {
+		afterConfigCheck = func() {}
+		if err := os.Rename(prepared, filepath.Dir(d.configPath)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	afterConfigCheck = moveIn
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("reload: %v, want %s", err, want)
+	}
+	if d.node("notes") != nil {
+		t.Error("the planted config was applied")
+	}
+
+	if err := os.Rename(filepath.Dir(d.configPath), prepared); err != nil {
+		t.Fatal(err)
+	}
+	afterConfigCheck = moveIn
+	if _, err := loadCredentials(d.configPath); err == nil || err.Error() != want {
+		t.Errorf("credential: %v, want %s", err, want)
+	}
+
+	// A first run: no folder, then the one a publish makes.
+	d.configPath = filepath.Join(parent, "fresh", "config.json")
+	if err := d.reload(); err != nil {
+		t.Fatalf("first load with no folder: %v", err)
+	}
+	first := d.cfg
+	first.Apps = append(slices.Clone(first.Apps), App{Name: "Plants", Slug: "plants", Port: 4401})
+	if err := first.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil || !slices.ContainsFunc(d.config().Apps, func(a App) bool { return a.Slug == "plants" }) {
+		t.Errorf("first publish's load: %v, apps %+v", err, d.config().Apps)
 	}
 }
 

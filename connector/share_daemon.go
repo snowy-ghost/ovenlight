@@ -513,6 +513,10 @@ func (d *daemon) cancelInvite(id string) (Invite, []string, error) {
 	if err != nil {
 		return inv, nil, err
 	}
+	log.Printf("invite %s for %q canceled", id, inv.To)
+	// Before the API, which may hang, as a revoke has them.
+	d.sweepCopies() // its starter copy
+	d.pilot.pokeMailbox()
 	var errs []string
 	if inv.KeyID != "" || len(reach) > 0 {
 		// Devices given this app's tag for the invite lose it again.
@@ -520,9 +524,6 @@ func (d *daemon) cancelInvite(id string) (Invite, []string, error) {
 		_, _, errs = d.followInTailnet(invs, reach)
 		inv = invs[0]
 	}
-	log.Printf("invite %s for %q canceled", id, inv.To)
-	d.sweepCopies() // its starter copy
-	d.pilot.pokeMailbox()
 	return inv, errs, nil
 }
 

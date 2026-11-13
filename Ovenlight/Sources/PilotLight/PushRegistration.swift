@@ -1094,7 +1094,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         // title, subtitle, body, the page a tap opens and "quiet" for one with no banner.
         if UserDefaults.standard.bool(forKey: "pushLog") {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all() ?? [],
-                                              seen: PushSeen(defaults: .standard), now: .now)
+                                              seen: PushSeen(), now: .now)
             let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all() ?? [])?.path ?? "",
                         shown.interruptionLevel == .passive ? "quiet" : ""].joined(separator: "\t") + "\n"
             SavedJSON.appendToDocuments(line, file: "push-log.txt")

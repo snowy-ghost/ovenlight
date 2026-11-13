@@ -314,6 +314,8 @@ object ConnectionCopy {
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
     const val chooseName = "Choose a name"
     fun appAddress(host: String) = "Address: $host"
+    /** On the join sheet, when the invite's owner has the name of one whose apps this phone has from another network. */
+    fun otherNetwork(owner: String, host: String) = "This is a different network from the $owner you already have apps from. ${appAddress(host)}"
     fun privateServer(server: String, owner: String) =
         "This invite uses $server, a connection server $owner chose. Join only if you know this invite came from $owner."
     fun joining(owner: String, app: String) = "Joining $owner’s $app…"

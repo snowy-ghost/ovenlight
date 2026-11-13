@@ -707,6 +707,28 @@ func openToOthers(t *testing.T, dir string) string {
 	return dir + " is a folder Everyone can write into"
 }
 
+// ownerCantRead leaves dir's owner listing it but not reading its access list, as OWNER
+// RIGHTS takes the place of what an owner is otherwise always allowed. Nothing sets it
+// back, since a set reads the old one first: t.TempDir's cleanup removes the folder
+// through its parent, which the owner holds.
+func ownerCantRead(t *testing.T, dir string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;0x140081;;;OW)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION); err == nil {
+		t.Skip("this account reads the access list anyway")
+	}
+}
+
 // labelOf is dir's mandatory label, as SDDL.
 func labelOf(t *testing.T, dir string) string {
 	t.Helper()

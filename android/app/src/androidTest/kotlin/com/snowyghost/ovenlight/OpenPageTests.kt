@@ -61,6 +61,9 @@ class OpenPageTests {
     /** The shared model's lock delay, kept long here so the trips out don't lock on return. */
     private var lockAfter: Int? = null
 
+    /** Whether [setUp] named the owner's tailnet, which [tearDown] then forgets. */
+    private var namedTheTailnet = false
+
     /** The composer pages loaded so far, which number their titles (see [loadComposerPage]). */
     private var composerLoads = 0
 
@@ -111,6 +114,14 @@ class OpenPageTests {
         model.lock.lockAfterSeconds = 300
         // The pill's one-time tip would take the first tap.
         PreferencesStore(instrumentation.targetContext).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
+        // The owner's tailnet known, so this app, on no tailnet of theirs, asks for no sign-in:
+        // the node's screen would cover its page once loaded (NodeActionOverlay.coverNode).
+        onMain {
+            if (model.nodes.owner.magicDNSSuffixSeen == null) {
+                model.nodes.rememberOwnerSuffix("lock-check.ts.net")
+                namedTheTailnet = true
+            }
+        }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         app = onMain { model.registry.add(URI("https://lock-check.example.invalid/")) }
         onMain { model.router.open(app) }
@@ -130,6 +141,7 @@ class OpenPageTests {
         // The registry drops the app's views, which WebView takes only on the main thread.
         if (::app.isInitialized) runBlocking(Dispatchers.Main) { model.registry.remove(app.id) }
         if (::scenario.isInitialized) scenario.close()
+        if (namedTheTailnet) onMain { model.nodes.rememberOwnerSuffix(null) }
     }
 
     // Helpers
