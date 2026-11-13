@@ -705,6 +705,11 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		f := newFence(servedNotice)
 		res, err := restartProcess(p, args.Slug, f.quote, nil)
 		if res != nil {
+			if cfg, err := LoadConfig(p.config); err == nil {
+				if app, err := cfg.Published(args.Slug); err == nil {
+					personFixes(p, res.Problems, app, runNote(p, app.Slug))
+				}
+			}
 			f.sawChecks(res.Problems)
 			if f.used {
 				res.Notice = f.notice

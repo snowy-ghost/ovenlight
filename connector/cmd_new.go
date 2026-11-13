@@ -283,8 +283,10 @@ func makeStarterParent(parent string) error {
 		}
 		missing, parent = append(missing, parent), up
 	}
-	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); err != nil {
+	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); errors.Is(err, jsonfile.ErrNotPrivate) {
 		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
+	} else if err != nil {
+		return err
 	}
 	afterParentCheck()
 	for i := len(missing) - 1; i >= 0; i-- {

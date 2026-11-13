@@ -13,8 +13,8 @@ import (
 // ErrNotFolder is OpenFolderOf's refusal of a link or a file where a folder should be.
 var ErrNotFolder = errors.New("not a folder")
 
-// ErrNotPrivate matches a folder check's refusal of a folder another account owns or can
-// write into, as against an error looking at the folder.
+// ErrNotPrivate matches a folder check's refusal of a folder another account owns, can
+// write into or could point a link elsewhere, as against an error looking at the folder.
 var ErrNotPrivate = errors.New("not private")
 
 // notPrivate is such a refusal, which reads as its message.
