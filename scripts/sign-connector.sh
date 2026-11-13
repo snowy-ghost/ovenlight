@@ -92,7 +92,8 @@ the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Ai
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
-# in what runs or is trusted here and typed yes. Nothing skips the question.
+# in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
+# question, and it runs the scripts already here.
 here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
 if /usr/bin/git -C "$root" fetch -q origin master; then
   there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
