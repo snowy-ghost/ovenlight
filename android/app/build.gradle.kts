@@ -382,4 +382,9 @@ tasks.withType<Test>().configureEach {
     systemProperty("ovenlight.mailboxVectors", mailbox.asFile.absolutePath)
     // Robolectric reaches into FileDescriptor to fake Android's shared memory.
     jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
+    // -Povenlight.clockShiftDays=365 runs them a year ahead on java.time's clock (clockshift).
+    providers.gradleProperty("ovenlight.clockShiftDays").orNull?.let { days ->
+        dependsOn(":clockshift:jar")
+        jvmArgs("-javaagent:" + rootProject.layout.projectDirectory.file("clockshift/build/libs/clockshift.jar").asFile.absolutePath + "=" + days)
+    }
 }
