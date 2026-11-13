@@ -42,8 +42,23 @@ func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, fal
 
 // CheckParentOf refuses a folder where another account could rename what uid makes in it:
 // as CheckFolderOf, but root may own it and others may write into it with the sticky bit
-// set, as in /tmp, where only an entry's owner can rename it.
-func CheckParentOf(dir string, uid int) error { return checkFolder(dir, uid, true) }
+// set, as in /tmp, where only an entry's owner can rename it. It also refuses an absolute
+// dir with a link on its path that another account could point somewhere else: one in a
+// folder others can write into that neither uid nor root owns. Linux's fs.protected_symlinks,
+// where it's on, stops uid following such a link in a sticky folder, and macOS has no such guard.
+func CheckParentOf(dir string, uid int) error {
+	for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		up, err := os.Stat(filepath.Dir(p))
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid && st.Uid != 0 && (err != nil || up.Mode().Perm()&0o022 != 0) {
+			return fmt.Errorf("%s is a link another account could point somewhere else", p)
+		}
+	}
+	return checkFolder(dir, uid, true)
+}
 
 func checkFolder(dir string, uid int, parent bool) error {
 	info, err := os.Stat(dir)
