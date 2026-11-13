@@ -1907,6 +1907,13 @@ final class GuestCleanupTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: root)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
+        try await until { voiceOver(in: window).labels.contains { $0.contains(text) } }
+        return voiceOver(in: window)
+    }
+
+    /// What VoiceOver finds in `window`: each element's label and hint.
+    @MainActor
+    private func voiceOver(in window: UIWindow) -> (labels: [String], hints: [String]) {
         func read(_ object: NSObject) -> (labels: [String], hints: [String]) {
             var labels: [String] = [], hints: [String] = []
             if object.isAccessibilityElement {
@@ -1920,9 +1927,15 @@ final class GuestCleanupTests: XCTestCase {
             }
             return (labels, hints)
         }
-        let view = try XCTUnwrap(window.rootViewController?.view)
-        for _ in 0..<40 where !read(view).labels.contains(where: { $0.contains(text) }) { try await Task.sleep(for: .milliseconds(50)) }
+        guard let view = window.rootViewController?.view else { return ([], []) }
         return read(view)
+    }
+
+    /// Waits for `done`, which a busy machine may take a while to bring. The bound only stops a hang.
+    @MainActor
+    private func until(_ done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
     }
 
     /// A link that borrows the name of an owner whose apps the phone has, from another network,
@@ -1988,9 +2001,18 @@ final class GuestCleanupTests: XCTestCase {
 
         // Join Again while the sheet shows, held at its node's start: the sheet, the launcher's
         // banner and VoiceOver name the app as the app has it while the join runs.
+        let words = ConnectionCopy.joining(owner: "Riley", app: "Echo Board"), joined = ConnectionCopy.joined("Echo Board")
+        let saidJoining = expectation(description: "VoiceOver hears the join start"), saidJoined = expectation(description: "VoiceOver hears the join land")
+        saidJoining.assertForOverFulfill = false
+        saidJoined.assertForOverFulfill = false
         var said: [String] = []
         let post = Announcer.post
-        Announcer.post = { said.append(String($0.characters)) }
+        Announcer.post = {
+            let heard = String($0.characters)
+            said.append(heard)
+            if heard == words { saidJoining.fulfill() }
+            if heard == joined { saidJoined.fulfill() }
+        }
         defer { Announcer.post = post }
         NetworkPath.shared.pretend(satisfied: true)
         addTeardownBlock { @MainActor in await GuestManager.shared.cancel(doctored) }
@@ -2003,17 +2025,19 @@ final class GuestCleanupTests: XCTestCase {
             .environmentObject(registry).environmentObject(Router()))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        for _ in 0..<40 where !GuestManager.shared.shownJoins.contains(.init(doctored)) { try await Task.sleep(for: .milliseconds(50)) }
+        // The sheet announces a phase it sees change, so it must be up before the join starts. Its
+        // own window says so: the set of shown joins may still hold the sheet above's.
+        try await until { voiceOver(in: window).labels.contains(joined) }
+        XCTAssertTrue(voiceOver(in: window).labels.contains(joined), "the sheet is up before the join starts")
         let joining = Task { await GuestManager.shared.accept(doctored) }
         await begun.value
         XCTAssertEqual(GuestManager.shared.phase(for: doctored), .joining)
-        let words = ConnectionCopy.joining(owner: "Riley", app: "Echo Board")
         let running = try await joinSheet(doctored, registry: registry, title: words)
         XCTAssertFalse(running.labels.contains { $0.contains("Bank") }, "the link's names: \(running.labels)")
         let banner = try await accessibility(of: PendingInvitesBanner(open: { _ in }).environmentObject(NodeManager.shared), showing: words)
         XCTAssertTrue(banner.labels.contains { $0.contains("Echo Board") && $0.contains(words) }, "\(banner.labels)")
         XCTAssertFalse(banner.labels.contains { $0.contains("Bank") }, "the link's names: \(banner.labels)")
-        for _ in 0..<40 where !said.contains(words) { try await Task.sleep(for: .milliseconds(50)) }
+        await fulfillment(of: [saidJoining], timeout: 30)
         XCTAssertTrue(said.contains(words), "\(said)")
         XCTAssertFalse(said.contains { $0.contains("Bank") }, "the link's names: \(said)")
 
@@ -2021,8 +2045,7 @@ final class GuestCleanupTests: XCTestCase {
         proceed.offer(())
         await joining.value
         XCTAssertEqual(GuestManager.shared.phase(for: doctored), .joined(app.id))
-        let joined = ConnectionCopy.joined("Echo Board")
-        for _ in 0..<40 where !said.contains(joined) { try await Task.sleep(for: .milliseconds(50)) }
+        await fulfillment(of: [saidJoined], timeout: 30)
         XCTAssertTrue(said.contains(joined), "\(said)")
         XCTAssertFalse(said.contains(ConnectionCopy.joined("Bank Login")), "the link's name: \(said)")
     }

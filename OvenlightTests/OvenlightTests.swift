@@ -2414,13 +2414,15 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
-        // WebKit may still list a store for a moment after removing it.
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
         var after = await stores()
-        for _ in 0..<100 where after.contains(found.dataStoreID) {
+        while after.contains(found.dataStoreID), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
-        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted")
+        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted within a minute")
 
         await registry.mergeDiscovered([coach, recipes])
         XCTAssertEqual(registry.apps.filter(\.discovered).map(\.name), ["Interview Coach", "Recipe Box"],

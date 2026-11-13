@@ -5739,13 +5739,15 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertTrue(before.contains(storeID))
         await registry.remove(app.id)
         XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
-        // WebKit may still list a store for a moment after removing it.
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
         var after = await stores()
-        for _ in 0..<100 where after.contains(storeID) {
+        while after.contains(storeID), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
-        XCTAssertFalse(after.contains(storeID), "its data store outlived it")
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it by a minute")
     }
 
     /// Clear App Data keeps the app and its notification key, so the computer takes this
