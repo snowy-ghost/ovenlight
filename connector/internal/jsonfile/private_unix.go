@@ -47,7 +47,7 @@ func CheckUnreadable(path string) error {
 }
 
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into, by its
-// mode or, on macOS, its access list (an AccessListError). Its group may write when that's
+// mode or its access list (an AccessListError). Its group may write when that's
 // uid's private group: their primary group, named after them, as Linux makes for each
 // account, while a Mac's staff is shared.
 func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, false) }
@@ -108,7 +108,9 @@ func checkFolder(dir string, uid int, parent bool) error {
 
 // checkFolderInfo judges dir, opened as f when f isn't nil, by info. On macOS an access
 // list entry that lets another account write into the folder counts whatever the mode
-// says, and before the sticky bit, which such an entry overrides.
+// says, and before the sticky bit, which such an entry overrides. On Linux the group's
+// write that a private group may have also lets named entries write, so it doesn't pass
+// when one can.
 func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent bool) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
@@ -122,6 +124,8 @@ func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent b
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
 		return notPrivate(fmt.Sprintf("%s is a folder other users can write into (mode %v)", dir, perm))
+	} else if perm&0o020 != 0 && namedWriters(dir, f) {
+		return &AccessListError{Path: dir, Entry: -1, verb: "write into"}
 	}
 	return nil
 }
