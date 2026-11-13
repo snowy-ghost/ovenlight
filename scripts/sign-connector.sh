@@ -207,6 +207,9 @@ if [ "$here" != "$there" ]; then
   a=
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
+  # A run that moved the link while this one waited may be running from the tree it names.
+  [ "$root" = "$(cd "$clone" 2> /dev/null && pwd -P)" ] ||
+    refuse "another run moved $clone since this one began, so this clone stays at $here: cd $clone again, then run it"
   # Every other entry in $trees goes, a link as itself and never what it names.
   for f in "${trees:?}"/* "$trees"/.[!.]*; do
     [ "$f" = "$root" ] || /bin/rm -r "$f" || refuse "couldn't remove $f, so this clone stays at $here"

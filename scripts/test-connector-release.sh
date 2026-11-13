@@ -1871,6 +1871,39 @@ scenario_sweep() {
   pass "the update cleared the trees' folder but for the old tree and the new, and left what its links named"
 }
 
+scenario_secondwindow() {
+  planting secondwindow "a run left at the yes prompt while another run moves the link takes nothing, and leaves the tree the link names"
+  echo >> "$dry/other/LICENSE"
+  elsewhere "a change the Air's clone takes"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  # One window waits at the prompt, its answer held in a pipe.
+  local waiting i
+  mkfifo "$dry/answer"
+  sign air1 1.1.0 < "$dry/answer" > "$dry/waiting.log" 2>&1 &
+  waiting=$!
+  exec 3> "$dry/answer"
+  for ((i = 0; i < 600; i++)); do
+    ! grep -qF "type yes" "$dry/waiting.log" || break
+    sleep 0.1
+  done
+  grep -qF "type yes" "$dry/waiting.log" || { kill "$waiting"; cat "$dry/waiting.log" >&2; fail "the first window never asked"; }
+  # Another window takes the head, and goes on running from its tree.
+  run sign air1 1.1.0 <<< yes
+  [ "$(cd "$repo" && pwd -P)" = "$trees/$new" ] || fail "the second window didn't move the link to $trees/$new"
+  touch "$trees/$new/in-use"
+  echo yes >&3
+  exec 3>&-
+  i=0
+  wait "$waiting" || i=$?
+  [ -e "$trees/$new/in-use" ] && [ "$(cd "$repo" && pwd -P)" = "$trees/$new" ] ||
+    { cat "$dry/waiting.log" >&2; fail "the first window's yes swept the tree the link names"; }
+  if [ "$i" = 0 ] || ! grep -qF "another run moved ${trees%/*}/repo since this one began, so this clone stays at $old: cd ${trees%/*}/repo again, then run it" "$dry/waiting.log"; then
+    cat "$dry/waiting.log" >&2
+    fail "the first window's yes wasn't refused as moved"
+  fi
+  pass "the first window's yes was refused, and the tree the link names stayed"
+}
+
 scenario_devclone() {
   planting devclone "signing runs from no clone but the release link's tree, the owner's own ~/src/ovenlight included, and refuses before any fetch"
   mkdir -p "$dry/home/src"
