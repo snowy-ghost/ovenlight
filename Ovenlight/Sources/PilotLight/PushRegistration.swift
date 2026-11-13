@@ -56,7 +56,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     func open(_ tap: Tap, with router: Router) {
         switch tap {
-        case .app(let host, let path): router.openNotification(host: host, path: path)
+        case .app(let host, let path):
+            Task { router.openNotification(host: host, path: await NodeManager.shared.trusts(tapOf: PushKeys.normalized(host)) ? path : nil) }
         case .pilotLight: router.openPilotLight()
         }
     }
@@ -70,6 +71,7 @@ final class PushRegistration: NSObject, ObservableObject {
     static let offKey = "pilotLight.off"
     static let notifiesKey = "pilotLight.notifies"
     static let registeredKey = "pilotLight.registered"
+    static let pinsKey = "pilotLight.nodePins"
     static let pendingKey = "pilotLight.pendingOff"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
@@ -89,6 +91,8 @@ final class PushRegistration: NSObject, ObservableObject {
     private var removing: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
+    /// Each absent host's reads in a row (`NodePins`), this process's own.
+    private var absentRuns: [String: (since: Date, last: Date)] = [:]
     /// Where the binding's mark is kept (`binding`).
     private let directory: URL
 
@@ -227,13 +231,36 @@ final class PushRegistration: NSObject, ObservableObject {
     /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
     /// and the next registration makes one (`due`), as does a saved key that won't open.
     /// Nothing for a host with no key saved here.
-    func renewKey(of app: WebApp, wipe: (_ rekey: () -> Void) async -> Void) async {
+    /// `dropping`: the key goes with no new one, and the host's copies are no longer asked for,
+    /// until its computer answers again (`NodePins`).
+    func renewKey(of app: WebApp, dropping: Bool = false, wipe: (_ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
         guard PushKeys.saved(host: host) else { return }
         await wipe {
-            if PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
+            if dropping || PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
         }
+        if dropping { remember(notifies: notifies.subtracting([host])) }
         syncRelay()
+    }
+
+    /// A read of the node `apps` go through, against the node each of their keys was made for
+    /// (`NodePins`): a key made for another node is made anew, and one whose node has been
+    /// gone the hold goes, each through `wipe`. The hosts a tap may open the page of.
+    func followNodes(_ status: TailnetStatus, apps: [WebApp], now: Date = .now,
+                     wipe: @escaping (_ apps: [WebApp], _ rekey: () -> Void) async -> Void) async -> Set<String> {
+        guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
+        let hosts = Set(apps.map { PushKeys.normalized($0.host) }.filter { keys.contains(PushKeys.account($0)) })
+        var pins = NodePins(pins: (defaults.data(forKey: Self.pinsKey).flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) }) ?? [:],
+                            runs: absentRuns)
+        let verdicts = pins.read(status, hosts: hosts, now: now)
+        absentRuns = pins.runs
+        defaults.set(try? JSONEncoder().encode(pins.pins), forKey: Self.pinsKey)
+        for (host, verdict) in verdicts {
+            let atHost = apps.filter { PushKeys.normalized($0.host) == host }
+            await renewKey(of: atHost[0], dropping: verdict == .drop) { await wipe(atHost, $0) }
+        }
+        // Listed under the node pinned, with no hold running, and kept as it was.
+        return hosts.filter { pins.pins[$0]?.id != nil && pins.pins[$0]?.absentSince == nil && verdicts[$0] == nil }
     }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its

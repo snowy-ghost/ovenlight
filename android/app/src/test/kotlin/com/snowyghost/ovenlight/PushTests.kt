@@ -1685,6 +1685,259 @@ class PushTests {
         assertEquals("the next sweep deletes it", emptyList<String>(), keys.all().map { it.host })
     }
 
+    /**
+     * A read of a node on [suffix] listing [peers], each a name and its stable node ID: loaded
+     * unless [backend] or [inPoll] say not.
+     */
+    private fun pinStatus(vararg peers: Pair<String, String>, suffix: String = "example.ts.net", online: Boolean = true, backend: String = "Running", inPoll: Boolean = true): TailnetStatus {
+        val listed = peers.mapIndexed { i, (name, id) -> "\"p$i\":{\"DNSName\":\"$name.$suffix.\",\"ID\":\"$id\",\"Online\":$online}" }
+        return TailnetStatus.decode(
+            """{"BackendState":"$backend","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"$suffix"},"Self":{"DNSName":"phone.$suffix.","Online":$inPoll},"Peer":{${listed.joinToString(",")}}}""",
+        )!!
+    }
+
+    /** A clock for [NodePins]' hold, read through PushRegistration's now, and the apps whose copies a renewal or drop wiped. */
+    private class PinClock {
+        var now: Instant = Instant.ofEpochSecond(1_760_000_000)
+        val wiped = mutableListOf<String>()
+        val wipe: suspend (WebApp, suspend () -> Unit) -> Unit = { app, rekey -> wiped += app.host; rekey() }
+        fun pass(seconds: Long) { now = now.plusSeconds(seconds) }
+    }
+
+    /** A registration whose clock is [clock]'s. */
+    private fun pinning(clock: PinClock, preferences: KeyValueStore = MemoryStore()) = PushRegistration(
+        keys, preferences, NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        ),
+        CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now },
+    )
+
+    /** Reads [status] every [every] seconds for [seconds], as a ready node polls, and returns what the last one trusted. */
+    private suspend fun PushRegistration.reads(status: TailnetStatus, apps: List<WebApp>, clock: PinClock, seconds: Long, every: Long = 10): Set<String> {
+        var trusted = followNodes(status, apps, clock.wipe)
+        repeat((seconds / every).toInt()) {
+            clock.pass(every)
+            trusted = followNodes(status, apps, clock.wipe)
+        }
+        return trusted
+    }
+
+    /**
+     * An app's host listed under another stable node ID is a node made anew: its key is made anew
+     * once its copies are wiped, the relay's set trades its grant, and no tap opens its page until
+     * the next read.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testANewNodeIDRenewsTheKey() = runTest {
+        val relay = FakeRelay()
+        val clock = PinClock()
+        val push = granting(relay, now = { clock.now })
+        val old = keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(setOf(chores.host), push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe))
+        assertEquals("a node made anew", emptySet<String>(), push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe))
+        runCurrent()
+        val renewed = keys.key(chores.host, owner = true, create = false)!!
+        assertFalse("the key wasn't made anew", renewed.contentEquals(old))
+        assertEquals(listOf(chores.host), clock.wiped)
+        assertEquals(relay.grants(renewed), relay.puts.last()["grants"])
+        assertTrue("its copies are still asked for", push.hasPilotLight(chores.host))
+        assertEquals("the next read keeps it", setOf(chores.host), push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe))
+    }
+
+    /** The same stable node ID, read after read, keeps the key, the copies and the taps. */
+    @Test
+    fun testTheSameNodeIDKeepsEverything() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock).also { keys.key(chores.host, owner = true, create = true) }
+        val key = keys.key(chores.host, owner = true, create = false)!!
+        assertEquals(setOf(chores.host), push.reads(pinStatus("chores" to "n1"), listOf(chores), clock, seconds = 7_200))
+        assertArrayEquals(key, keys.key(chores.host, owner = true, create = false))
+        assertEquals(emptyList<String>(), clock.wiped)
+    }
+
+    /** A host with a key and no pin is pinned at its first loaded read, with nothing renewed, and the pin is saved. */
+    @Test
+    fun testAFirstSightPinsWithoutRenewing() = runTest {
+        val clock = PinClock()
+        val preferences = MemoryStore()
+        val key = keys.key(chores.host, owner = true, create = true)!!
+        assertEquals(setOf(chores.host), pinning(clock, preferences).followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe))
+        assertArrayEquals(key, keys.key(chores.host, owner = true, create = false))
+        assertEquals(emptyList<String>(), clock.wiped)
+        assertEquals("a new process holds the pin", emptySet<String>(), pinning(clock, preferences).followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe))
+        assertEquals(listOf(chores.host), clock.wiped)
+    }
+
+    /** An app's node listed offline is still its node: nothing changes, however long. */
+    @Test
+    fun testAnOfflineAppNodeKeepsEverything() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val key = keys.key(chores.host, owner = true, create = true)!!
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        assertEquals(setOf(chores.host), push.reads(pinStatus("chores" to "n1", online = false), listOf(chores), clock, seconds = 3 * 3_600))
+        assertArrayEquals(key, keys.key(chores.host, owner = true, create = false))
+        assertEquals(emptyList<String>(), clock.wiped)
+    }
+
+    /**
+     * Reads before the netmap loaded list no peers: a node not yet Running, one Running out of its
+     * map poll, and one with no tailnet yet. None starts the hold or drops, however long they go.
+     */
+    @Test
+    fun testAReadBeforeTheMapLoadedNeverDrops() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        keys.key(chores.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        for (status in listOf(pinStatus(backend = "Starting"), pinStatus(backend = "NoState", inPoll = false), pinStatus(inPoll = false), pinStatus(suffix = ""))) {
+            push.reads(status, listOf(chores), clock, seconds = 2 * 3_600)
+        }
+        assertTrue(keys.has(chores.host))
+        assertEquals(emptyList<String>(), clock.wiped)
+        assertEquals("never in the hold", setOf(chores.host), push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe))
+    }
+
+    /**
+     * A tailnet whose one peer was the app's node, deleted: every loaded read lists no peer. The
+     * key stays through the hour's hold, with no tap opening its page, and then goes with its
+     * copies and its mailbox reads.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAOnePeerTailnetDropsAfterTheHold() = runTest {
+        val relay = FakeRelay()
+        val clock = PinClock()
+        val push = granting(relay, now = { clock.now })
+        keys.key(chores.host, owner = true, create = true)
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        assertEquals("in the hold", emptySet<String>(), push.reads(pinStatus(), listOf(chores), clock, seconds = 3_590))
+        assertTrue(keys.has(chores.host))
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 10)
+        runCurrent()
+        assertFalse("the key outlasted the hold", keys.has(chores.host))
+        assertEquals(listOf(chores.host), clock.wiped)
+        assertFalse("its copies are still asked for", push.hasPilotLight(chores.host))
+        assertEquals("its grant was the phone's last, so its row goes", "DELETE", relay.calls.last().method)
+    }
+
+    /**
+     * Sampled as a phone reads: Ovenlight open for two minutes with the node gone, then away for
+     * two hours with no reads, and back. The map the node held while away can say the node is
+     * still gone for a while, so no drop comes before three minutes of reads in a row, and a gap of
+     * more than 30 seconds starts them again.
+     */
+    @Test
+    fun testADropWaitsForReadsInARowAsAPhoneSamples() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        keys.key(chores.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
+        clock.pass(2 * 3_600)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
+        clock.pass(40)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 170)
+        assertTrue("a run broken by a gap", keys.has(chores.host))
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 10)
+        assertFalse(keys.has(chores.host))
+    }
+
+    /** An app whose key went comes back with a fresh one: its node is pinned anew and its next registration makes the key. */
+    @Test
+    fun testAFreshKeyComesOnReturn() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val old = keys.key(chores.host, owner = true, create = true)!!
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 3_600)
+        assertFalse(keys.has(chores.host))
+        assertNotNull("due at once", push.due(chores))
+        val fresh = keys.key(chores.host, owner = true, create = false)!!
+        assertFalse(fresh.contentEquals(old))
+        assertEquals("pinned at first sight", setOf(chores.host), push.followNodes(pinStatus("chores" to "n9"), listOf(chores), clock.wipe))
+        assertArrayEquals(fresh, keys.key(chores.host, owner = true, create = false))
+    }
+
+    /** A guest's app follows its own network's node, read through its membership: a node made anew renews the guest's key, still a guest's. */
+    @Test
+    fun testAGuestRenewsThroughItsMembership() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val old = keys.key(guide.host, owner = false, create = true)!!
+        push.followNodes(pinStatus("guide" to "n1", suffix = "other.ts.net"), listOf(guide), clock.wipe)
+        push.reads(pinStatus(), listOf(guide), clock, seconds = 2 * 3_600)
+        assertTrue(keys.has(guide.host))
+        push.followNodes(pinStatus("guide" to "n2", suffix = "other.ts.net"), listOf(guide), clock.wipe)
+        val renewed = keys.all().single { it.host == guide.host }
+        assertFalse(renewed.key.contentEquals(old))
+        assertFalse("still a guest's", renewed.owner)
+        assertEquals(listOf(guide.host), clock.wiped)
+    }
+
+    /**
+     * A tap opens its page only once a loaded read made after it keeps the host's key. One that
+     * launched Ovenlight waits for its node to come up and load, a few seconds; one whose node
+     * never loads within 15 seconds, is in the hold or was just renewed opens the start page.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testATapOpensItsPageOnlyOnceItsNodeIsPinned() = runTest {
+        val loaded = pinStatus("chores" to "n1")
+        val coming = ArrayDeque(listOf(null, pinStatus(backend = "Starting"), pinStatus("chores" to "n1", inPoll = false), loaded))
+        assertEquals("a cold launch's", loaded, NodePins.loadedRead({ testScheduler.currentTime }) { coming.removeFirstOrNull() })
+        assertEquals(1_500L, testScheduler.currentTime)
+        assertNull("never loaded", NodePins.loadedRead({ testScheduler.currentTime }) { pinStatus(backend = "Starting") })
+        assertEquals(1_500L + 15_000L, testScheduler.currentTime)
+
+        val clock = PinClock()
+        val push = pinning(clock)
+        keys.key(chores.host, owner = true, create = true)
+        assertEquals(setOf(chores.host), push.followNodes(loaded, listOf(chores), clock.wipe))
+        assertEquals("in the hold", emptySet<String>(), push.followNodes(pinStatus(), listOf(chores), clock.wipe))
+        assertEquals(setOf(chores.host), push.followNodes(loaded, listOf(chores), clock.wipe))
+        assertEquals("renewed", emptySet<String>(), push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe))
+    }
+
+    /** A notification delivered under a key that was renewed, or went, opens nothing when tapped: the tap opens it with the keys of the moment. */
+    @Test
+    fun testDeliveredNotificationsOfAnOldKeyOpenNothing() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val message = """{"v":1,"kind":"app","host":"${chores.host}","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"""
+        val sealed = sealing.sealPush(message, keys.key(chores.host, owner = true, create = true)!!)
+        assertEquals(chores.host to "/today", PushRendering.target(sealed, keys.all(), sealing))
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe)
+        assertNull("renewed", PushRendering.target(sealed, keys.all(), sealing))
+        val again = sealing.sealPush(message, keys.key(chores.host, owner = true, create = false)!!)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 3_600)
+        assertNull("dropped", PushRendering.target(again, keys.all(), sealing))
+    }
+
+    /** An app added by its address follows the same rule on the network's suffix, and one on another network is never held to this one's peers. */
+    @Test
+    fun testAnAppAddedByAddressFollowsTheSameRule() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val added = WebApp("Notes", URI("https://notes.example.ts.net/"))
+        val elsewhere = WebApp("Wiki", URI("https://wiki.elsewhere.ts.net/"))
+        val old = keys.key(added.host, owner = true, create = true)!!
+        keys.key(elsewhere.host, owner = true, create = true)
+        push.followNodes(pinStatus("notes" to "n1"), listOf(added, elsewhere), clock.wipe)
+        push.followNodes(pinStatus("notes" to "n2"), listOf(added, elsewhere), clock.wipe)
+        assertFalse(keys.key(added.host, owner = true, create = false)!!.contentEquals(old))
+        push.reads(pinStatus("notes" to "n2"), listOf(added, elsewhere), clock, seconds = 2 * 3_600)
+        assertTrue("off the network's suffix", keys.has(elsewhere.host))
+        assertEquals(listOf(added.host), clock.wiped)
+    }
+
     private val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
     private val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
 

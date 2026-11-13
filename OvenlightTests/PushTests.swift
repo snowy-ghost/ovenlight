@@ -2456,3 +2456,251 @@ final class PrivacyManifestTests: XCTestCase {
         }
     }
 }
+
+/// Each key follows the app node it was made for (`NodePins`), read as a ready node polls.
+extension PushGrantTests {
+    /// A read of a node on `suffix` listing `peers`, each a name and its stable node ID:
+    /// loaded unless `backend` or `inPoll` say not.
+    private func pinStatus(_ peers: (String, String)..., suffix: String = "example.ts.net", online: Bool = true,
+                           backend: String = "Running", inPoll: Bool = true) throws -> TailnetStatus {
+        let listed = peers.enumerated().map { i, peer in #""p\#(i)":{"DNSName":"\#(peer.0).\#(suffix).","ID":"\#(peer.1)","Online":\#(online)}"# }
+        return try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"\#(backend)","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"\#(suffix)"},"Self":{"DNSName":"phone.\#(suffix).","Online":\#(inPoll)},"Peer":{\#(listed.joined(separator: ","))}}"#.utf8)))
+    }
+
+    /// A clock for the hold, and the apps whose copies a renewal or drop wiped.
+    private final class PinClock {
+        var now = Date(timeIntervalSince1970: 1_760_000_000)
+        var wiped: [String] = []
+        func wipe(_ apps: [WebApp], _ rekey: () -> Void) async { wiped += apps.map(\.host); rekey() }
+        func pass(_ seconds: TimeInterval) { now += seconds }
+    }
+
+    @discardableResult
+    private func follow(_ registration: PushRegistration, _ status: TailnetStatus, _ apps: [WebApp], _ clock: PinClock) async -> Set<String> {
+        await registration.followNodes(status, apps: apps, now: clock.now, wipe: clock.wipe)
+    }
+
+    /// Reads `status` every `every` seconds for `seconds`, as a ready node polls, and returns
+    /// what the last one trusted.
+    @discardableResult
+    private func reads(_ registration: PushRegistration, _ status: TailnetStatus, _ apps: [WebApp], _ clock: PinClock,
+                       seconds: TimeInterval, every: TimeInterval = 10) async -> Set<String> {
+        var trusted = await follow(registration, status, apps, clock)
+        for _ in 0..<Int(seconds / every) {
+            clock.pass(every)
+            trusted = await follow(registration, status, apps, clock)
+        }
+        return trusted
+    }
+
+    private func key(_ host: String, owner: Bool = true) -> Curve25519.KeyAgreement.PrivateKey? {
+        PushKeys.key(for: host, owner: owner, create: false)
+    }
+
+    /// An app's message for `host`, sealed to `key` as its connector seals it.
+    private func sealedApp(_ host: String, to key: Curve25519.KeyAgreement.PrivateKey) throws -> [AnyHashable: Any] {
+        let plain = Data(#"{"v":1,"kind":"app","host":"\#(host)","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"#.utf8)
+        var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: PushSeal.info)
+        return ["s": (sender.encapsulatedKey + (try sender.seal(plain))).base64EncodedString()]
+    }
+
+    /// An app's host listed under another stable node ID is a node made anew: its key is made
+    /// anew once its copies are wiped, the relay's set trades its grant, and no tap opens its
+    /// page until the next read.
+    func testANewNodeIDRenewsTheKey() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        try await bind(registration)
+        let old = try grantHash(chores.host, at: registration)
+        let trusted = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        XCTAssertEqual(trusted, [chores.host])
+        let renewing = await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertEqual(renewing, [], "a node made anew")
+        await settle(registration)
+        let renewed = try grantHash(chores.host, at: registration)
+        XCTAssertNotEqual(renewed, old, "the key wasn't made anew")
+        XCTAssertEqual(clock.wiped, [chores.host])
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [renewed])
+        XCTAssertTrue(registration.hasPilotLight(chores.host), "its copies are still asked for")
+        let next = await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertEqual(next, [chores.host], "the next read keeps it")
+    }
+
+    /// The same stable node ID, read after read, keeps the key, the copies and the taps.
+    func testTheSameNodeIDKeepsEverything() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let made = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        let trusted = await reads(registration, try pinStatus(("chores", "n1")), [chores], clock, seconds: 7_200)
+        XCTAssertEqual(trusted, [chores.host])
+        XCTAssertEqual(key(chores.host)?.rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(clock.wiped, [])
+    }
+
+    /// A host with a key and no pin is pinned at its first loaded read, with nothing renewed,
+    /// and the pin is saved.
+    func testAFirstSightPinsWithoutRenewing() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let made = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        let trusted = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        XCTAssertEqual(trusted, [chores.host])
+        XCTAssertEqual(key(chores.host)?.rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(clock.wiped, [])
+        let later = PushRegistration(defaults: try XCTUnwrap(UserDefaults(suiteName: #function)),
+                                     directory: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function)", isDirectory: true))
+        let renewing = await follow(later, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertEqual(renewing, [], "a new process holds the pin")
+        XCTAssertEqual(clock.wiped, [chores.host])
+    }
+
+    /// An app's node listed offline is still its node: nothing changes, however long.
+    func testAnOfflineAppNodeKeepsEverything() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let made = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let trusted = await reads(registration, try pinStatus(("chores", "n1"), online: false), [chores], clock, seconds: 3 * 3_600)
+        XCTAssertEqual(trusted, [chores.host])
+        XCTAssertEqual(key(chores.host)?.rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(clock.wiped, [])
+    }
+
+    /// Reads before the netmap loaded list no peers: a node not yet Running, one Running out
+    /// of its map poll, and one with no tailnet yet. None starts the hold or drops, however
+    /// long they go.
+    func testAReadBeforeTheMapLoadedNeverDrops() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        for status in [try pinStatus(backend: "Starting"), try pinStatus(backend: "NoState", inPoll: false), try pinStatus(inPoll: false), try pinStatus(suffix: "")] {
+            await reads(registration, status, [chores], clock, seconds: 2 * 3_600)
+        }
+        XCTAssertNotNil(key(chores.host))
+        XCTAssertEqual(clock.wiped, [])
+        let trusted = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        XCTAssertEqual(trusted, [chores.host], "never in the hold")
+    }
+
+    /// A tailnet whose one peer was the app's node, deleted: every loaded read lists no peer.
+    /// The key stays through the hour's hold, with no tap opening its page, and then goes with
+    /// its copies and its mailbox reads.
+    func testAOnePeerTailnetDropsAfterTheHold() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        try await bind(registration)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let held = await reads(registration, try pinStatus(), [chores], clock, seconds: 3_590)
+        XCTAssertEqual(held, [], "in the hold")
+        XCTAssertNotNil(key(chores.host))
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 10)
+        await settle(registration)
+        XCTAssertNil(key(chores.host), "the key outlasted the hold")
+        XCTAssertEqual(clock.wiped, [chores.host])
+        XCTAssertFalse(registration.hasPilotLight(chores.host), "its copies are still asked for")
+        XCTAssertEqual(relay.requests.last?.method, "DELETE", "its grant was the phone's last, so its row goes")
+    }
+
+    /// Sampled as a phone reads: Ovenlight open for two minutes with the node gone, then away
+    /// for two hours with no reads, and back. The map the node held while away can say the
+    /// node is still gone for a while, so no drop comes before three minutes of reads in a
+    /// row, and a gap of more than 30 seconds starts them again.
+    func testADropWaitsForReadsInARowAsAPhoneSamples() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await reads(registration, gone, [chores], clock, seconds: 120)
+        clock.pass(2 * 3_600)
+        await reads(registration, gone, [chores], clock, seconds: 120)
+        clock.pass(40)
+        await reads(registration, gone, [chores], clock, seconds: 170)
+        XCTAssertNotNil(key(chores.host), "a run broken by a gap")
+        await reads(registration, gone, [chores], clock, seconds: 10)
+        XCTAssertNil(key(chores.host))
+    }
+
+    /// An app whose key went comes back with a fresh one: its node is pinned anew and its
+    /// next registration makes the key.
+    func testAFreshKeyComesOnReturn() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let old = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_600)
+        XCTAssertNil(key(chores.host))
+        XCTAssertNotNil(registration.due(chores), "due at once")
+        let fresh = try XCTUnwrap(key(chores.host))
+        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
+        let trusted = await follow(registration, try pinStatus(("chores", "n9")), [chores], clock)
+        XCTAssertEqual(trusted, [chores.host], "pinned at first sight")
+        XCTAssertEqual(key(chores.host)?.rawRepresentation, fresh.rawRepresentation)
+    }
+
+    /// A guest's app follows its own network's node, read through its membership: a node made
+    /// anew renews the guest's key, still a guest's.
+    func testAGuestRenewsThroughItsMembership() async throws {
+        let registration = try registration(), clock = PinClock()
+        var guide = WebApp(name: "House Guide", startURL: URL(string: "https://guide.other.ts.net/")!)
+        guide.membershipID = "m1"
+        let old = try XCTUnwrap(PushKeys.key(for: guide.host, owner: false, create: true))
+        await follow(registration, try pinStatus(("guide", "n1"), suffix: "other.ts.net"), [guide], clock)
+        await reads(registration, try pinStatus(), [guide], clock, seconds: 2 * 3_600)
+        XCTAssertNotNil(key(guide.host, owner: false))
+        await follow(registration, try pinStatus(("guide", "n2"), suffix: "other.ts.net"), [guide], clock)
+        let renewed = try XCTUnwrap(PushKeys.all()?.first { $0.account == PushKeys.account(guide.host) })
+        XCTAssertNotEqual(renewed.key.rawRepresentation, old.rawRepresentation)
+        XCTAssertFalse(renewed.owner, "still a guest's")
+        XCTAssertEqual(clock.wiped, [guide.host])
+    }
+
+    /// A tap opens its page only once a loaded read made after it keeps the host's key. One
+    /// that launched Ovenlight waits for its node to come up and load, a few seconds; one
+    /// whose node never loads within 15 seconds, is in the hold or was just renewed opens the
+    /// start page.
+    func testATapOpensItsPageOnlyOnceItsNodeIsPinned() async throws {
+        let loaded = try pinStatus(("chores", "n1"))
+        var coming: [TailnetStatus?] = [nil, try pinStatus(backend: "Starting"), try pinStatus(("chores", "n1"), inPoll: false), loaded]
+        let launched = ContinuousClock.now
+        let first = await NodePins.loadedRead { coming.isEmpty ? nil : coming.removeFirst() }
+        XCTAssertEqual(first?.peers.map(\.id), ["n1"], "a cold launch's")
+        XCTAssertLessThan(ContinuousClock.now - launched, .seconds(5))
+        let starting = try pinStatus(backend: "Starting")
+        let never = await NodePins.loadedRead(limit: .seconds(1)) { starting }
+        XCTAssertNil(never, "never loaded")
+
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        let pinned = await follow(registration, loaded, [chores], clock)
+        XCTAssertEqual(pinned, [chores.host])
+        let held = await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertEqual(held, [], "in the hold")
+        let back = await follow(registration, loaded, [chores], clock)
+        XCTAssertEqual(back, [chores.host])
+        let renewed = await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertEqual(renewed, [], "renewed")
+    }
+
+    /// A notification delivered under a key that was renewed, or went, opens nothing when
+    /// tapped: the tap opens it with the keys of the moment.
+    func testDeliveredNotificationsOfAnOldKeyOpenNothing() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let delivered = try sealedApp(chores.host, to: XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true)))
+        XCTAssertEqual(PushRendering.target(of: delivered, keys: try XCTUnwrap(PushKeys.all()))?.path, "/today")
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertNil(PushRendering.target(of: delivered, keys: try XCTUnwrap(PushKeys.all())), "renewed")
+        let again = try sealedApp(chores.host, to: XCTUnwrap(key(chores.host)))
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_600)
+        XCTAssertNil(PushRendering.target(of: again, keys: try XCTUnwrap(PushKeys.all())), "dropped")
+    }
+
+    /// An app added by its address follows the same rule on the network's suffix, and one on
+    /// another network is never held to this one's peers.
+    func testAnAppAddedByAddressFollowsTheSameRule() async throws {
+        let registration = try registration(), clock = PinClock()
+        let added = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.ts.net/")!)
+        let elsewhere = WebApp(name: "Wiki", startURL: URL(string: "https://wiki.elsewhere.ts.net/")!)
+        let old = try XCTUnwrap(PushKeys.key(for: added.host, owner: true, create: true))
+        _ = PushKeys.key(for: elsewhere.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("notes", "n1")), [added, elsewhere], clock)
+        await follow(registration, try pinStatus(("notes", "n2")), [added, elsewhere], clock)
+        XCTAssertNotEqual(key(added.host)?.rawRepresentation, old.rawRepresentation)
+        await reads(registration, try pinStatus(("notes", "n2")), [added, elsewhere], clock, seconds: 2 * 3_600)
+        XCTAssertNotNil(key(elsewhere.host), "off the network's suffix")
+        XCTAssertEqual(clock.wiped, [added.host])
+    }
+}

@@ -717,18 +717,46 @@ class PushRegistration(
      * nowhere, and its slot in the mailbox is never asked again. The set with the new grant is
      * put, so the relay's row stays. While no new key can be kept, the old one still goes, as does
      * a saved one that won't open, even just now. An app with no key yet makes its first as its
-     * registration comes due, and wipes nothing.
+     * registration comes due, and wipes nothing. [dropping]: the key goes with no new one, and the
+     * host's copies are no longer asked for, until its computer answers again ([NodePins]).
      */
-    suspend fun renew(app: WebApp, wipe: suspend (rekey: suspend () -> Unit) -> Unit) {
+    suspend fun renew(app: WebApp, dropping: Boolean = false, wipe: suspend (rekey: suspend () -> Unit) -> Unit) {
         val host = Discovery.normalizedHost(app.host)
         if (withContext(io) { keys.has(host) }) {
-            wipe { withContext(io) { if (keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
+            wipe { withContext(io) { if (dropping || keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
         }
+        if (dropping && host in notifying) notifying = notifying - host
         // The key the removed device registered is gone, and the new one is owed its removal.
         devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)
         outOfDate(host)
         updateGrants()
+    }
+
+    /** The app node each key here was made for ([NodePins]), saved. */
+    private var nodePins: Map<String, NodePins.Pin>
+        get() = preferences.getString(PINS_KEY)?.let { runCatching { json.decodeFromString<Map<String, NodePins.Pin>>(it) }.getOrNull() }.orEmpty()
+        set(value) = preferences.putString(PINS_KEY, json.encodeToString(value))
+
+    /** Each absent host's reads in a row ([NodePins]), this process's own. */
+    private val absentRuns = mutableMapOf<String, NodePins.Run>()
+
+    /**
+     * A read of the node [apps] go through, against the node each of their keys was made for
+     * ([NodePins]): a key made for another node is made anew, and one whose node has been gone the
+     * hold goes, each through [wipe]. The hosts a tap may open the page of.
+     */
+    suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
+        val hosts = withContext(io) { apps.map { Discovery.normalizedHost(it.host) }.filter(keys::has).toSet() }
+        val pins = NodePins(nodePins.toMutableMap(), absentRuns)
+        val verdicts = pins.read(status, hosts, now().toEpochMilli())
+        nodePins = pins.pins
+        for ((host, verdict) in verdicts) {
+            val app = apps.first { Discovery.normalizedHost(it.host) == host }
+            renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
+        }
+        // Listed under the node pinned, with no hold running, and kept as it was.
+        return hosts.filter { pins.pins[it]?.id != null && pins.pins[it]?.absentSince == null && it !in verdicts }.toSet()
     }
 
     /** What's on its way to [host] says something out of date: it goes again once it's done. */
@@ -940,6 +968,7 @@ class PushRegistration(
         const val OFF_KEY = "pilotLight.off"
         const val WANTED_KEY = "pilotLight.push"
         const val NOTIFIES_KEY = "pilotLight.notifies"
+        const val PINS_KEY = "pilotLight.nodePins"
         const val REGISTERED_KEY = "pilotLight.registered"
         const val ADDRESS_KEY = "pilotLight.fcmAddress"
         const val DELETE_OWED_KEY = "pilotLight.fcmDeleteOwed"
