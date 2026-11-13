@@ -47,12 +47,22 @@
 # --key signs with a key other than this Air's Touch ID handle, such as the paper backup or
 # another Touch ID key's handle, with its public half beside it as <file>.pub.
 set -euo pipefail
+# Only the system's tools and the official Go run here, never one of the same name earlier on
+# the caller's PATH, and the system's git, clang, ld, lipo and vtool run from the Command Line
+# Tools, which only root can change, never from an Xcode an admin can replace.
+system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin clt=/Library/Developer/CommandLineTools
+PATH="$system:$gobin"
+export DEVELOPER_DIR="$clt"
+# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows
+# (git 2.41 and later, which the Command Line Tools' git must be).
+export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
 
 usage="usage: sign-connector.sh [--key <file>] [--promote | --pull] <version>, [--key <file>] --resign, --check or --import <keys>"
 mode=release
 key=
+args=("$@")
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
   --key) key="${2:?$usage}"; shift ;;
@@ -70,7 +80,133 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
+# shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit or the mini moves its cursor.
+shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
+refuse() { echo "$*" | shown >&2; exit 1; }
+# A dry run's Go is in its folder, after the system's, so it stands in for none of their tools,
+# and so are its Command Line Tools, which xcrun knows by their folder's name.
+if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" clt="$dry/${clt##*/}" DEVELOPER_DIR="$dry/${DEVELOPER_DIR##*/}"; fi
+[ -x "$clt/usr/bin/clang" ] || refuse "no Command Line Tools in $clt, which this Air runs git and builds the release with: install them with xcode-select --install"
+/usr/bin/codesign -v -R='anchor apple' "$clt"/usr/bin/{git,clang,ld} 2> "$tmp/clt" ||
+  refuse "$(/bin/cat "$tmp/clt")
+the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
+gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
+[[ "$gv" =~ $re ]] && [ $((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]})) -ge 2041 ] ||
+  refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them on this Air (Software Update, which may need a newer macOS), then sign again"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
+
+# paths <commit> <what to do>: refuses a commit whose tree git would write here other than its
+# paths say. This Air's volume ignores case and folds Unicode in names, and git's trees don't, so
+# two paths that differ only so land on one file, the last written, which no diff shows. So
+# every path is printable ASCII, where case is all the volume folds, and no two paths, or
+# folders along them, are the same but for case. The list is NUL-separated, so a newline in a
+# name hides no path. And each is a plain file, as every path here is: a link or a submodule
+# would put on disk what no diff shows.
+paths() {
+  /usr/bin/git -C "$root" ls-tree -r -z --name-only "$1" > "$tmp/paths"
+  if [ "$(LC_ALL=C /usr/bin/tr -d '\0 -~' < "$tmp/paths" | /usr/bin/wc -c)" -ne 0 ]; then
+    refuse "$1 holds paths with bytes other than printable ASCII, shown as ?, which this Air's volume may write over another path's file: $2
+$(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '[^ -~]' | /usr/bin/sed 's/^/  /')"
+  fi
+  /usr/bin/git -C "$root" ls-tree -r -z "$1" | LC_ALL=C /usr/bin/tr '\0' '\n' |
+    LC_ALL=C /usr/bin/awk '!/^100644 / && !/^100755 / { sub(/ [^\t]*\t/, " "); print "  " $0 }' > "$tmp/modes"
+  [ ! -s "$tmp/modes" ] || refuse "$1 holds links, submodules or other paths that aren't plain files, which no diff shows as what lands on disk: $2
+$(/bin/cat "$tmp/modes")"
+  LC_ALL=C /usr/bin/tr '\0' '\n' < "$tmp/paths" | LC_ALL=C /usr/bin/awk '{
+      n = split($0, p, "/"); s = ""
+      for (i = 1; i <= n; i++) {
+        s = s (i > 1 ? "/" : "") p[i]; k = tolower(s)
+        if (!(k in seen)) seen[k] = s; else if (seen[k] != s) print "  " seen[k] " and " s
+      }
+    }' | /usr/bin/sort -u > "$tmp/same"
+  [ ! -s "$tmp/same" ] || refuse "$1 holds paths that are the same but for case, which this Air's volume writes as one file, so what lands there shows in no diff: $2
+$(/bin/cat "$tmp/same")"
+}
+
+# written <clone> <commit>: whether the clone's files are the blobs of the commit it's at and
+# it's clean, so whatever wrote them, nothing runs here but what was shown. Each file's raw
+# bytes, through no filter, hash to its blob's id, the id every check here already trusts, in
+# one git for the whole tree, each path after ./, since it unquotes a line starting with ".
+# When not, $wrong says what isn't.
+written() {
+  local e m o f
+  wrong="couldn't list $2 in $1"
+  /usr/bin/git -C "$1" ls-tree -r -z "$2" > "$tmp/tree" || return 1
+  : > "$tmp/want"
+  : > "$tmp/files"
+  while IFS= read -r -d '' e; do
+    m="${e%% *}" o="${e%%$'\t'*}" f="${e#*$'\t'}"
+    o="${o##* }"
+    wrong="$f in $1 isn't what $2 holds there"
+    case "$m" in 100644 | 100755) ;; *) return 1 ;; esac
+    if [ ! -f "$1/$f" ] || [ -L "$1/$f" ]; then return 1; fi
+    printf '%s\n' "$o" >> "$tmp/want"
+    printf './%s\n' "$f" >> "$tmp/files"
+  done < "$tmp/tree"
+  wrong="couldn't read the files in $1"
+  /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || return 1
+  if ! /usr/bin/cmp -s "$tmp/want" "$tmp/got"; then
+    f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* \.\//, ""); print }')"
+    wrong="${f%%$'\n'*} in $1 isn't what $2 holds there"
+    return 1
+  fi
+  wrong="$1 has changes git didn't make from $2"
+  [ -z "$(/usr/bin/git -C "$1" status --porcelain --untracked-files=no)" ]
+}
+
+# This clone runs only what its owner has seen: origin's master, once he has read what changes
+# in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
+# question, and it runs the scripts already here.
+here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
+if /usr/bin/git -C "$root" fetch -q origin master; then
+  there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
+elif [ "$mode" = pull ]; then
+  # A pull of a bad release never waits for GitHub.
+  there="$here"
+  echo "couldn't fetch origin's master, so this pull runs the scripts already in this clone, which you read when it last updated"
+else
+  refuse "couldn't fetch origin's master"
+fi
+[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
+gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
+  connector/go.mod docs/allowed_signers connector/release_keys)
+if [ "$here" != "$there" ]; then
+  /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
+    refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
+  f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
+  [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
+  for f in "${gated[@]}"; do
+    if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
+      refuse "$f is gone from $there, and whatever this clone would run in its place shows in no diff, so this clone stays at $here. A listed file leaves master in two pushes (a commit taking it off this script's list, which a signing run shows and takes, then the one deleting it): tell the lead"
+    fi
+  done
+  paths "$there" "put it right on master"
+  n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
+  echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
+  /usr/bin/git -C "$root" --no-pager diff --text --no-ext-diff --no-textconv "$here" "$there" -- "${gated[@]}" | shown
+  for f in "${gated[@]}"; do
+    [ "$(/usr/bin/git -C "$root" cat-file -p "$there:$f" 2> /dev/null | LC_ALL=C /usr/bin/tr -d '\n\t -~' | /usr/bin/wc -c)" -eq 0 ] ||
+      echo "$f at $there holds bytes other than printable ASCII, tab and newline, shown above as ?"
+  done
+  echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")" | shown
+  echo "type yes to update this clone to it and run it:"
+  a=
+  read -r a || true
+  [ "$a" = yes ] || refuse "this clone stays at $here"
+  # A refused write goes back, and so does a merge that failed after writing some files, so no
+  # later run executes what git wrote.
+  wrong="git couldn't update this clone to $there"
+  if ! /usr/bin/git -C "$root" merge -q --ff-only "$there" || ! written "$root" "$there"; then
+    w="$wrong" wrong="git couldn't reset it"
+    { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
+      refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
+    refuse "$w, so this clone is back at $here: find out why on this Air, then sign again"
+  fi
+  # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
+  # anew, so this shell's open script is still the old one.
+  /bin/rm -r "${tmp:?}"
+  exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
+fi
 
 # fetchlive: latest.json, in $tmp/live.json.
 fetchlive() {
@@ -149,11 +285,11 @@ observe() {
 # canary index the keys signed, with connector/release_keys at its commit on master and its
 # tag in this clone on that commit, and each index they signed that fits its name and was
 # built on one signed before it. Those the newest was built on, back through their bases,
-# count as seen. Then latest.json must be in it.
+# count as seen, as does the newest once the mini's records say it went up. Then latest.json
+# must be in it.
 import() {
   local h="$tmp/history" d v c id f s t b
   [ ! -e "$records" ] || refuse "$records exists: --import rebuilds it once it's deleted, on an Air whose --check doesn't find latest.json in it"
-  [ -n "$dry" ] || git -C "$root" fetch -q origin master
   # This Air's keys made since the loss, which no release before it lists.
   { cat /dev/null "$keydir"/*.pub; [ -n "$dry" ] || cat "$HANDLE.pub"; } |
     awk 'NR == FNR { old[$2] = 1; next } NF >= 2 && !old[$2]' "$importkeys" - > "$tmp/new"
@@ -186,13 +322,13 @@ import() {
       if ! { [[ "${id##*/}" =~ ^(promote|pull|resign)-[0-9]+$ ]] && verify "$f" "$f.sig" ovenlight-latest "$importkeys" &&
         [ "$(field serial "$f")" = "$s" ] &&
         case "$id" in */pull-*) below "$(field latest "$f")" "$v" ;; *) [ "$(field latest "$f")" = "$v" ] ;; esac; }; then
-        echo "skipped $v/${id##*/}: not signed by those keys for $v"
+        echo "skipped $v/${id##*/}: not signed by those keys for $v" | shown
         continue
       fi
       # The index it was built on, which readrecords checks is one imported.
       { [ -s "$id.base" ] && b="$(cat "$id.base")"; } || b=-
       if [ -n "$b" ] && ! { [[ "$b" =~ /(promote|pull|resign)-([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -lt "$s" ]; }; then
-        echo "skipped $v/${id##*/}: its .base doesn't name an index signed before it"
+        echo "skipped $v/${id##*/}: its .base doesn't name an index signed before it" | shown
         continue
       fi
       cp "$f" "$f.sig" "$h/$v/"
@@ -201,10 +337,16 @@ import() {
   done
   records="$h"
   readrecords
-  for id in $published; do
+  # The newest too, which readrecords leaves out while it has no .seen, so an import never
+  # restarts the waits counted from it.
+  for id in $published $top; do
     # When latest.json began naming it, which marked never takes as before it was signed.
     t="$(cat "$sync/$id.live" 2> /dev/null || cat "$sync/$id.seen" 2> /dev/null || true)"
-    [[ "$t" =~ ^[1-9][0-9]{9}$ ]] || t="$(serialof "$id")"
+    if ! [[ "$t" =~ ^[1-9][0-9]{9}$ ]]; then
+      # Nothing says the newest went up: observe marks it now if latest.json is it.
+      [ "$id" != "$top" ] || continue
+      t="$(serialof "$id")"
+    fi
     echo "$t" > "$h/$id.seen"
   done
   observe
@@ -324,6 +466,19 @@ samemac() {
   done
 }
 
+# sametools <mini's> <ours>: refuses two macOS builds whose linker or SDK differ, which come
+# with the Command Line Tools, naming the Mac whose are older.
+sametools() {
+  local m a x
+  { read -r m; read -r a; } < <(for x in "$1" "$2"; do
+    { /usr/bin/vtool -show-build "$x" 2> /dev/null || true; } | /usr/bin/awk '$1 == "version" { v = $2 } $1 == "sdk" { s = $2 } END { print v, s }'
+  done)
+  [ "$m" != "$a" ] || return 0
+  set -- "the mini built it with ld ${m% *} and the ${m#* } SDK, and this Air with ld ${a% *} and the ${a#* } SDK, from their Command Line Tools"
+  [ "$(printf '%s\n' "$m" "$a" | /usr/bin/sort -V | /usr/bin/head -1)" = "$a" ] || refuse "$1: update them on the mini (Software Update), then build again there"
+  refuse "$1: update them on this Air (Software Update), then sign again"
+}
+
 # samepe <signed> <ours>: whether the mini's Windows binary is ours plus an Authenticode
 # signature: ours to its end, but for the CheckSum and the security directory, which must
 # point at exactly what follows, in no section, so the loader never maps it. What follows must
@@ -368,10 +523,18 @@ sameps1() {
 # entry or a changed mode, owner or file shows. Only then does SHA256SUMS hold the sums it
 # took of the archives it checked.
 checkbuild() {
-  local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o x
+  local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o
+  [ -x "$gobin/go" ] || refuse "no Go in $gobin, which this Air builds the release with: install the official Go package from go.dev/dl"
+  # The build runs these from the commit, so they must be the copies the owner read at the gate.
+  for f in scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh connector/go.mod; do
+    [ "$(/usr/bin/git -C "$root" rev-parse -q --verify "$commit:$f")" = "$(/usr/bin/git -C "$root" rev-parse -q --verify "HEAD:$f")" ] ||
+      refuse "$f at $commit isn't the copy at this clone's HEAD: a release is cut from a commit carrying master's current copies of what builds it"
+  done
+  paths "$commit" "take them out in a new commit and build again"
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
+  written "$s" "$commit" || refuse "$wrong: find what changed it on this Air, then sign again"
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
     refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"
@@ -399,12 +562,7 @@ $(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s
         refuse "$a from the mini isn't the build of $commit: it has no $name/$f"
       # A release always carries its signatures, so only a dry run's stand-ins pass unsigned.
       if ! { [ -n "$dry" ] && /usr/bin/cmp -s "$m" "$o"; } && ! "same$k" "$m" "$o"; then
-        if [ "$k" = mac ]; then
-          for x in "this Air's:$o" "the mini's:$m"; do
-            echo "the SDK and linker of ${x%%:*} build:"
-            { /usr/bin/vtool -show-build "${x#*:}" 2>&1 || true; } | /usr/bin/awk '$1 == "sdk" || $1 == "version"'
-          done >&2
-        fi
+        [ "$k" != mac ] || sametools "$m" "$o"
         refuse "$a from the mini isn't the build of $commit: its $f isn't this Air's build of it plus a signature"
       fi
       /bin/cp "$m" "$o"
@@ -463,7 +621,6 @@ release)
     refuse "another build of $version is signed already: a new build takes a new version"
   fi
 
-  [ -n "$dry" ] || git -C "$root" fetch -q origin master
   git -C "$root" merge-base --is-ancestor "$commit" "$master" || refuse "$commit isn't on $master"
   git -C "$root" show "$commit:connector/release_keys" > "$b/release_keys"
   folderkeys "$b/release_keys" "connector/release_keys at $commit"
@@ -489,7 +646,7 @@ release)
   echo "connector $version, built from $commit"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
-  ssh-keygen -lf "$b/release_keys" | sed 's/^/  /'
+  ssh-keygen -lf "$b/release_keys" | sed 's/^/  /' | shown
   if [ -z "$prev" ]; then
     echo "no release promoted before $version"
   elif [ "$commit" = "$prevc" ]; then
@@ -500,7 +657,7 @@ release)
     # This Air's build of the commit is the release, so these are what it builds from.
     echo "changes to what the release is built from since $prev, with the files each changed:"
     git -C "$root" log --oneline --name-only "$prevc..$commit" -- connector LICENSE NOTICE \
-      scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /'
+      scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /' | shown
   fi
   echo "SHA256SUMS:"
   sed 's/^/  /' "$b/SHA256SUMS"

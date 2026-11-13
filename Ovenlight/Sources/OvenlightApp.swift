@@ -14,7 +14,9 @@ struct OvenlightApp: App {
         SavedJSON.keepOutOfBackups()
         let registry = AppRegistry()
         _registry = StateObject(wrappedValue: registry)
-        let lock = LockManager { Self.hasSavedData() }
+        // Not in the test host, where the tests' saved data would lock it at launch, and the
+        // unlock's Face ID would leave the scene inactive under whichever test is running.
+        let lock = LockManager { !NodeManager.isRunningTests && Self.hasSavedData() }
         _lock = StateObject(wrappedValue: lock)
         let router = Router(isLocked: { [weak lock] in lock?.holdsLinks ?? true }, apps: { [weak registry] in registry?.apps ?? [] })
         _router = StateObject(wrappedValue: router)
@@ -553,6 +555,7 @@ struct RootView: View {
         }
         .onChange(of: lock.isLocked) { _, locked in
             overlay.update(isLocked: locked, isActive: Self.countsAsActive(scenePhase))
+            // Again after the overlay locks: a grant that landed before it knew is stopped here.
             if locked { WebViewPool.shared.stopCapture() }
             WebViewPool.shared.setMediaSuspended(locked)
             // Only the page on top shows its files. One a pending link opens shows them as it

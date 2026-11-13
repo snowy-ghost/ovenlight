@@ -71,6 +71,12 @@ type fakeRelay struct {
 	// refusePut, when set, refuses each box PUT it answers an error for, by name and the
 	// object it carries.
 	refusePut func(name string, object []byte) *push.Error
+	// refuseAdmitted, when set, refuses each box PUT the relay admitted it answers an error
+	// for, by name, after the admission charged the day's write, as the relay's box answers
+	// busy (relay src/index.ts, store: admit, then reserve).
+	refuseAdmitted func(name string) *push.Error
+	// delivered is how many answers reached the connector: every one but those cut or lost.
+	delivered int
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
@@ -109,8 +115,21 @@ type fakeRelay struct {
 	alertedAt   int64
 	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
-	// none, answers carry no Date, so the connector goes by its own clock.
-	date func() time.Time
+	// none, answers carry no Date, so the connector goes by its own clock. boot, when set,
+	// is the computer's time since boot, by which the connector moves the last Date on
+	// until the next (see pilot.relayNowLocked). dated is the latest the connector's
+	// reading of the relay's clock reached where it can begin a pace (boxRound.store and
+	// budget), at a copy's or starter's write or a day's first answer: the Date the answer
+	// carried, or the last one before it moved on by boot as the request came. pacing is
+	// whether the box PUT being answered is a copy's or starter's write, as putHook says.
+	// last and lastBoot are the last Date and boot as it came, zero once the connector
+	// starts again, and day is the relay day the last box PUT's answer carried.
+	date        func() time.Time
+	boot        func() time.Duration
+	dated, last time.Time
+	lastBoot    time.Duration
+	pacing      bool
+	day         int64
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
 	// "computers" answers writes and day alone, "writes" answers {}.
 	answers string
@@ -177,9 +196,6 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			e = f.refusePut(name, raw)
 		}
 		conn := r.Header.Get("Ovenlight-Connector")
-		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && e == nil && r.Method == http.MethodPut && f.owners[name] != "" && f.owners[name] != conn {
-			e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
-		}
 		if items, _ := cmp.Or(body["messages"], body["devices"], body["down"]).([]any); e == nil && slices.ContainsFunc(items, func(m any) bool { return grantOf(m) == "" }) {
 			e = &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
 		}
@@ -207,6 +223,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				left, relayDay, computers = max(writes-f.wrote[day], 0), day.Unix()/86_400, len(f.writers[day])
 				if past {
 					left = 0
+				}
+				// The box reserves the name only after the admission, so it answers busy, then
+				// not_yours, on a write already charged (relay src/box.ts, reserve).
+				name := strings.TrimPrefix(r.URL.Path, "/v1/box/")
+				if f.refuseAdmitted != nil {
+					e = f.refuseAdmitted(name)
+				}
+				if e == nil && f.owners[name] != "" && f.owners[name] != conn {
+					e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
 				}
 			}
 		}
@@ -332,6 +357,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	})
 	// Every answer the relay takes adds until and any newer proof, as the relay does.
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		boot := f.boot
+		f.pacing = false // until putHook says, as an answer lost before it's recorded leaves it
+		f.mu.Unlock()
+		var went time.Duration // the computer's time since boot as the request went
+		if boot != nil {
+			went = boot()
+		}
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var sent struct {
@@ -366,11 +399,38 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		date := f.date
 		f.mu.Unlock()
 		w.Header()["Date"] = nil // the server's own, on the real clock
+		var dated time.Time
 		if date != nil {
-			w.Header().Set("Date", date().UTC().Format(http.TimeFormat))
+			dated = date().UTC().Truncate(time.Second)
+			w.Header().Set("Date", dated.Format(http.TimeFormat))
+		}
+		var booted time.Duration
+		if boot != nil {
+			booted = boot()
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
+		f.mu.Lock()
+		f.delivered++
+		put := strings.HasPrefix(r.URL.Path, "/v1/box/") && r.Method == http.MethodPut
+		day, carried := reply["day"].(float64)
+		first := put && carried && int64(day) != f.day
+		if put && carried {
+			f.day = int64(day)
+		}
+		if put && f.pacing || first {
+			// The connector sent the request reading the relay's clock as the last Date moved on.
+			if moved := f.last.Add(went - f.lastBoot); boot != nil && !f.last.IsZero() && went >= f.lastBoot && moved.After(f.dated) {
+				f.dated = moved
+			}
+			if dated.After(f.dated) {
+				f.dated = dated
+			}
+		}
+		if !dated.IsZero() {
+			f.last, f.lastBoot = dated, booted
+		}
+		f.mu.Unlock()
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -1201,7 +1261,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 		t.Errorf("pilot-light says %q", pilotLine(&v, d.pilot.now()))
 	}
 	again, _ := openPilot(d.stateDir)
-	if again.st.Until == nil || !again.st.Until.Equal(day(30)) {
+	if again.st.Until == nil || !again.st.Until.Equal(mailbox.RelayDate(day(30))) {
 		t.Fatalf("until not saved: %+v", again.st)
 	}
 
@@ -1233,7 +1293,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	relay.mu.Unlock()
 	put("play:old")
 	d.notify(t.Context(), "coach", nil, true, "Again", "", "")
-	if d.pilot.st.Proof != "play:new" || !d.pilot.st.Until.Equal(day(20)) {
+	if d.pilot.st.Proof != "play:new" || !d.pilot.st.Until.Equal(mailbox.RelayDate(day(20))) {
 		t.Fatalf("after the relay's answer: %q until %v", d.pilot.st.Proof, d.pilot.st.Until)
 	}
 	if sends := relay.calls("/v1/send"); len(sends) == 0 {
@@ -1384,6 +1444,28 @@ func TestNotify(t *testing.T) {
 	}
 }
 
+// DC-MB11B-M1 (b): a phone registered before the node was renamed holds the app at the old
+// name, and the iPhone's extension drops an app's message under any other
+// (PushMessage.swift:240): its notification goes under the old name.
+func TestNotifyAfterARenameGoesUnderThePhonesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
+	nodeUp(n, "coach-2.tail1.ts.net")
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Bins", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the phone holding coach at coach.tail1.ts.net got its notification under %q, which it drops", got.Host)
+	}
+}
+
 func isNotify(err error, status int, code string) bool {
 	var ne *notifyError
 	return asNotify(err, &ne) && ne.status == status && ne.code == code
@@ -1422,7 +1504,7 @@ func TestNotifyLimits(t *testing.T) {
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour}
+	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour, PerAppDay: 1000}
 	for range 2 {
 		if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
 			t.Fatal(err)
@@ -1436,6 +1518,80 @@ func TestNotifyLimits(t *testing.T) {
 	clock.add(time.Hour + time.Second)
 	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
 		t.Fatalf("an hour later: %v", err)
+	}
+}
+
+// A message counts one for each phone it reaches against the app's day, as the relay
+// counts it, and the app past its day hears that it is the day's limit.
+func TestNotifyDayCountsPhones(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	for i, token := range []string{"a1", "a2", "a3"} {
+		register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nAlex%d", i)}, newDevice(t, token).body(true))
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.limit = &push.Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour, PerAppDay: 5}
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 3 {
+		t.Fatalf("first: %+v, %v", sent, err)
+	}
+	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	var ne *notifyError
+	if !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 24*time.Hour || !strings.Contains(err.Error(), "as it may in a day; try again in about 24 hours") {
+		t.Fatalf("past the day: %v", err)
+	}
+	// The sentence reads in hours, and the wait stays exact.
+	clock.add(10*time.Hour + time.Minute)
+	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !asNotify(err, &ne) || ne.wait != 13*time.Hour+59*time.Minute || !strings.HasSuffix(err.Error(), "try again in about 14 hours") {
+		t.Fatalf("later: %v", err)
+	}
+}
+
+// What the relay refused before counting it, the batch it refused and every batch after
+// it, goes back to the app's day. A send the relay may have counted, as one with no
+// answer or a 5xx, stays counted.
+func TestNotifyDayGivesBackRefusals(t *testing.T) {
+	refused := &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Second}
+	for _, c := range []struct {
+		name            string
+		phones, counted int                        // counted: the phones of the batches the relay took
+		refuse          func(send int) *push.Error // by the send it answers, from 1
+		back            bool
+	}{
+		{"refused at admission", 3, 0, func(int) *push.Error { return refused }, true},
+		{"a later batch refused", 2*push.MaxBatch + 1, push.MaxBatch, func(send int) *push.Error { return map[int]*push.Error{2: refused}[send] }, true},
+		{"no answer", 3, 0, func(int) *push.Error { return errCut }, false},
+		{"504 from the edge", 3, 0, func(int) *push.Error { return &push.Error{Status: http.StatusGatewayTimeout} }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, relay, _ := pilotDaemon(t)
+			n := d.nodes["coach"]
+			for i := range c.phones {
+				register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nAlex%d", i)}, newDevice(t, fmt.Sprintf("%04x", i)).body(true))
+			}
+			d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+			// Room for what the relay counted and the phones once more.
+			d.pilot.limit = &push.Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour, PerAppDay: c.counted + c.phones}
+			sends := 0
+			relay.mu.Lock()
+			relay.refuseFor = func(path string) *push.Error {
+				if path != "/v1/send" {
+					return nil
+				}
+				sends++
+				return c.refuse(sends)
+			}
+			relay.mu.Unlock()
+			if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err == nil {
+				t.Fatal("the refused send succeeded")
+			}
+			relay.mu.Lock()
+			relay.refuseFor = nil
+			relay.mu.Unlock()
+			_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+			if c.back && err != nil || !c.back && !strings.Contains(fmt.Sprint(err), "as it may in a day") {
+				t.Fatalf("again: %v", err)
+			}
+		})
 	}
 }
 
@@ -1668,6 +1824,7 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	d.pilot.setProof("play:mine")
 	f := tsapitest.New()
 	t.Cleanup(f.Close)
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -1706,6 +1863,7 @@ func TestSweepPushWaitsForASecondList(t *testing.T) {
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	f := tsapitest.New()
 	t.Cleanup(f.Close)
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -3105,7 +3263,7 @@ func TestNotifyServer(t *testing.T) {
 			t.Errorf("%s: %d %s", name, resp.StatusCode, body)
 		}
 	}
-	d.pilot.limit = &push.Limiter{PerPerson: 0, PerApp: 0, Window: time.Hour}
+	d.pilot.limit = &push.Limiter{PerPerson: 0, PerApp: 0, Window: time.Hour, PerAppDay: 1000}
 	if resp, _ := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "3600" {
 		t.Fatalf("limited: %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
@@ -3198,7 +3356,7 @@ func TestPilotRelayLines(t *testing.T) {
 		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Your copies and guests' stop updating until 00:00 UTC (3:40 PM), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -3297,18 +3455,84 @@ func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
 	}
 }
 
-// An app whose computer hasn't told its node its name yet can't notify: the phone shows
-// a message only as the app whose host it names.
-func TestNotifyWaitsForTheNodesName(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
+// The message's host is the name the phone registered through, so a node that has no name
+// yet (restarting) still notifies the phones registered for it.
+func TestNotifyDoesntWaitForTheNodesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
-	register(n, ownerID, newDevice(t, "a1").body(true))
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	n.mu.Lock()
-	n.dnsName = ""
-	n.mu.Unlock()
-	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
-		t.Fatalf("before the node's name: %v", err)
+	nodeUp(n, "")
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("before the node's name: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the notification went under %q, not the name the phone registered through", got.Host)
+	}
+}
+
+// A purchase's until is the relay's: with the computer's clock two days behind, the
+// connector asks about the purchase once the relay's clock passes it, and hourly after,
+// not two days later. The view carries it as the relay said, which the phones compare
+// with their own clocks, and how far ahead the relay's clock is.
+func TestRenewalAskedByTheRelaysClock(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	ahead := 48 * time.Hour
+	until := clock.now().Add(ahead + 24*time.Hour) // asked about within recheckEvery, so only for its until
+	relay.mu.Lock()
+	relay.date, relay.until["play:a"] = func() time.Time { return clock.now().Add(ahead) }, until
+	relay.mu.Unlock()
+	asks := func() (n int) {
+		for _, c := range relay.calls("/v1/send") {
+			if len(c.Body["messages"].([]any)) == 0 {
+				n++
+			}
+		}
+		return n
+	}
+	d.pilot.setProof("play:a")
+	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	d.pilot.askRenewal(context.Background())
+	v := d.pilotView()
+	if asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
+		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
+	}
+	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on until "+day) {
+		t.Errorf("%q, want it on until %s, on this computer's clock", pilotLine(&v, clock.now()), day)
+	}
+	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
+	d.pilot.askRenewal(context.Background())
+	clock.add(time.Hour)
+	d.pilot.askRenewal(context.Background())
+	if asks() != 2 {
+		t.Errorf("past the relay's until, two days before the computer's clock reaches it: asks %d, want 2", asks())
+	}
+}
+
+// pilot-light.json keeps the purchase's until as it did while it was a time.Time: the
+// golden is what c2158dba's code wrote for the same state.
+func TestPilotStateSavesUntilAsTimeDid(t *testing.T) {
+	u := mailbox.RelayDate(time.Date(2026, 12, 12, 9, 30, 0, 250000000, time.FixedZone("", -5*60*60)))
+	for _, c := range []struct {
+		st     pilotState
+		golden string
+	}{
+		{pilotState{Proof: "play:a", Until: &u, Connector: "c", Sign: "s"}, `{"proof":"play:a","until":"2026-12-12T09:30:00.25-05:00","connector":"c","sign":"s","alertTo":null}`},
+		{pilotState{Proof: "play:a", Connector: "c", Sign: "s"}, `{"proof":"play:a","connector":"c","sign":"s","alertTo":null}`},
+	} {
+		if data, err := json.Marshal(c.st); err != nil || string(data) != c.golden {
+			t.Errorf("saved as %s, %v, want %s", data, err, c.golden)
+		}
+		var back pilotState
+		if err := json.Unmarshal([]byte(c.golden), &back); err != nil || (back.Until == nil) != (c.st.Until == nil) || back.Until != nil && !back.Until.Equal(*c.st.Until) {
+			t.Errorf("read back as %+v, %v", back, err)
+		}
 	}
 }
 
@@ -3420,7 +3644,8 @@ func TestAQuietComputerAsksAboutItsPurchaseWeekly(t *testing.T) {
 	relay.mu.Lock()
 	relay.until[proof] = until
 	relay.mu.Unlock()
-	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &until }); err != nil { // as a restart finds it
+	relayUntil := mailbox.RelayDate(until)
+	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &relayUntil }); err != nil { // as a restart finds it
 		t.Fatal(err)
 	}
 	asks := func() int { return len(relay.calls("/v1/send")) }

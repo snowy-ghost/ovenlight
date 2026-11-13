@@ -29,7 +29,7 @@ func (d *daemon) api() (controlAPI, error) {
 	if d.dev.Headscale != "" {
 		return headscaleAPI{bin: d.dev.Headscale, config: d.dev.HeadscaleConfig}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -63,14 +63,19 @@ func apiContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), apiTimeout)
 }
 
-// opContext is for an API call that may run under opMu: it ends after timeout, or as the
-// connector stops, so shutdown, which takes opMu, waits only for the call to return.
-func (d *daemon) opContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+// opContext is a context for one call: it ends after timeout, as the connector stops, or as
+// also closes (nil for none). A call under opMu uses it so that shutdown, which takes opMu,
+// waits only for the call to return. The Pilot Light's requests to the relay pass
+// pilot.ending, so on an uninstall the heartbeat loop goes on to its last request before the
+// process exits.
+func (d *daemon) opContext(timeout time.Duration, also <-chan struct{}) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	stop := d.stopping()
 	go func() {
 		select {
 		case <-stop:
+			cancel()
+		case <-also:
 			cancel()
 		case <-ctx.Done():
 		}
@@ -92,7 +97,7 @@ func (d *daemon) mintAppKey(slug string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	return newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 }
@@ -107,7 +112,7 @@ func newAppKey(ctx context.Context, api controlAPI, slug string, tags []string) 
 // only logged, and the key expires on its own after appKeyTTL. It ends with the stop, as
 // every call made under opMu does, so a shutdown doesn't wait behind it.
 func (d *daemon) dropKey(api controlAPI, slug, id string) {
-	ctx, cancel := d.opContext(15 * time.Second)
+	ctx, cancel := d.opContext(15*time.Second, nil)
 	defer cancel()
 	if err := api.DeleteKey(ctx, id); err != nil && !tsapi.IsNotFound(err) {
 		log.Printf("[%s] couldn't delete the unused auth key %s: %v", slug, id, err)
@@ -122,7 +127,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if d.dev.Headscale != "" {
 		return tsapi.Key{}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Key{}, nil
 	}
@@ -136,7 +141,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, nil)
 	if err != nil {
@@ -172,11 +177,11 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 		}
 		reply.Share = &res
 	case "share-cancel":
-		inv, err := d.cancelInvite(req.ID)
+		inv, errs, err := d.cancelInvite(req.ID)
 		if err != nil {
 			return fail(err)
 		}
-		reply.Invite = &inv
+		reply.Invite, reply.CancelErrors = &inv, errs
 		d.sh.mu.Lock()
 		reply.StillJoined = d.sh.st.activeOn(inv.ID)
 		d.sh.mu.Unlock()
@@ -262,27 +267,32 @@ func validGuestName(name string) (string, error) {
 
 // shareableApp checks the app exists, is shareable, sharing is set up, and its running
 // node carries the app's tag, the only node a guest's tag reaches. publish --shareable
-// marks the app shareable before it turns the node into a tagged one, which can fail.
-func (d *daemon) shareableApp(slug string) (App, Config, *appNode, error) {
+// marks the app shareable before it turns the node into a tagged one, which can fail. It
+// returns the node's name as it checked it, the one an invite reserves and links to.
+func (d *daemon) shareableApp(slug string) (App, Config, string, error) {
 	cfg := d.config()
 	app, err := cfg.Published(slug)
 	if err != nil {
-		return App{}, cfg, nil, err
+		return App{}, cfg, "", err
 	}
 	if !app.Shareable {
-		return App{}, cfg, nil, fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
+		return App{}, cfg, "", fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
 	}
 	if cfg.Owner == "" {
-		return App{}, cfg, nil, errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
+		return App{}, cfg, "", errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
 	}
 	n := d.node(slug)
-	if n == nil || n.DNSName() == "" {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
+	var host string
+	if n != nil {
+		host = n.DNSName()
+	}
+	if host == "" {
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
 	}
 	if !n.isTagged(policy.AppTag(slug)) {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
 	}
-	return app, cfg, n, nil
+	return app, cfg, host, nil
 }
 
 // guestRef says who an invite is for: someone new called To, or someone already shared
@@ -380,7 +390,7 @@ func (d *daemon) inviteSign(inv Invite, app App, host string) string {
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
 func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
-	app, cfg, n, err := d.shareableApp(inv.App)
+	app, cfg, host, err := d.shareableApp(inv.App)
 	if err != nil {
 		return shareResult{}, err
 	}
@@ -412,10 +422,12 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
 	case len(risks) > 0:
 		d.sh.mu.Lock()
-		fix := policyFix(&d.sh.st)
+		fix := policyFix(&d.sh.st, risks)
 		d.sh.mu.Unlock()
 		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
 	}
+	// CreateAuthKey refuses a key with no expiry, so the invite's end is on Tailscale's
+	// clock, which a starter's hold takes as the relay's (see starterHold).
 	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review || inv.Group, Preauthorized: true,
 		Expiry: ttl, Description: desc})
 	if err != nil {
@@ -423,11 +435,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	inv.State, inv.KeyID, inv.KeyHash, inv.Reusable = inviteSent, key.ID, hashKey(key.Key), key.Reusable
 	inv.Expires = key.Expires
-	if inv.Expires.IsZero() {
-		inv.Expires = time.Now().Add(ttl)
-	}
-	sign := d.inviteSign(inv, app, n.DNSName())
-	inv.Signed = sign != ""
+	sign := d.inviteSign(inv, app, host)
+	inv.Signed, inv.Host = sign != "", host
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
 	// apps) instead of joining again, so that device needs this app's tag to reach the
@@ -465,14 +474,14 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		inv.Expires.Format(time.RFC3339), inv.Review, inv.Group, inv.RequestedBy)
 	res := shareResult{Invite: inv, AppName: app.Name, Owner: cfg.OwnerLabel}
 	if len(inv.Devices) > 0 {
-		_, retagged, errs := d.retag(ctx, api, inv.Devices)
+		_, retagged, errs := d.retag(ctx, api, inv.Devices, false)
 		for _, dev := range retagged {
 			res.Devices = append(res.Devices, cmp.Or(names[dev], dev))
 		}
 		res.TagErrors = errs
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
-		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
+		Host: host, Name: app.Name, To: inv.To, Group: inv.Group}
 	link.Sign = sign
 	if inv.Signed {
 		d.pilot.pokeMailbox() // its starter copy
@@ -487,13 +496,14 @@ var errNoInvite = errors.New("no unused invite")
 // cancelInvite withdraws an open invite and deletes its key. Devices that claimed a
 // review invite before keep the app until they are revoked. The invite it returns
 // keeps its KeyID while the key couldn't be deleted: until the sync manages it, the key
-// can still join the tailnet, though the connector refuses its claim.
-func (d *daemon) cancelInvite(id string) (Invite, error) {
+// can still join the tailnet, though the connector refuses its claim. What it couldn't
+// change in the tailnet comes back as a revoke's Errors do.
+func (d *daemon) cancelInvite(id string) (Invite, []string, error) {
 	d.sh.mu.Lock()
 	p := d.sh.st.invite(id)
 	if p == nil || p.State != inviteSent {
 		d.sh.mu.Unlock()
-		return Invite{}, fmt.Errorf("%w %q", errNoInvite, id)
+		return Invite{}, nil, fmt.Errorf("%w %q", errNoInvite, id)
 	}
 	p.State = inviteCanceled
 	inv := d.sh.st.counted(*p)
@@ -501,23 +511,19 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 	err := d.sh.saveLocked()
 	d.sh.mu.Unlock()
 	if err != nil {
-		return inv, err
+		return inv, nil, err
 	}
+	var errs []string
 	if inv.KeyID != "" || len(reach) > 0 {
-		if api, err := d.api(); err == nil {
-			ctx, cancel := apiContext()
-			defer cancel()
-			if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
-				inv.KeyID = ""
-			}
-			// Devices given this app's tag for the invite lose it again.
-			d.retag(ctx, api, reach)
-		}
+		// Devices given this app's tag for the invite lose it again.
+		invs := []Invite{inv}
+		_, _, errs = d.followInTailnet(invs, reach)
+		inv = invs[0]
 	}
 	log.Printf("invite %s for %q canceled", id, inv.To)
 	d.sweepCopies() // its starter copy
 	d.pilot.pokeMailbox()
-	return inv, nil
+	return inv, errs, nil
 }
 
 // deleteInviteKey deletes the key of an invite that can't be used any more and clears
@@ -668,7 +674,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 				d.deleteInviteKey(ctx, api, invCopy, false)
 			}
 			if retagNeeded {
-				d.retag(ctx, api, []string{caller.DeviceID})
+				d.retag(ctx, api, []string{caller.DeviceID}, false)
 			}
 		})
 	}
@@ -815,24 +821,32 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	d.sweepCopies()
 	d.sweepPush(nil)
 	d.pilot.pokeMailbox()
+	var errs []string
+	res.Deleted, res.Retagged, errs = d.followInTailnet(res.Canceled, devices)
+	res.Errors = append(res.Errors, errs...)
+	return res, nil
+}
+
+// followInTailnet brings the tailnet in line with a revoke or cancel already in force
+// here: it deletes the canceled invites' keys, clearing KeyID in invs for each one
+// deleted, and retags devices. What it can't change comes back worded for the owner.
+func (d *daemon) followInTailnet(invs []Invite, devices []string) (deleted, retagged, errs []string) {
 	api, err := d.api()
 	if err != nil {
-		res.Errors = append(res.Errors, "blocked here, but can't change the devices in the tailnet: "+err.Error())
-		return res, nil
+		return nil, nil, []string{"blocked here, but can't change the devices in the tailnet: " + err.Error()}
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	for i, inv := range res.Canceled {
+	for i, inv := range invs {
 		if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
-			res.Canceled[i].KeyID = ""
+			invs[i].KeyID = ""
 		}
 	}
-	var errs []string
-	res.Deleted, res.Retagged, errs = d.retag(ctx, api, devices)
-	for _, e := range errs {
-		res.Errors = append(res.Errors, "blocked here, but "+e)
+	deleted, retagged, errs = d.retag(ctx, api, devices, false)
+	for i, e := range errs {
+		errs[i] = "blocked here, but " + e
 	}
-	return res, nil
+	return deleted, retagged, errs
 }
 
 // moveResult is a guest device moved to another person: the names it had and has, the
@@ -849,15 +863,31 @@ type moveResult struct {
 // retags it for that person's open invites. Its open connections end, so each comes back
 // under the new name. When it takes another person ID, the old person's Keep Warm copy of
 // each of its apps goes, holding what the device opened, to be rebuilt at their next
-// open; its phone's registrations follow (sweepPush), and the mailbox replaces what it
-// held as the old person. The old name's invites given a fresh person lose the starters
-// built as the old one, and the next round builds them again.
+// open, all but whether they opened its start page (see copies.Store.Forget), before the
+// move is saved, so a crash between leaves the move undone and the copy gone, and one it
+// can't delete undoes the move (errNotMoved); its phone's registrations follow
+// (sweepPush), and the mailbox replaces what it held as the old person. The old name's
+// invites given a fresh person lose the starters built as the old one, and the next round
+// builds them again.
 func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	d.sh.mu.Lock()
+	before := d.sh.st.clone()
 	m, err := d.sh.st.moveDevice(deviceID, ref)
 	if err != nil {
 		d.sh.mu.Unlock()
 		return moveResult{}, err
+	}
+	// Each app's store is reached by its folder, so a node that's down or being replaced
+	// doesn't keep the old copy.
+	old := Guest{Person: m.FromPerson}.UserID()
+	if m.rekeyed() {
+		for _, g := range m.Guests {
+			if err := copies.Open(copiesDir(d.stateDir, g.App)).Forget(old); err != nil {
+				d.sh.st = before
+				d.sh.mu.Unlock()
+				return moveResult{}, fmt.Errorf("%w: %s's Keep Warm paths for %s can't be deleted on this computer: %v", errNotMoved, m.FromName, g.App, err)
+			}
+		}
 	}
 	saveErr := d.sh.saveLocked()
 	d.sh.mu.Unlock()
@@ -867,15 +897,9 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		res.Errors = append(res.Errors, "moved, but saving that failed; a restart before the next successful save would undo it: "+saveErr.Error())
 	}
 	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
-	// Each app's store is reached by its folder, so a node that's down or being replaced
-	// doesn't keep the old copy.
-	old := Guest{Person: m.FromPerson}.UserID()
 	for _, g := range m.Guests {
 		if n := d.node(g.App); n != nil {
 			n.dropGuest(deviceID)
-		}
-		if m.rekeyed() {
-			copies.Open(copiesDir(d.stateDir, g.App)).Keep(func(userID string) bool { return userID != old })
 		}
 	}
 	for _, inv := range m.Rekeyed {
@@ -895,7 +919,7 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	_, _, errs := d.retag(ctx, api, []string{deviceID})
+	_, _, errs := d.retag(ctx, api, []string{deviceID}, false)
 	for _, e := range errs {
 		log.Printf("moving guest device %s: %s", deviceID, e)
 		res.Errors = append(res.Errors, "moved, but "+e)
@@ -906,22 +930,24 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 // retag gives each guest device exactly the tags its records call for, or deletes it
 // when they call for none. The tags are worked out under tagMu right before they are
 // written, so a slower caller can never leave a device with tags from an older state.
-func (d *daemon) retag(ctx context.Context, api controlAPI, devices []string) (deleted, retagged, errs []string) {
+// fromSync is as for deleteInviteKey.
+func (d *daemon) retag(ctx context.Context, api controlAPI, devices []string, fromSync bool) (deleted, retagged, errs []string) {
 	d.tagMu.Lock()
 	defer d.tagMu.Unlock()
 	d.sh.mu.Lock()
 	changes := d.sh.st.changesFor(devices)
 	d.sh.mu.Unlock()
-	return applyDeviceChanges(ctx, api, changes)
+	return applyDeviceChanges(ctx, api, changes, fromSync)
 }
 
-// applyDeviceChanges retags guest devices, or deletes the ones that hold no app. A
-// device already gone counts as done.
-func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange) (deleted, retagged, errs []string) {
+// applyDeviceChanges retags guest devices, or deletes the ones that hold no app. A device
+// the API doesn't find counts as done only for the sync, as an invite's key does (see
+// deleteInviteKey).
+func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange, fromSync bool) (deleted, retagged, errs []string) {
 	for _, c := range changes {
 		if c.delete() {
-			if err := api.DeleteDevice(ctx, c.DeviceID); err != nil && !tsapi.IsNotFound(err) {
-				errs = append(errs, fmt.Sprintf("deleting device %s from the tailnet failed (retried every few minutes): %v", c.DeviceID, withAuthHint(err)))
+			if err := api.DeleteDevice(ctx, c.DeviceID); err != nil && !(fromSync && tsapi.IsNotFound(err)) {
+				errs = append(errs, deviceFailure(c.DeviceID, "deleting device "+c.DeviceID+" from the tailnet", err))
 				continue
 			}
 			deleted = append(deleted, c.DeviceID)
@@ -929,8 +955,8 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 			continue
 		}
 		if err := api.SetDeviceTags(ctx, c.DeviceID, c.Tags); err != nil {
-			if !tsapi.IsNotFound(err) {
-				errs = append(errs, fmt.Sprintf("tagging device %s %s failed (retried every few minutes): %v", c.DeviceID, strings.Join(c.Tags, ", "), withAuthHint(err)))
+			if !(fromSync && tsapi.IsNotFound(err)) {
+				errs = append(errs, deviceFailure(c.DeviceID, fmt.Sprintf("tagging device %s %s", c.DeviceID, strings.Join(c.Tags, ", ")), err))
 			}
 			continue
 		}
@@ -938,6 +964,15 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 		log.Printf("guest device %s now tagged %s", c.DeviceID, strings.Join(c.Tags, ", "))
 	}
 	return deleted, retagged, errs
+}
+
+// deviceFailure words a failed change to a guest device. One the API doesn't find may be
+// gone already, or the credential may be another tailnet's.
+func deviceFailure(id, change string, err error) string {
+	if tsapi.IsNotFound(err) {
+		return fmt.Sprintf("device %s isn't in the tailnet your Tailscale API credential reaches. If the admin console still lists it under Machines, run `ovenlight auth set` on your computer with a credential for the tailnet it's in", id)
+	}
+	return fmt.Sprintf("%s failed (retried every few minutes): %v", change, withAuthHint(err))
 }
 
 // retireUnpublished ends sharing for the apps the loaded config doesn't list (see
@@ -1006,7 +1041,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := d.opContext(2 * time.Minute)
+	ctx, cancel := d.opContext(2*time.Minute, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 	if err != nil {
@@ -1252,7 +1287,7 @@ func (d *daemon) syncOnce() string {
 	d.sh.mu.Lock()
 	d.sh.pushMissed = missed
 	d.sh.mu.Unlock()
-	_, _, errs := d.retag(ctx, api, res.Devices)
+	_, _, errs := d.retag(ctx, api, res.Devices, true)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)
 	}
@@ -1361,11 +1396,20 @@ func policyWarning(risks []string) string {
 // phonePolicyWarning is the admin API's policyWarning, short enough for a phone to show.
 const phonePolicyWarning = "Your tailnet policy lets guest devices reach more than their apps: run ovenlight doctor on your computer to see what to change."
 
-// policyFix is the manual edit that keeps guest devices to their apps again, naming the
-// open links anyone holding them can join with.
-func policyFix(st *sharingState) string {
-	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. " +
-		"Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
+// policyFix is the manual edit that keeps guest devices to their apps again, for the risks
+// policy.GuestExposure found, naming the open links anyone holding them can join with. A
+// policy with no rules has one way out: revoking the guests can't clear it while an app is
+// shareable, since the check counts that app's next guests (prospectiveTags).
+func policyFix(st *sharingState, risks []string) string {
+	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
+	if slices.Contains(risks, policy.NoRulesReason) {
+		fix = "In the Tailscale admin console (Access controls), add the rule a new tailnet starts with, " + policy.AllowAllGrant +
+			", and run `ovenlight setup-sharing`, which narrows it so your devices still reach each other and the people you share devices with keep their access, while guest devices get none of it. "
+		if len(risks) > 1 {
+			fix += "Make the change each other finding names. "
+		}
+	}
+	fix += "Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
 	var links []string
 	for _, inv := range st.openLinks() {
 		kind := "review invite"

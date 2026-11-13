@@ -34,28 +34,28 @@ Ovenlight is built so that:
   ([Update](connector.md#update) has what that means).
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
-included, can do what you can. On Windows, that includes administrator rights ([On the
-computer](#on-the-computer)). An app a sandboxed agent writes is no exception: the
-connector runs an app's code as you, outside any sandbox. Run the connector as root only
-from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by `sudo`,
-or by `su` without `-`, can keep another account's environment (a Mac's `sudo` keeps its
-HOME), so that account may already control what runs there. A tailnet admin can change
-the policy (the connector warns: [Later changes](#later-changes)), and an app that
+included, can do what you can. On Windows, that includes administrator rights
+([On the computer](#on-the-computer)). An app a sandboxed agent writes is no exception:
+the connector runs an app's code as you, outside any sandbox. Run the connector as root
+only from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by
+`sudo`, or by `su` without `-`, can keep another account's environment (a Mac's `sudo`
+keeps its HOME), so that account may already control what runs there. A tailnet admin can
+change the policy (the connector warns: [Later changes](#later-changes)), and an app that
 listens on a LAN address can be reached around the connector. The computer's other
 accounts can reach an app on `127.0.0.1` directly too, and while an app is down, one can
 listen on its port and get the requests the connector forwards there, identity headers
 included. One that can change an app's folder, or a tool it runs, can change the code the
 connector runs as you (on Windows, a folder made at a drive root, such as `C:\dev`, is
 one every account can change). An app's folder is only as private as the folders above
-it: `ovenlight new` refuses a link at the folder's name and a folder another account owns
-or can write into, and on Windows such a parent too, but nothing checks a folder you
-publish with `ovenlight publish`, or a folder or parent that changes later. So the
-computer's other accounts must belong to people you trust, and any service running under
-an account of its own, such as a database server, must be one you trust.
-And every device signed in to Tailscale as you, such as a server you keep on or a NAS,
-reaches your apps as you, along with everything on it: its other accounts and its
-containers included. Their other accounts must belong to people you trust too, and run
-only containers you trust on those devices.
+it. `ovenlight new` refuses an app folder, or the nearest folder above it, that another
+account could change ([On the computer](#on-the-computer) has each check and what it
+misses), but nothing checks a folder you publish with `ovenlight publish`, or a folder or
+parent that changes later. So the computer's other accounts must belong to people you
+trust, and any service running under an account of its own, such as a database server,
+must be one you trust. And every device signed in to Tailscale as you, such as a server
+you keep on or a NAS, reaches your apps as you, along with everything on it: its other
+accounts and its containers included. Their other accounts must belong to people you
+trust too, and run only containers you trust on those devices.
 
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
@@ -348,23 +348,42 @@ When an invite was opened on someone else's phone, `guests --move` (in a termina
 holds, under another person. Apps see it as that person from its next request, since its
 open connections end. When it is the only phone its person ever had, everything that
 person did was done on it: moved to someone new, the person is just renamed, and moved to
-someone you already share with, it takes their ID. Either way the old name's open
-invites go to a new person under that name, so they still reach whoever they were for
-and not this phone, and their starter copies are built again for that person. Whenever
-the phone takes another person's ID, its feedback moves with it, its notification
-registrations follow it, so the old person's notifications stop reaching it, and the old
-person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
-With Pilot Light the next mailbox round wipes the copies it held as the old person,
-whatever the pace, unless this computer lost its mailbox ledger after sending them. Then
-the phone keeps them until the new person's copy reaches it. In any case the phone
-deletes them as soon as it next reaches this computer and learns it's someone else, even
-one on screen or while the app can't make the new person's. The phone keeps, for each
-app, the person this computer last took it for, and opens or takes only that person's
-copies: a mailbox copy for anyone else is refused and deletes the copy held, since a copy
-made before a move can't be told from one made after a move back. Its tags follow the new
-person's open invites. What it did inside an app as the old person stays in that app's
-own data, which Ovenlight can't reach. A phone can't be moved to someone you took off an
-app it holds, and one that joined through a review invite can't be moved at all.
+someone you already share with, it takes their ID. Either way the old name's open invites
+go to a new person under that name, so they still reach whoever they were for and not
+this phone, and their starter copies are built again for that person. Whenever the phone
+takes another person's ID, its feedback moves with it, its notification registrations
+follow it, so the old person's notifications stop reaching it, and the old person's Keep
+Warm copies and recorded paths for its apps are deleted from this computer before the
+move is saved. The move keeps whether the old person opened each app's start page and
+when the app began refusing it, so a refusal that began before the move still ends their
+copy. If the deletion fails, the move is refused, and `ovenlight guests --move` and the
+phone show
+`nothing moved: <name>'s Keep Warm paths for <slug> can't be deleted on this computer: <error>`.
+With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
+old person, whatever the pace or the clocks. The connector sends a wipe again until the
+relay takes it. While the relay answers busy or not at all, it waits 5 minutes between
+tries, or longer when the relay asks for that. The holds after a refusal, or once the
+day's room for revocations is spent, are under `GET /v1/pilot-light` in
+[protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
+ledger after sending the copies, the phone instead keeps them until the new person's copy
+reaches it, 30 days at most. In any case the phone deletes them as soon as it next
+reaches this computer at the app's saved address and learns it's someone else, even one
+on screen or while the app can't make the new person's. A phone moved twice, or moved
+while the mailbox holds a wipe naming its last person (Keep Warm turned off and on again,
+say), still holds a wipe naming someone else until the mailbox takes the one naming the
+new person: seconds after the move, or 5 minutes or more while the relay is busy. If it
+reaches this computer meanwhile as the new person and fetches that person's copy
+directly, that wipe deletes the copy once. The move's own wipe can do the same if the
+phone fetched the copy before the wipe was made, or within a minute after (longer while
+the relay is busy), since that copy can be older than the wipe. Either way the copy comes
+back at the phone's next fetch from this computer or with the mailbox's next copy. The
+phone keeps, for each app, the person this computer last took it for, and opens or takes
+only that person's copies: a mailbox copy for anyone else is refused and deletes the copy
+held, since a copy made before a move can't be told from one made after a move back. Its
+tags follow the new person's open invites. What it did inside an app as the old person
+stays in that app's own data, which Ovenlight can't reach. A phone can't be moved to
+someone you took off an app it holds, and one that joined through a review invite can't
+be moved at all.
 
 ## Revocation
 
@@ -597,13 +616,20 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
   connector keeps it in its state directory without reading it. The relay checks it,
   Apple's signature on every request or the purchase with Google Play, so no account is
-  needed. Whoever holds the proof
-  can use the relay as that purchase, so
-  it travels only between the owner's own devices, and the relay limits each purchase to
-  ten connectors, 100 messages a minute and 2,000 a day. The relay asks the store about
-  a purchase that counts once a week, and again after the store notifies it of a change.
-  So a refund ends Pilot Light within about an hour of the store's notice while a
-  connector is in use, and within a week if no notice comes.
+  needed. Whoever holds the proof can use the relay as that purchase, so the phone gives
+  it only to devices on the owner's tailnet that are signed in as the owner or tagged as
+  app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
+  in a tailnet shared with other admins, any of them could collect the proof, along with
+  the push address, grant and sleep alert settings the phone sends with it. The relay
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
+  phone a message reaches counts once, across all of the owner's apps and computers, a
+  sleep alert's all-clear included. So that no one app takes the whole day, each
+  connector holds each of its apps to 1,000 phones in any 24 hours
+  ([app-contract.md](app-contract.md#notifications)), counted in memory, so a restart
+  starts the count again. The relay asks the store about a purchase that counts once a
+  week, and again after the store notifies it of a change. So a refund ends Pilot Light
+  within about an hour of the store's notice while a connector is in use, and within a
+  week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
@@ -663,33 +689,46 @@ somewhere that isn't the owner's, so it is sealed like a message.
   agent, with no build, OS version or language of the phone's.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
-  404 never wipes anything. Only a sealed record wipes a copy. The relay paces wakes per
-  phone token, two an hour across every computer, as Apple asks, and counts only wakes
-  for apps the phone allows. When no wake reached the phone in the last hour, the next
-  goes to whichever purchase asks. Otherwise the purchases waking it take turns: one
-  woken there more recently than another that asked in the last 2 hours waits until that
-  one is woken, so one purchase's computers asking all the time can't hold both wakes.
-  For that it keeps a hash of each purchase that asked to wake a phone, beside a hash of
-  its token, for 2 hours after its last ask. Another computer's copies and removals can
-  still wait for a later wake, or until the phone next opens. Nothing is exposed.
+  404 never wipes anything. Only a sealed record wipes a copy, and one the relay holds
+  back and serves late can wipe a copy the phone fetched directly since, once (see
+  Removal, below). The relay paces wakes per phone token, two an hour across every
+  computer, as Apple asks, and counts only wakes for apps the phone allows. When no wake
+  reached the phone in the last hour, the next goes to whichever purchase asks. Otherwise
+  the purchases waking it take turns: one woken there more recently than another that
+  asked in the last 2 hours waits until that one is woken, so one purchase's computers
+  asking all the time can't hold both wakes. For that it keeps a hash of each purchase
+  that asked to wake a phone, beside a hash of its token, for 2 hours after its last ask.
+  Another computer's copies and removals can still wait for a later wake, or until the
+  phone next opens. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices the mailbox holds a copy for, and turning copies off seals an
-  `off` record. A phone with only a direct copy (of an app the mailbox leaves out, or
-  before its first mailbox copy) drops it when Ovenlight next goes online, 30 days at most
-  ([Keep Warm](#keep-warm)). Each record is kept for 30 days, and the wake that tells a phone of it carries the record itself, so the phone
-  can act on it with no network. A wake that carries a record differs from one that
-  announces a copy, so the relay can tell that a computer revoked something on that
-  phone, and Apple or Google that the phone had something revoked, though not what or
-  for which app. A phone takes a `removed` by its sequence number alone,
-  so a computer clock set back can't keep it out. A removed guest keeps what their phone
-  already had, at most 30 days, and can't open answers made later. Answers that are equal
-  share a chunk name across people, so a removed guest can still ask the relay whether an
-  answer their phone once held is still in someone's copy, and learn when a shared page
-  changes, though nothing new about it. A relay that withholds the record can keep a
-  removed guest's copy for those 30 days. While the purchase doesn't count, the relay
-  takes no record or index, so a removal made then reaches it only if the purchase counts
-  again. Otherwise the copy goes with the rest at Retention's 30 days, and
-  the phone drops its own within 30 days ([Keep Warm](#keep-warm)).
+  `off` record naming the person the phone reaches the app as. A phone with only a direct
+  copy (of an app the mailbox leaves out, or before its first mailbox copy) drops it when
+  Ovenlight next goes online, 30 days at most ([Keep Warm](#keep-warm)). Each record is
+  kept for 30 days, and the wake that tells a phone of it carries the record itself, so
+  the phone can act on it with no network. A wake that carries a record differs from one
+  that announces a copy, so the relay can tell that a computer revoked something on that
+  phone, and Apple or Google that the phone had something revoked, though not what or for
+  which app. A phone takes a `removed` by its sequence number alone, and an `off` naming
+  anyone but its own person however it's dated, so a computer clock set back can't keep
+  either out. An `off` for the phone's own person (copies turned off, or the app keeping
+  that person none) is refused if it was made before the copy held, so only with this
+  computer's clock set back past that copy, and the relay's time not correcting it, can
+  that person's own copy stay until the phone next reaches this computer, 30 days at most.
+  A relay that holds back an `off` and everything after it for that phone, then serves
+  the `off` later, can have it wipe a copy the phone fetched directly since. One naming
+  anyone but the phone's own person always can, and one naming that person can if the
+  relay dated its answers ahead while the `off` was made. That happens once for each
+  `off` held back, and the copy comes back at the phone's next fetch from this computer.
+  A removed guest keeps what their phone already had, at most 30 days, and can't open
+  answers made later. Answers that are equal share a chunk name across people, so a
+  removed guest can still ask the relay whether an answer their phone once held is still
+  in someone's copy, and learn when a shared page changes, though nothing new about it. A
+  relay that refuses or withholds the record can keep a removed guest's copy for those 30
+  days. While the purchase doesn't count, the relay takes no record or index, so a
+  removal made then reaches it only if the purchase counts again. Otherwise the copy goes
+  with the rest at Retention's 30 days, and the phone drops its own within 30 days
+  ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
@@ -767,8 +806,11 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
   doesn't.
 
 When the inbox is full (1000 items or 500 MB), a new item replaces its sender's oldest,
-or the oldest overall if the sender has none there. `ovenlight feedback` lists it with
-the screenshot paths, and `status` shows the count and when the latest three came, from the owner or a guest.
+or the oldest overall if the sender has none there. Each time the connector starts and
+reads the inbox, it deletes any file in the feedback folder that no item names, so the
+limit covers the whole folder. `ovenlight feedback` lists the inbox with the screenshot
+paths, and `status` shows the count and when the latest three came, from the owner or a
+guest.
 
 ## On the computer
 
@@ -780,16 +822,17 @@ policy backups and the control socket. Other accounts on the computer, apart fro
 administrators, can't read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
-  service runs the connector with umask 077. Each time the connector starts, it takes any
-  access group or others have off its state directory, and logs
-  `made <dir> yours alone (mode was <mode>)`. The apps the connector starts inherit its
-  umask, so the files they create are readable only by your account too, unless an app
-  sets other permissions itself. A connector you start in a terminal, and its apps, keep
-  that terminal's umask. The modes keep out the computer's other accounts, not programs
-  running as you, and the control socket answers any process of yours. So only a coding
-  agent's sandbox can keep its commands from reading the API credential and node keys or
-  using the socket: its policy has to keep them out of the app list's folder and the
-  state directory, where the socket is.
+  service runs the connector with umask 077. Each time the connector starts, and before
+  an update swaps in a new release, it takes any access group or others have off its
+  state directory, and logs `made <dir> yours alone (mode was <mode>)`. It does the same
+  to the app list's default folder each time it loads the list. The apps the connector
+  starts inherit its umask, so the files they create are readable only by your account
+  too, unless an app sets other permissions itself. A connector you start in a terminal,
+  and its apps, keep that terminal's umask. The modes keep out the computer's other
+  accounts, not programs running as you, and the control socket answers any process of
+  yours. So only a coding agent's sandbox can keep its commands from reading the API
+  credential and node keys or using the socket: its policy has to keep them out of the
+  app list's folder and the state directory, where the socket is.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
@@ -819,16 +862,59 @@ administrators, can't read them:
   to your folder. The connector, and every command that needs it, refuse a state
   directory another account owns or can write into, where a program could stand in for
   the connector. On macOS and Linux that check reads the folder's owner and mode bits,
-  not an access control list you add yourself, and a command refuses a widened folder of
-  yours until the connector next starts and narrows it. Some coding agents' sandboxes on
-  Windows run commands in an AppContainer or with a restricted token, so there the agent
-  runs `ovenlight` commands outside its sandbox, with your approval, as it does for other
-  commands that reach outside your project. Ovenlight's MCP server connects as usual
-  where the agent starts it outside its sandbox, as Claude Code and Codex do. VS Code's
-  agent sandbox, when it's on, starts local MCP servers inside it too, so there
-  Ovenlight's tools are refused. Either turn off `chat.agent.sandbox.mcpServers` (which
-  takes every local MCP server out of the sandbox) or run `ovenlight` in your own
-  terminal.
+  not an access control list you add yourself, so it means nothing on a volume mounted to
+  ignore ownership. A command refuses a widened folder of yours until the connector
+  narrows it, which it does as it starts and before an update swaps in a new release.
+  Some coding agents' sandboxes on Windows run commands in an AppContainer or with a
+  restricted token, so there the agent runs `ovenlight` commands outside its sandbox,
+  with your approval, as it does for other commands that reach outside your project.
+  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
+  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
+  servers inside it too, so there Ovenlight's tools are refused. Either turn off
+  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
+  or run `ovenlight` in your own terminal.
+
+Another account that can write into the app list's folder can change the commands the
+connector runs as you. So each time the connector loads the list, at start and at each
+reload, it checks that folder: the default one after making it yours alone on macOS and
+Linux, as above, and any other you name with `--config` without changing it. It refuses
+the folder when another account owns it or others can write into it, and then reads
+nothing in it. On macOS and Linux, a folder your group can write into passes only when
+that group is your primary group, named after you, as most Linux systems make for each
+account (never a Mac's `staff`). On Windows it must be owned by you, SYSTEM or the
+Administrators group, with no one else able to write into it. A connector refused at
+start serves nothing, so `status` lists the apps as `not running`, and one refused at a
+reload keeps the list it last loaded. `publish` and `unpublish` still save into the
+folder where they can, then print the refusal. Once the folder is yours alone, publish
+again or restart the connector so it loads the list. The folders above it aren't checked.
+
+Your API credential sits in that folder too, so nothing reads it from a refused folder,
+and `auth set` refuses before it asks for the secret. While the folder is refused,
+`status`, `auth status` and `doctor` name it, even with sharing not set up, and a revoke
+still stops serving the guest at once. Its tailnet changes (taking the app's tag off
+their device or deleting it, and deleting spent invite keys) wait for the first
+[sync](#revocation) after the folder is yours alone, within 3 minutes. A connector
+refused at start syncs only once it has loaded the list, after you publish again or
+restart it as above. Until then a canceled invite's key can still add a device to your
+tailnet (a review or group link's, several), though the connector refuses its claim.
+`revoke` and `share --cancel` warn that they couldn't change the tailnet, and why.
+
+`ovenlight new` also checks an app's folder before it writes a starter app. It refuses a
+link at the app folder's name and an app folder another account owns or can write into.
+It makes each missing folder on the way itself, and refuses one that another account made
+first. It also checks the nearest existing folder above the app's:
+
+- On macOS and Linux it refuses that folder when an account other than root owns it, or
+  others can write into it without the sticky bit, so `/tmp` and `/Users/Shared` pass. It
+  also refuses a link anywhere on the path that sits in a folder others can write into,
+  unless you or root own the link. These checks read owners and mode bits, not access
+  control lists, so they mean nothing on a volume mounted to ignore ownership.
+- On Windows it refuses that folder when another account owns it or can write into it,
+  and checks no other links or junctions on the path.
+- Above that folder, only the macOS and Linux link check applies, and on Windows nothing
+  is checked. A folder another account owns there, or a link or folder of yours inside a
+  folder others can write into without the sticky bit, passes, though another account
+  could rename or replace it.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
@@ -934,21 +1020,28 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 [install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
-its release. The verified steps, with the serial `status` shows, rule that out. Where
-`ssh-keygen` can't read the release keys, both say so. `install.sh` then installs
-nothing, while `install.ps1` checks the download against an index whose signature went
-unchecked and trusts our build computer's code signature in place of the release keys, so
-it takes any release from 1.1.0 on that Snowy Ghost LLC signed, even a build never
-released. Releases signed within the same few days share a certificate, so it may also
-take one's binary with another's scripts. It checks that the release's `ovenlight.exe`,
-`install.ps1` and `uninstall.ps1` carry valid code signatures under one certificate (one
-signing run leaves them that way) and that the certificate carries the EKU naming our
-Microsoft Artifact Signing profile. It also checks that the release holds nothing else
-but its notices, and that the binary names 1.1.0 or later, the first release that updates
-itself. And a script you pipe into a shell does whatever the site serving it says:
-whoever took over ovenlight.app could change it. To check before you run anything, save a
-copy, read it and run that copy ([connector.md](connector.md#read-the-script-first) shows
-how), or use the [verified steps](connector.md#check-a-download-first).
+its release. The verified steps, with the serial `status` shows, rule that out. On a new
+computer there's no serial to compare, so whoever took over the download server could
+have that computer install any release we once signed as the latest, even a pulled one or
+one with a known security problem, and `status` and `doctor` would show nothing wrong
+while that index stays. After a first install, check that `ovenlight version` prints the
+version of the
+[latest Connector release](https://github.com/snowy-ghost/ovenlight/releases/latest) on
+GitHub. That catches an older release and a pulled one. Where `ssh-keygen` can't read the
+release keys, the installers say so. `install.sh` then installs nothing, while
+`install.ps1` checks the download against an index whose signature went unchecked and
+trusts our build computer's code signature in place of the release keys, so it takes any
+release from 1.1.0 on that Snowy Ghost LLC signed, even a build never released. Releases
+signed within the same few days share a certificate, so it may also take one's binary
+with another's scripts. It checks that the release's `ovenlight.exe`, `install.ps1` and
+`uninstall.ps1` carry valid code signatures under one certificate (one signing run leaves
+them that way) and that the certificate carries the EKU naming our Microsoft Artifact
+Signing profile. It also checks that the release holds nothing else but its notices, and
+that the binary names 1.1.0 or later, the first release that updates itself. And a script
+you pipe into a shell does whatever the site serving it says: whoever took over
+ovenlight.app could change it. To check before you run anything, save a copy, read it and
+run that copy ([connector.md](connector.md#read-the-script-first) shows how), or use the
+[verified steps](connector.md#check-a-download-first).
 
 Once a day the connector fetches the signed index,
 `https://downloads.ovenlight.app/connector/latest.json`, and its signature,
@@ -978,17 +1071,22 @@ config or the state.
 3. When the update's moment comes, it fetches the index again, and goes on only if it still
    names that release. So a computer that gets the pull at any point in the two days
    doesn't install the pulled release.
-4. It runs the new binary's `version` and requires the version the index names.
+4. It checks the state folder as a start does, making it yours alone first on macOS and
+   Linux, and the app list's folder as a load does, then runs the new binary's `version`
+   and requires the version the index names. Either folder, if others can still write
+   into it or it's another account's, fails the update there, with nothing swapped.
 5. It records a trial, keeps the running binary as `ovenlight.prev` (`ovenlight.prev.exe`
    on Windows), puts the new one in its place and exits. The service starts the new one.
-6. The new release has 10 minutes of time awake to serve every app that was serving before,
-   with its node logged in, to verify the signed index that brought it with its own
-   built-in keys, to have its own updater running, and, while the sleep alert watches the
-   computer, to send the relay a check-in it doesn't refuse as malformed. If it crashes, or misses any of
-   these in that time, the previous binary goes back and the update is tried again at the
-   start of the next night, busy or not. One that hangs so that its trial can't end goes
-   back after 15 minutes awake. A restart starts the 10 minutes again, though on Windows
-   some stops count as a crash ([connector.md](connector.md#update)).
+6. The new release has 10 minutes of time awake to serve every app that was serving
+   before, with its node logged in, to verify the signed index that brought it with its
+   own built-in keys, to have its own updater running, and, while the sleep alert watches
+   the computer, to send the relay a check-in it doesn't refuse as malformed. If it
+   crashes, or misses any of these in that time, the previous binary goes back and the
+   update is tried again at the start of the next night, busy or not. One that hangs so
+   that its trial can't end goes back after 15 minutes awake. One that refuses the app
+   list's folder as it starts goes back at once, and `ovenlight status` shows that
+   refusal as the update's failure. A restart starts the 10 minutes again, though on
+   Windows some stops count as a crash ([connector.md](connector.md#update)).
 
 Separately, only when an update swapped in the running release, and once per release, at a
 check that names it as the latest, while updates are on and no trial runs, it downloads
@@ -1106,48 +1204,54 @@ sharing is set up it calls the Tailscale API to check your credential.
 `ovenlight mcp` serves `guide`, `status`, `doctor`, `check_app`, `publish`, `unpublish`,
 `feedback_list`, `logs` and `restart_app` on stdio for coding agents. It can't run
 commands, share an app or grant anyone access. A command runs as you, with your login
-shell's environment, so one set through
-MCP would hand a client with no shell of its own, such as a desktop chat app, everything
-you can do, sharing included. So `publish` keeps the command the connector runs for an
-app and can't set one: you set it in a terminal,
+shell's environment, so one set through MCP would hand a client with no shell of its own,
+such as a desktop chat app, everything you can do, sharing included. So `publish` keeps
+the command the connector runs for an app and can't set one: you set it in a terminal,
 `ovenlight publish --slug <slug> --run '<command>'`, or an agent does through its shell,
 where you approve the command. Every tool refuses an argument it doesn't take, such as a
 `run` or `command` passed to `publish`, rather than ignoring it. Invites are made in a
-terminal or in Ovenlight.
-Unpublishing a shareable app, moving it to another port, or changing its command or folder needs a
-terminal too, since what listens on its port is what guests reach. These terminal-only
-steps are what keep the MCP server from sharing. An agent with a shell can do what you
-can, as the [threat model](#threat-model) says. `restart_app` works for a shareable app
-too, since it restarts the command you set and changes neither it nor the port. When the
-connector doesn't confirm an `unpublish`, the tool still succeeds, since the app is out
-of the config, and adds a `note` that the connector stops serving it once it confirms,
-or when it next starts. `check_app` (like `check`, `doctor` and `status`) asks the app
-with its tailnet name as `Host` and your identity headers, as the connector does for
-you, or with none while your login isn't known. `doctor` and `status` ask only `GET /`.
-`restart` and `restart_app`, once the app answers, also send the files and CORS requests
-below, to `127.0.0.1` without identity headers.
-`check_app` and `check` ask only `GET` and `OPTIONS`, to `/`, the pages, stylesheets, web
-manifest and icon the app itself names, a few fixed paths (`/api/ovenlight-check`,
-`/ovenlight-check-missing`, `/console`), one random path under `/ovenlight-check-`, which
-tells a route that answers every path from a served file, and the app's own files, at
-most 40 requests (and one more each for the files and the debug pages when the app
-refuses its tailnet name, which they then ask without):
-the files at the top of the folder the connector runs the app in and the database files
-(such as `*.db` and `*.sqlite`) a folder down, by their paths there under `/`, under the
-folders of the assets the home page links, and under a few common prefixes such as
-`/static/`. To tell a file served from a page, they read each file's first 16 bytes, and
-count a shorter file only when the answer is all of it; a file of blank space is left out.
-They read nothing in a folder that holds more than an app's, such as the home folder, or
-one macOS protects, and for an app without a folder they ask only `/.env` and
-`/package.json`. The CORS and `/console` requests carry no identity headers, going to
+terminal or in Ovenlight. Unpublishing a shareable app, renaming it, moving it to another
+port, or changing its command or folder needs a terminal too, since guests see its name
+and reach what listens on its port. These terminal-only steps are what keep the MCP
+server from sharing. MCP `publish` can still make an app only you reach, on any port from
+1 to 65535, whether or not a web app listens there. Your devices then reach, through the
+app's node, whatever answers HTTP on that port. `publish` and `check_app` name the
+listening process and its pid, and the checks below quote a little of what it serves. So
+a client with no shell can learn which local ports have a listener, and read a little of
+what those that answer HTTP serve. An agent with a shell can do what you can, as the
+[threat model](#threat-model) says. `restart_app` works for a shareable app too, since it
+restarts the command you set and changes neither it nor the port. When the connector
+doesn't confirm an `unpublish`, the tool still succeeds, since the app is out of the
+config, and adds a `note` that the connector stops serving it once it confirms, or when
+it next starts. `check_app` (like `check`, `doctor` and `status`) asks the app with its
+tailnet name as `Host` and your identity headers, as the connector does for you, or with
+none while your login isn't known. `doctor` and `status` ask only `GET /`. `restart` and
+`restart_app`, once the app answers, also send the files and CORS requests below, to
+`127.0.0.1` without identity headers. `check_app` and `check` ask only `GET` and
+`OPTIONS`, to `/`, the pages, stylesheets, web manifest and icon the app itself names, a
+few fixed paths (`/api/ovenlight-check`, `/ovenlight-check-missing`, `/console`), one
+random path under `/ovenlight-check-`, which tells a route that answers every path from a
+served file, and the app's own files, at most 40 requests (and one more each for the
+files and the debug pages when the app refuses its tailnet name, which they then ask
+without): the files at the top of the folder the connector runs the app in and the
+database files (such as `*.db` and `*.sqlite`) a folder down, by their paths there under
+`/`, under the folders of the assets the home page links, and under a few common prefixes
+such as `/static/`. To tell a file served from a page, they read each file's first 16
+bytes, and count a shorter file only when the answer is all of it; a file of blank space
+is left out. They read nothing in a folder that holds more than an app's, such as the
+home folder, or one macOS protects, and for an app without a folder they ask only `/.env`
+and `/package.json`. The CORS and `/console` requests carry no identity headers, going to
 `127.0.0.1` as a page in this computer's browser would. They read `/` a second time, and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
 feedback, and every feedback item's page address, which the page chose, reach the agent
-fenced as untrusted data, over MCP and in the CLI alike. The MCP `logs` tool and `ovenlight
-logs` fence the output of the apps the connector runs too, since it holds what requests sent the app,
-which a guest, or any website open in this computer's browser, can choose. The app chooses what it serves too, so `status`, `doctor`, `check`, `publish` and `restart` fence what they quote from it, such as a status line, a path or the viewport, and so do their MCP tools. A screenshot can't be fenced, so the
-agent is told that it is an image its sender chose, and any text in it is data.
+fenced as untrusted data, over MCP and in the CLI alike. The MCP `logs` tool and
+`ovenlight logs` fence the output of the apps the connector runs too, since it holds what
+requests sent the app, which a guest, or any website open in this computer's browser, can
+choose. The app chooses what it serves too, so `status`, `doctor`, `check`, `publish` and
+`restart` fence what they quote from it, such as a status line, a path or the viewport,
+and so do their MCP tools. A screenshot can't be fenced, so the agent is told that it is
+an image its sender chose, and any text in it is data.
 
 ## On the phone
 
@@ -1182,19 +1286,20 @@ agent is told that it is an image its sender chose, and any text in it is data.
   such as an app from a tailnet the owner was signed in to before, is refused: it shows
   Can't Reach and sends nothing, not even a probe, and Ovenlight never looks its name up
   in public DNS or loads it outside the tailnet. Only the iPhone's debug builds load an
-  app at `localhost` directly, for screenshots of a local demo. The owner's node only ever
-  carries names on that known tailnet. Until the tailnet is known, a `*.ts.net` app is
-  routed to the owner's node and waits behind Sign In, loading nothing. The route is
+  app at `localhost` directly, for screenshots of a local demo. The owner's node only
+  ever carries names on that known tailnet. Until the tailnet is known, a `*.ts.net` app
+  is routed to the owner's node and waits behind Sign In, loading nothing. The route is
   checked before every probe and load, and a view whose route changed is made again
-  through the right node, or refused. A change of the remembered tailnet closes every view
-  whose route it changed. Sign Out and Stop Using My Own Computers forget it, close every
-  view that went through the owner's node, kept in the background or not, and remove the
-  apps found on the owner's computers with their data. A Sign Out cut short by a quit
-  finishes at the next launch. A closed view can't connect again, and neither can a
-  refused app's (on iPhone, its data store is set to a proxy that refuses every
-  connection, and on Android, its route is cleared). The closed view's app loads again
-  through its route, at once if it's on screen. A shared app always goes through its
-  owner's guest node.
+  through the right node, or refused. A change of the remembered tailnet closes every
+  view whose route it changed. Sign Out and Stop Using My Own Computers forget it, close
+  every view that went through the owner's node, kept in the background or not, and
+  remove the apps found on the owner's computers with their data. An app added by its
+  address and never found on the owner's computers stays, with its data, until the owner
+  removes it. A Sign Out cut short by a quit finishes at the next launch. A closed view
+  can't connect again, and neither can a refused app's (on iPhone, its data store is set
+  to a proxy that refuses every connection, and on Android, its route is cleared). The
+  closed view's app loads again through its route, at once if it's on screen. A shared
+  app always goes through its owner's guest node.
 - Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in a
   tailnet resolves only among that node's peers, never in public DNS. Any other address
   must be on the internet: the proxy refuses the phone itself, its local networks, the
@@ -1240,6 +1345,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   request before it fetches anything, since Ovenlight isn't associated with any app's
   domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
   WebView doesn't offer them.
+- Any other app on the phone, a browser included, can open an app in Ovenlight by its
+  name with an `ovenlight://open?app=<name>` link, and Ovenlight asks nothing beyond its
+  lock. It opens the first app in the list with that name, ignoring case. Shared apps
+  count too, so when a shared app has the same name as one of the owner's own and comes
+  first in the list, the link opens the shared app. On Android,
+  `ovenlight://open?id=<app ID>`, which home screen shortcuts use, opens an app by its
+  ID. A page inside Ovenlight can't open an `ovenlight://` link itself.
 - While Ovenlight is locked, no page gets the microphone or camera, and an app that an
   `ovenlight://open` link asks for waits for the unlock. Locking also stops any
   microphone or camera stream already running in an open app, on screen or kept in the
@@ -1267,6 +1379,17 @@ agent is told that it is an image its sender chose, and any text in it is data.
   ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
   can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
   as its Tailscale sign-in, or behind its privacy cover.
+- Two of Claude's links open the Claude app instead of the browser, when the phone has
+  it: a new chat (`claude.ai/new`), and Claude's Add custom connector screen for a
+  connector named Ovenlight at a `ts.net` address. A page's main frame can go to either
+  by itself, with a click or a form (on Android, also any redirect, and a script's move
+  that WebView counts as the person's), within 10 seconds of the person's touch on the
+  page and with the page on top, and Ovenlight asks first only when it would be the
+  fourth sheet or dialog in a row. So a page can put words of its choosing in a new chat
+  in the Claude app of whoever is using it, a guest included, or offer a connector at an
+  address of its choosing, including one on another tailnet or behind Tailscale Funnel.
+  Claude's app waits for them: the chat goes only when they send it, and the connector is
+  added only when they tap Add.
 - An app's downloads come only from its own origin (its scheme, host and port) or a blob
   or data URL its pages made, none while Ovenlight is locked, and leave Ovenlight only
   through the share sheet (on Android, Ovenlight's Save, Share and Open). The files stay
@@ -1357,15 +1480,15 @@ agent is told that it is an image its sender chose, and any text in it is data.
   iPhone the page never puts the key in a link another app can claim. Its Open in
   Ovenlight goes to the same page on `open.ovenlight.app`, a domain only Ovenlight claims
   (its association file names no other app), and Copy Invite copies the invite to paste
-  into Ovenlight. A page can't hand Ovenlight an invite directly: an invite link opens the
-  join page in the browser, where the person decides, and an `ovenlight://` link is
-  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or a browser's
-  own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and `samsunginternet:`). An
-  `intent:` link to a web page opens as a plain link to it would, with the same refusals
-  and the same tab. Any other `intent:` link is refused if it carries the phone's files,
-  Ovenlight's own link or one of those schemes, and otherwise is stripped of its
-  component, selector, flags and any extra that names an address and, like any link to
-  another app, asked about first.
+  into Ovenlight. A page can't hand Ovenlight an invite directly: an invite link opens
+  the join page in the browser, where the person decides, and an `ovenlight://` link is
+  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or a
+  browser's own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and
+  `samsunginternet:`). An `intent:` link to a web page opens as a plain link to it would,
+  with the same refusals and the same tab. Any other `intent:` link is refused if it
+  carries the phone's files, Ovenlight's own link or one of those schemes, and otherwise
+  is stripped of its component, selector, flags and any extra that names an address, and
+  asked about first.
 
 ## If something goes wrong
 
@@ -1408,7 +1531,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   learns of the removal, for 30 days at most: behind the phone's own lock, and Ovenlight's
   while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
-  the admin console (Machines), then set up again on another computer, as for a move
+  the admin console (Machines). If the computer ran Tailscale signed in as you, delete
+  that Tailscale device there too. Until you do, or until its key expires (with key
+  expiry off, it never does), whoever has the computer counts as you on every app, even
+  once the apps run on another computer. They can also list your guests, make invites and
+  read your Pilot Light purchase. Then check your tailnet policy, devices and keys, as
+  for a leaked API credential above, since a device the credential made outlives its
+  revocation, and a key it made may too. Set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
   and the credential unreadable on a Mac that's off, but the automatic login that
   [connector.md](connector.md#what-the-computer-needs) suggests for a Mac without a

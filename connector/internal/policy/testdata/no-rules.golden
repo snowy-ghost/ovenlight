@@ -1,0 +1,9 @@
+== refusal
+Ovenlight won't change this policy on its own:
+  - the policy has neither acls nor grants, so Tailscale applies its default of every device reaching every other, guest devices included; Ovenlight narrows only a rule written in the policy, and adding its own rules could end that default for your devices
+
+Suggested manual edit:
+  In the admin console (Access controls), add the rule a new tailnet starts with, which spells out that default:
+    "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}],
+  Ovenlight then narrows it as it would on a new tailnet, so guest devices get none of it.
+  Then run the same ovenlight command again.

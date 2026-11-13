@@ -483,7 +483,7 @@ class AppModel(context: Context) {
                 if (state == NodeState.Ready && sheet == RootSheet.Approve) router.sheet.value = null
             }
         }
-        scope.launch { lock.isLocked.collect { locked -> if (locked) pool.stopCapture() } }
+        pool.stopCaptureWhenLocked()
         // Which apps can be shared follows the owner's computers: ask again once the connection is
         // up, whenever a computer comes or goes, and as discovery adds or drops the owner's apps.
         scope.launch {

@@ -1,6 +1,6 @@
 module github.com/snowy-ghost/ovenlight/android/core
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/snowy-ghost/ovenlight/connector v0.0.0

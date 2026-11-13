@@ -349,8 +349,9 @@ func (k keyJSON) key() Key {
 var descriptionUnsafe = regexp.MustCompile(`[^A-Za-z0-9 _-]+`)
 
 // CreateAuthKey mints an auth key. It refuses, and deletes, a key the API made reusable
-// when it wasn't asked to be (or the reverse) or tagged otherwise: a key without its tags
-// would register the device as the credential owner's own.
+// when it wasn't asked to be (or the reverse), tagged otherwise, preauthorized otherwise
+// or lasting longer than asked: a key without its tags would register the device as the
+// credential owner's own.
 func (c *Client) CreateAuthKey(ctx context.Context, r KeyRequest) (Key, error) {
 	var caps keyCapabilities
 	caps.Devices.Create.Reusable = r.Reusable
@@ -374,18 +375,26 @@ func (c *Client) CreateAuthKey(ctx context.Context, r KeyRequest) (Key, error) {
 		return Key{}, errors.New("tailscale api: the new auth key answer had no key")
 	}
 	key := k.key()
+	var problem string
 	switch {
 	case key.Reusable && !r.Reusable:
-		c.DeleteKey(ctx, key.ID)
-		return Key{}, errors.New("tailscale api: asked for a single-use key but got a reusable one; deleted it")
+		problem = "asked for a single-use key but got a reusable one"
 	case !key.Reusable && r.Reusable:
-		c.DeleteKey(ctx, key.ID)
-		return Key{}, errors.New("tailscale api: asked for a reusable key but got a single-use one; deleted it")
+		problem = "asked for a reusable key but got a single-use one"
 	case !slices.Equal(slices.Sorted(slices.Values(key.Tags)), slices.Sorted(slices.Values(r.Tags))):
-		c.DeleteKey(ctx, key.ID)
-		return Key{}, fmt.Errorf("tailscale api: asked for a key tagged %v but got %v; deleted it", r.Tags, key.Tags)
+		problem = fmt.Sprintf("asked for a key tagged %v but got %v", r.Tags, key.Tags)
+	case key.Preauthorized != r.Preauthorized:
+		problem = fmt.Sprintf("asked for a key with preauthorized %v but got %v", r.Preauthorized, key.Preauthorized)
+	case key.Expires.IsZero() || key.Expires.After(key.Created.Add(r.Expiry+time.Minute)):
+		problem = fmt.Sprintf("asked for a key that expires %v after it is made but got one made %s that expires %s", r.Expiry,
+			key.Created.Format(time.RFC3339), key.Expires.Format(time.RFC3339))
+	default:
+		return key, nil
 	}
-	return key, nil
+	if err := c.DeleteKey(ctx, key.ID); err != nil {
+		return Key{}, fmt.Errorf("tailscale api: %s, and couldn't delete it (%v): delete key %s in the admin console under Settings, Keys", problem, err, key.ID)
+	}
+	return Key{}, fmt.Errorf("tailscale api: %s; deleted it", problem)
 }
 
 // Keys lists every auth key in the tailnet, not only the credential's user's, with its

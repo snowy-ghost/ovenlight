@@ -65,7 +65,7 @@ func encoded(v any) *httptest.ResponseRecorder {
 // with the open group's, an unclaimed device, feedback
 // with and without a screenshot, and the tailnet's tagged devices.
 func wireFixture(t *testing.T) *daemon {
-	d, _ := wireDaemon(t)
+	d, f := wireDaemon(t)
 	day := 24 * time.Hour
 	removed := wireT0.Add(2 * day)
 	claimed := wireT0.Add(-day)
@@ -111,6 +111,7 @@ func wireFixture(t *testing.T) *daemon {
 		OpenedSince: wireT0.Add(-30 * day),
 	}
 	guest := []string{policy.GuestTag("coach")}
+	f.Devices = []tsapi.Device{{ID: "5550001", NodeID: "nSamPad", Tags: guest, Authorized: true}} // for the move's retag
 	d.sh.unclaimed = []tsapi.Device{{ID: "5550002", NodeID: "nStray", Name: "iphone.tail1.ts.net", Hostname: "iphone",
 		User: "tagged-devices", Tags: guest, Authorized: true, Created: "2026-09-29T08:12:44Z", OS: "iOS", Addresses: []string{"100.101.102.104"}}}
 	d.sh.tagged = &taggedDevices{Apps: 1, Guests: 3, Tailnet: 5}

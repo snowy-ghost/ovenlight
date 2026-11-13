@@ -258,7 +258,10 @@ class PageEdges(
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
 
-    /** The page's client's onPageStarted, which comes as a main-frame navigation starts. */
+    /**
+     * The page's client's onPageStarted, which comes as a new main-frame document commits, never
+     * for a navigation that leaves the document in place (a 204, an attachment, a route change).
+     */
     fun pageStarted(url: String?) = skipped(url)
 
     /** The page's client's onPageFinished, which comes once one has committed, error pages included. */

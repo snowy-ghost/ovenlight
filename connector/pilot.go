@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
@@ -62,9 +63,9 @@ const (
 	// minutes of wall time, and the relay's push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
-	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
-	// which bypasses hold. A day after the first look at a held alert the relay forgets
-	// it, and that look comes at most every and a minute after the refusal.
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask
+	// (which bypasses hold: see askRenewal). A day after the first look at a held alert the
+	// relay forgets it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
 	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
@@ -87,7 +88,7 @@ type pilotState struct {
 	Proof string `json:"proof,omitempty"`
 	// Until is when Proof's purchase stops counting, as the relay last answered: none
 	// before its first answer.
-	Until *time.Time `json:"until,omitempty"`
+	Until *mailbox.RelayTime `json:"until,omitempty"`
 	// Pass is the pass the relay last answered a check-in for Proof's purchase with, which
 	// each check-in and stop under it carries, so a flood from the computer's address
 	// can't hold them off at the relay, even right after a restart (see push.Relay.Pass).
@@ -405,7 +406,9 @@ func wakeQuietFor() time.Duration {
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
-// show it.
+// show it. The times the relay keeps, Expires and MailboxHeldUntil, are on its clock, as
+// the phones read them, and the times this computer heard an answer, CheckedIn and
+// LastRefusalAt, on this computer's.
 type pilotView struct {
 	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
 	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
@@ -450,6 +453,9 @@ type pilotView struct {
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
+	// RelayAheadSeconds is the relay's time less this computer's, in whole seconds, 0 before
+	// its first answer: for display only, of the relay's times on this computer's clock.
+	RelayAheadSeconds int64 `json:"relayAheadSeconds,omitempty"`
 	// Copies is copiesThinned while a round of this pace or the last held a copy back for
 	// the budget, and copiesWaiting once the relay said none of its day's writes
 	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies), which shows as
@@ -464,9 +470,16 @@ type pilotView struct {
 
 func (p *pilot) view() pilotView {
 	on, byDefault := p.alertsOn()
-	_, offset := p.now().In(p.loc).Zone()
+	now := p.now()
+	_, offset := now.In(p.loc).Zone()
 	p.mu.Lock()
-	v := pilotView{Alerts: on, AlertsDefault: byDefault, Quiet: p.st.Quiet, UTCOffset: offset / 60, Computer: computerName(), Expires: p.st.Until, Apps: []appCounts{}}
+	v := pilotView{Alerts: on, AlertsDefault: byDefault, Quiet: p.st.Quiet, UTCOffset: offset / 60, Computer: computerName(), Apps: []appCounts{}}
+	relayNow, _ := p.relayNowLocked(now) // the computer's clock before the relay's first answer, so 0 ahead
+	v.RelayAheadSeconds = int64(mailbox.Wire(relayNow).Sub(now).Round(time.Second) / time.Second)
+	if until := p.st.Until; until != nil {
+		expires := mailbox.Wire(*until)
+		v.Expires = &expires
+	}
 	v.Active, v.Refused = p.standing()
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
@@ -480,7 +493,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+	if hold, code, copyOnly, revocations := p.box.held(relayNow, proof); !hold.IsZero() {
+		until := mailbox.Wire(hold)
 		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
@@ -505,13 +519,12 @@ func (d *daemon) pilotView() pilotView {
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
 		proof, _ := d.pilot.current()
-		now := d.pilot.now()
-		relayNow := d.pilot.relayTime(now)
+		relayNow := d.pilot.relayTime(d.pilot.now())
 		v.Copies = d.pilot.box.copies(relayNow, proof)
 		if v.Copies == copiesWaiting {
 			// A spent day holds copies and starters to the relay's next, as its 429 did:
 			// the phones read the hold.
-			until := now.Add(dayEnd(relayNow).Sub(relayNow))
+			until := mailbox.Wire(dayEnd(relayNow))
 			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
 		}
 	}
@@ -537,8 +550,7 @@ func (p *pilot) current() (proof string, held bool) {
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
 // nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
-// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
-// the hold.
+// bypasses it too (see askRenewal).
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -647,7 +659,7 @@ const askRenewalEvery = time.Hour
 
 // recheckEvery is how often askRenewal asks about a purchase the relay hears nothing else
 // about, whatever its until, so a refund or a revoked purchase is heard of. The relay asks
-// the store about a purchase that counts daily, on any request, so this bounds only a
+// the store about a purchase that counts weekly, on any request, so this bounds only a
 // computer that sends the relay nothing else, whose active stays true until then.
 const recheckEvery = 7 * 24 * time.Hour
 
@@ -660,11 +672,13 @@ const recheckEvery = 7 * 24 * time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
-// asks, so a relay fault that's fixed lifts the hold within the hour.
+// asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
+// sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
-	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
+	relayNow, _ := p.relayNowLocked(now)
+	lapsed := p.st.Until == nil || !relayNow.Before(*p.st.Until)
 	since := now.Sub(p.heard)
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
@@ -727,8 +741,8 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	if newer != "" && push.CheckProof(newer) == nil {
 		st.Proof, st.Pass = newer, ""
 	}
-	if !until.IsZero() && (st.Until == nil || !st.Until.Equal(until)) {
-		st.Until = &until
+	if r := mailbox.RelayDate(until); !r.IsZero() && (st.Until == nil || !st.Until.Equal(r)) {
+		st.Until = &r
 	}
 	if st.Proof == p.st.Proof && st.Until == p.st.Until {
 		return
@@ -860,7 +874,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	} else {
 		body.Grant = ""
 	}
-	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
+	// The name the phone registers through, which it holds the app at, is the one its key
+	// is for.
+	reg := push.Registration{App: slug, Host: c.host, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
 		Alerts: body.Alerts, Wakes: body.Wakes, Sleep: body.Sleep && c.Role == RoleOwner, Updated: p.now()}
 	// A phone registers again each time Ovenlight starts: an unchanged registration
 	// written in the last day isn't written again, unless the last save failed.
@@ -1000,10 +1016,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		p.counts.refused(slug)
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
-	if n.DNSName() == "" {
-		// The phone shows a message only as the app whose host it names.
-		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
-	}
 	reaches, known := d.pilotReaches(d.config())
 	if !known {
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
@@ -1035,14 +1047,11 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			people = append(people, person)
 		}
 	}
-	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
-		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
-			fmt.Sprintf("%s has sent as many notifications as it may for now; try again in %s", app.Name, humanDuration(wholeMinutes(wait))), wait}
-	}
-	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
+	msg := push.AppMessage{V: 1, Kind: "app", App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
 	outs := make([]push.Outgoing, 0, len(devices))
 	for _, reg := range sealable(devices) {
+		msg.Host = reg.Host // the name the phone holds the app at, which a rename since doesn't move
 		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
 			log.Printf("[%s] notifications: sealing for a device: %v", slug, err)
@@ -1050,10 +1059,28 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 		outs = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed})
 	}
+	// The day counts the phones sealed for, each of which the relay counts as one message.
+	now := p.now()
+	if ok, wait, day := p.limit.Allow(slug, people, len(outs), now); !ok {
+		when, in := "for now", humanDuration(wholeMinutes(wait))
+		if day {
+			when = "in a day"
+		}
+		if wait > 90*time.Minute {
+			in = "about " + humanDuration(wait.Round(time.Hour))
+		}
+		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
+			fmt.Sprintf("%s has sent as many notifications as it may %s; try again in %s", app.Name, when, in), wait}
+	}
 	if len(outs) == 0 {
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
+	if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
+		// A 4xx comes before the relay counts anything: the batch it refused, and those
+		// after it it never saw, go back to the app's day.
+		p.limit.Return(slug, len(outs)-len(results), now)
+	}
 	sent, failed := p.settle(slug, outs, results)
 	if err != nil {
 		err = relayRefusal(err)
@@ -1292,7 +1319,7 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		ctx, cancel := d.untilStop(30 * time.Second)
+		ctx, cancel := d.opContext(30*time.Second, d.pilot.ending)
 		d.allClear(ctx)   // after the check-in, whose answer may have said the alert went
 		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
 		cancel()
@@ -1307,24 +1334,6 @@ func (d *daemon) heartbeatLoop() {
 		case <-p.poke:
 		}
 	}
-}
-
-// untilStop is a context for one of the loop's requests to the relay, which ends as the
-// connector stops or is uninstalled, so the loop goes on to its last request before the
-// process exits.
-func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	stopping, ending := d.stopping(), d.pilot.ending
-	go func() {
-		select {
-		case <-stopping:
-			cancel()
-		case <-ending:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
 }
 
 // noteAwake notes that the heartbeat loop runs now.
@@ -1428,13 +1437,13 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if grace > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
 	} else {
-		ctx, cancel = d.untilStop(30 * time.Second)
+		ctx, cancel = d.opContext(30*time.Second, d.pilot.ending)
 	}
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
 	// proof that holds it.
 	if watched != "" && !want {
-		p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, 0)
+		p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{})
 		return
 	}
 	key, err := p.alertKey()
@@ -1446,8 +1455,8 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	// time, which the relay and the phones go by. In quiet hours, the relay holds it until
 	// they end. One the relay sends late may land in quiet hours that begin after that, so
 	// its until is theirs, and the phones take it quietly then, as just before them.
-	at, relayNow := p.stamp(now)
-	skew := relayNow.Sub(now)
+	at, relayAt := p.stamp(now)
+	relayNow := mailbox.Wire(relayAt) // quiet hours and the alert's until go to the relay and the phones
 	var quietUntil, until time.Time
 	if quiet != nil {
 		quietUntil = quiet.end(relayNow.Add(grace+2*p.every+time.Minute).In(p.loc), 0)
@@ -1486,56 +1495,72 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	// watch. One under another purchase it answers not_yours while that purchase counts:
 	// the watch stops under the proof that holds it, and the beat goes again, stamped after
 	// any all-clear the stop owed.
-	if p.checkIn(ctx, proof, down, line, now, at, quietUntil, skew) || watched == "" || watched == proof {
+	if p.checkIn(ctx, proof, down, line, now, at, quietUntil, relayAt) || watched == "" || watched == proof {
 		return
 	}
 	p.mu.Lock()
 	elsewhere := p.watchedElsewhere
 	p.mu.Unlock()
-	if elsewhere && p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, 0) {
+	if elsewhere && p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{}) {
 		at, _ = p.stamp(now)
-		p.checkIn(ctx, proof, seal(at), line, now, at, quietUntil, skew)
+		p.checkIn(ctx, proof, seal(at), line, now, at, quietUntil, relayAt)
 	}
 }
 
 // relayClock is the relay's time as an answer's Date header put it, and the computer's
 // wall clock and time since boot (see sinceBoot) as it came.
 type relayClock struct {
-	date, wall time.Time
-	boot       time.Duration
+	date mailbox.RelayTime
+	wall time.Time
+	boot time.Duration
 }
 
-// dated notes the relay's time an answer carried.
+// dated notes the relay's time an answer carried, and that the relay answered: one with
+// no Date leaves the computer's clock standing in.
 func (p *pilot) dated(date time.Time) {
-	now := p.now().Round(0)
-	var boot time.Duration
-	if p.wake.boot != nil {
-		boot = p.wake.boot()
+	now, boot := p.now().Round(0), p.wake.bootNow()
+	if !date.IsZero() {
+		p.mu.Lock()
+		p.clock = relayClock{date: mailbox.RelayDate(date), wall: now, boot: boot}
+		p.mu.Unlock()
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.clock = relayClock{date: date, wall: now, boot: boot}
+	p.box.mu.Lock()
+	p.box.heard = true
+	p.box.mu.Unlock()
 }
 
 // relayNowLocked is the relay's time at now, the computer's, as the last answer put it,
 // and whether any has: before the first since the connector started, the computer's clock
 // stands in. p.mu is held.
-func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
+func (p *pilot) relayNowLocked(now time.Time) (mailbox.RelayTime, bool) {
 	c := p.clock
 	if c.date.IsZero() {
-		return now, false
+		return mailbox.StandIn(now), false
 	}
 	since := now.Sub(c.wall)
-	if p.wake.boot != nil {
-		if boot := p.wake.boot(); boot > 0 && c.boot > 0 && boot >= c.boot {
-			since = boot - c.boot // the wall clock may have been set since
-		}
+	if d, ok := bootSince(p.wake.bootNow(), c.boot); ok {
+		since = d // the wall clock may have been set since
 	}
 	return c.date.Add(max(since, 0)), true
 }
 
+// bootNow is the time since boot, 0 where there's none: no release's platform (see
+// sinceBoot), so only a test's.
+func (w *wakeWatch) bootNow() time.Duration {
+	if w.boot == nil {
+		return 0
+	}
+	return w.boot()
+}
+
+// bootSince is the time from base to boot, two readings of the time since boot, and
+// whether both were read and boot isn't below base, so it can stand for the time between.
+func bootSince(boot, base time.Duration) (time.Duration, bool) {
+	return boot - base, boot > 0 && base > 0 && boot >= base
+}
+
 // relayTime is the relay's time at now (see relayNowLocked).
-func (p *pilot) relayTime(now time.Time) time.Time {
+func (p *pilot) relayTime(now time.Time) mailbox.RelayTime {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	t, _ := p.relayNowLocked(now)
@@ -1548,23 +1573,24 @@ func (p *pilot) relayTime(now time.Time) time.Time {
 // one is more than stampAhead ahead of it, as a lying relay would leave it (relayAhead
 // before the relay's first answer, while the computer's clock stands in). It returns the
 // relay's time, so cut, too. p.mu is held.
-func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, time.Time) {
-	t, known := p.relayNowLocked(now)
-	if limit := now.Round(0).Add(relayAhead); t.After(limit) {
-		t = limit
+func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, mailbox.RelayTime) {
+	r, known := p.relayNowLocked(now)
+	if limit := mailbox.StandIn(now.Round(0)).Add(relayAhead); r.After(limit) {
+		r = limit
 	}
 	ahead := relayAhead
 	if known {
 		ahead = stampAhead
 	}
+	t := mailbox.Wire(r) // the alert's times go to the relay and the phones
 	at := max(t.Unix(), min(st.LastAt+1, t.Add(ahead).Unix()))
 	st.LastAt = at
-	return at, t
+	return at, r
 }
 
 // stamp is stampLocked on the state, which checkIn saves with the check-in the stamp is
 // for, before its message goes.
-func (p *pilot) stamp(now time.Time) (int64, time.Time) {
+func (p *pilot) stamp(now time.Time) (int64, mailbox.RelayTime) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stampLocked(&p.st, now)
@@ -1625,15 +1651,17 @@ func lineKey(proof string, phones []keyed) string {
 // checkIn sends one check-in, or with no down messages asks the relay to stop watching,
 // and records the outcome, line naming the check-in. Its down messages are stamped at,
 // which goes to disk with the check-in before they do, and quietUntil is in the relay's
-// time, skew ahead of the computer's. It reports whether the relay took it.
-func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time, at int64, quietUntil time.Time, skew time.Duration) bool {
+// time as it goes to it, relayNow being the relay's time at now. It reports whether the
+// relay took it.
+func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time, at int64, quietUntil time.Time, relayNow mailbox.RelayTime) bool {
+	var quietEnds time.Time // quietUntil on this computer's clock, for the alert's own waits
+	if !quietUntil.IsZero() {
+		quietEnds = mailbox.WireOnComputer(now, relayNow, quietUntil)
+	}
 	p.mu.Lock()
 	heard, prior := p.acked, p.st.Unanswered
 	if len(down) > 0 {
-		sent := &sentCheckIn{Proof: proof, At: now}
-		if !quietUntil.IsZero() {
-			sent.QuietUntil = quietUntil.Add(-skew)
-		}
+		sent := &sentCheckIn{Proof: proof, At: now, QuietUntil: quietEnds}
 		for _, out := range down {
 			sent.To = append(sent.To, out.To.ID())
 		}
@@ -1693,7 +1721,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if watching {
 			st.Watched, st.Took = proof, now
 			if !quietUntil.IsZero() {
-				st.QuietUntil = quietUntil.Add(-skew)
+				st.QuietUntil = quietEnds
 			}
 		}
 		// The relay delivered the sleep alert since, as it answers until a check-in or stop

@@ -13,7 +13,11 @@ resolve to `::1`, which the connector doesn't reach. Never bind to `0.0.0.0` or 
 address: anyone who can reach the port directly can send any identity headers they like.
 That includes the computer's other accounts even on `127.0.0.1`
 ([security.md](security.md#threat-model)). `check` fails when the app listens on anything
-other than loopback.
+other than loopback, and when another program listens on its port on an address the
+network reaches, as a copy started with `--host 0.0.0.0` can on a Mac beside the app on
+`127.0.0.1`. On a Mac it sees only your own programs, so one another account or root runs
+(a copy started with `sudo`) goes unnoticed. On Linux it names another user's as
+`another user's process`.
 
 ### Guard requests that come straight to the port
 
@@ -174,10 +178,11 @@ None of this is required: an app without it is still listed, by name.
 ## In the iPhone app
 
 - Each app runs full screen in its own WKWebView with its own website data store.
-- **User agent**: WebKit's own, ending in `Ovenlight/<version>` (for example
-  `... Mobile/15E148 Ovenlight/1.0`), so a page can tell it runs in Ovenlight and still
-  looks like mobile Safari. Only the page's own requests carry it, not Ovenlight's
-  reachability checks and icon fetches.
+- **User agent**: WebKit's own, ending in `OvenlightClaude/1 Ovenlight/<version>` (for
+  example `... Mobile/15E148 OvenlightClaude/1 Ovenlight/1.1.0`), so a page can tell it
+  runs in Ovenlight and still looks like mobile Safari. `OvenlightClaude/1` says Claude's
+  links open the Claude app (Claude's links, below). Only the page's own requests carry
+  it, not Ovenlight's reachability checks and icon fetches.
 - **Downloads**: an `<a download>` link, a blob or data URL download, and a page load
   answered with `Content-Disposition: attachment` or a type WebKit can't show all open the
   share sheet, where the person can save the file to Files or send it on. An
@@ -193,14 +198,24 @@ None of this is required: an app without it is still listed, by name.
   their own origin, get it without a second prompt (iOS still asks once). The camera,
   shared apps and any other app get Ovenlight's own question. While Ovenlight is locked,
   no page gets either, and locking stops any stream already running.
-- **Other websites**: a main-frame navigation to any other origin opens in a Safari sheet,
-  not in the app's view. `window.open` and `target=_blank` from the app's own pages to the
-  app's own origin (scheme, host and port) load in the same view; no second window opens.
-  So sign-in flows that redirect through another site, or rely on a popup and
-  `window.opener`, don't return to the app. Tailscale's sign-in and admin hosts, a custom
-  control host, loopback, private, link-local and tailnet IP addresses, `localhost`
-  names, local network names (under `local` or `home.arpa`), and names under `ts.net` other
-  than the app's own origin (another port of its host included) are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
+- **Other websites**: a main-frame navigation to any other origin opens in a Safari
+  sheet, not in the app's view. When it would be the fourth sheet or dialog in a row
+  (Dialogs in a row, below), Ovenlight asks before opening it. `window.open` and
+  `target=_blank` from the app's own pages to the app's own origin (scheme, host and
+  port) load in the same view; no second window opens. So sign-in flows that redirect
+  through another site, or rely on a popup and `window.opener`, don't return to the app.
+  Tailscale's sign-in and admin hosts, a custom control host, loopback, private,
+  link-local and tailnet IP addresses, `localhost` names, local network names (under
+  `local` or `home.arpa`), and names under `ts.net` other than the app's own origin
+  (another port of its host included) are refused
+  ([What doesn't work](building-apps.md#what-doesnt-work)).
+- **Claude's links**: two open the Claude app instead of a Safari sheet: a new chat
+  (`https://claude.ai/new`, with any query and fragment the page writes) and Claude's Add
+  custom connector screen for a connector named Ovenlight at a `ts.net` address. They do
+  when the page's main frame activates the link or submits a form to it (a script's click
+  counts), within 10 seconds of a touch on the page and with the page on top. Otherwise,
+  or without the Claude app, they open in a Safari sheet like any other site. The person
+  still sends the chat or taps Add.
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -211,10 +226,10 @@ None of this is required: an app without it is still listed, by name.
   200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
   stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly, nor another browser's
-  own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only
-  from a link activated in the page's main frame, and Ovenlight first asks "Open in
-  another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
-  where iOS asks, until a fourth in a row, which Ovenlight asks about too.
+  own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only from a
+  link activated in the page's main frame, and Ovenlight first asks "Open in Another
+  App?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`, where iOS
+  asks, until a fourth in a row, which Ovenlight asks about too.
 
 ## In the Android app
 
@@ -222,10 +237,11 @@ None of this is required: an app without it is still listed, by name.
   cache apart from every other app's.
 - **User agent**: WebView's own in Chrome's reduced form (`Linux; Android 10; K; wv`, so
   no phone model or real Android version, and Chrome's major version only), ending in
-  `Ovenlight/<version>` (for example
-  `... Chrome/145.0.0.0 Mobile Safari/537.36 Ovenlight/1.0.0`). Downloads, which Ovenlight
-  fetches itself, carry it too, but its reachability checks and icon fetches don't. WebView
-  also sends `X-Requested-With: com.snowyghost.ovenlight` with the page's requests.
+  `OvenlightClaude/1 Ovenlight/<version>` (for example
+  `... Chrome/145.0.0.0 Mobile Safari/537.36 OvenlightClaude/1 Ovenlight/1.1.0`), as on
+  iPhone. Downloads, which Ovenlight fetches itself, carry it too, but its reachability
+  checks and icon fetches don't. WebView also sends
+  `X-Requested-With: com.snowyghost.ovenlight` with the page's requests.
 - **Downloads**: the same links and answers as on iPhone open Ovenlight's Save, Share and
   Open sheet, and so does a PDF, which WebView can't show. Ovenlight fetches a file from
   the app's address again, through its own connection, as a GET with the page's cookies,
@@ -245,6 +261,10 @@ None of this is required: an app without it is still listed, by name.
   time Ovenlight sees it: the view goes back, and the address opens in the browser. A
   tapped site link counts in the run, as dialogs do, and the tab opens in a task of its
   own, outside Ovenlight's.
+- **Claude's links**: as on iPhone, except that Android goes by WebView's own sign of a
+  tap: a page's own move to one soon after a touch can count, a script's late click may
+  not, and a redirect in the page's main frame counts like a link. The fallback is a
+  Custom Tab.
 - **Navigations**: capped as on iPhone.
 - **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
@@ -275,10 +295,17 @@ What a copy keeps:
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
-  out. The start page (`/`), once the person has opened it, is the exception: when the
-  app refuses it, or answers it with something a copy can't keep, and still does 10
-  minutes later, the person has no copy, and their phone deletes the one it has. Until
-  then it keeps its last answer, and so does every path the app refuses meanwhile.
+  out. With Pilot Light, the person's phones lose a path that drops out at the mailbox's
+  pace, about 15 minutes, even while the app fails its builds. Once the day's writes are
+  spent, they lose it at the relay's next 00:00 UTC.
+- **The start page (`/`):** once the person has opened it, it doesn't drop out when the
+  app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
+  206), a redirect or a 304, `no-store` or not, even one a copy can't keep, so opening a
+  start page the app refuses doesn't count. When the app refuses it, or answers it with
+  something a copy can't keep or too large for any copy, and still does 10 minutes later,
+  the person has no copy, and their phone deletes the one it has. Until then it keeps its
+  last answer, and so does every path the app refuses meanwhile. With no last answer to
+  keep, there's no new copy, and the last one stands.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
@@ -292,22 +319,22 @@ What a copy keeps:
 - **Limits:** each person's start page (`/`) and their 256 most recently used other
   paths, at most 8 queries of one path, up to 8 MB an answer and 32 MB a copy, its kept
   headers included, and about 1 MiB of paths and kept headers, the least recently used
-  dropped first, with the start page kept first. A path counts as used each time the person's devices ask for
-  it. Since a browser takes cached answers without asking, a path the app answers for a
-  new copy also counts as used when the person last opened the app. So a path stays
-  while the person keeps opening the app and the app keeps answering it, and drops out
-  30 days after either stops. Once the person hasn't opened the app for 30 days, they
-  have no copy at all, and their phone deletes the one it has. A copy holds one answer
-  for each path and query, asked with the `Accept` the person sent last, and answers
-  only those. With Pilot Light, the mailbox also holds at most 64 MiB of one app's
-  copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves out an
-  app whose copies pass 64 MiB or would fill the 155,000 files, and `ovenlight
-  status` says so.
+  dropped first, with the start page kept first. A path counts as used each time the
+  person's devices ask for it. Since a browser takes cached answers without asking, a
+  path the app answers for a new copy also counts as used when the person last opened the
+  app. So a path stays while the person keeps opening the app and the app keeps answering
+  it, and drops out 30 days after either stops. Once the person hasn't opened the app for
+  30 days, they have no copy at all, and their phone deletes the one it has. A copy holds
+  one answer for each path and query, asked with the `Accept` the person sent last, and
+  answers only those. With Pilot Light, the mailbox also holds at most 64 MiB of one
+  app's copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves
+  out an app whose copies pass 64 MiB or would fill the 155,000 files, and
+  `ovenlight status` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
-counts visits. They carry none of the person's cookies, user agent or `Accept-Language`,
-and no `X-Forwarded-For`.
+counts visits. They carry `User-Agent: Ovenlight` in place of the person's, none of the
+person's cookies or `Accept-Language`, and no `X-Forwarded-For`.
 
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
@@ -363,12 +390,23 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
   connector couldn't send it, and 503 `unavailable` when it can't send now. That's while
   Pilot Light's relay can't be reached or turns the request down for another reason,
-  while the owner's purchase is already in use on its 10 computers, or while the app's
-  node or the computer's apps are still starting. A 503 with `Retry-After` means the
-  phones' push service failed every send just now, at least one for a reason that may pass.
+  while the owner's purchase is already in use on its 10 computers, or while the
+  computer's apps are still starting. A 503 with `Retry-After` means the phones' push
+  service failed every send just now, at least one for a reason that may pass.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
-  that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
-  messages an hour to one person and 600 an hour in all.
+  that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most
+  60 messages an hour to one person and 600 an hour in all, counting each person a
+  message goes to, and reaches at most 1,000 phones in any 24 hours, counting each phone
+  a message reaches, so a single message to more than 1,000 phones never goes. A message
+  that would cross any of these is refused whole, with 429 `rate_limited` and the wait in
+  `Retry-After`, rounded up to the minute and up to 24 hours for the day's limit. The
+  hourly limits count every message they let through, whether or not the relay sends it.
+  A send the relay refuses with a 4xx doesn't count toward the day's limit. One it never
+  answers, or that fails with a 5xx, does. The connector counts each app's limits in
+  memory, so they start again when it restarts. Pilot Light's relay also caps all of the
+  owner's apps and computers together at 100 messages a minute and 2,000 a day, counting
+  each phone a message reaches ([security.md](security.md#pilot-light)). Sleep alerts and
+  the test notification count against no app.
 - **On the iPhone,** a notification shows under the app's name, and a tap opens the app at
   `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector of
   each app it has, and a person turns one app's notifications off in its menu.

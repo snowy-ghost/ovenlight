@@ -827,8 +827,8 @@ sys.exit(0 if nodes and not live else 1)'
   await_text 10 "Point at the invite code" Cancel || { shot guests-failed; fail "the scanner didn't open: $(screen_text | tr '\n' '|')"; }
   scanning_out() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p'; }
   scanning() { scanning_out | grep "Client Package Name: $PKG," >/dev/null; }
-  # A camera service that can't be read isn't a camera that is closed.
-  scanning_gone() { local out; out=$(scanning_out) || return 1; ! printf '%s' "$out" | grep "Client Package Name: $PKG," >/dev/null; }
+  # A camera service that can't be read, or lists no clients section, isn't a camera that is closed.
+  scanning_gone() { local out; out=$(scanning_out) && [[ $out == *'Active Camera Clients'* ]] || return 1; ! printf '%s' "$out" | grep "Client Package Name: $PKG," >/dev/null; }
   until_ok 15 scanning || fail "the scanner doesn't have the camera"
   shot guests-scanner
   tap_text Cancel

@@ -708,7 +708,7 @@ class PushTests {
     fun testSigningOutSendsEveryOwnerRemovalOwed() = runTest {
         val rig = ownerRig("coach.tailabc123.ts.net")
         val earlier = "gym.tailabc123.ts.net"
-        rig.preferences.putString(PushRegistration.PENDING_KEY, """{"$earlier":{"body":"{\"remove\":true}","since":${System.currentTimeMillis()}}}""")
+        rig.preferences.putString(PushRegistration.PENDING_KEY, """{"$earlier":{"body":"{\"remove\":true}","since":${Instant.now().toEpochMilli()}}}""")
         val order = mutableListOf<String>()
         rig.clients.answering = { request ->
             order += request.url.host

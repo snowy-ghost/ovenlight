@@ -1365,7 +1365,7 @@ final class PushRegistrationTests: XCTestCase {
             let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                     invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
             await guests.accept(invite)
-            let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+            let id = try XCTUnwrap(guests.membershipID(for: invite))
             left.append(id)
             XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
             XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1422,7 +1422,7 @@ final class PushRegistrationTests: XCTestCase {
         }
         let first = invite()
         await guests.accept(first)
-        let left = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: first))
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: left, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         nodes.memberships.update(left) { $0.guestName = "Sam" }
@@ -1433,11 +1433,11 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(guests.knownName(for: again), "the name field starts empty")
         XCTAssertEqual(guests.preflight(again), .ready)
         await guests.accept(again, name: "Sam")
-        let joined = try XCTUnwrap(guests.membershipID(for: again.invite))
+        let joined = try XCTUnwrap(guests.membershipID(for: again))
         XCTAssertNotEqual(joined, left, "it joined through the membership kept to send the removal")
         XCTAssertTrue(registration.owes(through: left), "the removal still goes from its own node")
         XCTAssertNotNil(nodes.guestNode(left))
-        await guests.cancel(again.invite)
+        await guests.cancel(again)
         await nodes.removeGuest(joined)
         await nodes.removeGuest(left)
     }
@@ -1458,7 +1458,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let id = try XCTUnwrap(guests.membershipID(for: invite))
         addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1494,7 +1494,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: invite))
         let again = Membership(invite: invite)
         addTeardownBlock { @MainActor in
             await nodes.removeGuest(left)
@@ -2061,6 +2061,30 @@ final class PushGrantTests: XCTestCase {
         let group = try XCTUnwrap(PushKeys.bindingItem[kSecAttrAccessGroup as String] as? String)
         XCTAssertEqual(group, try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String) + "com.snowyghost.ovenlight")
         XCTAssertNotEqual(group, PushKeys.accessGroup)
+    }
+
+    /// The push keys and the relay binding open only on this iPhone, after its first unlock: no
+    /// backup or transfer brings them to another phone.
+    func testPushKeysStayOnThisDevice() throws {
+        PushKeys.deleteAll()
+        defer {
+            PushKeys.deleteAll()
+            PushKeys.setBinding(nil)
+        }
+        let host = "chores.example.ts.net"
+        XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true))
+        XCTAssertTrue(PushKeys.setBinding(Data([0xab])))
+        var key: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                  kSecAttrAccount as String: PushKeys.account(host)]
+        if let group = PushKeys.accessGroup { key[kSecAttrAccessGroup as String] = group }
+        for (name, item) in [("the push key", key), ("the binding", PushKeys.bindingItem)] {
+            var lookup = item
+            lookup[kSecReturnAttributes as String] = true
+            var found: CFTypeRef?
+            XCTAssertEqual(SecItemCopyMatching(lookup as CFDictionary, &found), errSecSuccess, name)
+            XCTAssertEqual((found as? [String: Any])?[kSecAttrAccessible as String] as? String,
+                           kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String, name)
+        }
     }
 
     /// Defaults that read empty, as at a launch prewarmed before the first unlock, are no

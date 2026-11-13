@@ -55,7 +55,13 @@ type superviseTimings struct {
 	envRetry time.Duration
 }
 
-var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: 5 * time.Second,
+// stopGrace is how long a stop, a restart or an unpublish gives an app's process group
+// after SIGTERM before SIGKILL. It stays under the 5 seconds launchd gives the connector
+// after its own SIGTERM before it kills the connector, so an app that ignores SIGTERM
+// is ended first: in a process group of its own, it would outlive the connector.
+const stopGrace = 4 * time.Second
+
+var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: stopGrace,
 	envRetry: 5 * time.Minute}
 
 // maxAppLog is where an app's log moves to <slug>.log.1, so an app keeps at most twice it.
@@ -101,10 +107,6 @@ type supervisors struct {
 	appEnv   func(slug string) []string // what the connector adds for one app (notifyEnv), or nil
 
 	orphans sync.Once // endOrphans, before the first apply starts anything
-	// halted closes as shutdown begins, before close stops the processes, so no app
-	// starts again meanwhile (see halt).
-	halted   chan struct{}
-	haltOnce sync.Once
 
 	mu        sync.Mutex
 	procs     map[string]*supervisor
@@ -117,16 +119,7 @@ type supervisors struct {
 
 func newSupervisors(logDir string) *supervisors {
 	return &supervisors{logDir: logDir, timings: defaultTimings, command: shellCommand, startCmd: (*exec.Cmd).Start, probe: probeFolder,
-		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}, halted: make(chan struct{})}
-}
-
-// halt has every process run on, but none start again once it ends, from shutdown's
-// first moment: close, which stops them, comes seconds later.
-func (s *supervisors) halt() {
-	if s == nil {
-		return
-	}
-	s.haltOnce.Do(func() { close(s.halted) })
+		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}}
 }
 
 // readEnv reads the login shell's environment again, for the commands started from now
@@ -325,8 +318,9 @@ var unreadShells = []string{"nu", "xonsh", "elvish"}
 // apply makes the processes match the apps: it stops those whose app is gone, lost its
 // command, or changed its command, directory or port, then starts the new ones. It waits
 // for the old processes to end, so a restarted app finds its port free. When it starts
-// any, it reads the login shell's environment again (see readEnv) first; a reload that
-// starts none doesn't run the profile. A nil supervisors (a test daemon) runs nothing.
+// any, it reads the login shell's environment again (see readEnv) first, while the old
+// processes still run where close finds them; a reload that starts none doesn't run the
+// profile. A nil supervisors (a test daemon) runs nothing.
 func (s *supervisors) apply(apps []App) {
 	if s == nil {
 		return
@@ -338,22 +332,34 @@ func (s *supervisors) apply(apps []App) {
 			want[app.Slug] = app
 		}
 	}
+	keeps := func(slug string, p *supervisor) bool {
+		app, ok := want[slug]
+		return ok && app.Run == p.app.Run && app.Dir == p.app.Dir && app.Port == p.app.Port
+	}
 	s.mu.Lock()
 	if len(want) == 0 {
 		s.envErr = "" // no command runs with the connector's own environment
 	}
-	var old []*supervisor
+	kept := 0
 	for slug, p := range s.procs {
-		if app, ok := want[slug]; !ok || app.Run != p.app.Run || app.Dir != p.app.Dir || app.Port != p.app.Port {
-			old = append(old, p)
-			delete(s.procs, slug)
+		if keeps(slug, p) {
+			kept++
 		}
 	}
-	starts := len(want) > len(s.procs) // each kept process is one of want
+	starts := len(want) > kept // each kept process is one of want
 	s.mu.Unlock()
 	if starts {
 		s.readEnv()
 	}
+	s.mu.Lock()
+	var old []*supervisor
+	for slug, p := range s.procs {
+		if !keeps(slug, p) {
+			old = append(old, p)
+			delete(s.procs, slug)
+		}
+	}
+	s.mu.Unlock()
 	stopEach(old)
 
 	s.mu.Lock()
@@ -444,9 +450,8 @@ type supervisor struct {
 	extraEnv []string
 	logf     func(format string, args ...any)
 
-	quit   chan struct{}
-	halted <-chan struct{} // supervisors.halted: run on, but start nothing again
-	done   chan struct{}
+	quit chan struct{}
+	done chan struct{}
 
 	mu sync.Mutex
 	st ProcessStatus
@@ -459,7 +464,7 @@ type supervisor struct {
 
 func (s *supervisors) start(app App) *supervisor {
 	p := &supervisor{app: app, t: s.timings, env: s.commandEnv, again: s.readEnvAgain, command: s.command, start: s.startCmd, probe: s.probe, out: io.Discard, record: filepath.Join(s.logDir, app.Slug+".pid"),
-		quit: make(chan struct{}), halted: s.halted, done: make(chan struct{})}
+		quit: make(chan struct{}), done: make(chan struct{})}
 	if s.appEnv != nil {
 		p.extraEnv = s.appEnv(app.Slug)
 	}
@@ -542,8 +547,6 @@ func (p *supervisor) loop() {
 		select {
 		case <-p.quit:
 			return
-		case <-p.halted:
-			return
 		case <-time.After(wait):
 		}
 		p.again()
@@ -554,15 +557,14 @@ func (p *supervisor) loop() {
 	}
 }
 
-// halting is whether stop or a halt has come, so the command doesn't start.
-func (p *supervisor) halting() bool {
+// quitting is whether stop has come, so the command doesn't start.
+func (p *supervisor) quitting() bool {
 	select {
 	case <-p.quit:
-	case <-p.halted:
+		return true
 	default:
 		return false
 	}
-	return true
 }
 
 // runOnce runs the command until it exits or stop is called, and ends whatever it left
@@ -582,7 +584,7 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	p.starting = true
 	p.mu.Unlock()
 	p.probe(p.app.Dir)
-	if p.halting() { // after starting is set, so stop either sees it set or this sees quit
+	if p.quitting() { // after starting is set, so stop either sees it set or this sees quit
 		p.mu.Lock()
 		p.starting = false
 		p.mu.Unlock()

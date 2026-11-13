@@ -26,7 +26,7 @@ import (
 const (
 	KindCopy    = "copy"
 	KindRemoved = "removed" // the person's access ended: the phone wipes the copy and the app
-	KindOff     = "off"     // Keep Warm keeps no copy for the person any more: the phone wipes the copy
+	KindOff     = "off"     // the phone wipes its copy: anyone else's than the person its whoami names, or theirs made before it
 	KindStarter = "starter"
 )
 

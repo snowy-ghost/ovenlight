@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // copyApp is an app on 127.0.0.1 that greets whoever the identity headers name, and
@@ -28,10 +29,14 @@ type copyApp struct {
 	live      []http.Header // and of every other
 	noStore   atomic.Bool   // / answers with no-store
 	rootMoved atomic.Bool   // / redirects to /home, which greets
+	ownHost   atomic.Bool   // / redirects to /home at the host it was asked under, by its absolute URL
+	hopHost   atomic.Bool   // / redirects to /hop, which redirects as / does with ownHost
 	relRef    atomic.Value  // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool   // every path answers 503
+	gone      atomic.Value  // when set, "<user> <path>": that path answers that user's builds 404
 	refuses   string        // the user whose start page is 403
 	private   string        // the user whose / redirects to /private, which is no-store
+	oversized string        // the user whose / has a Content-Security-Policy too large for any copy
 	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
 	// copies end, as the store rules: / refused them refusalGrace apart, or led them to a
 	// no-store page. refusedAt is when / first refused them of late. unopened are the users
@@ -62,7 +67,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang, after, csp, private := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private
+	refuses, fails, hang, after, csp, private, oversized := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private, a.oversized
 	if id, user := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"); a.now != nil && r.URL.Path == "/" && user != "" {
 		now, at := a.now(), a.refusedAt[id]
 		switch {
@@ -98,6 +103,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 		}
 	}
+	if g, _ := a.gone.Load().(string); r.Header.Get(copyHeader) != "" && g == r.Header.Get("Ovenlight-User")+" "+r.URL.Path {
+		http.NotFound(w, r)
+		return
+	}
 	if fails != "" && r.Header.Get("Ovenlight-User") == fails {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -109,6 +118,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" && refuses != "" && r.Header.Get("Ovenlight-User") == refuses {
 		w.WriteHeader(http.StatusForbidden)
 		return
+	}
+	if r.URL.Path == "/" && oversized != "" && r.Header.Get("Ovenlight-User") == oversized {
+		w.Header().Set("Content-Security-Policy", strings.Repeat("a", push.MaxManifest))
 	}
 	if r.URL.Path == "/" && private != "" && r.Header.Get("Ovenlight-User") == private {
 		http.Redirect(w, r, "/private", http.StatusFound)
@@ -140,6 +152,15 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/home", http.StatusTemporaryRedirect)
 			return
 		}
+		if a.hopHost.Load() {
+			w.Header().Set("Location", "/hop")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		if a.ownHost.Load() {
+			http.Redirect(w, r, "https://"+r.Host+"/home", http.StatusFound)
+			return
+		}
 		fallthrough
 	case "/home", "/my list":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -159,6 +180,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.nonce.Load() {
 			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
+	case "/hop":
+		http.Redirect(w, r, "https://"+r.Host+"/home", http.StatusFound)
 	case "/app":
 		w.Header().Set("Location", "/app/")
 		w.WriteHeader(http.StatusMovedPermanently)
@@ -524,7 +547,7 @@ func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
 				}
 			}
 		}
-		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" {
+		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" || h.Get("User-Agent") != "Ovenlight" {
 			t.Errorf("copy request headers: %v", h)
 		}
 	}
@@ -547,6 +570,23 @@ func TestCopyOfAStartPageRedirectingOutOfIt(t *testing.T) {
 	getAs(n, ownerID, "/home")
 	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusOK {
 		t.Errorf("/home kept: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A start page the app refuses, with no last answer to stand in for it, gives no copy while
+// the refusal may be a moment's, and the direct path says the app answered, not that it's
+// down.
+func TestCopyOfAStartPageRefusedWithNoLastAnswer(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	getAs(n, ownerID, "/")
+	a.mu.Lock()
+	a.refuses = ownerID.Name
+	a.mu.Unlock()
+	rec := getAs(n, ownerID, copyPath)
+	if want := "Interview Coach is answering, but not with its start page right now"; rec.Code != http.StatusServiceUnavailable ||
+		rec.Header().Get(errorHeader) != codeUnavailable || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("refused: %d %s, want 503 %q", rec.Code, rec.Body, want)
 	}
 }
 

@@ -77,12 +77,14 @@ if [ -z "$force" ] && [ -f "$out" ] && [ -f "$notices" ] && [ -f "$stamp" ]; the
 fi
 
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
-# the stamp above wouldn't show, as for iOS (scripts/build-tailscalekit.sh). Only the
-# caches stay where that file puts them.
-GOCACHE="$(go env GOCACHE)"
-GOMODCACHE="$(go env GOMODCACHE)"
-export GOCACHE GOMODCACHE GOENV=off GOWORK=off
-unset GOFLAGS
+# the stamp above wouldn't show, nor the shell's module proxy, checksum database or cgo
+# flags, as for iOS (scripts/build-tailscalekit.sh). gomobile hands cgo the NDK's clang for
+# each ABI, which needs no flags of the caller's, and a caller's CGO_LDFLAGS would be linked
+# into the library. Only the caches stay where that file puts them.
+GOCACHE="$(GOTOOLCHAIN=local go env GOCACHE)"
+GOMODCACHE="$(GOTOOLCHAIN=local go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+unset GOFLAGS GONOSUMDB GOPRIVATE GONOPROXY GOINSECURE CGO_CFLAGS CGO_CPPFLAGS CGO_CXXFLAGS CGO_LDFLAGS
 
 export GOTOOLCHAIN="$GO_TOOLCHAIN" ANDROID_NDK_HOME="$ndk"
 mkdir -p "$work/bin" "$libs"

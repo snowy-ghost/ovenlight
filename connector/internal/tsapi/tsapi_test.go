@@ -171,25 +171,34 @@ func TestAuthKeys(t *testing.T) {
 }
 
 // A key the API made reusable, or single use when asked for a reusable one, or without
-// the tags asked for, is refused and deleted.
+// the tags asked for, not preauthorized or lasting longer than asked, is refused and
+// deleted, and the error says when the deletion failed.
 func TestMisbehavingKeyIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		set      func(*tsapitest.Fake)
 		reusable bool
 	}{
-		"reusable":   {func(f *tsapitest.Fake) { f.ForceReusable = true }, false},
-		"single use": {func(f *tsapitest.Fake) { f.ForceSingleUse = true }, true},
-		"untagged":   {func(f *tsapitest.Fake) { f.DropKeyTags = true }, false},
+		"reusable":          {func(f *tsapitest.Fake) { f.ForceReusable = true }, false},
+		"single use":        {func(f *tsapitest.Fake) { f.ForceSingleUse = true }, true},
+		"untagged":          {func(f *tsapitest.Fake) { f.DropKeyTags = true }, false},
+		"not preauthorized": {func(f *tsapitest.Fake) { f.DropPreauthorized = true }, false},
+		"longer expiry":     {func(f *tsapitest.Fake) { f.KeyExpiry = 90 * 24 * time.Hour }, false},
 	} {
 		f := tsapitest.New()
 		defer f.Close()
 		c.set(f)
 		api := newClient(t, f, f.TokenCredentials())
-		if _, err := api.CreateAuthKey(t.Context(), tsapi.KeyRequest{Tags: []string{"tag:x"}, Reusable: c.reusable, Expiry: time.Hour}); err == nil {
-			t.Errorf("%s: the key was accepted", name)
+		req := tsapi.KeyRequest{Tags: []string{"tag:x"}, Reusable: c.reusable, Preauthorized: true, Expiry: time.Hour}
+		if _, err := api.CreateAuthKey(t.Context(), req); err == nil || !strings.HasSuffix(err.Error(), "; deleted it") {
+			t.Errorf("%s: err = %v", name, err)
 		}
 		if !f.Keys[0].Deleted {
 			t.Errorf("%s: the key wasn't deleted", name)
+		}
+		f.FailKeyDeletes = true
+		if _, err := api.CreateAuthKey(t.Context(), req); err == nil || strings.Contains(err.Error(), "deleted it") ||
+			!strings.Contains(err.Error(), "couldn't delete it") || !strings.Contains(err.Error(), f.Keys[1].ID) {
+			t.Errorf("%s with the deletion failing: err = %v", name, err)
 		}
 	}
 }
@@ -249,6 +258,24 @@ func TestCredentialsFile(t *testing.T) {
 		if bad.Validate() == nil {
 			t.Errorf("%v should be invalid", bad)
 		}
+	}
+}
+
+// A stored http API URL is for development, as `auth set --api-url` is: it loads only with
+// OVENLIGHT_DEV=1.
+func TestStoredHTTPAPIURLNeedsDev(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg", "credentials.json")
+	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-x", BaseURL: "http://127.0.0.1:8080"}
+	if err := tsapi.SaveCredentials(path, creds); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OVENLIGHT_DEV", "")
+	if _, err := tsapi.LoadCredentials(path); err == nil || !strings.Contains(err.Error(), "OVENLIGHT_DEV=1") || !strings.Contains(err.Error(), "ovenlight auth set") {
+		t.Errorf("http API URL without OVENLIGHT_DEV: err = %v", err)
+	}
+	t.Setenv("OVENLIGHT_DEV", "1")
+	if got, err := tsapi.LoadCredentials(path); err != nil || got != creds {
+		t.Errorf("with OVENLIGHT_DEV=1: %v %v", got, err)
 	}
 }
 

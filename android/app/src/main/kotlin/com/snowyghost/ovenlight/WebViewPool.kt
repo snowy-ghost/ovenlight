@@ -13,6 +13,7 @@ import java.text.BreakIterator
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -124,7 +125,10 @@ class WebViewPool(
     internal fun hasPage(id: UUID): Boolean = id in pages
 
     /** Ends every page's microphone and camera streams, on screen or not, so none runs under the lock. */
-    fun stopCapture(): Unit = pages.values.forEach { it.capture.stop(byOvenlight = true) }
+    fun stopCapture(): Unit = stopCapture(pages.values.map { it.capture })
+
+    /** From now on, each time Ovenlight locks, every page's capture stops. */
+    fun stopCaptureWhenLocked() = stopCaptureWhenLocked(scope, isLocked) { pages.values.map { it.capture } }
 
     /** Ovenlight left, maybe to end there: every page's cookies go to disk now (see [AppPage.flushCookies]). */
     fun flushCookies(): Unit = pages.values.forEach { it.flushCookies() }
@@ -213,6 +217,12 @@ class WebViewPool(
     }
 
     companion object {
+        internal fun stopCapture(captures: Collection<PageCapture>) = captures.forEach { it.stop(byOvenlight = true) }
+
+        internal fun stopCaptureWhenLocked(scope: CoroutineScope, isLocked: Flow<Boolean>, captures: () -> Collection<PageCapture>) {
+            scope.launch { isLocked.collect { locked -> if (locked) stopCapture(captures()) } }
+        }
+
         /**
          * The end of every app view's user agent, so a page can tell it runs in Ovenlight.
          * WebView's own (`... Mobile Safari/537.36`) stays before it, so pages still see a phone's

@@ -46,6 +46,37 @@ private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(
     return id
 }
 
+/// Runs `work` with the lock `CopyStore.shared` counts its fetches under held by another thread,
+/// as a delete elsewhere can hold it, so a copy opening meanwhile stays in its read. The lock goes
+/// when `work` ends, or earlier when `work` calls the `release` it's given. The thread lets go
+/// after 10 seconds all the same, which fails the test, so a hold that blocks `work` can't hang it.
+@MainActor
+func holdingTheStoresLock<T>(_ work: (_ release: () -> Void) async throws -> T) async rethrows -> T {
+    let held = DispatchSemaphore(value: 0), letGo = DispatchSemaphore(value: 0), gone = DispatchSemaphore(value: 0)
+    let timedOut = OSAllocatedUnfairLock(initialState: false)
+    let holder = Thread {
+        CopyStore.shared.holdingFetchCount {
+            held.signal()
+            if letGo.wait(timeout: .now() + 10) == .timedOut { timedOut.withLock { $0 = true } }
+        }
+        gone.signal()
+    }
+    // As the main thread, which waits for it.
+    holder.qualityOfService = .userInteractive
+    holder.start()
+    held.wait()
+    var holding = true
+    func release() {
+        guard holding else { return }
+        holding = false
+        letGo.signal()
+        gone.wait()
+        XCTAssertFalse(timedOut.withLock { $0 }, "the store's lock went before the test let it go")
+    }
+    defer { release() }
+    return try await work(release)
+}
+
 /// Runs `body` on a thread with the 512 KB stack of the threads Swift concurrency runs tasks on.
 private func onSmallStack(_ body: @escaping () -> Void) {
     let done = DispatchSemaphore(value: 0)
@@ -1730,8 +1761,8 @@ final class TypingTests: XCTestCase {
 final class CoordinatorLoadTests: XCTestCase {
     private var windows: [UIWindow] = []
 
-    /// Ovenlight unlocked and in front, as for a person looking at its pages, whatever the test
-    /// host launched as: over saved data, it launches locked. The lock window comes with its
+    /// Ovenlight unlocked and in front, as for a person looking at its pages. The test host
+    /// launches unlocked (`OvenlightApp`'s lock skips it), but its lock window comes with its
     /// first screen, which may come after the first tests start.
     override func setUp() async throws {
         _ = await within(30) { OverlayPresenter.installed != nil }
@@ -3865,11 +3896,15 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(started)
         defer { node.front.stop() }
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let first = Task { await session.open(appName: app.name) }
-        await Task.yield()
-        // An hour on, when a new copy is due.
-        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
-        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+        // The store's lock keeps the open reading the copy while the fetch is tried.
+        let first = await holdingTheStoresLock { _ in
+            let first = Task { await session.open(appName: app.name) }
+            await Task.yield()
+            // An hour on, when a new copy is due.
+            KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
+            XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+            return first
+        }
         let opened = await first.value
         XCTAssertNotNil(opened)
         session.close()
@@ -3879,8 +3914,10 @@ final class KeepWarmSessionTests: XCTestCase {
     /// front deletes no copy a page is showing.
     func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
         let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        let now = Date.now
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: now.addingTimeInterval(1 - CopyStore.maxAge))
+        // A minute short of its age as the open reads it, by the clock: the copy file keeps
+        // whole seconds, so a second short could be past it by then. Past it a minute on.
+        let aged = Date.now.addingTimeInterval(61)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: aged.addingTimeInterval(-1 - CopyStore.maxAge))
         defer { CopyStore.shared.remove(app.dataStoreID) }
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
         let started = await node.front.ensureRunning()
@@ -3889,13 +3926,13 @@ final class KeepWarmSessionTests: XCTestCase {
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened)
-        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        CopyStore.shared.warm(now: aged)
         XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
         session.close()
         // The count of fetches falls off the main actor (see `stopShowing`).
         var gone = false
         for _ in 0..<50 where !gone {
-            CopyStore.shared.warm(now: now.addingTimeInterval(2))
+            CopyStore.shared.warm(now: aged)
             gone = !CopyStore.shared.exists(app.dataStoreID)
             if !gone { try await Task.sleep(for: .milliseconds(100)) }
         }
@@ -4435,14 +4472,18 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { node.front.stop() }
         let dropped = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let replacement = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opening = Task { await dropped.open(appName: app.name) }
-        await Task.yield()
-        dropped.close()
+        // The store's lock keeps the first open reading the copy until its view is dropped.
+        let opening = await holdingTheStoresLock { _ in
+            let opening = Task { await dropped.open(appName: app.name) }
+            await Task.yield()
+            dropped.close()
+            return opening
+        }
         let made = await replacement.open(appName: app.name)
         XCTAssertNotNil(made)
         replacement.route()
-        // As the dropped view's coordinator does with an open that ends after it stopped.
-        if await opening.value != nil { dropped.close() }
+        let droppedMade = await opening.value
+        XCTAssertNil(droppedMade, "the dropped view's open came to something")
         KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
         let browser = Browser(proxy: try XCTUnwrap(node.front.configuration(for: app.id)))
@@ -5085,25 +5126,25 @@ final class StarterCopyTests: XCTestCase {
         let first = invite(), second = invite()
         await guests.accept(first)
         await guests.accept(second)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
-        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first))
+        XCTAssertEqual(guests.membershipID(for: second), membershipID)
         let storeID = try saveCopy(recipeBox, in: .shared)
         defer { CopyStore.shared.remove(storeID) }
         registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID, sharedBy: "Riley",
                            dataStoreID: storeID, starterExpires: .now - 1, starterInvite: first.invite)
-        XCTAssertEqual(guests.starterApp(for: first.invite)?.dataStoreID, storeID)
+        XCTAssertEqual(guests.starterApp(for: first)?.dataStoreID, storeID)
 
         // The second invite's claim lands, as its join adds it, and the app's first live load
         // brings it a copy.
         let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
                                                    sharedBy: "Riley"))
-        XCTAssertNil(guests.starterApp(for: first.invite))
+        XCTAssertNil(guests.starterApp(for: first))
         let liveStore = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
         defer { CopyStore.shared.remove(liveStore) }
         await guests.resumePending()
         XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore), "the first invite's expiry took the app's copy")
-        XCTAssertNotNil(guests.membershipID(for: first.invite), "the first invite went before its withdrawal")
-        await guests.cancel(first.invite)
+        XCTAssertNotNil(guests.membershipID(for: first), "the first invite went before its withdrawal")
+        await guests.cancel(first)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "withdrawing the first invite took the app")
         XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore))
         await guests.leave(membershipID)
@@ -5123,7 +5164,7 @@ final class StarterCopyTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         await guests.accept(link)
         NetworkPath.shared.pretend(satisfied: true)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: link.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: link))
         addTeardownBlock { @MainActor in await guests.leave(membershipID) }
         NodeManager.shared.memberships.update(membershipID) { membership in
             for index in membership.pendingClaims.indices { membership.pendingClaims[index].registeredNode = true }
@@ -5160,7 +5201,7 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: store.root.path)) ?? [], [], "the starter's copy was kept")
 
         await guests.openStarter(link.invite, in: membershipID, status: status(listing: appHost))
-        let starter = try XCTUnwrap(guests.starterApp(for: link.invite), "the starter for a listed host didn't open")
+        let starter = try XCTUnwrap(guests.starterApp(for: link), "the starter for a listed host didn't open")
         XCTAssertNotNil(store.copy(for: starter.dataStoreID))
     }
 
@@ -5200,6 +5241,34 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
+    /// Stopping sharing deletes the app's website data store, and the copy kept with it, at once.
+    func testRemovingASharedAppDeletesItsDataStore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1", sharedBy: "Riley"))
+        let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: appHost, .path: "/", .name: "session", .value: "1"]))
+        _ = WKWebsiteDataStore.default()
+        await WKWebsiteDataStore(forIdentifier: storeID).httpCookieStore.setCookie(cookie)
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        let before = await stores()
+        XCTAssertTrue(before.contains(storeID))
+        await registry.remove(app.id)
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
+        // WebKit may still list a store for a moment after removing it.
+        var after = await stores()
+        for _ in 0..<100 where after.contains(storeID) {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it")
+    }
+
     /// Clear App Data keeps the app and its notification key, so the computer takes this
     /// iPhone for the same person: the record moves to the new store, and the old one goes.
     func testClearingAnAppsDataKeepsItsPersonRecord() async throws {
@@ -5215,6 +5284,7 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNotEqual(newID, storeID)
         XCTAssertEqual(CopyStore.shared.person(of: newID), "guest:p-annie", "a mailbox copy for Sam would come in")
         XCTAssertNil(CopyStore.shared.person(of: storeID))
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived the data it was cleared with")
     }
 
     /// Removing a starter app withdraws its invite, so its claim can't open it again.
@@ -5225,12 +5295,12 @@ final class StarterCopyTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         let waiting = invite()
         await guests.accept(waiting)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: waiting.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: waiting))
         let starter = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
                                                        sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600,
                                                        starterInvite: waiting.invite))
         await guests.remove(starter)
-        XCTAssertNil(guests.membershipID(for: waiting.invite), "its claim still waits, to open the starter again")
+        XCTAssertNil(guests.membershipID(for: waiting), "its claim still waits, to open the starter again")
         await guests.resumePending()
         XCTAssertFalse(registry.apps.contains { $0.membershipID == membershipID })
         await NodeManager.shared.removeGuest(membershipID)

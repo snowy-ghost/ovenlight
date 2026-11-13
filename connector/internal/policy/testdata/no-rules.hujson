@@ -1,0 +1,8 @@
+{
+	"tagOwners": {
+		"tag:server": ["autogroup:admin"],
+	},
+	"ssh": [
+		{"action": "check", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot"]},
+	],
+}

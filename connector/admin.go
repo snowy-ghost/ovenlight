@@ -65,7 +65,7 @@ func (n *appNode) adminHandler() http.Handler {
 		writeJSON(w, http.StatusOK, res.view())
 	})
 	mux.HandleFunc("DELETE /v1/invites/{id}", func(w http.ResponseWriter, r *http.Request) {
-		inv, err := d.cancelInvite(r.PathValue("id"))
+		inv, _, err := d.cancelInvite(r.PathValue("id"))
 		if errors.Is(err, errNoInvite) {
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
 			return
@@ -97,6 +97,8 @@ func (n *appNode) adminHandler() http.Handler {
 		switch {
 		case errors.Is(err, errNoGuestDevice):
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		case errors.Is(err, errNotMoved):
+			writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 		case err != nil:
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 		default:
@@ -138,9 +140,6 @@ func (n *appNode) adminHandler() http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d != nil {
-			defer d.noteRequest()()
-		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		var c caller
@@ -149,7 +148,7 @@ func (n *appNode) adminHandler() http.Handler {
 				orDash(c.logName()), orDash(string(c.Role)))
 		}()
 		// Before asking who is calling, so another site's page learns nothing of it.
-		if status, msg := n.checkRequest(r); status != 0 {
+		if _, status, msg := n.checkRequest(r); status != 0 {
 			writeError(rec, status, codeBadRequest, msg)
 			return
 		}
@@ -157,6 +156,9 @@ func (n *appNode) adminHandler() http.Handler {
 		if !ok || c.Role != RoleOwner {
 			writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner only")
 			return
+		}
+		if d != nil {
+			defer d.noteRequest()()
 		}
 		rec.Header().Set(versionHeader, version())
 		switch {

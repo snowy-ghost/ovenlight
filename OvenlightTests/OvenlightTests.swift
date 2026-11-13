@@ -2759,14 +2759,14 @@ final class MembershipStoreLoadTests: XCTestCase {
         }
         let first = invite("notes", to: "Sam"), trial = invite("box", to: "", trial: true), later = invite("chores", to: "Sam")
         await guests.accept(first)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first))
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, false)
         await guests.accept(trial)
-        XCTAssertEqual(guests.membershipID(for: trial.invite), membershipID, "the same network's membership")
+        XCTAssertEqual(guests.membershipID(for: trial), membershipID, "the same network's membership")
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the trial invite didn't mark it")
         await guests.accept(later)
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the plain invite cleared the mark")
-        for invite in [first, trial, later] { await guests.cancel(invite.invite) }
+        for invite in [first, trial, later] { await guests.cancel(invite) }
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -2963,6 +2963,29 @@ final class LockTimingTests: XCTestCase {
         app.didEnterBackground()
         now += .seconds(30)
         XCTAssertFalse(launch().isLocked, "a delay: quit 30 seconds after it left the front")
+    }
+
+    /// Locking stops every page's microphone and camera, by hand and as Ovenlight comes back
+    /// past its delay. An unlock stops nothing.
+    func testLockingStopsEveryPagesCapture() async {
+        var now = ContinuousClock.now
+        let lock = LockManager(now: { now }, defaults: .throwaway(for: self))
+        let previous = lock.lockAfterSeconds
+        defer { lock.lockAfterSeconds = previous }
+        lock.lockAfterSeconds = 60
+        var stops = 0
+        lock.didLock = { stops += 1 }
+        await lock.unlock(with: FakeFaceID())
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertEqual(stops, 0, "an unlock stopped capture")
+        lock.lock()
+        XCTAssertEqual(stops, 1, "locked by hand")
+        await lock.unlock(with: FakeFaceID())
+        lock.didEnterBackground()
+        now += .seconds(60)
+        lock.willBecomeActive()
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertEqual(stops, 2, "locked on coming back")
     }
 
     func testAnEmptyNodeFolderOrListIsNothingToLock() throws {

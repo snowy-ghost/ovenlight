@@ -125,6 +125,9 @@ func cmdShare(args []string) error {
 		case n > 1:
 			fmt.Printf("%d devices that joined with it keep the app. To remove them too: ovenlight revoke %s\n", n, reply.Invite.ID)
 		}
+		for _, e := range reply.CancelErrors {
+			fmt.Printf("Warning: %s\n", e)
+		}
 		return nil
 	}
 
