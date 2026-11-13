@@ -48,6 +48,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	f.Policy = writtenPolicy(t, "coach")
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}

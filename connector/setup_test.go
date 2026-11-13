@@ -748,6 +748,7 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 		t.Errorf("the state of a node still in the tailnet: %v", err)
 	}
 
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -805,6 +806,7 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 	}
 
 	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: run.stateDir}
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}

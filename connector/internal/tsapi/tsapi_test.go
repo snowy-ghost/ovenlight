@@ -261,6 +261,24 @@ func TestCredentialsFile(t *testing.T) {
 	}
 }
 
+// A stored http API URL is for development, as `auth set --api-url` is: it loads only with
+// OVENLIGHT_DEV=1.
+func TestStoredHTTPAPIURLNeedsDev(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg", "credentials.json")
+	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-x", BaseURL: "http://127.0.0.1:8080"}
+	if err := tsapi.SaveCredentials(path, creds); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OVENLIGHT_DEV", "")
+	if _, err := tsapi.LoadCredentials(path); err == nil || !strings.Contains(err.Error(), "OVENLIGHT_DEV=1") {
+		t.Errorf("http API URL without OVENLIGHT_DEV: err = %v", err)
+	}
+	t.Setenv("OVENLIGHT_DEV", "1")
+	if got, err := tsapi.LoadCredentials(path); err != nil || got != creds {
+		t.Errorf("with OVENLIGHT_DEV=1: %v %v", got, err)
+	}
+}
+
 // An OAuth client an earlier connector stored is refused with ErrOAuthClient, not taken for a
 // damaged file, and its secret goes in no error.
 func TestCredentialsFileFromAnOAuthClient(t *testing.T) {
