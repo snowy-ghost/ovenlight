@@ -1610,12 +1610,24 @@ func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
 		t.Errorf("doctor: %+v", c)
 	}
 
-	// auth set refuses before it asks for the secret, so it writes nothing there.
+	// auth set refuses before it asks for the secret, so it writes nothing there, though
+	// standard input holds one the API takes.
 	creds := credentialsPath(d.configPath)
 	if err := os.Remove(creds); err != nil {
 		t.Fatal(err)
 	}
-	err := cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(f.Token + "\n")
+	w.Close()
+	was := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = was; r.Close() })
+	_, _, err = captureOutput(t, func() error {
+		return cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	})
 	if err == nil || err.Error() != want {
 		t.Errorf("auth set: %v", err)
 	}
