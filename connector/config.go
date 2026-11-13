@@ -161,8 +161,7 @@ func madeAfterCheck(configPath string) error {
 }
 
 // readyConfigFolder is each load's check of the config folder. The default one is made the
-// owner's alone first, as the state folder is, so no folder a default install has can be
-// refused. One named with --config may be a folder the person keeps open to others on
+// owner's alone first where only reading is open, as the state folder is (see ownFolder). One named with --config may be a folder the person keeps open to others on
 // purpose, such as a project's, so it is only checked.
 func readyConfigFolder(configPath string) (missing bool, err error) {
 	if filepath.Clean(configPath) == filepath.Clean(defaultConfigPath()) {
@@ -176,7 +175,11 @@ type configFolderError struct{ error }
 
 func (e configFolderError) Unwrap() error { return e.error }
 
-const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
+const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + changedAdvice
+
+// changedAdvice follows the advice in each refusal of a folder others can write into: the
+// connector leaves such a folder as found, and making it private keeps what was put there.
+const changedAdvice = ". If you didn't open it up, another account may have changed its files: remove it and set up again"
 
 // refused ends err, a folder check's refusal, with advice, which starts ", so", and for
 // an access list (see jsonfile.AccessListError) the command that shows the list and the

@@ -128,8 +128,10 @@ if [ ! -f "$prebuilt" ] && ! command -v go >/dev/null; then
   exit 1
 fi
 
+# A state folder this makes is yours alone. One it finds stays as it is: the connector
+# judges it at its start, and refuses one another account could have changed.
+[ -d "$support" ] || { mkdir -p "$support" && chmod 700 "$support"; }
 mkdir -p "$support/bin" "$(dirname "$log")"
-chmod 700 "$support"
 # The logs name guests and devices; only you read them.
 (umask 077 && touch "$log")
 chmod 600 "$log"

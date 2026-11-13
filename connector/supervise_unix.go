@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// noFollow opens an app's log only when the name isn't a link, which someone else could
+// have left pointing at a file of the owner's.
+const noFollow = syscall.O_NOFOLLOW
+
 // shellCommand runs an app's command with sh. The supervisor gives it the environment of
 // the user's login shell (see loginEnv), not the login shell itself: what a login shell's
 // profile starts, such as an ssh-agent, would escape the app's process group, and a start
