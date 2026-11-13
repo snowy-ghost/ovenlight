@@ -232,6 +232,62 @@ func TestWriteStarterRefusesALink(t *testing.T) {
 	}
 }
 
+// A folder another account holds in a sticky parent, as in /tmp, is theirs to swap for a
+// link to an empty folder of the owner's once new has looked at it. new judges what it
+// looked at, so the swap gets past no check and nothing is written through the link,
+// which that account could later point at its own code. The folder is open to others'
+// writes, standing in for another account's, since a test can't make one.
+func TestWriteStarterRefusesAFolderSwappedAfterTheLook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need privileges on Windows, and a parent others can write into is refused")
+	}
+	parent, target := t.TempDir(), t.TempDir()
+	if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "list")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func()) { afterFolderLook = f }(afterFolderLook)
+	afterFolderLook = func() {
+		if err := os.Rename(dir, dir+".old"); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(target, dir); err != nil {
+			t.Error(err)
+		}
+	}
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	want := dir + " is a folder other users can write into (mode -rwxrwxrwx), so they could change the app's code: choose another name, or another folder with --dir"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Errorf("wrote through the link: %d entries", len(entries))
+	}
+}
+
+// A folder of the owner's that can't be opened is refused with why, not as one other
+// accounts could change.
+func TestWriteStarterSaysWhyAFolderWontOpen(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder its owner can't read, which Windows and root don't have")
+	}
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := os.Mkdir(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	if !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "could change") {
+		t.Errorf("err = %v, want permission denied as it is", err)
+	}
+}
+
 // A name that something already holds, which reading it as a folder can take for a
 // missing one, as a link to nothing, is refused and left as it is.
 func TestNewLeavesALinkToNothing(t *testing.T) {

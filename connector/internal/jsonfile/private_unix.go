@@ -3,6 +3,7 @@
 package jsonfile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -64,20 +65,46 @@ func CheckParentOf(dir string, uid int) error {
 	return checkFolder(dir, uid, true)
 }
 
+// OpenFolderOf opens dir and refuses it as CheckFolderOf does, judging the folder it
+// opened rather than the name, and refuses a link or a file there with ErrNotFolder. Read
+// the folder through what it returns: a name another account swaps meanwhile, as it can
+// its own entry in a sticky parent, then gets past no check.
+func OpenFolderOf(dir string, uid int) (*os.File, error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) { // macOS says ENOTDIR for a link
+		return nil, ErrNotFolder
+	} else if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		err = checkFolderInfo(dir, info, uid, false)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func checkFolder(dir string, uid int, parent bool) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
 	}
+	return checkFolderInfo(dir, info, uid, parent)
+}
+
+func checkFolderInfo(dir string, info os.FileInfo, uid int, parent bool) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
-		return fmt.Errorf("%s is another user's folder", dir)
+		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
 	if parent && info.Mode()&os.ModeSticky != 0 {
 		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
-		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, perm)
+		return notPrivate(fmt.Sprintf("%s is a folder other users can write into (mode %v)", dir, perm))
 	}
 	return nil
 }

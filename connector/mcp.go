@@ -261,21 +261,37 @@ func ownCopy(app App, quote func(string) string) string {
 		return ""
 	}
 	all, _ := listeners(app.Port)
-	what := ""
-	if l, _ := heldBy(all, func(int) bool { return false }); l != nil {
-		what = fmt.Sprintf(" (%s, pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
-	} else if len(all) > 0 {
+	l, _ := heldBy(all, func(int) bool { return false })
+	if l == nil && len(all) > 0 {
 		return ""
 	}
-	return fmt.Sprintf("Something already answers on port %d%s, probably the person's own copy: they stop it (Ctrl-C in its terminal) before running this, "+
-		"since the connector runs its own on the same port.", app.Port, what)
+	return ownCopyNote(app.Port, l, quote)
+}
+
+// ownCopyNote is ownCopy's note for l, what listens on port, or nil when lsof names
+// nothing there.
+func ownCopyNote(port int, l *listener, quote func(string) string) string {
+	if l != nil && l.pid == 0 {
+		return fmt.Sprintf("Another user's process already answers on port %d: it isn't this user's to stop, so the person asks whoever runs it to before running this, "+
+			"or the app moves to a port of its own, since the connector runs its own copy on the same port.", port)
+	}
+	what := "Something"
+	if l != nil {
+		what = l.who(quote)
+	}
+	return fmt.Sprintf("%s already answers on port %d, probably the person's own copy: they stop it (Ctrl-C in its terminal) before running this, "+
+		"since the connector runs its own on the same port.", what, port)
 }
 
 // personFixes makes the person's the findings this server, which runs no commands, can't
 // act on: starting an app without a command (how says how the connector comes to run
-// it), stopping a copy that holds the port or listens beside the connector's, and moving
-// the app out of a temporary folder.
+// it), stopping a copy that holds the port, listens beside the connector's or on an
+// address the network reaches, and moving the app out of a temporary folder.
 func personFixes(p *paths, checks []Check, app App, how string) {
+	other := "publish the app on a port of its own (the publish tool's port)"
+	if app.Shareable {
+		other = "the person gives the app a port of its own, in a terminal: " + republish(p, app.Slug) + " --port <n>"
+	}
 	for i, c := range checks {
 		if c.App != app.Slug || c.Status == statusOK {
 			continue
@@ -288,11 +304,12 @@ func personFixes(p *paths, checks []Check, app App, how string) {
 			}
 			checks[i].Fix = fmt.Sprintf("Nothing runs %s: the person starts it, or has the connector run it. If it listens on another port, publish that port. %s", app.Name, how)
 		case "port-in-use":
-			other := "publish the app on a port of its own (the publish tool's port)"
-			if app.Shareable {
-				other = "the person gives the app a port of its own, in a terminal: " + republish(p, app.Slug) + " --port <n>"
-			}
 			checks[i].Fix = "If it's the person's own copy, they stop it (Ctrl-C in its terminal), and the connector starts its own. If it's another program, " + other + ". Otherwise the logs tool says why the connector's copy isn't staying up."
+		case "port-choice":
+			if c.Status != statusFail { // AirPlay Receiver, fixed by publishing another port
+				continue
+			}
+			checks[i].Fix = "If it's the person's own older copy, they stop it (Ctrl-C in its terminal). If it's another program, " + other + "."
 		case "port-beside-copy":
 			checks[i].Fix = "If it's the person's own copy, they stop it (Ctrl-C in its terminal), since two copies share the data file."
 		case "temporary-folder":
