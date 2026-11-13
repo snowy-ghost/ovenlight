@@ -29,7 +29,7 @@ func (d *daemon) api() (controlAPI, error) {
 	if d.dev.Headscale != "" {
 		return headscaleAPI{bin: d.dev.Headscale, config: d.dev.HeadscaleConfig}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if d.dev.Headscale != "" {
 		return tsapi.Key{}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Key{}, nil
 	}
@@ -177,11 +177,11 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 		}
 		reply.Share = &res
 	case "share-cancel":
-		inv, err := d.cancelInvite(req.ID)
+		inv, errs, err := d.cancelInvite(req.ID)
 		if err != nil {
 			return fail(err)
 		}
-		reply.Invite = &inv
+		reply.Invite, reply.CancelErrors = &inv, errs
 		d.sh.mu.Lock()
 		reply.StillJoined = d.sh.st.activeOn(inv.ID)
 		d.sh.mu.Unlock()
@@ -496,13 +496,14 @@ var errNoInvite = errors.New("no unused invite")
 // cancelInvite withdraws an open invite and deletes its key. Devices that claimed a
 // review invite before keep the app until they are revoked. The invite it returns
 // keeps its KeyID while the key couldn't be deleted: until the sync manages it, the key
-// can still join the tailnet, though the connector refuses its claim.
-func (d *daemon) cancelInvite(id string) (Invite, error) {
+// can still join the tailnet, though the connector refuses its claim. What it couldn't
+// change in the tailnet comes back as a revoke's Errors do.
+func (d *daemon) cancelInvite(id string) (Invite, []string, error) {
 	d.sh.mu.Lock()
 	p := d.sh.st.invite(id)
 	if p == nil || p.State != inviteSent {
 		d.sh.mu.Unlock()
-		return Invite{}, fmt.Errorf("%w %q", errNoInvite, id)
+		return Invite{}, nil, fmt.Errorf("%w %q", errNoInvite, id)
 	}
 	p.State = inviteCanceled
 	inv := d.sh.st.counted(*p)
@@ -510,23 +511,19 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 	err := d.sh.saveLocked()
 	d.sh.mu.Unlock()
 	if err != nil {
-		return inv, err
+		return inv, nil, err
 	}
+	var errs []string
 	if inv.KeyID != "" || len(reach) > 0 {
-		if api, err := d.api(); err == nil {
-			ctx, cancel := apiContext()
-			defer cancel()
-			if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
-				inv.KeyID = ""
-			}
-			// Devices given this app's tag for the invite lose it again.
-			d.retag(ctx, api, reach, false)
-		}
+		// Devices given this app's tag for the invite lose it again.
+		invs := []Invite{inv}
+		_, _, errs = d.followInTailnet(invs, reach)
+		inv = invs[0]
 	}
 	log.Printf("invite %s for %q canceled", id, inv.To)
 	d.sweepCopies() // its starter copy
 	d.pilot.pokeMailbox()
-	return inv, nil
+	return inv, errs, nil
 }
 
 // deleteInviteKey deletes the key of an invite that can't be used any more and clears
@@ -824,24 +821,32 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	d.sweepCopies()
 	d.sweepPush(nil)
 	d.pilot.pokeMailbox()
+	var errs []string
+	res.Deleted, res.Retagged, errs = d.followInTailnet(res.Canceled, devices)
+	res.Errors = append(res.Errors, errs...)
+	return res, nil
+}
+
+// followInTailnet brings the tailnet in line with a revoke or cancel already in force
+// here: it deletes the canceled invites' keys, clearing KeyID in invs for each one
+// deleted, and retags devices. What it can't change comes back worded for the owner.
+func (d *daemon) followInTailnet(invs []Invite, devices []string) (deleted, retagged, errs []string) {
 	api, err := d.api()
 	if err != nil {
-		res.Errors = append(res.Errors, "blocked here, but can't change the devices in the tailnet: "+err.Error())
-		return res, nil
+		return nil, nil, []string{"blocked here, but can't change the devices in the tailnet: " + err.Error()}
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	for i, inv := range res.Canceled {
+	for i, inv := range invs {
 		if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
-			res.Canceled[i].KeyID = ""
+			invs[i].KeyID = ""
 		}
 	}
-	var errs []string
-	res.Deleted, res.Retagged, errs = d.retag(ctx, api, devices, false)
-	for _, e := range errs {
-		res.Errors = append(res.Errors, "blocked here, but "+e)
+	deleted, retagged, errs = d.retag(ctx, api, devices, false)
+	for i, e := range errs {
+		errs[i] = "blocked here, but " + e
 	}
-	return res, nil
+	return deleted, retagged, errs
 }
 
 // moveResult is a guest device moved to another person: the names it had and has, the
@@ -1392,12 +1397,14 @@ func policyWarning(risks []string) string {
 const phonePolicyWarning = "Your tailnet policy lets guest devices reach more than their apps: run ovenlight doctor on your computer to see what to change."
 
 // policyFix is the manual edit that keeps guest devices to their apps again, for the risks
-// policy.GuestExposure found, naming the open links anyone holding them can join with.
+// policy.GuestExposure found, naming the open links anyone holding them can join with. A
+// policy with no rules has one way out: revoking the guests can't clear it while an app is
+// shareable, since the check counts that app's next guests (prospectiveTags).
 func policyFix(st *sharingState, risks []string) string {
 	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
 	if slices.Contains(risks, policy.NoRulesReason) {
 		fix = "In the Tailscale admin console (Access controls), add the rule a new tailnet starts with, " + policy.AllowAllGrant +
-			", and run `ovenlight setup-sharing`, which narrows it so your devices still reach each other and the people you share devices with keep their access, while guest devices get none of it. Or revoke every guest (`ovenlight revoke <name>`) and cancel their open invites (`ovenlight share --cancel <id>`). "
+			", and run `ovenlight setup-sharing`, which narrows it so your devices still reach each other and the people you share devices with keep their access, while guest devices get none of it. "
 		if len(risks) > 1 {
 			fix += "Make the change each other finding names. "
 		}

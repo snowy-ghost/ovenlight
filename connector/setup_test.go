@@ -487,6 +487,28 @@ func TestChooseOwner(t *testing.T) {
 	}
 }
 
+// The label guests see follows the rules of every name the owner types. One saved before
+// the rule is kept as it is, and doctor names it.
+func TestOwnerLabelFollowsTheNameRules(t *testing.T) {
+	cfg := &Config{Owner: "me@example.com"}
+	for _, bad := range []string{"\u3164", "\u2800\u2800", "\u200b", "=?utf-8?q?Sam?=", "-Sam", "Sa\u202em", strings.Repeat("a", 65)} {
+		if _, _, err := chooseOwner("", bad, cfg, nil); err == nil || !strings.Contains(err.Error(), "--owner-label") {
+			t.Errorf("label %q: err = %v", bad, err)
+		}
+	}
+	if _, label, err := chooseOwner("", "Sam \U0001F469\u200d\U0001F373", cfg, nil); err != nil || label != "Sam \U0001F469\u200d\U0001F373" {
+		t.Errorf("a label with an emoji: %q %v", label, err)
+	}
+	saved := &Config{Owner: "me@example.com", OwnerLabel: "\u3164"}
+	if _, label, err := chooseOwner("", "", saved, nil); err != nil || label != "\u3164" {
+		t.Errorf("a saved label: %q %v", label, err)
+	}
+	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil), "sharing-owner-label")
+	if c.Status != statusWarn || !strings.Contains(c.Message, "no visible characters") || !strings.Contains(c.Fix, "--owner-label") {
+		t.Errorf("doctor: %+v", c)
+	}
+}
+
 // publish --shareable: the delta for one app, applied only after yes, with the same
 // validate, If-Match, read-back and health check; unpublishing takes it out again.
 func TestPublishShareableAppliesTheAppsDelta(t *testing.T) {

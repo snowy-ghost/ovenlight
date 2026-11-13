@@ -445,6 +445,7 @@ func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 // Every build of the connector, the release's, both installers' from a checkout and the
 // e2e's, takes its tags from connector/build-tags, so none can build without the ones that
 // keep guests to the app. The e2e builds all go through buildConnector, which reads them.
+// The sources are read with LF line endings, whatever core.autocrlf made of the checkout.
 func TestBuildsReadTheReleaseTags(t *testing.T) {
 	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
 	for _, name := range []string{"install.sh", "install.ps1", "../scripts/release-connector.sh"} {
@@ -452,7 +453,7 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		script := string(b)
+		script := strings.ReplaceAll(string(b), "\r\n", "\n")
 		lines := 0
 		for _, line := range strings.Split(script, "\n") {
 			if !strings.Contains(line, "go build -") {
@@ -483,7 +484,7 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		src := string(b)
+		src := strings.ReplaceAll(string(b), "\r\n", "\n")
 		if h := helper.FindString(src); h != "" {
 			reads = strings.Contains(h, `"build-tags"`) && strings.Contains(h, `"-tags", tags`)
 			src = strings.Replace(src, h, "", 1)

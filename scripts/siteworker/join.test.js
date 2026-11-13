@@ -46,6 +46,16 @@ test("on open.ovenlight.app an Android phone gets Open in Ovenlight with its que
   assert.equal(el("have").hidden, false);
 });
 
+test("a name with no visible character is missing, so Someone, the slug or no name stands in", () => {
+  const blank = "#app=echo-board&control=c&host=h&invite=i&key=k&name=%E2%A0%80&owner=%E3%85%A4&to=%E3%85%A4&v=1";
+  const el = page("ovenlight.app", iPhone, blank);
+  assert.equal(el("title").textContent, "Someone invited you to echo-board");
+  assert.equal(el("for").hidden, true);
+  const named = page("ovenlight.app", iPhone, "#app=echo-board&control=c&host=h&invite=i&key=k&name=Echo+Board&owner=%0ARi%07ley+&to=Sam+Lee&v=1");
+  assert.equal(named("title").textContent, "Riley invited you to Echo Board");
+  assert.equal(named("for").textContent, "This invite is for Sam Lee.");
+});
+
 test("a trial's link says the app runs on a 7-day trial server, and others keep the usual line", () => {
   const trial = "#app=notes&control=https%3A%2F%2Fa.ts.net&host=h&invite=i&key=k&name=Notes&owner=Riley&to=Kim&trial=1&v=1";
   assert.equal(page("ovenlight.app", iPhone, trial)("about").textContent,

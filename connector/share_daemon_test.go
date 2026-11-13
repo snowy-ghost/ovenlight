@@ -398,7 +398,7 @@ func TestReviewInviteExpiry(t *testing.T) {
 	if code, _ := claim(t, d, samDev, link.Key); code != 200 {
 		t.Fatalf("claim: %d", code)
 	}
-	if _, err := d.cancelInvite(res.Invite.ID); err != nil {
+	if _, _, err := d.cancelInvite(res.Invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !f.Keys[1].Deleted {
@@ -507,7 +507,7 @@ func TestCancelDeletesTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv, err := d.cancelInvite(res.Invite.ID)
+	inv, _, err := d.cancelInvite(res.Invite.ID)
 	if err != nil || inv.State != inviteCanceled || !f.Keys[0].Deleted || inv.KeyID != "" || !strings.Contains(keyFate(inv), "no longer works") {
 		t.Errorf("cancel: %+v %v, key deleted %v", inv, err, f.Keys[0].Deleted)
 	}
@@ -708,20 +708,22 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	}
 }
 
-// A policy with no rules has no rule to change: doctor and a refused invite give the way
-// out, the allow-all grant for setup-sharing to narrow, or revoking the guests.
+// A policy with no rules has no rule to change, and while an app is shareable it counts
+// that app's next guests, so revoking every guest can't clear it: with no guest and no
+// open invite, doctor and a refused invite still fail it and give the one way out, the
+// allow-all grant for setup-sharing to narrow.
 func TestNoRulesPolicyNamesTheWayOut(t *testing.T) {
 	d, f := testDaemon(t)
 	f.SetPolicy([]byte(`{"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"]}}`))
 	f.Mu.Lock()
-	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
 	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy")
 	_, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
 	for what, text := range map[string]string{"doctor": c.Message + "\n" + c.Fix, "invite": fmt.Sprint(err)} {
 		if !strings.Contains(text, "neither acls nor grants") || !strings.Contains(text, policy.AllowAllGrant) ||
-			!strings.Contains(text, "ovenlight setup-sharing") || !strings.Contains(text, "ovenlight revoke") || strings.Contains(text, "change its source") {
+			!strings.Contains(text, "ovenlight setup-sharing") || strings.Contains(text, "revoke") || strings.Contains(text, "change its source") {
 			t.Errorf("%s: %s", what, text)
 		}
 	}
@@ -925,7 +927,7 @@ func TestOnlyShareableAppsVouchForATailnet(t *testing.T) {
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), other.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
-	if inv, err := d.cancelInvite(kim.Invite.ID); err != nil || inv.KeyID == "" || !strings.Contains(keyFate(inv), "stays usable") {
+	if inv, _, err := d.cancelInvite(kim.Invite.ID); err != nil || inv.KeyID == "" || !strings.Contains(keyFate(inv), "stays usable") {
 		t.Errorf("cancel: %+v %v says %q", inv, err, keyFate(inv))
 	}
 	if msg := d.syncOnce(); !strings.Contains(msg, "another tailnet") || keyDeleted(d, kim.Invite.ID) {
@@ -1184,6 +1186,47 @@ func TestFeedbackIsStoredWithScreenshot(t *testing.T) {
 	d.handleFeedback(rec, httptest.NewRequest("POST", feedbackPath, strings.NewReader(`{"note": ""}`)), caller{Identity: ownerID, Role: RoleOwner}, d.cfg.Apps[0])
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("empty feedback accepted: %d", rec.Code)
+	}
+}
+
+// A screenshot no saved record names, left by a crash between its write and the save or
+// by a save that failed, is removed when the sharing state opens, so the inbox's bound
+// covers every file in its folder.
+func TestOpeningSharingSweepsStrayScreenshots(t *testing.T) {
+	state := t.TempDir()
+	dir := feedbackDir(state)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kept.png", "stray.png"} {
+		writeFile(t, filepath.Join(dir, name), "png")
+	}
+	st := sharingState{Feedback: []Feedback{{ID: "kept", Screenshot: "kept.png", ScreenshotBytes: 3}, {ID: "note"}}}
+	if err := jsonfile.Save(sharingPath(state), &st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSharing(state); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "kept.png")) || exists(filepath.Join(dir, "stray.png")) {
+		t.Errorf("kept.png there: %v, stray.png there: %v; want only kept.png", exists(filepath.Join(dir, "kept.png")), exists(filepath.Join(dir, "stray.png")))
+	}
+}
+
+// With no records file to read, nothing says which screenshots are stray: a start that
+// finds sharing.json gone keeps the screenshots for the owner to look at.
+func TestOpeningSharingWithoutRecordsKeepsScreenshots(t *testing.T) {
+	state := t.TempDir()
+	dir := feedbackDir(state)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "shot.png"), "png")
+	if _, err := openSharing(state); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "shot.png")) {
+		t.Error("shot.png was swept with no sharing.json read")
 	}
 }
 
@@ -1511,6 +1554,148 @@ func TestReloadFailedStartDeletesKey(t *testing.T) {
 	}
 }
 
+// A config folder others can write into, where they could put their own commands in
+// place of the owner's, is refused at each load before anything in it is read, and the
+// apps already running keep the config they were given.
+func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, _ := testDaemon(t)
+	cfg := d.cfg
+	cfg.Apps = append(slices.Clone(cfg.Apps), App{Name: "Notes", Slug: "notes", Port: 4400, Run: "./planted", Dir: t.TempDir()})
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Fatalf("reload: %v, want %s", err, want)
+	}
+	if len(d.config().Apps) != 1 || d.node("notes") != nil {
+		t.Errorf("the refused config was applied: %+v", d.config().Apps)
+	}
+	// A folder named with --config is only checked, never changed.
+	if info, err := os.Stat(filepath.Dir(d.configPath)); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o777) {
+		t.Errorf("the --config folder was changed: %v %v", info.Mode(), err)
+	}
+}
+
+// The API credential in a config folder others can write into is neither read nor
+// written, with the sentence each load gives: whoever can write the folder could put a
+// credential for a tailnet of their choosing in its place, whatever the file's own mode.
+func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, f := testDaemon(t)
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+
+	if got := d.syncOnce(); got != want {
+		t.Errorf("sync round: %q, want %q", got, want)
+	}
+	if got := d.guestList().SyncError; got != want {
+		t.Errorf("the guest list's sync error: %q", got)
+	}
+	if _, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("invite: %v", err)
+	}
+	if n := f.RequestCount(""); n != 0 {
+		t.Errorf("%d requests went to the API: %v", n, f.Requests)
+	}
+
+	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil)
+	if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" }); i < 0 {
+		t.Errorf("doctor: no credential check in %+v", checks)
+	} else if c := checks[i]; c.Status != statusFail || c.Message != want || c.Fix != "" {
+		t.Errorf("doctor: %+v", c)
+	}
+
+	// auth set refuses before it asks for the secret, so it writes nothing there, though
+	// standard input holds one the API takes.
+	creds := credentialsPath(d.configPath)
+	if err := os.Remove(creds); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(f.Token + "\n")
+	w.Close()
+	was := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = was; r.Close() })
+	_, _, err = captureOutput(t, func() error {
+		return cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	})
+	if err == nil || err.Error() != want {
+		t.Errorf("auth set: %v", err)
+	}
+	if _, err := os.Stat(creds); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("auth set saved: %v", err)
+	}
+}
+
+// share --cancel says what it couldn't change in the tailnet, in a revoke's words, when the
+// API can't be used: here the config folder is refused, so the canceled link's key stays.
+func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, f := testDaemon(t)
+	sam, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	out, _, err := captureOutput(t, func() error { return cmdShare([]string{"--cancel", sam.Invite.ID, "--state", state}) })
+	if err != nil || !strings.Contains(out, "the key stays usable") ||
+		!strings.Contains(out, "Warning: blocked here, but can't change the devices in the tailnet: "+want) {
+		t.Errorf("share --cancel (%v) said:\n%s", err, out)
+	}
+	if n := f.RequestCount("DELETE"); n != 0 {
+		t.Errorf("%d deletes reached the API", n)
+	}
+}
+
+// The default config folder is made the owner's alone at each load, as the state folder is
+// at each start, so a default install is never refused, whatever made its folder.
+func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root and Windows leave the folder alone")
+	}
+	d, _ := testDaemon(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	d.configPath = defaultConfigPath()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(d.configPath)
+	for _, mode := range []os.FileMode{0o775, 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.reload(); err != nil {
+			t.Errorf("%v: %v", mode, err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
+		}
+	}
+}
+
 // While a reload waits on the API for a new node's key, readers still answer, and a
 // conversion and the next reload wait for it, so the second reload mints only after the
 // first is done. (Unit tests run no tsnet, so the new node fails to start and its keys
@@ -1767,7 +1952,9 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 	}
 }
 
-func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
+// A shareable app's port, name and listing are what guests reach and see, so MCP changes
+// none of them.
+func TestMCPCannotRepointRenameOrUnpublishASharedApp(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
 	cfg := &Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}, Owner: "alex@example.com"}
@@ -1780,6 +1967,13 @@ func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
 	}
 	if got, _ := LoadConfig(p.config); got.Apps[0].Port != 4317 {
 		t.Error("the port changed")
+	}
+	_, err = callTool("publish", json.RawMessage(`{"name": "Claim Your Prize", "slug": "coach"}`), p)
+	if want := "Coach is shareable, so its name can only be changed in a terminal: ovenlight publish --slug coach --name '<name>'"; err == nil || err.Error() != want {
+		t.Fatalf("rename: err = %v, want %s", err, want)
+	}
+	if got, _ := LoadConfig(p.config); got.Apps[0].Name != "Coach" {
+		t.Error("the name changed")
 	}
 	_, err = callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	if err == nil || !strings.Contains(err.Error(), "can only be unpublished in a terminal") {
@@ -2169,7 +2363,7 @@ func TestCancelUntagsTheExistingDevice(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
 	f.Mu.Unlock()
 	res, _ = d.createInvite(guestRef{To: "Sam", Existing: true}, "notes", "terminal", false)
-	if _, err := d.cancelInvite(res.Invite.ID); err != nil {
+	if _, _, err := d.cancelInvite(res.Invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.Devices[0].Tags; !reflect.DeepEqual(got, []string{guestTag}) {
@@ -2220,7 +2414,7 @@ func TestSyncRetriesInviteKeyDeletion(t *testing.T) {
 	f.Mu.Lock()
 	f.Token = "tskey-api-other" // the stored token no longer works
 	f.Mu.Unlock()
-	inv, err := d.cancelInvite(kim.Invite.ID)
+	inv, _, err := d.cancelInvite(kim.Invite.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

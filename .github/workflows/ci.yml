@@ -79,7 +79,7 @@ jobs:
   # uninstall, uninstall --purge. On Windows the script builds from source. A reinstall
   # drops an update's trial and the binary it would roll back to, and an uninstall the
   # updater's binaries and the Keep Warm copies, and both keep the updater's state. Then
-  # the updater end to end, on macOS too, which also dry-runs the release scripts.
+  # the updater end to end, on macOS too.
   install:
     strategy:
       fail-fast: false
@@ -170,10 +170,6 @@ jobs:
           Check ($LASTEXITCODE -eq 0) 'uninstall failed'
           Check (-not (Get-ScheduledTask ovenlight -ErrorAction SilentlyContinue)) 'task left behind'
           Check (-not (Test-Path "$env:LOCALAPPDATA\ovenlight")) 'folder left behind'
-      # The release scripts' dry runs, with the BSD sed and date of the Macs that release.
-      - name: Release scripts
-        if: runner.os == 'macOS'
-        run: scripts/test-connector-release.sh
       # The connector is a launchd agent of the login session, so this runner can run it
       # only if it has one.
       - name: launchd's user domain
@@ -192,6 +188,19 @@ jobs:
             export XDG_RUNTIME_DIR
           fi
           OVENLIGHT_E2E_UPDATE=1 go test -tags e2e ./e2e -run TestUpdate -v -count=1 -timeout 55m
+
+  # The release scripts' dry runs on the newest macOS, which the Air that signs runs, with
+  # its BSD sed and date and a Command Line Tools git that takes GIT_ATTR_SOURCE.
+  release-scripts:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: connector/go.mod
+          cache-dependency-path: connector/go.sum
+      - run: scripts/test-connector-release.sh
 
   e2e:
     runs-on: ubuntu-24.04

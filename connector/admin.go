@@ -65,7 +65,7 @@ func (n *appNode) adminHandler() http.Handler {
 		writeJSON(w, http.StatusOK, res.view())
 	})
 	mux.HandleFunc("DELETE /v1/invites/{id}", func(w http.ResponseWriter, r *http.Request) {
-		inv, err := d.cancelInvite(r.PathValue("id"))
+		inv, _, err := d.cancelInvite(r.PathValue("id"))
 		if errors.Is(err, errNoInvite) {
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
 			return
@@ -140,9 +140,6 @@ func (n *appNode) adminHandler() http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d != nil {
-			defer d.noteRequest()()
-		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		var c caller
@@ -159,6 +156,9 @@ func (n *appNode) adminHandler() http.Handler {
 		if !ok || c.Role != RoleOwner {
 			writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner only")
 			return
+		}
+		if d != nil {
+			defer d.noteRequest()()
 		}
 		rec.Header().Set(versionHeader, version())
 		switch {

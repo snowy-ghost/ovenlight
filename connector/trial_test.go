@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -550,6 +551,27 @@ func TestTrialDeadline(t *testing.T) {
 	tr.pass(10 * time.Minute)
 	if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "1.2.0's updater didn't start") || len(tr.exits) != 1 {
 		t.Errorf("no updater: %+v", f)
+	}
+}
+
+// A release on trial that is refused its config folder rolls back at once, with the
+// folder's sentence as the reason, rather than serving nothing for the whole trial and
+// then blaming the apps.
+func TestTrialEndsWhenItsConfigFolderIsRefused(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	d, _ := testDaemon(t)
+	d.trial = tr.trial
+	tr.attach(d)
+	want := errorText(errors.New(openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice))
+	d.reloadLogged("config")
+	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+	if len(tr.exits) != 1 || tr.exits[0] != "rolled back to 1.1.5" || tr.running() {
+		t.Errorf("exits %q, running %v", tr.exits, tr.running())
 	}
 }
 

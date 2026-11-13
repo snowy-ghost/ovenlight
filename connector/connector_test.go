@@ -1496,12 +1496,18 @@ func TestKeyExpiryOffForBrowserLogins(t *testing.T) {
 
 // withoutTerminal gives the tests no terminal on standard input, as an agent's shell runs
 // commands, also when the test binary runs from a console, which go test doesn't give it.
-// Each TestMain calls it, and a test that wants input sets os.Stdin itself.
+// Each TestMain calls it, and a test that wants input sets os.Stdin itself. Where the test
+// can't open the null device, as an AppContainer child couldn't on CI's Windows Server
+// runner, standard input is an empty pipe, no terminal either.
 func withoutTerminal() {
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "opening the null device:", err)
-		os.Exit(1)
+		var w *os.File
+		if null, w, err = os.Pipe(); err != nil {
+			fmt.Fprintln(os.Stderr, "making an empty standard input:", err)
+			os.Exit(1)
+		}
+		w.Close()
 	}
 	os.Stdin = null
 }

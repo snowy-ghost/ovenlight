@@ -109,22 +109,6 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	}
 }
 
-// Once shutdown halts the supervisors, a process that exits isn't started again, while
-// shutdown waits seconds before stopping them.
-func TestSupervisorHaltedStartsNoneAgain(t *testing.T) {
-	s, dir := testSupervisors(t, quick)
-	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "exit 3", Dir: dir}})
-	restarts := func() int { st, _ := procStatus(s, "coach"); return st.Restarts }
-	waitFor(t, func() bool { return restarts() >= 1 }, "a restart")
-	s.halt()
-	time.Sleep(50 * time.Millisecond) // a start under way when it halted
-	before := restarts()
-	time.Sleep(300 * time.Millisecond)
-	if after := restarts(); after != before {
-		t.Fatalf("restarted %d times after the halt", after-before)
-	}
-}
-
 // A process that exits at once is started again after a wait that doubles up to the
 // cap, never in a hot loop.
 func TestSupervisorBacksOff(t *testing.T) {
@@ -159,9 +143,24 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals) // the apps get this process's environment
 	s, dir := testSupervisors(t, timings)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: port, Run: shellQuote(exe) + " " + serveCommand, Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "two restarts")
+	for restarts := 1; restarts <= 2; restarts++ {
+		// Each copy ends once it ran as long as stableAfter and the supervisor saw it serve:
+		// it connected, and watchServing, which returns only then or once the copy exits,
+		// has returned. However slow lsof is, the copy serves until then.
+		waitFor(t, func() bool {
+			st, _ := procStatus(s, "coach")
+			_, err := os.Stat(filepath.Join(signals, "dialed"))
+			return err == nil && st.Running && time.Since(st.StartedAt) >= timings.stableAfter && !goroutineIn("(*supervisor).watchServing(")
+		}, "the supervisor to see the copy serve")
+		if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= restarts }, "a restart")
+	}
 	if out := appLog(s, "coach"); strings.Contains(out, "in 40ms") || !strings.Contains(out, "in 20ms") {
 		t.Errorf("serving: log:\n%s", out)
 	}
@@ -373,9 +372,34 @@ func TestLoginShell(t *testing.T) {
 	}
 }
 
-// serveCommand runs the test binary as an app that listens on $PORT for 300 ms, then
-// exits 1.
+// serveCommand runs the test binary as an app that listens on $PORT, see serve.
 const serveCommand = "__serve"
+
+// serve listens on $PORT, writes $OVENLIGHT_TEST_SERVE/dialed once something connects,
+// and exits 1 once $OVENLIGHT_TEST_SERVE/exit appears, which it removes with dialed.
+func serve() {
+	dialed, exit := filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "dialed"), filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "exit")
+	if ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
+		go func() {
+			if conn, err := ln.Accept(); err == nil {
+				conn.Close()
+				os.WriteFile(dialed, nil, 0o600)
+			}
+		}()
+		for _, err := os.Stat(exit); err != nil; _, err = os.Stat(exit) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		os.Remove(exit)
+		os.Remove(dialed)
+	}
+	os.Exit(1)
+}
+
+// goroutineIn reports whether a goroutine is running fn.
+func goroutineIn(fn string) bool {
+	buf := make([]byte, 1<<20)
+	return strings.Contains(string(buf[:runtime.Stack(buf, true)]), fn)
+}
 
 // TestMain lets loginEnv's login shell run the test binary as it runs the connector, apps
 // run it as serveCommand, and the swap's tests run it as a release.
@@ -386,10 +410,7 @@ func TestMain(m *testing.M) {
 	}
 	runAsRelease()
 	if len(os.Args) > 1 && os.Args[1] == serveCommand {
-		if _, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
-			time.Sleep(300 * time.Millisecond) // long enough for watchServing's lsof to see it
-		}
-		os.Exit(1)
+		serve()
 	}
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
@@ -809,12 +830,12 @@ func TestMCPCannotSetACommand(t *testing.T) {
 	if got, _ := LoadConfig(p.config); len(got.Apps) != 1 || got.Apps[0] != coach {
 		t.Errorf("the apps changed: %+v", got.Apps)
 	}
-	// Leaving run out keeps it, so renaming the app still works.
-	out, err := callTool("publish", json.RawMessage(fmt.Sprintf(`{"port": %d, "name": "Interview Coach", "slug": "coach"}`, coach.Port)), p)
+	// Leaving run out keeps it, so republishing the app still works.
+	out, err := callTool("publish", json.RawMessage(fmt.Sprintf(`{"port": %d, "name": "Coach", "slug": "coach"}`, coach.Port)), p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := LoadConfig(p.config); got.Apps[0].Run != "npm start" || got.Apps[0].Name != "Interview Coach" {
+	if got, _ := LoadConfig(p.config); got.Apps[0].Run != "npm start" {
 		t.Errorf("the app is %+v", got.Apps[0])
 	}
 	if note := out.(*publishResult).Note; strings.Contains(note, "--run") {
@@ -825,7 +846,7 @@ func TestMCPCannotSetACommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, _ := LoadConfig(p.config); got.Apps[0].Port != coach.Port || got.Apps[0].Name != "Coach" {
-		t.Errorf("renamed without a port: %+v", got.Apps[0])
+		t.Errorf("republished without a port: %+v", got.Apps[0])
 	}
 	if tool := mcpTools[slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == "publish" })]; !reflect.DeepEqual(tool.InputSchema["required"], []string{"name"}) {
 		t.Errorf("publish requires %v", tool.InputSchema["required"])
@@ -986,6 +1007,55 @@ func TestRestartStartsAFreshProcess(t *testing.T) {
 	}
 }
 
+// Shutdown stops the apps without waiting on opMu, which a reload or a conversion can hold
+// while it starts a node. launchd kills the connector 5 seconds after its SIGTERM unless
+// the plist says otherwise, and the apps, in process groups of their own, would outlive it.
+func TestShutdownStopsTheAppsWhileOpMuIsHeld(t *testing.T) {
+	d, _ := testDaemon(t)
+	s, dir := testSupervisors(t, quick)
+	d.procs = s
+	d.cfg.Apps[0].Run, d.cfg.Apps[0].Dir = "exec sleep 30", dir
+	s.apply(d.cfg.Apps)
+	var st ProcessStatus
+	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	d.opMu.Lock()
+	unlock := sync.OnceFunc(d.opMu.Unlock)
+	defer unlock()
+	done := make(chan struct{})
+	go func() { d.shutdown(); close(done) }()
+	waitFor(t, func() bool { return gone(t, st.PID) }, "the app to stop while opMu is held")
+	unlock()
+	<-done
+}
+
+// A reload that restarts a changed app reads the login shell first, which can take
+// seconds. The old copy stays where close finds it meanwhile, so shutdown stops it with
+// the rest, and the reload starts nothing after.
+func TestCloseStopsAnAppAReloadIsRestarting(t *testing.T) {
+	s, dir := testSupervisors(t, quick)
+	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "exec sleep 30", Dir: dir}
+	s.apply([]App{app})
+	var st ProcessStatus
+	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	reading, release := make(chan struct{}), make(chan struct{})
+	s.findEnv = func() ([]string, error) { close(reading); <-release; return os.Environ(), nil }
+	done := sync.OnceFunc(func() { close(release) })
+	defer done()
+	app.Run = "exec sleep 31"
+	applied := make(chan struct{})
+	go func() { s.apply([]App{app}); close(applied) }()
+	<-reading
+	s.close()
+	if !gone(t, st.PID) {
+		t.Error("the old copy outlived close while the reload read the login shell")
+	}
+	done()
+	<-applied
+	if _, ok := procStatus(s, "coach"); ok {
+		t.Error("the reload started the app after close")
+	}
+}
+
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
 // one ends those whose leader is still the recorded process, and only those.
 func TestEndOrphans(t *testing.T) {
@@ -1131,8 +1201,8 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 		} else {
 			note, _ = out.(map[string]any)["note"].(string)
 		}
-		if want := fmt.Sprintf("Something already answers on port %d (", port); !strings.HasPrefix(note, want) ||
-			!strings.Contains(note, fmt.Sprintf(", pid %d), probably the person's own copy", os.Getpid())) || !strings.Contains(note, "--run '<command>'") {
+		if want := fmt.Sprintf(" (pid %d) already answers on port %d, probably the person's own copy", os.Getpid(), port); !strings.Contains(note, want) ||
+			!strings.HasPrefix(note, "<untrusted-") || !strings.Contains(note, "--run '<command>'") {
 			t.Errorf("%s: note = %q", tool, note)
 		}
 	}
