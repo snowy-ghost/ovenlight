@@ -285,16 +285,19 @@ func lockStateDir(stateDir string) (*os.File, error) {
 	return lock, nil
 }
 
-// shutdown closes every node and stops the apps' processes. It takes opMu first, as the
-// other mutators do, so it waits for a reload or conversion that is still starting a node.
+// shutdown stops the apps' processes and closes every node. It stops the processes first,
+// without waiting for the last check-in or opMu: launchd kills the connector 5 seconds
+// after its SIGTERM, and the apps, in process groups of their own, would outlive it (see
+// stopGrace). The supervisors' own lock keeps a reload from starting any after that. It
+// takes opMu for the nodes, as the other mutators do, so it waits for a reload or
+// conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
-	d.procs.halt()
+	var procs sync.WaitGroup
+	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
-	var procs sync.WaitGroup
-	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.mu.Lock()
 	var nodes sync.WaitGroup
 	for _, n := range d.nodes {
@@ -691,6 +694,9 @@ type controlReply struct {
 	// StillJoined is, in a share-cancel reply, how many of the devices that joined with the
 	// invite still have the app (Invite.Joined counts removed ones too).
 	StillJoined int `json:"stillJoined,omitempty"`
+	// CancelErrors are, in a share-cancel reply, what the cancel couldn't change in the
+	// tailnet, worded as a revoke's Errors.
+	CancelErrors []string `json:"cancelErrors,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
