@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -4236,14 +4235,7 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 // netstackProcessors counts the gVisor TCP processor goroutines running, one set per
 // tsnet netstack that hasn't been closed.
 func netstackProcessors() int {
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Count(string(buf[:n]), "tcpip/transport/tcp.(*processor).start")
-		}
-		buf = make([]byte, 2*len(buf))
-	}
+	return strings.Count(goroutineStacks(), "tcpip/transport/tcp.(*processor).start")
 }
 
 // A node that fails to start after tsnet made its netstack closes it, so a reload that
