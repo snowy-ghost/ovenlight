@@ -359,19 +359,30 @@ func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
 }
 
 // portChoiceCheck warns of a port another program listens on too, on every address:
-// 5000 and 7000, where macOS's AirPlay Receiver (ControlCenter) does, or one where a
-// program other than the app does (see appListeners).
+// 5000 and 7000, where macOS's AirPlay Receiver (ControlCenter) does. It fails when a
+// program other than the app (see appListeners) listens there on an address that isn't
+// loopback, such as an older copy of the app started in a terminal with --host 0.0.0.0:
+// macOS lets the app bind 127.0.0.1 beside it, and the network reaches that copy around
+// Ovenlight, as it would an app that binds every address.
 func portChoiceCheck(app App, quote func(string) string) *Check {
 	all, _ := listeners(app.Port)
 	_, others := appListeners(all)
-	what := "macOS's AirPlay Receiver (ControlCenter) listens on every address while it is on"
-	if i := slices.IndexFunc(others, func(l listener) bool { return l.host() == "*" && !airPlay(l) }); i >= 0 {
-		what = fmt.Sprintf("%s (pid %d) listens on %s too", cmp.Or(quote(clip(others[i].name, 40)), "a process"), others[i].pid, others[i].addr)
-	} else if app.Port != 5000 && app.Port != 7000 && !slices.ContainsFunc(others, airPlay) {
+	if i := slices.IndexFunc(others, func(l listener) bool { return !l.loopback() && !airPlay(l) }); i >= 0 {
+		l := others[i]
+		what := fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
+		fix := "If it's an older copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal); if it's another program, move this app. "
+		if l.pid == 0 { // Linux names no pid it can't look into
+			what, fix = "another user's process", "It isn't this user's to stop: ask the person who runs it to, or move this app. "
+		}
+		return &Check{ID: "port-choice", App: app.Slug, Status: statusFail, Actor: actorAgent, Fix: fix + otherPortFix(app),
+			Message: fmt.Sprintf("%s listens on %s too, which anyone on your network can reach without going through Ovenlight: if it's an older copy of %s, they can forge the identity headers (Ovenlight-User-Id, Ovenlight-Role) to it and reach the app's data",
+				what, l.addr, app.Name)}
+	}
+	if app.Port != 5000 && app.Port != 7000 && !slices.ContainsFunc(others, airPlay) {
 		return nil
 	}
 	return &Check{ID: "port-choice", App: app.Slug, Status: statusWarn, Actor: actorAgent, Fix: otherPortFix(app),
-		Message: fmt.Sprintf("on port %d, %s, so an app that binds every address can't start there, and while the app is down the phone reaches that program instead", app.Port, what)}
+		Message: fmt.Sprintf("on port %d, macOS's AirPlay Receiver (ControlCenter) listens on every address while it is on, so an app that binds every address can't start there, and while the app is down the phone reaches that program instead", app.Port)}
 }
 
 // otherPortFix moves the app to a port of its own.

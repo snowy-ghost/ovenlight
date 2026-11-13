@@ -100,7 +100,7 @@ func bindAddrs(ls []listener) (addrs, exposed []string) {
 			continue
 		}
 		addrs = append(addrs, l.addr)
-		if ip := net.ParseIP(l.host()); ip == nil || !ip.IsLoopback() {
+		if !l.loopback() {
 			exposed = append(exposed, l.addr)
 		}
 	}
@@ -125,6 +125,13 @@ func (l listener) host() string {
 		return "*"
 	}
 	return host
+}
+
+// loopback reports whether the listener listens on a loopback address only, which the
+// network can't reach.
+func (l listener) loopback() bool {
+	ip := net.ParseIP(l.host())
+	return ip != nil && ip.IsLoopback()
 }
 
 // parseListeners reads `lsof -F pcn` output: a listener for each process and address.
