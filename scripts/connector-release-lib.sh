@@ -28,10 +28,10 @@ shopt -s nullglob
 
 refuse() { echo "$*" >&2; exit 1; }
 
+home="$(cd ~ && pwd -P)"
 if [ -n "${OVENLIGHT_RELEASE_DRY+set}" ]; then
   [ -d "$OVENLIGHT_RELEASE_DRY" ] || refuse "OVENLIGHT_RELEASE_DRY (\"$OVENLIGHT_RELEASE_DRY\") isn't a folder"
   dry="$(cd "$OVENLIGHT_RELEASE_DRY" && pwd -P)"
-  home="$(cd ~ && pwd -P)"
   case "$dry/" in
   "$home"/Sync/* | "$home"/.ssh/*) refuse "a dry run's folder can't be in ~/Sync or ~/.ssh" ;;
   esac
@@ -42,7 +42,8 @@ if [ -n "${OVENLIGHT_RELEASE_DRY+set}" ]; then
   minisync="$dry/mini"         # ~/Sync/ovenlight on the mini, from the Air
   keydir="$dry/keys"           # ~/.ssh/ovenlight-release-keys
   rsync=rsync                  # by name, which the harness can make fail
-  master=master
+  clone="$dry/repo"            # ~/src/ovenlight
+  trees="$dry/trees"           # ~/src/ovenlight-trees
 else
   dry=
   release="$root/build/release"
@@ -51,8 +52,12 @@ else
   minisync="mini:Sync/ovenlight"
   keydir="$HOME/.ssh/ovenlight-release-keys"
   rsync=/usr/bin/rsync         # macOS's, which its updates keep current, never one on PATH
-  master=origin/master
+  # The signing clone: in the release account a link to the tree in use, one per commit it
+  # took, and in the owner's own account his clone.
+  clone="$home/src/ovenlight"
+  trees="$home/src/ovenlight-trees"
 fi
+master=origin/master
 # The records, and what marks an index published in them with the time latest.json began
 # naming it.
 if [ -n "${air:-}" ]; then

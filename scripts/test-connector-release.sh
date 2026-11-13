@@ -49,7 +49,7 @@ fresh() {
   echo "$2"
   dry="$tmp/$1"
   repo="$dry/repo"
-  mkdir -p "$dry"/{build,sync/releases,mini,keys,private,bucket/connector/latest,headers/connector/latest,go/bin} "$repo"
+  mkdir -p "$dry"/{build,sync/releases,mini,keys,private,bucket/connector/latest,headers/connector/latest,go/bin,start,trees}
   touch "$dry/.release-dry-run"
   ln -s "$gotool" "$dry/go/bin/go"
   ln -s /Library/Developer/CommandLineTools "$dry/CommandLineTools"
@@ -61,18 +61,27 @@ fresh() {
   (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/release-key-setup.sh scripts/testdata \
     connector/go.mod connector/keys.go connector/build-tags connector/install.sh connector/uninstall.sh \
     connector/install.ps1 connector/uninstall.ps1 connector/systemd connector/launchd \
-    connector/testdata/releasekey/*.pub LICENSE NOTICE) | (cd "$repo" && tar xf -)
-  mkdir -p "$repo/docs"
-  : > "$repo/docs/allowed_signers"
-  git -C "$repo" init -q -b master
-  # Never sign the scratch commits with a real key.
-  git -C "$repo" config user.name "dry run"
-  git -C "$repo" config user.email dry-run@example.invalid
-  git -C "$repo" config commit.gpgsign false
-  git -C "$repo" config tag.gpgsign false
+    connector/testdata/releasekey/*.pub LICENSE NOTICE) | (cd "$dry/start" && tar xf -)
+  mkdir -p "$dry/start/docs"
+  : > "$dry/start/docs/allowed_signers"
+  git -C "$dry/start" init -q -b master
+  git -C "$dry/start" add -A
+  git -C "$dry/start" -c user.name="dry run" -c user.email=dry-run@example.invalid -c commit.gpgsign=false commit -q -m "the release scripts"
   # The origin the Air's clone updates from, which every commit goes to.
   git init -q --bare "$dry/origin.git"
-  git -C "$repo" remote add origin "$dry/origin.git"
+  git -C "$dry/start" push -q "$dry/origin.git" master
+  rm -r "$dry/start"
+  # The Air's layout, as its guide sets it up: the object store, a tree of origin's master,
+  # and the link to it, where every commit here is made, then pushed.
+  git clone -q --no-checkout "$dry/origin.git" "$dry/git"
+  # Never sign the scratch commits with a real key.
+  git -C "$dry/git" config user.name "dry run"
+  git -C "$dry/git" config user.email dry-run@example.invalid
+  git -C "$dry/git" config commit.gpgsign false
+  git -C "$dry/git" config tag.gpgsign false
+  git -C "$dry/git" worktree add -q --detach "$dry/trees/first" origin/master
+  ln -s "$dry/trees/first" "$repo"
+  hooks="$dry/git/.git/hooks" trees="$(cd "$dry/trees" && pwd -P)"
   for k in "$fixtures"/*.pub; do
     k="$(basename "$k" .pub)"
     cp "$fixtures/$k" "$fixtures/$k.pub" "$dry/private/"
@@ -80,7 +89,7 @@ fresh() {
   done
 }
 
-commit() { git -C "$repo" add -A && git -C "$repo" commit -q --allow-empty -m "$1" && git -C "$repo" push -q origin master; }
+commit() { git -C "$repo" add -A && git -C "$repo" commit -q --allow-empty -m "$1" && git -C "$repo" push -q origin HEAD:master; }
 
 # keys <name>...: a commit whose connector/release_keys holds those fixture keys, which
 # docs/allowed_signers also lists, keeping the keys it had.
@@ -1236,6 +1245,8 @@ scenario_gates() {
   refused "has no .release-dry-run" env OVENLIGHT_RELEASE_DRY="$repo" "$repo/scripts/release-connector.sh" --unsigned 1.1.0 1.0.6 1.1.0
   # Outside a dry run, with defaults that point into the scratch folder all the same, a fixture
   # key never signs. It's refused before the mini is asked the time.
+  mkdir "$dry/home/src"
+  ln -s "$repo" "$dry/home/src/ovenlight"
   refused "is a dry-run fixture key" env -u OVENLIGHT_RELEASE_DRY HOME="$dry/home" \
     "$repo/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0
   refused "isn't the two keys in" sign paper2 1.1.0
@@ -1346,9 +1357,10 @@ scenario_bytes() {
   # after it under a newer version.
   read -r c110 _ < "$dry/build/commit"
   promote 1.1.0 air1
+  head="$(git -C "$repo" rev-parse HEAD)"
   git -C "$repo" checkout -q "$named"
   run release 1.1.1 1.0.6 1.1.0
-  git -C "$repo" checkout -q master
+  git -C "$repo" checkout -q "$head"
   refused "$named isn't a commit after $c110, which 1.1.0 was built from" sign air1 1.1.1
   # The history's record of that commit gone, emptied, garbled or naming one this clone lacks.
   a="$dry/keys/history/1.1.0/commit"
@@ -1525,7 +1537,7 @@ scenario_buildscripts() {
   changed="$(git -C "$repo" rev-parse HEAD)"
   build 1.1.0 1.0.6 1.1.0
   rm "$dry/changed-ran"
-  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin HEAD:master
   refused "scripts/release-connector.sh at $changed isn't" sign air1 1.1.0
   [ ! -e "$dry/changed-ran" ] || fail "the Air ran the changed script before refusing it"
   pass "nothing from that commit ran"
@@ -1534,7 +1546,7 @@ scenario_buildscripts() {
   commit "a changed go.mod"
   changed="$(git -C "$repo" rev-parse HEAD)"
   build 1.1.0 1.0.6 1.1.0
-  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin HEAD:master
   refused "connector/go.mod at $changed isn't" sign air1 1.1.0
   build 1.1.0 1.0.6 1.1.0
   run sign air1 1.1.0
@@ -1616,7 +1628,7 @@ EOF
   commit "an attribute that rewrites the build script on checkout"
   build 1.1.1 1.0.6 1.1.0
   [ ! -e "$dry/attr-ran" ] || rm "$dry/attr-ran"
-  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin HEAD:master
   run sign air1 1.1.1
   [ ! -e "$dry/attr-ran" ] || fail "the Air's build of the release commit ran its build script other than its blob"
   pass "the Air's build of the release commit runs its build script as committed"
@@ -1709,8 +1721,8 @@ scenario_tmpleft() {
   echo note > "$dry/other/$u"
   elsewhere "a change the Air's clone takes"
   # shellcheck disable=SC2016 # the hook expands it
-  printf '#!/bin/sh\ngrep -lF "%s" "$(getconf DARWIN_USER_TEMP_DIR)"tmp.*/paths > "%s" 2> /dev/null\nexit 0\n' "$u" "$dry/first" > "$repo/.git/hooks/post-merge"
-  chmod +x "$repo/.git/hooks/post-merge"
+  printf '#!/bin/sh\ngrep -lF "%s" "$(getconf DARWIN_USER_TEMP_DIR)"tmp.*/paths > "%s" 2> /dev/null\nexit 0\n' "$u" "$dry/first" > "$hooks/post-checkout"
+  chmod +x "$hooks/post-checkout"
   run sign air1 1.1.0 <<< yes
   [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$dry/other" rev-parse HEAD)" ] || fail "the Air's clone didn't take origin's head"
   d="$(cat "$dry/first")"
@@ -1761,41 +1773,29 @@ scenario_writtengate() {
   planting writtengate "the Air runs no script but the bytes of the head it took, whatever changes it after git writes it"
   echo >> "$dry/other/LICENSE"
   elsewhere "a change the Air's clone takes"
-  changing scripts/sign-connector.sh > "$repo/.git/hooks/post-merge"
-  chmod +x "$repo/.git/hooks/post-merge"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  changing scripts/sign-connector.sh > "$hooks/post-checkout"
+  chmod +x "$hooks/post-checkout"
   # The next run, as anyone runs it after a refusal, refuses again.
   for _ in 1 2; do
-    refused "scripts/sign-connector.sh in $repo isn't what $(git -C "$dry/other" rev-parse HEAD) holds there, so this clone is back at $old" sign air1 1.1.0 <<< yes
+    refused "scripts/sign-connector.sh in $trees/$new isn't what $new holds there, so this clone stays at $old" sign air1 1.1.0 <<< yes
     [ ! -e "$dry/after-ran" ] || fail "the Air ran the script as changed after git wrote it"
+    [ ! -e "$trees/$new" ] || fail "the refused tree is left in $trees"
     unchanged
   done
 }
 
-scenario_writtenreset() {
-  planting writtenreset "when the Air can't put its clone back after a write it refused, it says to run nothing there again"
-  echo >> "$dry/other/LICENSE"
+scenario_failedcheckout() {
+  planting failedcheckout "the Air runs nothing of a checkout that failed"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/checkout-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
   elsewhere "a change the Air's clone takes"
-  { changing scripts/sign-connector.sh && echo "touch .git/index.lock"; } > "$repo/.git/hooks/post-merge"
-  chmod +x "$repo/.git/hooks/post-merge"
-  refused "nothing in this clone can be trusted now: don't run this script again, and tell the lead" sign air1 1.1.0 <<< yes
-  [ ! -e "$dry/after-ran" ] || fail "the Air ran the script as changed after git wrote it"
-  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
-  pass "the script changed after git wrote it never ran, and nothing was signed"
-}
-
-scenario_failedmerge() {
-  planting failedmerge "the Air runs nothing a merge wrote before it failed partway"
-  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/merge-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
-  mkdir "$dry/other/zzz"
-  echo note > "$dry/other/zzz/x"
-  elsewhere "a change the Air's clone takes, and a file after it"
   new="$(git -C "$dry/other" rev-parse HEAD)"
-  # A folder git can't write in, so the merge writes the script and then fails.
-  mkdir "$repo/zzz"
-  chmod a-w "$repo/zzz"
+  printf '#!/bin/sh\nexit 1\n' > "$hooks/post-checkout"
+  chmod +x "$hooks/post-checkout"
   for _ in 1 2; do
-    refused "git couldn't update this clone to $new, so this clone is back at $old" sign air1 1.1.0 <<< yes
-    [ ! -e "$dry/merge-ran" ] || fail "the Air ran the script a failed merge wrote"
+    refused "git couldn't check out $new in $trees, so this clone stays at $old" sign air1 1.1.0 <<< yes
+    [ ! -e "$dry/checkout-ran" ] || fail "the Air ran the script a failed checkout wrote"
+    [ ! -e "$trees/$new" ] || fail "the failed checkout's tree is left in $trees"
     unchanged
   done
 }

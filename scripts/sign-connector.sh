@@ -75,7 +75,7 @@ done
 version=
 case "$mode" in release | promote | pull) version="${1:?$usage}" ;; esac
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
 # The lib reads it, here and in the check build's release-connector.sh, so both read this
 # Air's history.
 export air=1
@@ -165,7 +165,12 @@ written() {
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
-# question, and it runs the scripts already here.
+# question, and it runs the scripts already here. In the release account, $clone is a link
+# to a tree in $trees, and a yes checks the commit out into a new tree, checks it, and moves
+# the link there in one rename, so the link names only a tree checked whole. In the owner's
+# own account, $clone is his clone, which this never writes.
+[ "$root" = "$(cd "$clone" 2> /dev/null && pwd -P)" ] ||
+  refuse "this copy of the script is in $root, which isn't where $clone leads now: cd $clone again, then run it"
 here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
 if /usr/bin/git -C "$root" fetch -q origin master; then
   there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
@@ -198,23 +203,28 @@ if [ "$here" != "$there" ]; then
       echo "$f at $there holds bytes other than printable ASCII, tab and newline, shown above as ?"
   done
   echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")" | shown
+  [ "${root%/*}" = "$trees" ] ||
+    refuse "this clone stays at $here, since it isn't a tree in $trees: once you've read the above, update it by hand (git pull --ff-only), then run this again"
   echo "type yes to update this clone to it and run it:"
   a=
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
-  # A refused write goes back, and so does a merge that failed after writing some files, so no
-  # later run executes what git wrote.
-  wrong="git couldn't update this clone to $there"
-  if ! /usr/bin/git -C "$root" merge -q --ff-only "$there" || ! written "$root" "$there"; then
-    w="$wrong" wrong="git couldn't reset it"
-    { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
-      refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
-    refuse "$w, so this clone is back at $here: find out why on this Air, then sign again"
+  # Every other entry in $trees goes, a link as itself and never what it names.
+  for f in "${trees:?}"/* "$trees"/.[!.]*; do
+    [ "$f" = "$root" ] || /bin/rm -r "$f" || refuse "couldn't remove $f, so this clone stays at $here"
+  done
+  /usr/bin/git -C "$root" worktree prune
+  wrong="git couldn't check out $there in $trees"
+  if ! /usr/bin/git -C "$root" worktree add -q --detach "$trees/$there" "$there" || ! written "$trees/$there" "$there"; then
+    [ "$trees/$there" = "$root" ] || [ ! -e "$trees/$there" ] || /bin/rm -r "${trees:?}/$there"
+    refuse "$wrong, so this clone stays at $here: find out why on this Air, then sign again"
   fi
-  # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
-  # anew, so this shell's open script is still the old one.
+  # mv -h renames the new link over the old in one rename(2), so the link names one whole tree
+  # or the other. exec skips the EXIT trap, so this run's folder goes first.
+  /bin/ln -s "$trees/$there" "$trees/.next"
+  /bin/mv -h "$trees/.next" "$clone"
   /bin/rm -r "${tmp:?}"
-  exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
+  exec /bin/bash "$clone/scripts/sign-connector.sh" "${args[@]}"
 fi
 
 # fetchlive: latest.json, in $tmp/live.json.
