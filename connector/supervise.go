@@ -331,8 +331,9 @@ var unreadShells = []string{"nu", "xonsh", "elvish"}
 // apply makes the processes match the apps: it stops those whose app is gone, lost its
 // command, or changed its command, directory or port, then starts the new ones. It waits
 // for the old processes to end, so a restarted app finds its port free. When it starts
-// any, it reads the login shell's environment again (see readEnv) first; a reload that
-// starts none doesn't run the profile. A nil supervisors (a test daemon) runs nothing.
+// any, it reads the login shell's environment again (see readEnv) first, while the old
+// processes still run where close finds them; a reload that starts none doesn't run the
+// profile. A nil supervisors (a test daemon) runs nothing.
 func (s *supervisors) apply(apps []App) {
 	if s == nil {
 		return
@@ -344,22 +345,34 @@ func (s *supervisors) apply(apps []App) {
 			want[app.Slug] = app
 		}
 	}
+	keeps := func(slug string, p *supervisor) bool {
+		app, ok := want[slug]
+		return ok && app.Run == p.app.Run && app.Dir == p.app.Dir && app.Port == p.app.Port
+	}
 	s.mu.Lock()
 	if len(want) == 0 {
 		s.envErr = "" // no command runs with the connector's own environment
 	}
-	var old []*supervisor
+	kept := 0
 	for slug, p := range s.procs {
-		if app, ok := want[slug]; !ok || app.Run != p.app.Run || app.Dir != p.app.Dir || app.Port != p.app.Port {
-			old = append(old, p)
-			delete(s.procs, slug)
+		if keeps(slug, p) {
+			kept++
 		}
 	}
-	starts := len(want) > len(s.procs) // each kept process is one of want
+	starts := len(want) > kept // each kept process is one of want
 	s.mu.Unlock()
 	if starts {
 		s.readEnv()
 	}
+	s.mu.Lock()
+	var old []*supervisor
+	for slug, p := range s.procs {
+		if !keeps(slug, p) {
+			old = append(old, p)
+			delete(s.procs, slug)
+		}
+	}
+	s.mu.Unlock()
 	stopEach(old)
 
 	s.mu.Lock()

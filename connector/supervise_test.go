@@ -1044,6 +1044,34 @@ func TestShutdownStopsTheAppsWhileOpMuIsHeld(t *testing.T) {
 	<-done
 }
 
+// A reload that restarts a changed app reads the login shell first, which can take
+// seconds. The old copy stays where close finds it meanwhile, so shutdown stops it with
+// the rest, and the reload starts nothing after.
+func TestCloseStopsAnAppAReloadIsRestarting(t *testing.T) {
+	s, dir := testSupervisors(t, quick)
+	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "exec sleep 30", Dir: dir}
+	s.apply([]App{app})
+	var st ProcessStatus
+	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	reading, release := make(chan struct{}), make(chan struct{})
+	s.findEnv = func() ([]string, error) { close(reading); <-release; return os.Environ(), nil }
+	done := sync.OnceFunc(func() { close(release) })
+	defer done()
+	app.Run = "exec sleep 31"
+	applied := make(chan struct{})
+	go func() { s.apply([]App{app}); close(applied) }()
+	<-reading
+	s.close()
+	if !gone(t, st.PID) {
+		t.Error("the old copy outlived close while the reload read the login shell")
+	}
+	done()
+	<-applied
+	if _, ok := procStatus(s, "coach"); ok {
+		t.Error("the reload started the app after close")
+	}
+}
+
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
 // one ends those whose leader is still the recorded process, and only those.
 func TestEndOrphans(t *testing.T) {
