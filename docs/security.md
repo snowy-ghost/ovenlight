@@ -348,12 +348,17 @@ When an invite was opened on someone else's phone, `guests --move` (in a termina
 holds, under another person. Apps see it as that person from its next request, since its
 open connections end. When it is the only phone its person ever had, everything that
 person did was done on it: moved to someone new, the person is just renamed, and moved to
-someone you already share with, it takes their ID. Either way the old name's open
-invites go to a new person under that name, so they still reach whoever they were for
-and not this phone, and their starter copies are built again for that person. Whenever
-the phone takes another person's ID, its feedback moves with it, its notification
-registrations follow it, so the old person's notifications stop reaching it, and the old
-person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
+someone you already share with, it takes their ID. Either way the old name's open invites
+go to a new person under that name, so they still reach whoever they were for and not
+this phone, and their starter copies are built again for that person. Whenever the phone
+takes another person's ID, its feedback moves with it, its notification registrations
+follow it, so the old person's notifications stop reaching it, and the old person's Keep
+Warm copies and recorded paths for its apps are deleted from this computer before the
+move is saved. The move keeps whether the old person opened each app's start page and
+when the app began refusing it, so a refusal that began before the move still ends their
+copy. If the deletion fails, the move is refused, and `ovenlight guests --move` and the
+phone show
+`nothing moved: <name>'s Keep Warm paths for <slug> can't be deleted on this computer: <error>`.
 With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
 old person, whatever the pace or the clocks. The connector sends a wipe again until the
 relay takes it. While the relay answers busy or not at all, it waits 5 minutes between
@@ -361,12 +366,12 @@ tries, or longer when the relay asks for that. The holds after a refusal, or onc
 day's room for revocations is spent, are under `GET /v1/pilot-light` in
 [protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
 ledger after sending the copies, the phone instead keeps them until the new person's copy
-reaches it, 30 days at most. In any case the phone deletes them as soon as it next reaches
-this computer at the app's saved address and learns it's someone else, even one on screen
-or while the app can't make the new person's. A phone moved twice, or moved while the
-mailbox holds a wipe naming its last person (Keep Warm turned off and on again, say),
-still holds a wipe naming someone else until the mailbox takes the one naming the new
-person: seconds after the move, or 5 minutes or more while the relay is busy. If it
+reaches it, 30 days at most. In any case the phone deletes them as soon as it next
+reaches this computer at the app's saved address and learns it's someone else, even one
+on screen or while the app can't make the new person's. A phone moved twice, or moved
+while the mailbox holds a wipe naming its last person (Keep Warm turned off and on again,
+say), still holds a wipe naming someone else until the mailbox takes the one naming the
+new person: seconds after the move, or 5 minutes or more while the relay is busy. If it
 reaches this computer meanwhile as the new person and fetches that person's copy
 directly, that wipe deletes the copy once. The move's own wipe can do the same if the
 phone fetched the copy before the wipe was made, or within a minute after (longer while
