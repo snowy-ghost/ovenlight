@@ -194,7 +194,7 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(link.name, "echo-board", "the slug stands in for a missing name")
     }
 
-    func testLabelsKeepTheJoinersEmojiAndScriptsNeed() {
+    func testLabelsKeepTheJoinersEmojiAndScriptsNeed() throws {
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} Family"
         XCTAssertEqual(InviteLink.label(family), family)
         XCTAssertEqual(InviteLink.label("می\u{200C}خواهم"), "می\u{200C}خواهم", "Persian keeps its zero-width non-joiner")
@@ -204,7 +204,24 @@ final class InviteLinkTests: XCTestCase {
                        "bidi controls and invisible characters go")
         XCTAssertEqual(InviteLink.label(String(repeating: family, count: 30))?.count, InviteLink.maxLabel, "counted as people see them")
         let marked = InviteLink.label("G" + String(repeating: "\u{301}", count: 100_000) + "arden")
-        XCTAssertEqual(marked?.unicodeScalars.count, InviteLink.maxLabel * 16, "a character's marks are read only so far")
+        XCTAssertEqual(marked?.unicodeScalars.count, 16, "a character's marks are read only so far")
+        XCTAssertEqual(InviteLink.label("G" + String(repeating: "\u{301}", count: 1_000) + "arden"),
+                       "G" + String(repeating: "\u{301}", count: 15), "each character keeps 16 scalars, and one cut ends the label")
+        let joined = "\u{1F44D}" + String(repeating: "\u{301}", count: 14) + "\u{200D}\u{1F44D}"
+        let cut = try XCTUnwrap(InviteLink.label(joined + String(repeating: "\u{1F44D}", count: 10)))
+        XCTAssertTrue(cut.allSatisfy { $0.unicodeScalars.count <= 16 }, "a cut character ending in a joiner took in the next")
+    }
+
+    /// A name a link, a claim or a connector gives must show: one that reads as nothing
+    /// stands in as if missing, as `guestName` refuses it.
+    func testALabelWithNoVisibleCharacterIsMissing() throws {
+        for invisible in ["\u{3164}", "\u{2800}", "\u{115F}", "\u{FE0F}", "\u{200D}", "\u{E0067}\u{E007F}", "\u{200B} \u{3164}"] {
+            XCTAssertNil(InviteLink.label(invisible), "no visible character: \(invisible.unicodeScalars.map { String($0.value, radix: 16) })")
+        }
+        let link = try parse(connectorLink.replacingOccurrences(of: "owner=Riley", with: "owner=%E3%85%A4")
+            .replacingOccurrences(of: "name=Echo+Board", with: "name=%E2%A0%80"))
+        XCTAssertEqual(link.owner, "Someone")
+        XCTAssertEqual(link.name, "echo-board")
     }
 
     /// A line or paragraph separator would break a name across lines, so it reads as a space.
