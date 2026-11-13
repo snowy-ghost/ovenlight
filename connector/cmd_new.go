@@ -254,8 +254,13 @@ func starterFolderPrivate(dir string) error {
 	return nil
 }
 
-// starterFolderRefused is the refusal of the starter's folder for err.
+// starterFolderRefused is the refusal of the starter's folder for err, a folder check's
+// refusal (see jsonfile.ErrNotPrivate). Any other error, such as a folder that can't be
+// opened, comes back as it is.
 func starterFolderRefused(err error) error {
+	if !errors.Is(err, jsonfile.ErrNotPrivate) {
+		return err
+	}
 	return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
 }
 

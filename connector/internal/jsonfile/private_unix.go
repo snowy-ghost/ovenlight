@@ -98,13 +98,13 @@ func checkFolder(dir string, uid int, parent bool) error {
 func checkFolderInfo(dir string, info os.FileInfo, uid int, parent bool) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
-		return fmt.Errorf("%s is another user's folder", dir)
+		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
 	if parent && info.Mode()&os.ModeSticky != 0 {
 		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
-		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, perm)
+		return notPrivate(fmt.Sprintf("%s is a folder other users can write into (mode %v)", dir, perm))
 	}
 	return nil
 }

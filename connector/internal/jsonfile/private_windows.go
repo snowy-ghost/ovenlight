@@ -273,13 +273,13 @@ func CheckFolderOf(dir string, _ int) error {
 		return err
 	}
 	if !trusted(owner, me) {
-		return fmt.Errorf("%s is another user's folder", dir)
+		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
 	who, err := grantee(dir, sd, me, writeRights, "write into")
 	if err != nil || who == "" {
 		return err
 	}
-	return fmt.Errorf("%s is a folder %s can write into", dir, who)
+	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", dir, who))
 }
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
