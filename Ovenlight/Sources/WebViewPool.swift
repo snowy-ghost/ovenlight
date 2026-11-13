@@ -2034,11 +2034,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The share sheet saves the file to Files or sends it on. An empty one isn't worth a
     /// sheet (an `<a download>` the server answered with nothing), and none shows once the
-    /// person stopped the page's dialogs.
+    /// person stopped the page's dialogs. One that ended under the floor, between the checks
+    /// at each megabyte, goes as a stopped one does.
     func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download))?.file else { return }
-        if dialogs.stopped || (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 {
-            return DownloadPolicy.removeFolder(of: file)
+        guard let finished = downloads.removeValue(forKey: ObjectIdentifier(download)), let file = finished.file else { return }
+        let room = DownloadPolicy.leavesRoom()
+        if dialogs.stopped || !room || (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 {
+            DownloadPolicy.removeFolder(of: file)
+            if !room, finished.tapped { downloadFailed(file.lastPathComponent) }
+            return
         }
         WebViewPool.shared.waitingDownloads[app.id, default: []].append(file)
         presentWaitingDownloads()

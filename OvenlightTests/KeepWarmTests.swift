@@ -2365,6 +2365,45 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(folders(), before, "its file stayed")
     }
 
+    /// A download that ends with the phone's free space under the floor, between the checks
+    /// at each megabyte, is dropped as it finishes, as on Android, and the person who started
+    /// it hears it didn't make it.
+    func testADownloadThatEndsUnderTheFloorIsDropped() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 1, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        var free: Int64 = 1 << 40
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { free }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let folders = { Set((try? FileManager.default.contentsOfDirectory(atPath: DownloadPolicy.directory.path)) ?? []) }
+        let before = folders()
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/export.csv'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its head is in and its folder made; its three bytes come a second later.
+        let writing = await within { coordinator.isDownloading && folders().count == before.count + 1 }
+        XCTAssertTrue(writing, "the download didn't start")
+        free = DownloadPolicy.freeSpaceFloor - 1
+        let ended = await within(5) { !coordinator.isDownloading }
+        XCTAssertTrue(ended, "the download ran on")
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a file that ended under the floor was offered")
+        XCTAssertEqual(folders(), before, "its file stayed")
+        XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv"))
+    }
+
     /// The page's own share sheet is no cover: a burst's later files come while the sheet for
     /// its first one shows.
     func testDownloadsKeepComingWhileTheFirstSheetShows() async throws {
