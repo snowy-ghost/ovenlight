@@ -69,6 +69,9 @@ fresh() {
   git -C "$repo" config user.email dry-run@example.invalid
   git -C "$repo" config commit.gpgsign false
   git -C "$repo" config tag.gpgsign false
+  # The origin the Air's clone updates from, which every commit goes to.
+  git init -q --bare "$dry/origin.git"
+  git -C "$repo" remote add origin "$dry/origin.git"
   for k in "$fixtures"/*.pub; do
     k="$(basename "$k" .pub)"
     cp "$fixtures/$k" "$fixtures/$k.pub" "$dry/private/"
@@ -76,7 +79,7 @@ fresh() {
   done
 }
 
-commit() { git -C "$repo" add -A && git -C "$repo" commit -q --allow-empty -m "$1"; }
+commit() { git -C "$repo" add -A && git -C "$repo" commit -q --allow-empty -m "$1" && git -C "$repo" push -q origin master; }
 
 # keys <name>...: a commit whose connector/release_keys holds those fixture keys, which
 # docs/allowed_signers also lists, keeping the keys it had.
@@ -342,8 +345,6 @@ scenario_canary() {
   ln -s "$dry/sync/releases" "$dry/home/Sync/ovenlight/releases"
   ln -s "$dry/build" "$repo/build/release"
   refused "connector-v1.1.0 isn't pushed to origin as it is here" realpublish 1.1.0
-  git init -q --bare "$dry/origin.git"
-  git -C "$repo" remote add origin "$dry/origin.git"
   git -C "$repo" push -q origin HEAD:refs/tags/connector-v1.1.0
   refused "connector-v1.1.0 isn't pushed to origin as it is here" realpublish 1.1.0
   git -C "$repo" push -q -f origin connector-v1.1.0
@@ -1457,6 +1458,44 @@ scenario_tools() {
   ran=("$dry"/ran-*)
   [ "${#ran[@]}" = 0 ] || fail "signing ran these, earlier on PATH or selected: ${ran[*]##*/ran-}"
   pass "signing ran none of the tools earlier on PATH, nor the Xcode selected"
+}
+
+scenario_update() {
+  fresh update "the Air's clone takes origin's master only once its owner has seen what changes and typed yes"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  run nokey --check
+  grep -qF "type yes" "$dry/log" && { cat "$dry/log" >&2; fail "it asked with nothing incoming"; }
+  pass "with nothing incoming it asks nothing"
+  echo >> "$repo/LICENSE"
+  refused "this clone has uncommitted changes" sign air1 1.1.0 <<< yes
+  git -C "$repo" checkout -q -- LICENSE
+  git -C "$repo" commit -q --allow-empty -m "a commit origin lacks"
+  refused "isn't on origin's master" sign air1 1.1.0 <<< yes
+  git -C "$repo" reset -q --hard HEAD~1
+  # A commit pushed from elsewhere whose script says when it runs.
+  git clone -q "$dry/origin.git" "$dry/other"
+  git -C "$dry/other" -c user.name="dry run" -c user.email=dry-run@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "elsewhere"
+  perl -i -pe 'print "echo \"the new script ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+  git -C "$dry/other" -c user.name="dry run" -c user.email=dry-run@example.invalid -c commit.gpgsign=false \
+    commit -q -am "a new script"
+  git -C "$dry/other" push -q origin master
+  new="$(git -C "$dry/other" rev-parse HEAD)" old="$(git -C "$repo" rev-parse HEAD)"
+  refused "this clone stays at $old" sign air1 1.1.0 <<< no
+  if ! { grep -qF "2 commits ahead of this clone, at $new" "$dry/log" && grep -qxF '+echo "the new script ran"' "$dry/log"; }; then
+    cat "$dry/log" >&2
+    fail "it didn't show the commits' count, the new head and the script's diff"
+  fi
+  if [ "$(git -C "$repo" rev-parse HEAD)" != "$old" ] || grep -qxF "the new script ran" "$dry/log"; then
+    fail "a no updated the clone or ran the new script"
+  fi
+  pass "a no shows what changes and leaves the clone as it was"
+  run sign air1 1.1.0 <<< yes
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$new" ] && grep -qxF "the new script ran" "$dry/log" &&
+    [ -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ] || { cat "$dry/log" >&2; fail "a yes didn't update the clone and sign with the new script"; }
+  pass "a yes updates the clone and signs with the new script"
 }
 
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.

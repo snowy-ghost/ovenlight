@@ -59,6 +59,7 @@ HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
 usage="usage: sign-connector.sh [--key <file>] [--promote | --pull] <version>, [--key <file>] --resign, --check or --import <keys>"
 mode=release
 key=
+args=("$@")
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
   --key) key="${2:?$usage}"; shift ;;
@@ -84,6 +85,28 @@ if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" cl
   refuse "$(/bin/cat "$tmp/clt")
 the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
+
+# This clone runs only what its owner has seen: origin's master, once he has read what changes
+# in what runs or is trusted here and typed yes. Nothing skips the question.
+/usr/bin/git -C "$root" fetch -q origin master || refuse "couldn't fetch origin's master"
+[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
+here="$(/usr/bin/git -C "$root" rev-parse HEAD)" there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
+if [ "$here" != "$there" ]; then
+  /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
+    refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
+  n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
+  echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
+  /usr/bin/git -C "$root" --no-pager diff --no-ext-diff --no-textconv "$here" "$there" -- scripts/sign-connector.sh \
+    scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh docs/allowed_signers connector/release_keys
+  echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")"
+  echo "type yes to update this clone to it and run it:"
+  a=
+  read -r a || true
+  [ "$a" = yes ] || refuse "this clone stays at $here"
+  /usr/bin/git -C "$root" merge -q --ff-only "$there"
+  # git writes each changed file anew, so this shell's open script is still the old one.
+  exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
+fi
 
 # fetchlive: latest.json, in $tmp/live.json.
 fetchlive() {
@@ -167,7 +190,6 @@ observe() {
 import() {
   local h="$tmp/history" d v c id f s t b
   [ ! -e "$records" ] || refuse "$records exists: --import rebuilds it once it's deleted, on an Air whose --check doesn't find latest.json in it"
-  [ -n "$dry" ] || git -C "$root" fetch -q origin master
   # This Air's keys made since the loss, which no release before it lists.
   { cat /dev/null "$keydir"/*.pub; [ -n "$dry" ] || cat "$HANDLE.pub"; } |
     awk 'NR == FNR { old[$2] = 1; next } NF >= 2 && !old[$2]' "$importkeys" - > "$tmp/new"
@@ -492,7 +514,6 @@ release)
     refuse "another build of $version is signed already: a new build takes a new version"
   fi
 
-  [ -n "$dry" ] || git -C "$root" fetch -q origin master
   git -C "$root" merge-base --is-ancestor "$commit" "$master" || refuse "$commit isn't on $master"
   git -C "$root" show "$commit:connector/release_keys" > "$b/release_keys"
   folderkeys "$b/release_keys" "connector/release_keys at $commit"
