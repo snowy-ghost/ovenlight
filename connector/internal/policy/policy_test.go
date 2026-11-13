@@ -93,7 +93,9 @@ var goldenCases = []struct {
 	{name: "strict-json", devices: untaggedDevices, apps: oneApp},
 	{name: "unknown-destinations", devices: untaggedDevices, apps: oneApp},
 	{name: "wildcard-source-unknown-destinations", devices: untaggedDevices, apps: oneApp, refuse: true},
-	{name: "empty", apps: oneApp},
+	// Neither acls nor grants: Tailscale's default may let everything reach everything.
+	{name: "empty", apps: oneApp, refuse: true},
+	{name: "no-rules", devices: untaggedDevices, refuse: true}, // ssh and tagOwners only, before any app is shareable
 }
 
 func caseConfig(apps, remove []string) Config {
@@ -558,12 +560,31 @@ func TestCheckRestore(t *testing.T) {
 		{"already-applied", guest, invite, false},
 		{"applied-acls", guest, invite, false}, // Ovenlight's rules as an earlier version wrote them
 		{"tag-owners-not-admin", untaggedDevices, invite, true},
+		{"empty", untaggedDevices, nil, false},
+		{"empty", guest, nil, true}, // neither acls nor grants: Tailscale's default may let everything in
+		{"no-rules", untaggedDevices, invite, true},
 	} {
 		err := CheckRestore(readCase(t, c.in, ""), c.devices, c.keyTags)
 		var refusal *Refusal
 		if errors.As(err, &refusal) != c.refuse || (err != nil && refusal == nil) {
 			t.Errorf("%s with %d devices and keys %v: err = %v, want refusal %v", c.in, len(c.devices), c.keyTags, err, c.refuse)
 		}
+	}
+}
+
+// A policy with neither acls nor grants is refused with the rule that makes Tailscale's
+// default explicit, and once it is added the plan narrows it like any allow-all rule.
+func TestFollowingTheNoRulesSuggestion(t *testing.T) {
+	in := readCase(t, "no-rules", "")
+	_, _, _, err := Plan(in, untaggedDevices, caseConfig(oneApp, nil))
+	line := regexp.MustCompile(`\n    ("grants": \[.*\],)\n`).FindStringSubmatch(fmt.Sprint(err))
+	if line == nil {
+		t.Fatalf("err = %v, want a refusal suggesting a grants rule", err)
+	}
+	edited := strings.Replace(string(in), "{\n", "{\n\t"+line[1]+"\n", 1)
+	_, _, report, err := Plan([]byte(edited), untaggedDevices, caseConfig(oneApp, nil))
+	if err != nil || !slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow grants rule 1") }) {
+		t.Errorf("after the suggested edit: err = %v, changes %v\n%s", err, report.Changes, edited)
 	}
 }
 

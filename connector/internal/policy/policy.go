@@ -252,6 +252,13 @@ type rule struct {
 	extra    bool          // it has a key Ovenlight doesn't write, such as srcPosture
 }
 
+// noRulesReason is why a policy with neither acls nor grants counts as letting
+// everything in: Tailscale may apply its default to it.
+const noRulesReason = "the policy has neither acls nor grants, which Tailscale may read as everything reaching everything, guest devices included"
+
+// noRules reports a policy with neither acls nor grants.
+func (d *doc) noRules() bool { return d.sections["acls"] == nil && d.sections["grants"] == nil }
+
 func (r rule) label() string { return fmt.Sprintf("%s rule %d", r.section, r.index+1) }
 
 func (r rule) srcValues() []string { return values(r.src) }
@@ -993,6 +1000,9 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		}
 	}
 
+	if d.noRules() {
+		unsafe = append(unsafe, noRulesReason+"; Ovenlight narrows only a rule written in the policy, and adding its own rules could end that default for your devices")
+	}
 	unsafe = append(unsafe, narrowingBlockers(d, devices, narrows)...)
 	if len(hazards)+len(unsafe) > 0 {
 		return nil, report, &Refusal{Reasons: append(hazards, unsafe...), Suggestion: suggestion(d, devices, narrows, len(unsafe) > 0)}
@@ -1247,6 +1257,9 @@ func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, e
 		return nil, nil
 	}
 	reasons := d.hazards()
+	if d.noRules() {
+		reasons = append(reasons, noRulesReason)
+	}
 	for _, r := range d.rules {
 		src, _, err := d.guestSources(r)
 		if err != nil {
@@ -1416,9 +1429,14 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 		}
 		b.WriteString("  so your own devices, tagged devices, routes and the people you share devices with keep their access, while guest devices get none.\n")
 	}
-	if rules {
+	switch {
+	case d.noRules():
+		b.WriteString("  In the admin console (Access controls), add the rule a new tailnet starts with, which spells out Tailscale's default:\n" +
+			"    \"grants\": [{\"src\": [\"*\"], \"dst\": [\"*\"], \"ip\": [\"*\"]}],\n" +
+			"  Ovenlight then narrows it as it would on a new tailnet, so guest devices get none of it.\n")
+	case rules:
 		b.WriteString("  If a rule above lets guest devices or unknown sources reach more, remove or narrow it.\n")
-	} else {
+	default:
 		b.WriteString("  Make the changes above in the admin console (Access controls).\n")
 	}
 	b.WriteString("  Then run the same ovenlight command again.")

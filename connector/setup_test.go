@@ -398,6 +398,24 @@ func TestSetupSharingRestoreRefusesWhatGuestsWouldReach(t *testing.T) {
 	}
 }
 
+// A backup with neither acls nor grants may be Tailscale's allow-all default, so --rollback
+// won't restore it while a guest is on the tailnet.
+func TestRestoreRefusesABackupWithoutRules(t *testing.T) {
+	f, run, out := setupFixture(t, "yes\n")
+	pending, err := saveBackup(run.stateDir, []byte(`{"ssh": []}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepBackup(pending)
+	f.Devices = append(f.Devices, tsapi.Device{NodeID: "nSam", Name: "sam.tail1.ts.net", Hostname: "sam", Tags: []string{policy.GuestTag("coach")}})
+	if err := run.restore(t.Context()); !errors.Is(err, errRefused) {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if string(f.Policy) != defaultPolicy || !strings.Contains(out.String(), "neither acls nor grants") {
+		t.Errorf("restore output:\n%s", out)
+	}
+}
+
 // A guest who joins while the owner reads the restore's diff stops the restore too.
 func TestRestoreRechecksGuestsAfterYes(t *testing.T) {
 	f, run, out := setupFixture(t, "yes\n")
