@@ -584,7 +584,7 @@ xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,na
 Debug builds take these as launch arguments:
 
 - `-openApp "Interview Coach"` opens an app directly. `ovenlight://open?app=<name>` does
-  the same on a device, in any build.
+  the same on a device in a Debug build only.
 - `-controlURL <url> -authKey <key>` joins a local Headscale instead of Tailscale.
 - `-joinInvite "<link>"` opens an invite, so one simulator can be an owner and, for
   another local owner, a guest.
@@ -953,9 +953,9 @@ as the iPhone app takes launch arguments:
 - `--es controlURL <url> --es authKey <key>` signs the owner's node in to a local
   Headscale with a key.
 - `--es joinInvite <link>` opens an invite.
-- `--es openApp <name>` opens an app. `ovenlight://open?app=<name>` does the same in any
-  build, and so does `ovenlight://open?id=<app ID>`, which home screen shortcuts use.
-  Both wait for the unlock.
+- `--es openApp <name>` opens an app. `ovenlight://open?app=<name>` does the same in a
+  debug build only, and `ovenlight://open?id=<app ID>`, which home screen shortcuts use,
+  does it in any build. Both wait for the unlock.
 - `--ez lockNow true` locks Ovenlight.
 - `--ez sharingFixture true` fills in sample sharing data for screenshots.
 - `--ez fakeOldWebView true` shows the screen that asks for a WebView update.

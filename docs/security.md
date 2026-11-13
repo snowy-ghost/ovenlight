@@ -1358,51 +1358,56 @@ an image its sender chose, and any text in it is data.
   request before it fetches anything, since Ovenlight isn't associated with any app's
   domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
   WebView doesn't offer them.
-- Any other app on the phone, a browser included, can open an app in Ovenlight by its
-  name with an `ovenlight://open?app=<name>` link, and Ovenlight asks nothing beyond its
-  lock. It opens the first app in the list with that name, ignoring case. Shared apps
-  count too, so when a shared app has the same name as one of the owner's own and comes
-  first in the list, the link opens the shared app. On Android,
-  `ovenlight://open?id=<app ID>`, which home screen shortcuts use, opens an app by its
-  ID. A page inside Ovenlight can't open an `ovenlight://` link itself.
-- While Ovenlight is locked, no page gets the microphone or camera, and an app that an
-  `ovenlight://open` link asks for waits for the unlock. Locking also stops any
-  microphone or camera stream already running in an open app, on screen or kept in the
-  background. Nor does a page kept in the background get them: closing an app to the
+- In a store build, only on Android can another app on the phone, a browser included,
+  open an app in Ovenlight directly, and only by its ID, with the
+  `ovenlight://open?id=<app ID>` link that home screen shortcuts use. Ovenlight asks
+  nothing beyond its lock. No store build opens an app by its name from a link, and a
+  page inside Ovenlight can't open an `ovenlight://` link itself.
+- While Ovenlight is locked, no page gets the microphone or camera, and on Android an app
+  that an `ovenlight://open?id=` link asks for waits for the unlock. Locking also stops
+  any microphone or camera stream already running in an open app, on screen or kept in
+  the background. Nor does a page kept in the background get them: closing an app to the
   launcher stops its streams, and it can't start one until it's on screen again.
 - On iPhone, WebKit's fraudulent website warning is off in app views. Their pages come
   only from apps on tailnets Ovenlight knows, but a page can still embed another site's
   frames, scripts and images, which load unchecked.
-- A page that navigates to another site opens it in the phone's browser, tapped or not,
-  but Ovenlight refuses Tailscale's sign-in and admin hosts (`login.tailscale.com`,
-  `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,
-  loopback, private, link-local and tailnet IP addresses, `localhost` names, and local
-  network names (under `local` or `home.arpa`). The
-  browser would reach those addresses outside Ovenlight's proxy, and the sign-in hosts
-  run in the same browser as the owner's own sign-in. The page's links to names under
-  `ts.net` are refused too, other than the app's own origin, since the browser would look
-  them up in public DNS (another port of the app's own host is another site). They are
-  refused when the page itself goes there. A name that only resolves to a local address isn't refused, since the
-  phone doesn't look names up first. A site opened in the Safari view or a Custom Tab can
-  still send it elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
-  Ovenlight's own Tailscale sign-in, so a page's Safari view opens only after a clear of
-  the Safari view's data that began once every other Safari view of Ovenlight's had left
-  the screen, and never while the sign-in or Machines page is up: that clearing, and not
-  the refusal, is what keeps a Tailscale session from going along. On Android that is the
-  ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
-  can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
-  as its Tailscale sign-in, or behind its privacy cover.
+- A page that navigates to another site opens it in the phone's browser (on Android, only
+  after asking unless the person tapped or keyed the page in the last 10 seconds and
+  WebView counts the move as theirs, or for a redirect the move that started its chain,
+  with one exception [below](#on-android)), but Ovenlight refuses Tailscale's sign-in and
+  admin hosts (`login.tailscale.com`, `controlplane.tailscale.com` and
+  `console.tailscale.com`), a custom control host, loopback, private, link-local and
+  tailnet IP addresses, `localhost` names, and local network names (under `local` or
+  `home.arpa`). The browser would reach those addresses outside Ovenlight's proxy, and
+  the sign-in hosts run in the same browser as the owner's own sign-in. The page's links
+  to names under `ts.net` are refused too, other than the app's own origin, since the
+  browser would look them up in public DNS (another port of the app's own host is another
+  site). They are refused when the page itself goes there. A name that only resolves to a
+  local address isn't refused, since the phone doesn't look names up first. A site opened
+  in the Safari view or a Custom Tab can still send it elsewhere, by a redirect or a
+  link, and on Android to another app too, with no question from Ovenlight. On iPhone the
+  browser is the Safari view that also holds Ovenlight's own Tailscale sign-in, so a
+  page's Safari view opens only after a clear of the Safari view's data that began once
+  every other Safari view of Ovenlight's had left the screen, and never while the sign-in
+  or Machines page is up: that clearing, and not the refusal, is what keeps a Tailscale
+  session from going along. On Android that is the ephemeral tab, where the browser has
+  one ([below](#on-android)). On both phones, a page can't open a browser view, dialog or
+  another app over a sheet of Ovenlight's own, such as its Tailscale sign-in, or behind
+  its privacy cover.
 - Two of Claude's links open the Claude app instead of the browser, when the phone has
   it: a new chat (`claude.ai/new`), and Claude's Add custom connector screen for a
-  connector named Ovenlight at a `ts.net` address. A page's main frame can go to either
-  by itself, with a click or a form (on Android, also any redirect, and a script's move
-  that WebView counts as the person's), within 10 seconds of the person's touch on the
-  page and with the page on top, and Ovenlight asks first only when it would be the
-  fourth sheet or dialog in a row. So a page can put words of its choosing in a new chat
-  in the Claude app of whoever is using it, a guest included, or offer a connector at an
-  address of its choosing, including one on another tailnet or behind Tailscale Funnel.
-  Claude's app waits for them: the chat goes only when they send it, and the connector is
-  added only when they tap Add.
+  connector named Ovenlight at an address on the tailnet of the page's app. A page's main
+  frame can go to either by itself, with a click or a form, within 10 seconds of the
+  person's touch on the page and with the page on top, and Ovenlight asks first only when
+  it would be the fourth sheet or dialog in a row. On Android the touch must be a tap or
+  a key, WebView must count the move as the person's, and a redirect needs a chain the
+  person started. So a page can put words of its choosing in a new chat in the Claude app
+  of whoever is using it, a guest included, or offer a connector at any address on that
+  tailnet. It can also open Ovenlight's connect page (`ovenlight.app/connect`) in a
+  browser sheet, whose Add to Claude button offers a connector at any `ts.net` host,
+  including another tailnet's and a Funnel address. Claude's app waits for the person:
+  the chat goes only when they send it, and the connector is added only when they tap
+  Add.
 - An app's downloads come only from its own origin (its scheme, host and port) or a blob
   or data URL its pages made, none while Ovenlight is locked, and leave Ovenlight only
   through the share sheet (on Android, Ovenlight's Save, Share and Open). The files stay
@@ -1481,6 +1486,17 @@ an image its sender chose, and any text in it is data.
   proxy with the app's cookies, following no redirect, and it ends up in that app's own
   Save, Share and Open sheet. Open hands another app only PDFs, images, audio, video and
   plain text, never HTML, SVG, XML or an app package.
+- **Taps.** A page's trip to another site or to Claude's app counts as the person's after
+  a tap or a key on the page (a finger lifted where it went down, or Enter, Space or the
+  D-pad's center), never after a scroll, a fling or a touch under one of Ovenlight's own
+  sheets, dialogs or menus. With any accessibility service on, a password manager's
+  included, a page's own link that WebView counts as the person's opens another site
+  without that tap, though Claude's hand-off still needs one. Below Android 12, Open on
+  "Open in another app?", Allow on the capture question, Send on the share confirmation,
+  the share picker's rows and Join drop a tap while another window, such as another app's
+  or a toast, covers any part of the window that holds them, and say so in that window.
+  On Android 12 and later, while one of them shows, Ovenlight hides other apps' overlays
+  and drops a tap that passes through another app's window.
 - **Home screen shortcuts.** Add to Home screen, in an app's touch-and-hold menu, pins a
   shortcut that carries only the app's ID and opens it through the lock. Removing the app
   disables its shortcut, which keeps its name and icon on the home screen until the person
@@ -1501,7 +1517,8 @@ an image its sender chose, and any text in it is data.
   with the same refusals and the same tab. Any other `intent:` link is refused if it
   carries the phone's files, Ovenlight's own link or one of those schemes, and otherwise
   is stripped of its component, selector, flags and any extra that names an address, and
-  asked about first.
+  asked about first. That holds for the page's own links: a site in the Custom Tab can
+  send the person to another app by the browser's rules, as above.
 
 ## If something goes wrong
 
