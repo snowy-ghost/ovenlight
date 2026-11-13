@@ -68,15 +68,7 @@ var (
 // ASCII letter or digit as "-", because frameworks (CGI, WSGI, PHP) map "_" and "."
 // to the same variable name as "-".
 func isReservedHeader(name string) bool {
-	n := strings.Map(func(r rune) rune {
-		switch {
-		case 'a' <= r && r <= 'z', '0' <= r && r <= '9':
-			return r
-		case 'A' <= r && r <= 'Z':
-			return r + 'a' - 'A'
-		}
-		return '-'
-	}, name)
+	n := headerKey(name)
 	for _, prefix := range reservedPrefixes {
 		if strings.HasPrefix(n, prefix) {
 			return true
@@ -85,9 +77,32 @@ func isReservedHeader(name string) bool {
 	return slices.Contains(reservedNames, n)
 }
 
+func headerKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case 'a' <= r && r <= 'z', '0' <= r && r <= '9':
+			return r
+		case 'A' <= r && r <= 'Z':
+			return r + 'a' - 'A'
+		}
+		return '-'
+	}, name)
+}
+
 func stripReservedHeaders(h http.Header) {
 	for name := range h {
 		if isReservedHeader(name) {
+			delete(h, name)
+		}
+	}
+}
+
+// stripOwnAnswerHeaders removes the connector's own names from an app's answer: a phone
+// takes an Ovenlight-* header on it for the connector's, an Ovenlight-Error above all, and
+// no app may send one (app-contract.md).
+func stripOwnAnswerHeaders(h http.Header) {
+	for name := range h {
+		if n := headerKey(name); strings.HasPrefix(n, "ovenlight-") || strings.HasPrefix(n, "x-ovenlight-") {
 			delete(h, name)
 		}
 	}

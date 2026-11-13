@@ -256,6 +256,14 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 }
 
+// answer is the proxy's ModifyResponse, for every answer the app makes, a WebSocket
+// upgrade's included: the phone gets none of the connector's own names from the app, and
+// recordForCopy notes it.
+func (n *appNode) answer(resp *http.Response) error {
+	stripOwnAnswerHeaders(resp.Header)
+	return n.recordForCopy(resp)
+}
+
 // inOwnNamespace reports whether an app that routes on the raw path or the cleaned one,
 // reads a backslash as a slash or ignores ASCII case would take it for one under
 // /__ovenlight/, or for /__ovenlight with a ; parameter or a dot after it.
