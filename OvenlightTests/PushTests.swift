@@ -111,14 +111,15 @@ final class PushMessageTests: XCTestCase {
     func testMessagesNotedAtOnceAreAllKept() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together"))
         defaults.removePersistentDomain(forName: "PushTests.together")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let now = Date(timeIntervalSince1970: 1_760_300_060)
         let at = Int(now.timeIntervalSince1970)
         DispatchQueue.concurrentPerform(iterations: 200) { i in
             _ = seen.present(Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "m\#(i)", "at": \#(at)}"#),
                              key: "c\(i)", now: now)
         }
-        XCTAssertEqual((defaults.dictionary(forKey: PushSeen.key) as? [String: Double])?.count, 200)
+        let records = try JSONSerialization.jsonObject(with: Data(contentsOf: seen.file)) as? [String: Any]
+        XCTAssertEqual((records?["seen"] as? [String: Double])?.count, 200)
         for i in 0..<200 {
             let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "l\#(i)", "at": \#(at - 1)}"#)
             guard case .newer = seen.present(late, key: "c\(i)", now: now) else { return XCTFail("c\(i) shows what is newer") }
@@ -130,7 +131,7 @@ final class PushMessageTests: XCTestCase {
     func testAnAlertReplayedWithItsTimeADayAheadComesQuietly() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let t0 = 1_760_300_000
         let down = Self.message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "x", "at": \#(t0 + 86400)}"#)
         guard case .shown(let first?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0))) else { return XCTFail("shown") }
@@ -247,13 +248,14 @@ final class PushMessageTests: XCTestCase {
         let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let seen = store(defaults)
         let now = Date(timeIntervalSince1970: 1_760_300_600)
         func delivered(_ json: String) throws -> UNNotificationContent {
             let content = UNMutableNotificationContent()
             content.title = "Ovenlight"
             content.sound = .default
             content.userInfo = ["s": try PilotLightTest.seal(Data(json.utf8), to: key.publicKey)]
-            return PushRendering.content(for: content, keys: keys, seen: PushSeen(defaults: defaults), now: now)
+            return PushRendering.content(for: content, keys: keys, seen: seen, now: now)
         }
         let down = try delivered(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": [], "key": "k1", "id": "d1", "at": 1760300000}"#)
         let other = try delivered(#"{"v": 1, "kind": "down", "computer": "Den PC", "apps": [], "key": "k2", "id": "d2", "at": 1760300000}"#)
@@ -294,7 +296,7 @@ final class PushMessageTests: XCTestCase {
         let key = try vectors.key()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.rendering"))
         defaults.removePersistentDomain(forName: "PushTests.rendering")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let delivered = UNMutableNotificationContent()
         delivered.title = "Ovenlight"
         delivered.body = "New notification"
@@ -356,7 +358,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(PushKeys.all()?.map(\.muted), [true])
 
         let vectors = try PushVectors.load()
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let delivered = UNMutableNotificationContent()
         delivered.sound = .default
         delivered.userInfo = ["s": vectors.vectors[0].sealed]
@@ -393,7 +395,7 @@ final class PushMessageTests: XCTestCase {
 
         let delivered = UNMutableNotificationContent()
         delivered.userInfo = plain
-        XCTAssertTrue(PushRendering.content(for: delivered, keys: keys, seen: PushSeen(defaults: .standard), now: .now).userInfo.isEmpty)
+        XCTAssertTrue(PushRendering.content(for: delivered, keys: keys, seen: store(.standard), now: .now).userInfo.isEmpty)
     }
 
     /// A connector holds only its own apps' keys: a message that opens with one app's key
@@ -412,6 +414,13 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(PushRendering.open(app, keys: others + keys("chores.tailabc123.ts.net", owner: false))?.host, "chores.tailabc123.ts.net")
     }
 
+    /// A store in a folder of its own, gone at the test's end.
+    private func store(_ defaults: UserDefaults) -> PushSeen {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PushSeen-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return PushSeen(file: folder.appendingPathComponent("push-seen.json"), defaults: defaults)
+    }
+
     private func with(_ content: UNMutableNotificationContent, sealed: String) -> UNMutableNotificationContent {
         let copy = content.mutableCopy() as! UNMutableNotificationContent
         copy.userInfo = ["s": sealed]
@@ -423,7 +432,7 @@ final class PushMessageTests: XCTestCase {
         let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         return ({ json, now in
             let content = UNMutableNotificationContent()
             content.title = "Ovenlight"
@@ -489,7 +498,7 @@ final class PushMessageTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together.pair"))
         defaults.removePersistentDomain(forName: "PushTests.together.pair")
         defer { defaults.removePersistentDomain(forName: "PushTests.together.pair") }
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let now = Date(timeIntervalSince1970: 1_760_302_100)
         let pairs = 400
         var arrivals: [UNMutableNotificationContent] = []
@@ -543,7 +552,7 @@ final class PushMessageTests: XCTestCase {
     func testSeenForgetsAfterADay() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.seen"))
         defaults.removePersistentDomain(forName: "PushTests.seen")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store(defaults)
         let now = Date(timeIntervalSince1970: 1_760_300_000)
         // Each arrives as it is sent, so only its ID can make it a repeat.
         func quiet(_ id: String, at when: Date) -> Bool? {
@@ -555,6 +564,34 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(quiet("a", at: now.addingTimeInterval(60)), true)
         XCTAssertEqual(quiet("b", at: now), false)
         XCTAssertEqual(quiet("a", at: now.addingTimeInterval(PushPresentation.appNews + 120)), false, "a day on, its ID is forgotten")
+    }
+
+    /// What was shown stays out of preferences, which a backup carries: the IDs, and the words
+    /// last shown for a computer, its name and its apps' names, live in a file kept out of
+    /// backups. What an older build left in preferences goes at the first write.
+    func testWhatWasShownStaysOutOfBackedUpPreferences() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defaults.removePersistentDomain(forName: #function)
+        defer { defaults.removePersistentDomain(forName: #function) }
+        defaults.set(["old": 1.0], forKey: PushSeen.key)
+        defaults.set(Data("{}".utf8), forKey: PushSeen.newestKey)
+        let seen = store(defaults)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
+        let now = Date(timeIntervalSince1970: 1_760_300_600)
+        let content = UNMutableNotificationContent()
+        content.userInfo = ["s": try PilotLightTest.seal(
+            Data(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": 1760300500}"#.utf8),
+            to: key.publicKey)]
+        XCTAssertEqual(PushRendering.content(for: content, keys: keys, seen: seen, now: now).title, "Riley’s Mac can’t be reached")
+        XCTAssertNil(defaults.object(forKey: PushSeen.key), "an older build's IDs go at the first write")
+        XCTAssertNil(defaults.object(forKey: PushSeen.newestKey), "and its words")
+        XCTAssertEqual(try seen.file.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "k1", "id": "d0", "at": 1760300400}"#)
+        guard case .newer(_, let newest) = seen.present(late, key: "k1", now: now) else { return XCTFail("the file still says what is newer") }
+        XCTAssertEqual(newest.title, "Riley’s Mac can’t be reached")
+        XCTAssertNil(defaults.object(forKey: PushSeen.key))
+        XCTAssertNil(defaults.object(forKey: PushSeen.newestKey))
     }
 }
 
