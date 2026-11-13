@@ -1555,6 +1555,20 @@ scenario_gatebytes() {
   pass "the gate shows the carriage return as ?, says so, and the attribute hides nothing"
 }
 
+scenario_gone() {
+  fresh gone "the gate refuses a head where a script it would run is gone, as behind a linked folder"
+  keyfolder air1 paper1
+  keys air1 paper1
+  git clone -q "$dry/origin.git" "$dry/other"
+  mv "$dry/other/scripts" "$dry/other/tools"
+  ln -s tools "$dry/other/scripts"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/link-ran\"\n" if $. == 2' "$dry/other/tools/sign-connector.sh"
+  elsewhere "the scripts behind a link"
+  refused "scripts/sign-connector.sh is gone from" sign air1 1.1.0 <<< yes
+  [ ! -e "$dry/link-ran" ] || fail "the Air ran the script behind the link"
+  pass "nothing behind the link ran"
+}
+
 scenario_attributes() {
   fresh attributes "no attribute a commit carries changes what git writes for the Air to run"
   keyfolder air1 paper1

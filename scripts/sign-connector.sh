@@ -79,6 +79,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
+# shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit or the mini moves its cursor.
+shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
+refuse() { echo "$*" | shown >&2; exit 1; }
 # A dry run's Go is in its folder, after the system's, so it stands in for none of their tools,
 # and so are its Command Line Tools, which xcrun knows by their folder's name.
 if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" clt="$dry/${clt##*/}" DEVELOPER_DIR="$dry/${DEVELOPER_DIR##*/}"; fi
@@ -101,8 +104,6 @@ else
   refuse "couldn't fetch origin's master"
 fi
 [ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
-# shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit moves its cursor.
-shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
 gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
   connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
@@ -110,6 +111,11 @@ if [ "$here" != "$there" ]; then
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
   f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
+  for f in "${gated[@]}"; do
+    if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
+      refuse "$f is gone from $there, so whatever this clone would run in its place shows in no diff: read the new head and update this clone by hand"
+    fi
+  done
   n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
   echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
   /usr/bin/git -C "$root" --no-pager diff --text --no-ext-diff --no-textconv "$here" "$there" -- "${gated[@]}" | shown
@@ -241,13 +247,13 @@ import() {
       if ! { [[ "${id##*/}" =~ ^(promote|pull|resign)-[0-9]+$ ]] && verify "$f" "$f.sig" ovenlight-latest "$importkeys" &&
         [ "$(field serial "$f")" = "$s" ] &&
         case "$id" in */pull-*) below "$(field latest "$f")" "$v" ;; *) [ "$(field latest "$f")" = "$v" ] ;; esac; }; then
-        echo "skipped $v/${id##*/}: not signed by those keys for $v"
+        echo "skipped $v/${id##*/}: not signed by those keys for $v" | shown
         continue
       fi
       # The index it was built on, which readrecords checks is one imported.
       { [ -s "$id.base" ] && b="$(cat "$id.base")"; } || b=-
       if [ -n "$b" ] && ! { [[ "$b" =~ /(promote|pull|resign)-([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -lt "$s" ]; }; then
-        echo "skipped $v/${id##*/}: its .base doesn't name an index signed before it"
+        echo "skipped $v/${id##*/}: its .base doesn't name an index signed before it" | shown
         continue
       fi
       cp "$f" "$f.sig" "$h/$v/"
@@ -453,7 +459,7 @@ checkbuild() {
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
-    refuse "$(shown < "$tmp/build.log")
+    refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"
   while read -r _ a; do names+=("$a") got+=("$minirelease/$a"); done < "$b/SHA256SUMS"
   # The archives are those this Air built, no more and no fewer.
