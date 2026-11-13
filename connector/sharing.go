@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -247,7 +248,9 @@ func openSharing(stateDir string) (*sharing, error) {
 	if err != nil {
 		return nil, err
 	}
-	sweepScreenshots(stateDir, &st)
+	if _, err := os.Stat(sharingPath(stateDir)); err == nil {
+		sweepScreenshots(stateDir, &st) // with no records read, nothing marks a screenshot stray
+	}
 	sh := &sharing{path: sharingPath(stateDir), st: st, now: time.Now}
 	if st.OpenedSince.IsZero() {
 		// Saved with the first sync when there are guests to note, else with the first change.
