@@ -95,6 +95,29 @@ gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
   refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them on this Air (Software Update, which may need a newer macOS), then sign again"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
+# paths <commit> <what to do>: refuses a commit whose tree git would write here other than its
+# paths say. This Air's volume ignores case and folds Unicode in names, and git's trees don't, so
+# two paths that differ only so land on one file, the last written, which no diff shows. So
+# every path is printable ASCII, where case is all the volume folds, and no two paths, or
+# folders along them, are the same but for case. The list is NUL-separated, so a newline in a
+# name hides no path.
+paths() {
+  /usr/bin/git -C "$root" ls-tree -r -z --name-only "$1" > "$tmp/paths"
+  if [ "$(LC_ALL=C /usr/bin/tr -d '\0 -~' < "$tmp/paths" | /usr/bin/wc -c)" -ne 0 ]; then
+    refuse "$1 holds paths with bytes other than printable ASCII, shown as ?, which this Air's volume may write over another path's file: $2
+$(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '[^ -~]' | /usr/bin/sed 's/^/  /')"
+  fi
+  LC_ALL=C /usr/bin/tr '\0' '\n' < "$tmp/paths" | LC_ALL=C /usr/bin/awk '{
+      n = split($0, p, "/"); s = ""
+      for (i = 1; i <= n; i++) {
+        s = s (i > 1 ? "/" : "") p[i]; k = tolower(s)
+        if (!(k in seen)) seen[k] = s; else if (seen[k] != s) print "  " seen[k] " and " s
+      }
+    }' | /usr/bin/sort -u > "$tmp/same"
+  [ ! -s "$tmp/same" ] || refuse "$1 holds paths that are the same but for case, which this Air's volume writes as one file, so what lands there shows in no diff: $2
+$(/bin/cat "$tmp/same")"
+}
+
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
 # question, and it runs the scripts already here.
@@ -116,6 +139,7 @@ if [ "$here" != "$there" ]; then
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
   f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
+  paths "$there" "put it right on master"
   for f in "${gated[@]}"; do
     if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
       refuse "$f is gone from $there, so whatever this clone would run in its place shows in no diff: read the new head and update this clone by hand"
@@ -460,6 +484,7 @@ checkbuild() {
     [ "$(/usr/bin/git -C "$root" rev-parse -q --verify "$commit:$f")" = "$(/usr/bin/git -C "$root" rev-parse -q --verify "HEAD:$f")" ] ||
       refuse "$f at $commit isn't the copy at this clone's HEAD: a release is cut from a commit carrying master's current copies of what builds it"
   done
+  paths "$commit" "take them out in a new commit and build again"
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")

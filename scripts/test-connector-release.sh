@@ -1616,6 +1616,87 @@ EOF
   pass "the Air's build of the release commit runs its build script as committed"
 }
 
+# plant <path> <file> <message>: the other clone's commit adding that file at the path, pushed,
+# without writing it there, since on this volume it may land on another path's file.
+# unplant <path> <message>: one taking it out again.
+plant() {
+  git -C "$dry/other" -c core.ignorecase=false update-index --add --cacheinfo "100755,$(git -C "$dry/other" hash-object -w "$2"),$1"
+  planted "$3"
+}
+unplant() {
+  git -C "$dry/other" -c core.ignorecase=false rm -q --cached "$1"
+  planted "$2"
+}
+planted() {
+  git -C "$dry/other" -c user.name="dry run" -c user.email=dry-run@example.invalid -c commit.gpgsign=false commit -q -m "$1"
+  git -C "$dry/other" push -q origin master
+}
+
+# planting <folder> <what it tries>: a scenario with 1.1.0 built and another clone of origin.
+planting() {
+  fresh "$1" "$2"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  git clone -q "$dry/origin.git" "$dry/other"
+  old="$(git -C "$repo" rev-parse HEAD)"
+}
+# unchanged: the Air's clone is still at $old, and nothing was signed.
+unchanged() {
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$old" ] || fail "the Air's clone took origin's head"
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "the Air's clone stays as it was, and nothing was signed"
+}
+
+scenario_casescript() {
+  planting casescript "the Air takes no head with a script beside the gated one under a name that differs only in case"
+  # It marks its run, and is otherwise the script.
+  perl -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/case-ran\"\n" if $. == 2' "$repo/scripts/sign-connector.sh" > "$dry/impostor"
+  plant scripts/Sign-connector.sh "$dry/impostor" "the script again, but for case"
+  refused "holds paths that are the same but for case" sign air1 1.1.0 <<< yes
+  grep -qxF "  scripts/Sign-connector.sh and scripts/sign-connector.sh" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name both paths"; }
+  [ ! -e "$dry/case-ran" ] || fail "the script beside the gated one ran"
+  unchanged
+}
+
+scenario_casefolder() {
+  planting casefolder "the Air takes no head with a folder that differs from another only in case, whose files land in it"
+  echo "echo another" > "$dry/x"
+  plant Scripts/x "$dry/x" "a folder of scripts, but for case"
+  refused "holds paths that are the same but for case" sign air1 1.1.0 <<< yes
+  grep -qxF "  Scripts and scripts" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name both folders"; }
+  unchanged
+}
+
+scenario_nonascii() {
+  planting nonascii "the Air takes no head with a path holding a byte other than printable ASCII"
+  echo "echo another" > "$dry/x"
+  # One in UTF-8, and one with a newline before a gated path's name.
+  plant "docs/caf$(printf '\303\251')" "$dry/x" "a name in UTF-8"
+  plant "docs/x
+scripts/sign-connector.sh" "$dry/x" "a name with a newline"
+  refused "holds paths with bytes other than printable ASCII" sign air1 1.1.0 <<< yes
+  for p in "  docs/caf??" "  docs/x?scripts/sign-connector.sh"; do
+    grep -qxF "$p" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name $p, with its bytes as ?"; }
+  done
+  unchanged
+}
+
+scenario_longs() {
+  planting longs "the Air builds no release commit with other release keys beside connector/release_keys under a long s"
+  # A long s sorts after s and lands on it in a fresh checkout, so the build would embed these.
+  # Master takes them out again, so only the build's clone of the release commit sees them.
+  cat "$fixtures/air1.pub" "$fixtures/paper1.pub" "$fixtures/air2.pub" > "$dry/impostor"
+  plant "connector/relea$(printf '\305\277')e_keys" "$dry/impostor" "other keys beside release_keys"
+  evil="$(git -C "$dry/other" rev-parse HEAD)"
+  unplant "connector/relea$(printf '\305\277')e_keys" "the other keys gone"
+  sed -i '' "s/^[0-9a-f]*/$evil/" "$dry/build/commit"
+  refused "$evil holds paths with bytes other than printable ASCII" sign air1 1.1.0 <<< yes
+  ! grep -qF "(a few minutes)" "$dry/log" || fail "the Air built $evil"
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "the Air built and signed nothing of the release commit"
+}
+
 scenario_offline() {
   fresh offline "with origin out of reach, a pull goes on with the clone as it is, and nothing else does"
   keyfolder air1 paper1
