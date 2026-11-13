@@ -231,13 +231,14 @@ None of this is required: an app without it is still listed, by name.
   stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly, nor another browser's
   own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only from a
-  link activated in the page's main frame, and Ovenlight first asks "Open in Another
-  App?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`, where iOS
-  asks, until a fourth in a row, which Ovenlight asks about too. The question shows up to
-  80 characters of the link. A longer address keeps its site whole and cuts what follows
-  it, and a site too long for that shows its right-hand end after "…", starting at a
-  whole label unless only one would be left. A link with no site, such as `sms:` or
-  `mailto:`, is cut at its end, and a `user@` before a site counts as part of the site.
+  link activated in the page's main frame (a script's click counts), and Ovenlight first
+  asks "Open in Another App?" naming the link. A `tel:` link is the exception: iOS asks
+  about it, and Ovenlight asks first only when it would be the fourth in a row. The
+  question shows up to 80 characters of the link. A longer address keeps its site whole
+  and cuts what follows it, and a site too long for that shows its right-hand end after
+  "…", starting at a whole label unless only one would be left. A link with no site, such
+  as `sms:` or `mailto:`, is cut at its end, and a `user@` before a site counts as part
+  of the site.
 
 ## In the Android app
 
