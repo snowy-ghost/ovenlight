@@ -363,9 +363,9 @@ class AppModel(context: Context) {
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
     fun openNotification(sealed: String) {
         scope.launch {
-            val (host, path) = withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } ?: return@launch
-            val trusted = trusts(Discovery.normalizedHost(host))
-            afterFeedback { router.openNotification(host, path.takeIf { trusted }) }
+            push.openTap({ withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }, ::trusts) { host, path ->
+                afterFeedback { router.openNotification(host, path) }
+            }
         }
     }
 
@@ -373,7 +373,7 @@ class AppModel(context: Context) {
     private suspend fun followNodes(node: MembershipNode, status: TailnetStatus): Set<String> =
         push.followNodes(status, registry.apps.filter { !it.isStarter && nodes.node(it) === node }, mailbox::wipe)
 
-    /** Whether a tapped notification opens its page: only once a loaded read of its app's node, made after the tap, keeps the host's key ([followNodes]). Else its start page. */
+    /** Whether a loaded read of the node of [host]'s app, made from now on, keeps the host's key ([followNodes]): a tapped notification's page opens only then. */
     private suspend fun trusts(host: String): Boolean {
         val app = registry.apps.firstOrNull { !it.isStarter && Discovery.normalizedHost(it.host) == host } ?: return false
         val status = NodePins.loadedRead(SystemClock::elapsedRealtime) { nodes.node(app)?.readStatus() } ?: return false

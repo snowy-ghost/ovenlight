@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.BadParcelableException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -83,6 +85,12 @@ internal class FakeNotices : Notices {
 
     override fun post(channel: String, id: String, shown: PushPresentation, tap: String?) {
         posted += Posted(channel, id, shown, tap)
+    }
+
+    val removed = mutableListOf<String>()
+
+    override fun removeShown(thread: String) {
+        removed += thread
     }
 }
 
@@ -1689,17 +1697,20 @@ class PushTests {
      * A read of a node on [suffix] listing [peers], each a name and its stable node ID: loaded
      * unless [backend] or [inPoll] say not.
      */
-    private fun pinStatus(vararg peers: Pair<String, String>, suffix: String = "example.ts.net", online: Boolean = true, backend: String = "Running", inPoll: Boolean = true): TailnetStatus {
+    private fun pinStatus(vararg peers: Pair<String, String>, suffix: String = "example.ts.net", online: Boolean = true, backend: String = "Running", inPoll: Boolean = true): TailnetStatus =
+        TailnetStatus.decode(pinJSON(*peers, suffix = suffix, online = online, backend = backend, inPoll = inPoll))!!
+
+    /** [pinStatus] as the node gives it. */
+    private fun pinJSON(vararg peers: Pair<String, String>, suffix: String = "example.ts.net", online: Boolean = true, backend: String = "Running", inPoll: Boolean = true): String {
         val listed = peers.mapIndexed { i, (name, id) -> "\"p$i\":{\"DNSName\":\"$name.$suffix.\",\"ID\":\"$id\",\"Online\":$online}" }
-        return TailnetStatus.decode(
-            """{"BackendState":"$backend","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"$suffix"},"Self":{"DNSName":"phone.$suffix.","Online":$inPoll},"Peer":{${listed.joinToString(",")}}}""",
-        )!!
+        return """{"BackendState":"$backend","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"$suffix"},"Self":{"DNSName":"phone.$suffix.","Online":$inPoll},"Peer":{${listed.joinToString(",")}}}"""
     }
 
-    /** A clock for [NodePins]' hold, read through PushRegistration's now, and the apps whose copies a renewal or drop wiped. */
+    /** A clock for [NodePins]' hold, read through PushRegistration's now, the apps whose copies a renewal or drop wiped, and the pages taps opened. */
     private class PinClock {
         var now: Instant = Instant.ofEpochSecond(1_760_000_000)
         val wiped = mutableListOf<String>()
+        val opened = mutableListOf<String?>()
         val wipe: suspend (WebApp, suspend () -> Unit) -> Unit = { app, rekey -> wiped += app.host; rekey() }
         fun pass(seconds: Long) { now = now.plusSeconds(seconds) }
     }
@@ -1849,6 +1860,25 @@ class PushTests {
         assertFalse(keys.has(chores.host))
     }
 
+    /** A read before the map loaded breaks an absent host's reads in a row: the next ones start a run anew. */
+    @Test
+    fun testAnUnloadedReadBreaksTheRun() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        keys.key(chores.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
+        clock.pass(2 * 3_600)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
+        clock.pass(10)
+        push.followNodes(pinStatus(backend = "Starting"), listOf(chores), clock.wipe)
+        clock.pass(10)
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 170)
+        assertTrue("a run broken by a read before the map loaded", keys.has(chores.host))
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 10)
+        assertFalse(keys.has(chores.host))
+    }
+
     /** An app whose key went comes back with a fresh one: its node is pinned anew and its next registration makes the key. */
     @Test
     fun testAFreshKeyComesOnReturn() = runTest {
@@ -1910,7 +1940,7 @@ class PushTests {
     fun testDeliveredNotificationsOfAnOldKeyOpenNothing() = runTest {
         val clock = PinClock()
         val push = pinning(clock)
-        val message = """{"v":1,"kind":"app","host":"${chores.host}","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"""
+        val message = tapMessage(chores.host)
         val sealed = sealing.sealPush(message, keys.key(chores.host, owner = true, create = true)!!)
         assertEquals(chores.host to "/today", PushRendering.target(sealed, keys.all(), sealing))
         push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
@@ -1919,6 +1949,143 @@ class PushTests {
         val again = sealing.sealPush(message, keys.key(chores.host, owner = true, create = false)!!)
         push.reads(pinStatus(), listOf(chores), clock, seconds = 3_600)
         assertNull("dropped", PushRendering.target(again, keys.all(), sealing))
+        assertEquals("taken off the shade each time", listOf(chores.host, chores.host), notices.removed)
+    }
+
+    private fun tapMessage(host: String) = """{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"""
+
+    /** The sealed message a tap carries, to [host]'s key now. */
+    private fun sealedTap(host: String) = sealing.sealPush(tapMessage(host), keys.key(host, owner = true, create = true)!!)
+
+    /** What the tap of [sealed] opens, with the keys of the moment. */
+    private fun tapOf(sealed: String): suspend () -> Pair<String, String?>? = { PushRendering.target(sealed, keys.all(), sealing) }
+
+    /**
+     * A tap whose node is read anew while its guard waits: a renewal another read finished first
+     * leaves the tap's message sealed to a key that's gone, and one still under way keeps the host
+     * from every other read, so the tap opens the app's start page and the key is made anew once.
+     */
+    @Test
+    fun testATapRacingARenewalOpensItsStartPage() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val sealed = sealedTap(chores.host)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        val renewed = pinStatus("chores" to "n2")
+        push.openTap(tapOf(sealed), {
+            push.followNodes(renewed, listOf(chores), clock.wipe)
+            it in push.followNodes(renewed, listOf(chores), clock.wipe)
+        }) { _, path -> clock.opened += path }
+        assertEquals("renewed before the guard's read", listOf<String?>(null), clock.opened)
+
+        val fresh = sealedTap(chores.host)
+        val again = pinStatus("chores" to "n3")
+        val (entered, gate) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        val poll = launch {
+            push.followNodes(again, listOf(chores)) { app, rekey ->
+                entered.complete(Unit)
+                gate.await()
+                clock.wipe(app, rekey)
+            }
+        }
+        entered.await()
+        push.openTap(tapOf(fresh), { it in push.followNodes(again, listOf(chores), clock.wipe) }) { _, path -> clock.opened += path }
+        gate.complete(Unit)
+        poll.join()
+        assertEquals("renewing as the guard read", listOf<String?>(null, null), clock.opened)
+        assertEquals("made anew once each time", listOf(chores.host, chores.host), clock.wiped)
+    }
+
+    /** A renewal cut short, as when its poll is cancelled during its wipe, leaves the old pin saved, so the next read renews again. */
+    @Test
+    fun testARenewalCutShortComesAgain() = runTest {
+        val clock = PinClock()
+        val preferences = MemoryStore()
+        keys.key(chores.host, owner = true, create = true)
+        pinning(clock, preferences).followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        val renewed = pinStatus("chores" to "n2")
+        val entered = CompletableDeferred<Unit>()
+        val cut = launch {
+            pinning(clock, preferences).followNodes(renewed, listOf(chores)) { _, _ ->
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        entered.await()
+        cut.cancelAndJoin()
+        pinning(clock, preferences).followNodes(renewed, listOf(chores), clock.wipe)
+        assertEquals("the next read renews", listOf(chores.host), clock.wiped)
+    }
+
+    /** A host with no key yet is pinned all the same, so the key it makes later holds to the node listed before it: a node made anew in between renews it. */
+    @Test
+    fun testAHostIsPinnedBeforeItHasAKey() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        val made = keys.key(chores.host, owner = true, create = true)!!
+        push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe)
+        assertFalse(keys.key(chores.host, owner = true, create = false)!!.contentEquals(made))
+        assertEquals(listOf(chores.host), clock.wiped)
+    }
+
+    /** A host listed with no stable node ID says nothing of which node it is: no renewal, no hold and no drop, however long. */
+    @Test
+    fun testANodeWithNoIDChangesNothing() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val made = keys.key(chores.host, owner = true, create = true)!!
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        assertEquals("never in the hold", setOf(chores.host), push.reads(pinStatus("chores" to ""), listOf(chores), clock, seconds = 2 * 3_600))
+        assertArrayEquals(made, keys.key(chores.host, owner = true, create = false))
+        assertEquals(emptyList<String>(), clock.wiped)
+    }
+
+    /** The tap route: a host its guard doesn't trust opens at its start page, a trusted one at its page, and a tap overtaken by a later one opens nothing. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testATapOnAnUntrustedHostOpensItsStartPage() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val tap = tapOf(sealedTap(chores.host))
+        push.openTap(tap, { false }) { _, path -> clock.opened += path }
+        push.openTap(tap, { true }) { _, path -> clock.opened += path }
+        assertEquals(listOf(null, "/today"), clock.opened)
+        val gate = CompletableDeferred<Unit>()
+        val slow = launch {
+            push.openTap(tap, {
+                gate.await()
+                true
+            }) { _, path -> clock.opened += "overtaken $path" }
+        }
+        runCurrent()
+        push.openTap(tap, { true }) { _, _ -> clock.opened += "start" }
+        gate.complete(Unit)
+        slow.join()
+        assertEquals("the later tap opens, the overtaken one doesn't", listOf(null, "/today", "start"), clock.opened)
+    }
+
+    /** A read of an app's node reaches the pins, through the status each poll hands NodeManager: the host of each app the node serves is pinned. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAPollReachesTheNodePins() = runTest {
+        val clients = FakeClients()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val clock = PinClock()
+        val preferences = MemoryStore()
+        val push = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now })
+        val polled = CompletableDeferred<Unit>()
+        nodes.onStatus = { _, status ->
+            push.followNodes(status, listOf(chores), clock.wipe)
+            polled.complete(Unit)
+        }
+        clients.status[Membership.ownerID] = pinJSON("chores" to "n1")
+        nodes.owner.start()
+        polled.await()
+        assertTrue(preferences.getString(PushRegistration.PINS_KEY).orEmpty().contains(""""${chores.host}":{"id":"n1""""))
     }
 
     /** An app added by its address follows the same rule on the network's suffix, and one on another network is never held to this one's peers. */
@@ -3106,6 +3273,16 @@ class NotificationTapTests {
         val shown = context.getSystemService(NotificationManager::class.java).activeNotifications.associate { it.tag to it.notification.contentIntent }
         assertNotEquals(shown.getValue(tags[0]), shown.getValue(tags[1]))
         for (tag in tags) assertEquals("sealed $tag", shadowOf(shown.getValue(tag)).savedIntent.getStringExtra(AndroidNotices.SEALED))
+    }
+
+    /** Another app's intent whose extras don't unparcel, as Android 10 to 12 read them all at once, opens nothing and doesn't crash Ovenlight. */
+    @Test
+    fun testAnIntentWhoseExtrasCantBeReadOpensNothing() {
+        val unreadable = object : Intent(AndroidNotices.OPEN_NOTIFICATION) {
+            override fun getStringExtra(name: String?): String? = throw BadParcelableException("ClassNotFoundException when unmarshalling: com.example.Bad")
+        }
+        assertNull(AndroidNotices.sealed(unreadable))
+        assertEquals("sealed", AndroidNotices.sealed(Intent(AndroidNotices.OPEN_NOTIFICATION).putExtra(AndroidNotices.SEALED, "sealed")))
     }
 }
 

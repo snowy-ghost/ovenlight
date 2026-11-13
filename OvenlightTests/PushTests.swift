@@ -2467,12 +2467,19 @@ extension PushGrantTests {
         return try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"\#(backend)","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"\#(suffix)"},"Self":{"DNSName":"phone.\#(suffix).","Online":\#(inPoll)},"Peer":{\#(listed.joined(separator: ","))}}"#.utf8)))
     }
 
-    /// A clock for the hold, and the apps whose copies a renewal or drop wiped.
+    /// A clock for the hold, the apps whose copies a renewal or drop wiped, and the pages taps
+    /// opened.
     private final class PinClock {
         var now = Date(timeIntervalSince1970: 1_760_000_000)
         var wiped: [String] = []
-        func wipe(_ apps: [WebApp], _ rekey: () -> Void) async { wiped += apps.map(\.host); rekey() }
+        var opened: [String?] = []
+        func wipe(_ app: WebApp, _ rekey: () -> Void) async { wiped.append(app.host); rekey() }
         func pass(_ seconds: TimeInterval) { now += seconds }
+    }
+
+    /// The sealed message a tap carries, to `host`'s key now.
+    private func sealedTap(_ host: String) throws -> String {
+        try XCTUnwrap(sealedApp(host, to: XCTUnwrap(PushKeys.key(for: host, owner: true, create: true)))["s"] as? String)
     }
 
     @discardableResult
@@ -2614,6 +2621,24 @@ extension PushGrantTests {
         XCTAssertNil(key(chores.host))
     }
 
+    /// A read before the map loaded breaks an absent host's reads in a row: the next ones start
+    /// a run anew.
+    func testAnUnloadedReadBreaksTheRun() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await reads(registration, gone, [chores], clock, seconds: 120)
+        clock.pass(2 * 3_600)
+        await reads(registration, gone, [chores], clock, seconds: 120)
+        clock.pass(10)
+        await follow(registration, try pinStatus(backend: "Starting"), [chores], clock)
+        clock.pass(10)
+        await reads(registration, gone, [chores], clock, seconds: 170)
+        XCTAssertNotNil(key(chores.host), "a run broken by a read before the map loaded")
+        await reads(registration, gone, [chores], clock, seconds: 10)
+        XCTAssertNil(key(chores.host))
+    }
+
     /// An app whose key went comes back with a fresh one: its node is pinned anew and its
     /// next registration makes the key.
     func testAFreshKeyComesOnReturn() async throws {
@@ -2702,5 +2727,113 @@ extension PushGrantTests {
         await reads(registration, try pinStatus(("notes", "n2")), [added, elsewhere], clock, seconds: 2 * 3_600)
         XCTAssertNotNil(key(elsewhere.host), "off the network's suffix")
         XCTAssertEqual(clock.wiped, [added.host])
+    }
+
+    /// A tap whose node is read anew while its guard waits: a renewal another read finished
+    /// first leaves the tap's message sealed to a key that's gone, and one still under way
+    /// keeps the host from every other read, so the tap opens the app's start page and the key
+    /// is made anew once.
+    func testATapRacingARenewalOpensItsStartPage() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let sealed = try sealedTap(chores.host)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let renewed = try pinStatus(("chores", "n2"))
+        await registration.open(host: chores.host, path: "/today", sealed: sealed, trusts: { host in
+            await self.follow(registration, renewed, [chores], clock)
+            return await self.follow(registration, renewed, [chores], clock).contains(host)
+        }, opening: { clock.opened.append($1) })
+        XCTAssertEqual(clock.opened, [nil], "renewed before the guard's read")
+
+        let fresh = try XCTUnwrap(sealedApp(chores.host, to: XCTUnwrap(key(chores.host)))["s"] as? String)
+        let again = try pinStatus(("chores", "n3"))
+        let poll = Task { await registration.followNodes(again, apps: [chores], now: clock.now) { app, rekey in
+            try? await Task.sleep(for: .milliseconds(500))
+            await clock.wipe(app, rekey)
+        } }
+        try await Task.sleep(for: .milliseconds(100))
+        await registration.open(host: chores.host, path: "/today", sealed: fresh, trusts: { await self.follow(registration, again, [chores], clock).contains($0) },
+                                opening: { clock.opened.append($1) })
+        _ = await poll.value
+        XCTAssertEqual(clock.opened, [nil, nil], "renewing as the guard read")
+        XCTAssertEqual(clock.wiped, [chores.host, chores.host], "made anew once each time")
+    }
+
+    /// A renewal cut short, as when iOS ends Ovenlight during its wipe, leaves the old pin
+    /// saved, so the next read, in a new process, renews again.
+    func testARenewalCutShortComesAgain() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let renewed = try pinStatus(("chores", "n2"))
+        let cut = Task { await registration.followNodes(renewed, apps: [chores], now: clock.now) { _, _ in try? await Task.sleep(for: .seconds(30)) } }
+        try await Task.sleep(for: .milliseconds(100))
+        let later = PushRegistration(defaults: try XCTUnwrap(UserDefaults(suiteName: #function)),
+                                     directory: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function)", isDirectory: true))
+        await follow(later, renewed, [chores], clock)
+        XCTAssertEqual(clock.wiped, [chores.host], "the next read renews")
+        cut.cancel()
+        _ = await cut.value
+    }
+
+    /// A host with no key yet is pinned all the same, so the key it makes later holds to the
+    /// node listed before it: a node made anew in between renews it.
+    func testAHostIsPinnedBeforeItHasAKey() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let made = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        XCTAssertNotEqual(key(chores.host)?.rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(clock.wiped, [chores.host])
+    }
+
+    /// A host listed with no stable node ID says nothing of which node it is: no renewal, no
+    /// hold and no drop, however long.
+    func testANodeWithNoIDChangesNothing() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let made = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        let trusted = await reads(registration, try pinStatus(("chores", "")), [chores], clock, seconds: 2 * 3_600)
+        XCTAssertEqual(trusted, [chores.host], "never in the hold")
+        XCTAssertEqual(key(chores.host)?.rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(clock.wiped, [])
+    }
+
+    /// The tap route: a host its guard doesn't trust opens at its start page, a trusted one at
+    /// its page, and a tap overtaken by a later one opens nothing.
+    func testATapOnAnUntrustedHostOpensItsStartPage() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let sealed = try sealedTap(chores.host)
+        await registration.open(host: chores.host, path: "/today", sealed: sealed, trusts: { _ in false }, opening: { clock.opened.append($1) })
+        await registration.open(host: chores.host, path: "/today", sealed: sealed, trusts: { _ in true }, opening: { clock.opened.append($1) })
+        XCTAssertEqual(clock.opened, [nil, "/today"])
+        let slow = Task { await registration.open(host: chores.host, path: "/today", sealed: sealed, trusts: { _ in
+            try? await Task.sleep(for: .milliseconds(300))
+            return true
+        }, opening: { clock.opened.append("overtaken \($1 ?? "")") }) }
+        try await Task.sleep(for: .milliseconds(50))
+        await registration.open(host: chores.host, path: nil, sealed: sealed, trusts: { _ in true }, opening: { clock.opened.append($1 ?? "start") })
+        _ = await slow.value
+        XCTAssertEqual(clock.opened, [nil, "/today", "start"], "the later tap opens, the overtaken one doesn't")
+    }
+
+    /// A read of an app's node reaches the pins, through the status handler NodeManager gives
+    /// each node: the host of each app the node serves is pinned.
+    func testAPollReachesTheNodePins() async throws {
+        let nodes = NodeManager.shared, chores = Self.chores
+        let standard = UserDefaults.standard, suffixKey = MembershipNode.ownerSuffixKey
+        let (apps, saved, suffix) = (nodes.appsForCopies, standard.data(forKey: PushRegistration.pinsKey), standard.string(forKey: suffixKey))
+        defer {
+            nodes.appsForCopies = apps
+            standard.set(saved, forKey: PushRegistration.pinsKey)
+            standard.set(suffix, forKey: suffixKey)
+        }
+        nodes.appsForCopies = { [chores] }
+        standard.removeObject(forKey: PushRegistration.pinsKey)
+        standard.set("example.ts.net", forKey: suffixKey)
+        let node = try XCTUnwrap(nodes.node(for: chores))
+        XCTAssertTrue(node === nodes.owner)
+        await node.onStatus(try pinStatus(("chores", "n1")))
+        let pins = try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(UserDefaults.standard.data(forKey: PushRegistration.pinsKey)))
+        XCTAssertEqual(pins[Discovery.normalizedHost(chores.host)]?.id, "n1")
     }
 }

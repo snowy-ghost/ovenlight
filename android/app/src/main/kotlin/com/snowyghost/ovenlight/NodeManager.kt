@@ -193,8 +193,6 @@ data class TailnetStatus(
         @SerialName("Tags") val tags: List<String> = emptyList(),
         /** Tailscale's stable node ID, which a node made anew under the same name doesn't keep. */
         @SerialName("ID") val id: String = "",
-        /** A device of someone the node was shared with, never an app's node. */
-        @SerialName("ShareeNode") val shareeNode: Boolean = false,
     )
 
     @Serializable
@@ -1572,14 +1570,19 @@ class PeerAbsence {
 
 /**
  * The app node each push key was made for, by the Tailscale stable node ID its host was listed
- * under, from a loaded read of the node the app goes through. A host listed under another ID is a
- * node made anew, and the old one's saved state (a stolen computer's, say) may still hold the key's
- * grant, so the key is made anew ([Verdict.Renew]). A host missing from every loaded read for
- * [HOLD], and from each in a row for the last [CONFIRM], loses its key ([Verdict.Drop]). Pins are
- * saved; the reads in a row ([runs]) are this process's own.
+ * under, from a loaded read of the node the app goes through. Every listed host is pinned, keyed or
+ * not, so a key made later holds to the node listed before it. A keyed host listed under another ID
+ * is a node made anew, and the old one's saved state (a stolen computer's, say) may still hold the
+ * key's grant, so the key is made anew ([Verdict.Renew]). A keyed host missing from every loaded
+ * read for [HOLD], and from each in a row for the last [CONFIRM], loses its key ([Verdict.Drop]). A
+ * host with a verdict keeps its pin until the caller has acted on it. Pins are saved; the reads in
+ * a row ([runs]) are this process's own.
  */
 class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, Run>) {
-    enum class Verdict { Renew, Drop }
+    sealed interface Verdict {
+        data class Renew(val id: String) : Verdict
+        data object Drop : Verdict
+    }
 
     @Serializable
     data class Pin(val id: String? = null, val absentSince: Long? = null)
@@ -1587,31 +1590,37 @@ class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, R
     /** An absent host's first and last read of its run, in milliseconds. */
     data class Run(val since: Long, val last: Long)
 
-    /** One read of the node [hosts]' apps go through, at [now] in milliseconds: what each host's key needs. */
-    fun read(status: TailnetStatus, hosts: Set<String>, now: Long): Map<String, Verdict> {
+    /** A read's hosts on the node's tailnet, and what each keyed one needs. */
+    data class Read(val seen: Set<String>, val verdicts: Map<String, Verdict>)
+
+    /** One read of the node the apps at [hosts] go through, at [now] in milliseconds. */
+    fun read(status: TailnetStatus, hosts: Set<String>, keyed: Set<String>, now: Long): Read {
         val suffix = status.tailnet?.magicDNSSuffix
-        if (!isLoaded(status) || suffix == null) return emptyMap<String, Verdict>().also { hosts.forEach { runs.remove(it) } }
-        val listed = status.peers.filter { !it.shareeNode && it.id.isNotEmpty() }.associate { Discovery.normalizedHost(it.dnsName) to it.id }
+        if (!isLoaded(status) || suffix == null) return Read(emptySet(), emptyMap()).also { hosts.forEach { runs.remove(it) } }
+        val listed = status.peers.associate { Discovery.normalizedHost(it.dnsName) to it.id }
+        val seen = hosts.filter { it.endsWith(".$suffix") }.toSet()
         val verdicts = mutableMapOf<String, Verdict>()
-        for (host in hosts.filter { it.endsWith(".$suffix") }) {
+        for (host in seen) {
             val id = listed[host]
             if (id != null) {
-                if (pins[host]?.id.let { it != null && it != id }) verdicts[host] = Verdict.Renew
-                pins[host] = Pin(id)
+                // No ID tells nothing of which node it is.
+                if (id.isEmpty()) continue
                 runs.remove(host)
+                val pinned = pins[host]?.id
+                if (host in keyed && pinned != null && pinned != id) verdicts[host] = Verdict.Renew(id) else pins[host] = Pin(id)
                 continue
             }
+            if (host !in keyed) continue
             val since = pins[host]?.absentSince ?: now
             pins[host] = (pins[host] ?: Pin()).copy(absentSince = since)
             val run = runs[host]?.takeIf { now - it.last <= GAP }?.since ?: now
             runs[host] = Run(run, now)
             if (now - since >= HOLD && now - run >= CONFIRM) {
                 verdicts[host] = Verdict.Drop
-                pins.remove(host)
                 runs.remove(host)
             }
         }
-        return verdicts
+        return Read(seen, verdicts)
     }
 
     companion object {
@@ -1624,8 +1633,7 @@ class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, R
         const val GAP = 30_000L
 
         /** The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap), each map poll's first is whole, and Online says the node is in its poll. */
-        fun isLoaded(status: TailnetStatus): Boolean =
-            status.backendState == "Running" && status.selfNode?.online == true && !status.tailnet?.magicDNSSuffix.isNullOrEmpty()
+        fun isLoaded(status: TailnetStatus): Boolean = status.backendState == "Running" && status.selfNode?.online == true
 
         /** The first loaded read from now on, null if none comes within 15 seconds, as a node a cold launch starts takes a few to load. */
         suspend fun loadedRead(now: () -> Long, read: suspend () -> TailnetStatus?): TailnetStatus? {

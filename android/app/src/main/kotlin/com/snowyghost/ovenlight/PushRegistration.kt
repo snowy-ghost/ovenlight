@@ -724,8 +724,10 @@ class PushRegistration(
         val host = Discovery.normalizedHost(app.host)
         if (withContext(io) { keys.has(host) }) {
             wipe { withContext(io) { if (dropping || keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
+            // Sealed to the old key, they'd open nothing.
+            notices.removeShown(host)
+            if (dropping && host in notifying) notifying = notifying - host
         }
-        if (dropping && host in notifying) notifying = notifying - host
         // The key the removed device registered is gone, and the new one is owed its removal.
         devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)
@@ -741,22 +743,50 @@ class PushRegistration(
     /** Each absent host's reads in a row ([NodePins]), this process's own. */
     private val absentRuns = mutableMapOf<String, NodePins.Run>()
 
+    /** Hosts whose renewal or drop is under way ([followNodes]): no read judges them, and no tap opens their page, until it ends. */
+    private val following = mutableSetOf<String>()
+
+    /** The latest tap's count ([openTap]). */
+    private var latestTap = 0
+
     /**
      * A read of the node [apps] go through, against the node each of their keys was made for
      * ([NodePins]): a key made for another node is made anew, and one whose node has been gone the
      * hold goes, each through [wipe]. The hosts a tap may open the page of.
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
-        val hosts = withContext(io) { apps.map { Discovery.normalizedHost(it.host) }.filter(keys::has).toSet() }
-        val pins = NodePins(nodePins.toMutableMap(), absentRuns)
-        val verdicts = pins.read(status, hosts, now().toEpochMilli())
-        nodePins = pins.pins
+        val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet() - following
+        val keyed = withContext(io) { hosts.filter(keys::has).toSet() }
+        val saved = nodePins
+        val pins = NodePins(saved.toMutableMap(), absentRuns)
+        val (seen, verdicts) = pins.read(status, hosts, keyed, now().toEpochMilli())
+        if (pins.pins != saved) nodePins = pins.pins
         for ((host, verdict) in verdicts) {
-            val app = apps.first { Discovery.normalizedHost(it.host) == host }
-            renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
+            val app = apps.firstOrNull { Discovery.normalizedHost(it.host) == host } ?: continue
+            following += host
+            try {
+                renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
+            } finally {
+                following -= host
+            }
+            // Only now, so a renewal cut short (a poll cancelled, say) comes again.
+            nodePins = if (verdict is NodePins.Verdict.Renew) nodePins + (host to NodePins.Pin(verdict.id)) else nodePins - host
         }
         // Listed under the node pinned, with no hold running, and kept as it was.
-        return hosts.filter { pins.pins[it]?.id != null && pins.pins[it]?.absentSince == null && it !in verdicts }.toSet()
+        return seen.filter { pins.pins[it]?.id != null && pins.pins[it]?.absentSince == null && it !in verdicts && it !in following }.toSet()
+    }
+
+    /**
+     * A tapped notification's app opens at the page its sealed message names only once a loaded read
+     * made after the tap keeps its host's key ([trusts]), with no renewal of the host under way, and
+     * the message still opens ([target], with the keys of that moment) to the same page. Else at its
+     * start page, and not at all once a later tap came.
+     */
+    suspend fun openTap(target: suspend () -> Pair<String, String?>?, trusts: suspend (String) -> Boolean, opening: (host: String, path: String?) -> Unit) {
+        val tap = ++latestTap
+        val (host, path) = target() ?: return
+        val trusted = trusts(Discovery.normalizedHost(host)) && Discovery.normalizedHost(host) !in following && target() == host to path
+        if (tap == latestTap) opening(host, path.takeIf { trusted })
     }
 
     /** What's on its way to [host] says something out of date: it goes again once it's done. */
