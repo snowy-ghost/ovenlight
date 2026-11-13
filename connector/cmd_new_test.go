@@ -281,14 +281,11 @@ func TestWriteStarterRefusesAFolderSwappedAfterTheLook(t *testing.T) {
 // A folder of the owner's that can't be opened is refused with why, not as one other
 // accounts could change.
 func TestWriteStarterSaysWhyAFolderWontOpen(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a folder its owner can't read, which Windows and root don't have")
-	}
 	dir := filepath.Join(t.TempDir(), "list")
-	if err := os.Mkdir(dir, 0o300); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	ownerCantRead(t, dir)
 	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
 	if !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "could change") {
 		t.Errorf("err = %v, want permission denied as it is", err)
