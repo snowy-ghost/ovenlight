@@ -524,7 +524,7 @@ func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
 				}
 			}
 		}
-		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" {
+		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" || h.Get("User-Agent") != "Ovenlight" {
 			t.Errorf("copy request headers: %v", h)
 		}
 	}
