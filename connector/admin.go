@@ -97,6 +97,8 @@ func (n *appNode) adminHandler() http.Handler {
 		switch {
 		case errors.Is(err, errNoGuestDevice):
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		case errors.Is(err, errNotMoved):
+			writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 		case err != nil:
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 		default:
@@ -149,7 +151,7 @@ func (n *appNode) adminHandler() http.Handler {
 				orDash(c.logName()), orDash(string(c.Role)))
 		}()
 		// Before asking who is calling, so another site's page learns nothing of it.
-		if status, msg := n.checkRequest(r); status != 0 {
+		if _, status, msg := n.checkRequest(r); status != 0 {
 			writeError(rec, status, codeBadRequest, msg)
 			return
 		}

@@ -20,6 +20,7 @@ import (
 // checks on every push there. Copies are sealed for every registration, address or not.
 type Registration struct {
 	App    string   `json:"app"`
+	Host   string   `json:"host"`   // the app's name the phone registered through, which its key is for
 	Device string   `json:"device"` // the tailnet's stable ID for the device
 	UserID string   `json:"userId"` // as the app sees the person in Ovenlight-User-Id
 	Owner  bool     `json:"owner,omitempty"`

@@ -361,7 +361,8 @@ class KeepWarmTests {
         val store = temporaryStore()
         val id = UUID.randomUUID()
         recipeBox.take(2).forEach { store.writeBody(it.body.toByteArray(), sha(it.body), id) }
-        val written = Instant.now()
+        val written = Instant.ofEpochMilli(store.directory(id).walk().maxOf { it.lastModified() })
+        assertTrue("written just now", Math.abs(written.toEpochMilli() - System.currentTimeMillis()) < 60_000)
         store.warm(written + CopyStore.maxAge.toJavaDuration() - 1.hours.toJavaDuration())
         assertTrue("kept until then", store.hasBody(sha(recipeBox[0].body), id))
         store.warm(written + CopyStore.maxAge.toJavaDuration() + 1.hours.toJavaDuration())

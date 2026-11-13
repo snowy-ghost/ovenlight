@@ -93,6 +93,9 @@ type Invite struct {
 	// looks for a starter copy: the mailbox builds starters for these invites only. It is
 	// saved by ID in groups.json, which an older connector never rewrites.
 	Signed bool `json:"-"`
+	// Host is the app node's name the link carries, as shareableApp read it for the link:
+	// the only name a phone opens the invite's starter at, so the only one it's built at.
+	Host string `json:"host,omitempty"`
 }
 
 // Guest is one person's device admitted to one app.
@@ -252,10 +255,13 @@ func openSharing(stateDir string) (*sharing, error) {
 	return sh, nil
 }
 
+// saveSharing is jsonfile.Save, which tests replace to fail a write.
+var saveSharing = jsonfile.Save
+
 // saveLocked writes the state atomically, readable only by the owner: the guests first,
 // whose records are what a group invite's places are counted from.
 func (sh *sharing) saveLocked() error {
-	err := jsonfile.Save(sh.path, sh.st)
+	err := saveSharing(sh.path, sh.st)
 	if err == nil {
 		f := groupsFile{Groups: append([]Invite{}, sh.st.Groups...)}
 		for _, inv := range sh.st.Invites {
@@ -263,7 +269,7 @@ func (sh *sharing) saveLocked() error {
 				f.Signed = append(f.Signed, inv.ID)
 			}
 		}
-		err = jsonfile.Save(groupsPath(sh.path), f)
+		err = saveSharing(groupsPath(sh.path), f)
 	}
 	if err == nil {
 		sh.opened = false
@@ -802,12 +808,27 @@ func (st *sharingState) reachOf(inv Invite) []string {
 
 var errNoGuestDevice = errors.New("no current guest device")
 
+// errNotMoved is a move undone because the old person's Keep Warm paths couldn't be
+// deleted first (see daemon.moveDevice).
+var errNotMoved = errors.New("nothing moved")
+
 // moved is what moveDevice did: whose the device was, its records now, and the old
 // name's open invites it gave a fresh person, whose starters were built as the old one.
 type moved struct {
 	FromPerson, FromName string
 	Guests               []Guest
 	Rekeyed              []Invite
+}
+
+// clone is the state with its own copy of everything moveDevice changes, so a move can be
+// undone.
+func (st *sharingState) clone() sharingState {
+	c := *st
+	c.Guests, c.Invites, c.Feedback = slices.Clone(st.Guests), slices.Clone(st.Invites), slices.Clone(st.Feedback)
+	for i := range c.Invites {
+		c.Invites[i].Devices = slices.Clone(c.Invites[i].Devices)
+	}
+	return c
 }
 
 // rekeyed reports whether the device took another person ID, rather than its person a

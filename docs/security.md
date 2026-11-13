@@ -354,17 +354,31 @@ and not this phone, and their starter copies are built again for that person. Wh
 the phone takes another person's ID, its feedback moves with it, its notification
 registrations follow it, so the old person's notifications stop reaching it, and the old
 person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
-With Pilot Light the next mailbox round wipes the copies it held as the old person,
-whatever the pace, unless this computer lost its mailbox ledger after sending them. Then
-the phone keeps them until the new person's copy reaches it. In any case the phone
-deletes them as soon as it next reaches this computer and learns it's someone else, even
-one on screen or while the app can't make the new person's. The phone keeps, for each
-app, the person this computer last took it for, and opens or takes only that person's
-copies: a mailbox copy for anyone else is refused and deletes the copy held, since a copy
-made before a move can't be told from one made after a move back. Its tags follow the new
-person's open invites. What it did inside an app as the old person stays in that app's
-own data, which Ovenlight can't reach. A phone can't be moved to someone you took off an
-app it holds, and one that joined through a review invite can't be moved at all.
+With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
+old person, whatever the pace or the clocks. The connector sends a wipe again until the
+relay takes it. While the relay answers busy or not at all, it waits 5 minutes between
+tries, or longer when the relay asks for that. The holds after a refusal, or once the
+day's room for revocations is spent, are under `GET /v1/pilot-light` in
+[protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
+ledger after sending the copies, the phone instead keeps them until the new person's copy
+reaches it, 30 days at most. In any case the phone deletes them as soon as it next reaches
+this computer at the app's saved address and learns it's someone else, even one on screen
+or while the app can't make the new person's. A phone moved twice, or moved while the
+mailbox holds a wipe naming its last person (Keep Warm turned off and on again, say),
+still holds a wipe naming someone else until the mailbox takes the one naming the new
+person: seconds after the move, or 5 minutes or more while the relay is busy. If it
+reaches this computer meanwhile as the new person and fetches that person's copy
+directly, that wipe deletes the copy once. The move's own wipe can do the same if the
+phone fetched the copy before the wipe was made, or within a minute after (longer while
+the relay is busy), since that copy can be older than the wipe. Either way the copy comes
+back at the phone's next fetch from this computer or with the mailbox's next copy. The
+phone keeps, for each app, the person this computer last took it for, and opens or takes
+only that person's copies: a mailbox copy for anyone else is refused and deletes the copy
+held, since a copy made before a move can't be told from one made after a move back. Its
+tags follow the new person's open invites. What it did inside an app as the old person
+stays in that app's own data, which Ovenlight can't reach. A phone can't be moved to
+someone you took off an app it holds, and one that joined through a review invite can't
+be moved at all.
 
 ## Revocation
 
@@ -670,33 +684,46 @@ somewhere that isn't the owner's, so it is sealed like a message.
   agent, with no build, OS version or language of the phone's.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
-  404 never wipes anything. Only a sealed record wipes a copy. The relay paces wakes per
-  phone token, two an hour across every computer, as Apple asks, and counts only wakes
-  for apps the phone allows. When no wake reached the phone in the last hour, the next
-  goes to whichever purchase asks. Otherwise the purchases waking it take turns: one
-  woken there more recently than another that asked in the last 2 hours waits until that
-  one is woken, so one purchase's computers asking all the time can't hold both wakes.
-  For that it keeps a hash of each purchase that asked to wake a phone, beside a hash of
-  its token, for 2 hours after its last ask. Another computer's copies and removals can
-  still wait for a later wake, or until the phone next opens. Nothing is exposed.
+  404 never wipes anything. Only a sealed record wipes a copy, and one the relay holds
+  back and serves late can wipe a copy the phone fetched directly since, once (see
+  Removal, below). The relay paces wakes per phone token, two an hour across every
+  computer, as Apple asks, and counts only wakes for apps the phone allows. When no wake
+  reached the phone in the last hour, the next goes to whichever purchase asks. Otherwise
+  the purchases waking it take turns: one woken there more recently than another that
+  asked in the last 2 hours waits until that one is woken, so one purchase's computers
+  asking all the time can't hold both wakes. For that it keeps a hash of each purchase
+  that asked to wake a phone, beside a hash of its token, for 2 hours after its last ask.
+  Another computer's copies and removals can still wait for a later wake, or until the
+  phone next opens. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices the mailbox holds a copy for, and turning copies off seals an
-  `off` record. A phone with only a direct copy (of an app the mailbox leaves out, or
-  before its first mailbox copy) drops it when Ovenlight next goes online, 30 days at most
-  ([Keep Warm](#keep-warm)). Each record is kept for 30 days, and the wake that tells a phone of it carries the record itself, so the phone
-  can act on it with no network. A wake that carries a record differs from one that
-  announces a copy, so the relay can tell that a computer revoked something on that
-  phone, and Apple or Google that the phone had something revoked, though not what or
-  for which app. A phone takes a `removed` by its sequence number alone,
-  so a computer clock set back can't keep it out. A removed guest keeps what their phone
-  already had, at most 30 days, and can't open answers made later. Answers that are equal
-  share a chunk name across people, so a removed guest can still ask the relay whether an
-  answer their phone once held is still in someone's copy, and learn when a shared page
-  changes, though nothing new about it. A relay that withholds the record can keep a
-  removed guest's copy for those 30 days. While the purchase doesn't count, the relay
-  takes no record or index, so a removal made then reaches it only if the purchase counts
-  again. Otherwise the copy goes with the rest at Retention's 30 days, and
-  the phone drops its own within 30 days ([Keep Warm](#keep-warm)).
+  `off` record naming the person the phone reaches the app as. A phone with only a direct
+  copy (of an app the mailbox leaves out, or before its first mailbox copy) drops it when
+  Ovenlight next goes online, 30 days at most ([Keep Warm](#keep-warm)). Each record is
+  kept for 30 days, and the wake that tells a phone of it carries the record itself, so
+  the phone can act on it with no network. A wake that carries a record differs from one
+  that announces a copy, so the relay can tell that a computer revoked something on that
+  phone, and Apple or Google that the phone had something revoked, though not what or for
+  which app. A phone takes a `removed` by its sequence number alone, and an `off` naming
+  anyone but its own person however it's dated, so a computer clock set back can't keep
+  either out. An `off` for the phone's own person (copies turned off, or the app keeping
+  that person none) is refused if it was made before the copy held, so only with this
+  computer's clock set back past that copy, and the relay's time not correcting it, can
+  that person's own copy stay until the phone next reaches this computer, 30 days at most.
+  A relay that holds back an `off` and everything after it for that phone, then serves
+  the `off` later, can have it wipe a copy the phone fetched directly since. One naming
+  anyone but the phone's own person always can, and one naming that person can if the
+  relay dated its answers ahead while the `off` was made. That happens once for each
+  `off` held back, and the copy comes back at the phone's next fetch from this computer.
+  A removed guest keeps what their phone already had, at most 30 days, and can't open
+  answers made later. Answers that are equal share a chunk name across people, so a
+  removed guest can still ask the relay whether an answer their phone once held is still
+  in someone's copy, and learn when a shared page changes, though nothing new about it. A
+  relay that refuses or withholds the record can keep a removed guest's copy for those 30
+  days. While the purchase doesn't count, the relay takes no record or index, so a
+  removal made then reaches it only if the purchase counts again. Otherwise the copy goes
+  with the rest at Retention's 30 days, and the phone drops its own within 30 days
+  ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
