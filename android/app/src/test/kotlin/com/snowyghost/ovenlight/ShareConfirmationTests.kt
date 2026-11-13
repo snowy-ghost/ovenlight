@@ -54,6 +54,7 @@ class ShareConfirmationTests {
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
         composeRule.tap(decor, ShareCopy.send, obscured = true)
         assertEquals("a tap through an overlay doesn't send", emptyList<String>(), answers)
+        composeRule.saidWhyTheTapWasDropped()
         composeRule.tap(decor, ShareCopy.dontSend, obscured = true)
         composeRule.tap(decor, ShareCopy.send, obscured = false)
         assertEquals(listOf("dismiss", "send"), answers)

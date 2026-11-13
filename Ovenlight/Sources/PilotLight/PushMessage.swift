@@ -131,35 +131,18 @@ struct PushPresentation: Equatable {
     }
 }
 
-/// The IDs of messages shown while each could still be news, in the notification extension's
-/// own defaults, so each shows once.
+/// The IDs of messages shown while each could still be news, so each shows once, and the words
+/// last shown for each computer. In a file in the notification extension's own container,
+/// kept out of backups: preferences go into a backup, and these hold a computer's name and
+/// its apps' names.
 struct PushSeen {
-    var defaults: UserDefaults
-    static let key = "pilotLight.seen"
+    var file: URL = Self.standardFile
+    static let standardFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Ovenlight", isDirectory: true).appendingPathComponent("push-seen.json")
     /// Notifications arriving together can be worked out at once: each reads and writes its
     /// records under this, so none is lost to another's write. Only the extension writes them
-    /// (the app's own defaults are another container's).
+    /// (the app's own container is another).
     private static let writing = OSAllocatedUnfairLock()
-
-    /// Notes the ID, reporting whether it was shown already. It's kept until the message can't
-    /// be news, a day past the latest of now, its time and the end of its quiet hours, so a
-    /// replay of one sent ahead still finds it. Two days at most, so no time far ahead keeps
-    /// it for good, and never less than it was kept already.
-    private func noteLocked(_ id: String, at: Date, until: Date?, now: Date) -> Bool {
-        var seen = (defaults.dictionary(forKey: Self.key) as? [String: Double]) ?? [:]
-        let time = now.timeIntervalSince1970, news = PushPresentation.appNews
-        seen = seen.filter { $0.value > time }
-        let before = seen[id] != nil
-        let latest = max(time, at.timeIntervalSince1970, (until ?? at).timeIntervalSince1970)
-        let new = min(latest + news, time + 2 * news)
-        seen[id] = max(new, seen[id] ?? new)
-        defaults.set(seen, forKey: Self.key)
-        return before
-    }
-}
-
-extension PushSeen {
-    static let newestKey = "pilotLight.newest"
 
     /// What was last shown for a computer (`key`): when it was sent, and its words.
     struct Newest: Codable, Equatable {
@@ -168,18 +151,51 @@ extension PushSeen {
         var body: String
     }
 
-    private func newest(now: Date) -> [String: Newest] {
-        let since = now.timeIntervalSince1970 - PushPresentation.appNews
-        let all = (defaults.data(forKey: Self.newestKey)).flatMap { try? JSONDecoder().decode([String: Newest].self, from: $0) } ?? [:]
-        return all.filter { $0.value.at > since }
+    private struct Records: Codable {
+        /// Each message ID, with when it stops being news.
+        var seen: [String: Double] = [:]
+        var newest: [String: Newest] = [:]
+    }
+
+    /// The records that can still matter: IDs still news, and words sent within a day.
+    private func read(now: Date) -> Records {
+        let time = now.timeIntervalSince1970
+        var records = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Records.self, from: $0) } ?? Records()
+        records.seen = records.seen.filter { $0.value > time }
+        records.newest = records.newest.filter { $0.value.at > time - PushPresentation.appNews }
+        return records
+    }
+
+    /// Readable once the phone is first unlocked, as preferences are. On the folder, since each
+    /// atomic write puts a new file in it.
+    private func write(_ records: Records) {
+        var folder = file.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        try? JSONEncoder().encode(records).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Notes the ID, reporting whether it was shown already. It's kept until the message can't
+    /// be news, a day past the latest of now, its time and the end of its quiet hours, so a
+    /// replay of one sent ahead still finds it. Two days at most, so no time far ahead keeps
+    /// it for good, and never less than it was kept already.
+    private static func note(_ id: String, at: Date, until: Date?, now: Date, in records: inout Records) -> Bool {
+        let time = now.timeIntervalSince1970, news = PushPresentation.appNews
+        let before = records.seen[id] != nil
+        let latest = max(time, at.timeIntervalSince1970, (until ?? at).timeIntervalSince1970)
+        let new = min(latest + news, time + 2 * news)
+        records.seen[id] = max(new, records.seen[id] ?? new)
+        return before
     }
 
     /// What a newer message already shows for `key`, so this one, out of order, shows that
     /// again and nothing of its own. An `allClear` as old as the one shown goes too: a
     /// check-in seals its alert and the all-clear it owes with the same `at`, and the alert is
     /// the news.
-    private func superseder(of key: String, at: Date, allClear: Bool, now: Date) -> Newest? {
-        guard let newest = newest(now: now)[key] else { return nil }
+    private static func superseder(of key: String, at: Date, allClear: Bool, in records: Records) -> Newest? {
+        guard let newest = records.newest[key] else { return nil }
         let sent = at.timeIntervalSince1970
         return newest.at > sent || (allClear && newest.at == sent) ? newest : nil
     }
@@ -197,11 +213,14 @@ extension PushSeen {
     /// all-clear.
     func present(_ message: PushMessage, key: String?, now: Date) -> Decision {
         Self.writing.withLock {
-            if let key, let newer = superseder(of: key, at: message.at, allClear: message.kind == "up", now: now) {
+            var records = read(now: now)
+            if let key, let newer = Self.superseder(of: key, at: message.at, allClear: message.kind == "up", in: records) {
                 return .newer(key: key, newer)
             }
-            let shown = PushPresentation.of(message, now: now, seenBefore: noteLocked(message.id, at: message.at, until: message.until, now: now))
-            if let key, let shown { shownLocked(key, at: message.at, title: shown.title, body: shown.body, now: now) }
+            let before = Self.note(message.id, at: message.at, until: message.until, now: now, in: &records)
+            let shown = PushPresentation.of(message, now: now, seenBefore: before)
+            if let key, let shown { Self.show(key, at: message.at, title: shown.title, body: shown.body, now: now, in: &records) }
+            write(records)
             return .shown(shown)
         }
     }
@@ -209,12 +228,10 @@ extension PushSeen {
     /// Notes what was shown for `key`: from a clock ahead of the phone's by more than the
     /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
     /// stays as sent, so an older message that comes late is still older than this one.
-    private func shownLocked(_ key: String, at: Date, title: String, body: String, now: Date) {
-        var all = newest(now: now)
+    private static func show(_ key: String, at: Date, title: String, body: String, now: Date, in records: inout Records) {
         let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
-        if let held = all[key], held.at > sent { return }
-        all[key] = Newest(at: sent, title: title, body: body)
-        defaults.set(try? JSONEncoder().encode(all), forKey: Self.newestKey)
+        if let held = records.newest[key], held.at > sent { return }
+        records.newest[key] = Newest(at: sent, title: title, body: body)
     }
 }
 

@@ -250,16 +250,32 @@ enum NavigationPolicy {
 
     /// Schemes iOS itself confirms before opening (calls). Every other app Ovenlight asks
     /// about first: a page's script can fake a link tap, and `shortcuts://` runs shortcuts.
-    static let systemConfirms: Set<String> = ["tel", "facetime", "facetime-audio"]
+    /// Not FaceTime, which iOS may start without asking.
+    static let systemConfirms: Set<String> = ["tel"]
 
     static func asksBeforeOpening(_ url: URL) -> Bool {
         !systemConfirms.contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// The link as the confirmation names it, cut short.
+    /// The link as the confirmation names it, cut short without hiding the site: what follows
+    /// the host goes first, and a host too long for the room keeps as much of its right-hand end,
+    /// the site that owns it, as fits. A link with no host (`sms:`) is cut at its end.
     static func target(of url: URL) -> String {
         let text = url.absoluteString
-        return "\u{201C}" + (text.count > 80 ? String(text.prefix(79)) + "\u{2026}" : text) + "\u{201D}"
+        return "\u{201C}" + (text.count > 80 ? cut(text, to: 79) : text) + "\u{201D}"
+    }
+
+    /// At most `room` characters of `text`, and an ellipsis for each end cut.
+    private static func cut(_ text: String, to room: Int) -> String {
+        guard let parts = URLComponents(string: text), let host = parts.rangeOfHost else { return String(text.prefix(room)) + "\u{2026}" }
+        let start = (parts.rangeOfUser ?? host).lowerBound, end = (parts.rangeOfPort ?? host).upperBound
+        let head = String(text[..<end])
+        if head.count <= room { return head + text[end...].prefix(room - head.count) + "\u{2026}" }
+        let lead = String(text[..<start]) + "\u{2026}"
+        let tail = text[start..<end].suffix(room - lead.count)
+        // From the first label that starts inside it while two labels still show, else all of it.
+        let label = tail.firstIndex(of: ".").map { tail[tail.index(after: $0)...] }.flatMap { $0.contains(".") ? $0 : nil } ?? tail
+        return lead + label + (end < text.endIndex ? "\u{2026}" : "")
     }
 
     /// Plain HTTP to a tailnet name, which nothing in Ovenlight sends: the exception Keep Warm
@@ -314,8 +330,9 @@ enum NavigationPolicy {
     /// answers its tap: opened in Claude's own app the same way, where the person still taps Add.
     /// Only that path, with exactly `modal=add-custom-connector`, `connectorName=Ovenlight` and a
     /// `connectorUrl`, each once and nothing else, as written, and only an address
-    /// `boxConnectorURLPattern` takes whole once its escapes are undone, once.
-    static func isClaudeConnectorAdd(_ url: URL) -> Bool {
+    /// `boxConnectorURLPattern` takes whole once its escapes are undone, once, on the tailnet of
+    /// the page's own app (`appHost`, `isOnTailnet`): the box's Claude node sits beside its app.
+    static func isClaudeConnectorAdd(_ url: URL, appHost: String) -> Bool {
         guard url.scheme == "https", url.host == "claude.ai", url.port == nil, url.user == nil, url.password == nil,
               url.path(percentEncoded: true) == "/customize/connectors", url.fragment == nil,
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems,
@@ -325,7 +342,19 @@ enum NavigationPolicy {
               let box = value("connectorUrl")?.removingPercentEncoding else { return false }
         // The whole text: ICU's `$` also matches before a final line break, and Go's doesn't.
         let whole = NSRange(box.startIndex..., in: box)
-        return boxConnectorURL.firstMatch(in: box, options: .anchored, range: whole)?.range == whole
+        guard boxConnectorURL.firstMatch(in: box, options: .anchored, range: whole)?.range == whole else { return false }
+        // The pattern allows no user, port or other slash, so the host runs from the scheme to /mcp.
+        return isOnTailnet(String(box.dropFirst("https://".count).prefix { $0 != "/" }), of: appHost)
+    }
+
+    /// Whether `host` is a node on the tailnet of `appHost`, itself a node under ts.net
+    /// (`<node>.<tailnet>.ts.net`): it ends in a dot and the app host's last three labels,
+    /// compared in lowercase.
+    static func isOnTailnet(_ host: String, of appHost: String) -> Bool {
+        let labels = Discovery.normalizedHost(appHost).split(separator: ".", omittingEmptySubsequences: false)
+        let tailnet = labels.suffix(3)
+        guard labels.count >= 4, tailnet.last == "net", tailnet.dropLast().last == "ts", !labels.contains("") else { return false }
+        return Discovery.normalizedHost(host).hasSuffix("." + tailnet.joined(separator: "."))
     }
 
     /// A box's connector address, character for character the pattern the box and /connect
@@ -333,8 +362,9 @@ enum NavigationPolicy {
     static let boxConnectorURLPattern = #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#
     private static let boxConnectorURL = try! NSRegularExpression(pattern: boxConnectorURLPattern)
 
-    /// What a tap hands to Claude's own app (`WebCoordinator.openExternally`).
-    static func opensInClaude(_ url: URL) -> Bool { isClaudeComposer(url) || isClaudeConnectorAdd(url) }
+    /// What a tap on a page of the app at `appHost` hands to Claude's own app
+    /// (`WebCoordinator.openExternally`).
+    static func opensInClaude(_ url: URL, appHost: String) -> Bool { isClaudeComposer(url) || isClaudeConnectorAdd(url, appHost: appHost) }
 
     /// Whether `openExternally` hands a link to Claude's own app (`opensInClaude`): only the
     /// person's tap (`tapped`), within 10 seconds of their last touch on the page, as for "Not
@@ -342,9 +372,9 @@ enum NavigationPolicy {
     /// on its web view), and under Ovenlight's own sheet the page isn't on top. Anything else
     /// goes to the Safari view, with its asks. A touch the clock puts in the future, set back
     /// since, is no touch.
-    static func handsToClaude(url: URL, tapped: Bool, lastTouch: Date, now: Date, onTop: Bool) -> Bool {
+    static func handsToClaude(url: URL, appHost: String, tapped: Bool, lastTouch: Date, now: Date, onTop: Bool) -> Bool {
         let age = now.timeIntervalSince(lastTouch)
-        return tapped && onTop && 0 <= age && age < 10 && opensInClaude(url)
+        return tapped && onTop && 0 <= age && age < 10 && opensInClaude(url, appHost: appHost)
     }
 
     /// localhost and its subdomains, which no app host is.

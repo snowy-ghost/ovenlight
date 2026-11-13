@@ -137,9 +137,10 @@ struct ClaimResponse: Decodable, Equatable {
     /// Who the connector says this phone joined as.
     var name: String? = nil
 
-    /// The names to save, cleaned like an invite's, with the invite's for any left out.
-    func names(for invite: InviteLink) -> (owner: String, appName: String, app: String) {
-        (InviteLink.label(owner) ?? invite.owner, InviteLink.label(appName) ?? invite.name, InviteLink.label(app) ?? invite.app)
+    /// The names to save, cleaned like an invite's, with the invite's for any left out. An owner
+    /// left out keeps the name the share has (`owner`): only a first join takes the link's.
+    func names(for invite: InviteLink, owner kept: String? = nil) -> (owner: String, appName: String, app: String) {
+        (InviteLink.label(owner) ?? kept ?? invite.owner, InviteLink.label(appName) ?? invite.name, InviteLink.label(app) ?? invite.app)
     }
 }
 
@@ -235,6 +236,15 @@ enum Claim {
     /// joined as" names.
     static func knownName(for invite: InviteLink, in memberships: [Membership]) -> String? {
         memberships.first { $0.matches(invite) }.flatMap { $0.guestName.isEmpty ? nil : $0.guestName }
+    }
+
+    /// Whether the invite's owner has the name of someone whose apps this phone has (`shares`:
+    /// each app's owner and membership), compared as the connector compares names, while no
+    /// app of that name's comes from the invite's network. A link can say any name; the
+    /// network is the owner's own.
+    static func borrowsAName(_ invite: InviteLink, from shares: [(owner: String, membership: Membership)]) -> Bool {
+        let namesakes = shares.filter { GuestPerson.sameName($0.owner, invite.owner) }
+        return !namesakes.isEmpty && !namesakes.contains { $0.membership.matches(invite) }
     }
 
     /// The claims accepted before a group invite's in its membership that it waits for: it goes
@@ -523,6 +533,16 @@ final class GuestManager: ObservableObject {
 
     func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships.filter { !isLeaving($0) }) }
 
+    /// Whether the invite borrows the name of an owner whose apps this phone has, from another
+    /// network (see `Claim.borrowsAName`).
+    func borrowsAName(_ invite: InviteLink) -> Bool {
+        let shares = (registry?.apps ?? []).compactMap { app -> (owner: String, membership: Membership)? in
+            guard !app.isStarter, let id = app.membershipID, let membership = store[id], !isLeaving(membership) else { return nil }
+            return (app.sharedBy ?? membership.ownerName, membership)
+        }
+        return Claim.borrowsAName(invite, from: shares)
+    }
+
     /// The membership an invite to its network joins through, unless that one is leaving.
     private func membership(for invite: InviteLink) -> Membership? {
         store.memberships.first { $0.matches(invite) && !isLeaving($0) }
@@ -647,7 +667,7 @@ final class GuestManager: ObservableObject {
         // One invite at a time per membership: a node that hasn't joined registers with
         // one key, and the next invite needs the node started over with its own.
         phases[key] = .joining
-        await inOrder(in: membershipID) { await self.join(inviteID, in: membershipID) }
+        await inOrder(in: membershipID) { await self.join(inviteID, in: membershipID, key: key) }
         // The group claims that waited for this one go on, or say why they still wait.
         guard let membership = store[membershipID], !Claim.waits(inviteID, in: membership, apps: registry?.apps ?? []) else { return }
         for claim in membership.pendingClaims where claim.invite.isGroup && claim.invite.invite != inviteID {
@@ -666,29 +686,32 @@ final class GuestManager: ObservableObject {
         if joins[membershipID] == task { joins[membershipID] = nil }
     }
 
-    private func join(_ inviteID: String, in membershipID: String) async {
+    /// Every phase it writes goes to `key`, the join's from its start: looked up again, a key
+    /// would be gone with a membership deleted meanwhile, and the last write, which clears what
+    /// an earlier one said, would be lost.
+    private func join(_ inviteID: String, in membershipID: String, key: JoinKey) async {
         let ahead = Claim.ahead(inviteID, in: store[membershipID], apps: registry?.apps ?? [])
         if !ahead.isEmpty, let node = nodes.guestNode(membershipID) {
             // One ahead that ended name-taken carries this one on after its rename (see `start`).
             if ahead.contains(where: { $0.nameTaken == true }) { return }
             log.notice("invite \(inviteID, privacy: .private(mask: .hash)) waits for the claims before it")
-            return await fail(inviteID, in: membershipID, .network, node: node)
+            return await fail(inviteID, in: membershipID, key: key, .network, node: node)
         }
         if let membership = store[membershipID], Claim.registersAgain(inviteID, membership: membership, apps: registry?.apps ?? []) {
             // Registered again with the group's key, its node is a new device.
             log.notice("\(membershipID, privacy: .private(mask: .hash)): no app and no other claim, registering again for group invite \(inviteID, privacy: .private(mask: .hash))")
             if let node = nodes.guestNode(membershipID), !(await node.logOutAndForget(untilStuck: true)) {
-                return await fail(inviteID, in: membershipID, .stuck, node: node)
+                return await fail(inviteID, in: membershipID, key: key, .stuck, node: node)
             }
             store.update(membershipID) { $0.joined = false }
         }
         guard let invite = pendingInvite(inviteID, in: membershipID), let node = nodes.guestNode(membershipID) else {
-            setPhase(nil, of: inviteID, in: membershipID)
+            phases[key] = nil
             return
         }
         // Nothing to wait for with no network: the invite is kept for Try Again, and the next
         // return to Ovenlight joins.
-        guard NetworkPath.shared.isSatisfied else { return await fail(inviteID, in: membershipID, .network, node: node) }
+        guard NetworkPath.shared.isSatisfied else { return await fail(inviteID, in: membershipID, key: key, .network, node: node) }
         // Put this invite's key first, and restart a node started with another.
         if store[membershipID]?.joined == false, store[membershipID]?.pendingClaims.first?.invite.invite != inviteID {
             store.update(membershipID) { membership in
@@ -715,11 +738,11 @@ final class GuestManager: ObservableObject {
             try? await Task.sleep(for: .milliseconds(500))
         }
         guard pendingInvite(inviteID, in: membershipID) != nil else {
-            setPhase(nil, of: inviteID, in: membershipID) // canceled by the person
+            phases[key] = nil // canceled by the person
             return
         }
         if case .failure(let error) = up {
-            return await fail(inviteID, in: membershipID, error.registering(group: invite.isGroup), node: node)
+            return await fail(inviteID, in: membershipID, key: key, error.registering(group: invite.isGroup), node: node)
         }
         // The key must have put the node in the network the invite names; a link that
         // pairs someone's app with another network's key would otherwise claim there.
@@ -729,11 +752,11 @@ final class GuestManager: ObservableObject {
         case .inNetwork:
             break
         case .unknown:
-            return await fail(inviteID, in: membershipID, .network, node: node)
+            return await fail(inviteID, in: membershipID, key: key, .network, node: node)
         case .elsewhere(let leave):
             log.error("invite \(inviteID, privacy: .private(mask: .hash)) names \(invite.networkDomain, privacy: .private(mask: .hash)) but the node is in \(suffix ?? "", privacy: .private(mask: .hash))")
             if leave { await node.logOutAndForget() }
-            return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
+            return await fail(inviteID, in: membershipID, key: key, .wrongNetwork, node: node)
         }
         // Only a node that started with no saved login registered with this invite's key: one
         // that logged in with another invite's and never joined reuses that login.
@@ -750,7 +773,12 @@ final class GuestManager: ObservableObject {
         if hosts.first != invite.host {
             log.notice("\(invite.host, privacy: .private(mask: .hash)) isn't among the peers, claiming through \(hosts.dropLast().joined(separator: ", "), privacy: .private(mask: .hash))")
         }
-        setPhase(.claiming, of: inviteID, in: membershipID)
+        // One stopped while the status was read never shows Claiming.
+        guard pendingInvite(inviteID, in: membershipID) != nil else {
+            phases[key] = nil
+            return
+        }
+        phases[key] = .claiming
         // A computer listed offline won't answer the claim soon: its starter copy, if it
         // left one, opens meanwhile.
         if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID, status: status) }
@@ -762,14 +790,14 @@ final class GuestManager: ObservableObject {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }
         }
         guard pendingInvite(inviteID, in: membershipID) != nil else {
-            setPhase(nil, of: inviteID, in: membershipID) // canceled while claiming; nothing is added
+            phases[key] = nil // canceled while claiming; nothing is added
             return
         }
         switch outcome {
         case .claimed(let response):
             await claimed(inviteID, in: membershipID, response, node: node)
         case .failed(let error):
-            await fail(inviteID, in: membershipID, error, node: node)
+            await fail(inviteID, in: membershipID, key: key, error, node: node)
         case .nameTaken:
             let taken = pending?.name ?? ""
             log.notice("invite \(inviteID, privacy: .private(mask: .hash)): the name is taken")
@@ -778,13 +806,13 @@ final class GuestManager: ObservableObject {
                     membership.pendingClaims[index].nameTaken = true
                 }
             }
-            setPhase(.nameTaken(taken), of: inviteID, in: membershipID)
+            phases[key] = .nameTaken(taken)
             if let notice = GuestNotice.nameTaken(taken, invite: invite, screenShown: shownJoins.contains(JoinKey(invite))) {
                 show(notice)
             }
         case .retry:
             await openStarter(inviteID, in: membershipID, status: await node.currentStatus())
-            await fail(inviteID, in: membershipID, .network, node: node)
+            await fail(inviteID, in: membershipID, key: key, .network, node: node)
         }
     }
 
@@ -793,16 +821,18 @@ final class GuestManager: ObservableObject {
     /// app already here, not a starter, gets a fresh push key before the claim goes, so a stop
     /// before its key was made anew leaves the claim to make it (`renewKey`).
     func claimed(_ inviteID: String, in membershipID: String, _ response: ClaimResponse, node: MembershipNode) async {
-        guard let invite = pendingInvite(inviteID, in: membershipID) else { return }
-        let (owner, appName, slug) = response.names(for: invite)
+        guard let invite = pendingInvite(inviteID, in: membershipID), let key = key(inviteID, in: membershipID) else { return }
         guard let registry, !registry.isShared(invite.host, outside: membershipID) else {
-            return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
+            return await fail(inviteID, in: membershipID, key: key, .wrongNetwork, node: node)
         }
+        // A link's names are its sender's words: an answer with no owner renames no share already here.
+        let shared = registry.apps.first { !$0.isStarter && $0.membershipID == membershipID }?.sharedBy
+        let (owner, appName, slug) = response.names(for: invite, owner: shared)
         let host = Discovery.normalizedHost(invite.host)
         let here = registry.apps.contains { !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host }
         // A starter app for the host, whichever invite opened it, is the one returned.
         guard let app = registry.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
-            return await fail(inviteID, in: membershipID, .network, node: node)
+            return await fail(inviteID, in: membershipID, key: key, .network, node: node)
         }
         if here { await renewKey(of: app, among: registry.apps) }
         store.update(membershipID) {
@@ -811,7 +841,7 @@ final class GuestManager: ObservableObject {
             if let name = InviteLink.label(response.name) { $0.guestName = name }
         }
         log.notice("claimed \(invite.host, privacy: .private(mask: .hash))")
-        setPhase(.joined(app.id), of: inviteID, in: membershipID)
+        phases[key] = .joined(app.id)
         await node.rediscover()
     }
 
@@ -853,7 +883,7 @@ final class GuestManager: ObservableObject {
         }
     }
 
-    private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
+    private func fail(_ inviteID: String, in membershipID: String, key: JoinKey, _ error: JoinError, node: MembershipNode) async {
         // Offline, being online is the first thing to fix.
         let error = NetworkPath.shared.isSatisfied ? error.onNode(lockedOut: node.isLockedOut) : error
         log.notice("invite \(inviteID, privacy: .private(mask: .hash)) failed: \(String(describing: error), privacy: .public)")
@@ -866,7 +896,8 @@ final class GuestManager: ObservableObject {
         let existing = error == .wrongNetwork ? nil : registry?.apps.first {
             !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host
         }
-        setPhase(existing.map { .joined($0.id) } ?? .failed(error), of: inviteID, in: membershipID)
+        // One stopped meanwhile says nothing.
+        phases[key] = invite == nil ? nil : existing.map { .joined($0.id) } ?? .failed(error)
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
         if store[membershipID]?.joined == false { await node.stop() }

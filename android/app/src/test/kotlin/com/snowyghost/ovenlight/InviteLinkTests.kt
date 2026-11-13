@@ -258,7 +258,30 @@ class InviteLinkTests {
         )
         assertEquals("counted as people see them", InviteLink.maxLabel, InviteLink.label(family.repeat(30))?.graphemeCount())
         val marked = InviteLink.label("G" + "\u0301".repeat(100_000) + "arden")
-        assertEquals("a character's marks are read only so far", InviteLink.maxLabel * 16, marked?.codePointCount(0, marked.length))
+        assertEquals("a character's marks are read only so far", 16, marked?.codePointCount(0, marked.length))
+        assertEquals(
+            "each character keeps 16 code points, and one cut ends the label",
+            "G" + "\u0301".repeat(15), InviteLink.label("G" + "\u0301".repeat(1_000) + "arden"),
+        )
+        val thumbs = "\ud83d\udc4d"
+        assertEquals(
+            "a cut character ending in a joiner took in the next",
+            thumbs + "\u0301".repeat(14) + "\u200d", InviteLink.label(thumbs + "\u0301".repeat(14) + "\u200d" + thumbs.repeat(11)),
+        )
+    }
+
+    /**
+     * A name a link, a claim or a connector gives must show: one that reads as nothing stands in
+     * as if missing, as `guestName` refuses it.
+     */
+    @Test
+    fun testALabelWithNoVisibleCharacterIsMissing() {
+        for (invisible in listOf("\u3164", "\u2800", "\u115f", "\ufe0f", "\u200d", "\udb40\udc67\udb40\udc7f", "\u200b \u3164")) {
+            assertNull("no visible character: ${invisible.codePoints().toArray().joinToString { it.toString(16) }}", InviteLink.label(invisible))
+        }
+        val link = parse(connectorLink.replace("owner=Riley", "owner=%E3%85%A4").replace("name=Echo+Board", "name=%E2%A0%80"))
+        assertEquals("Someone", link.owner)
+        assertEquals("echo-board", link.name)
     }
 
     @Test

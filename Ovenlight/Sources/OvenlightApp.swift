@@ -279,6 +279,14 @@ final class Router: ObservableObject {
         }
     }
 
+    /// `ovenlight://open?app=NAME` opens the app of that name, for the simulator and UI tests,
+    /// in Debug builds only. In Release it does what any other `ovenlight://` link does: nothing.
+    #if DEBUG
+    static var opensAppsByName = true
+    #else
+    static let opensAppsByName = false
+    #endif
+
     func handle(_ url: URL) {
         guard holds.isEmpty else {
             held = { [weak self] in self?.handle(url) }
@@ -289,7 +297,7 @@ final class Router: ObservableObject {
             present(.join(JoinRequest(url: url)))
             return
         }
-        guard scheme == InviteLink.scheme, url.host?.lowercased() == "open",
+        guard Self.opensAppsByName, scheme == InviteLink.scheme, url.host?.lowercased() == "open",
               let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
         pendingName = name
