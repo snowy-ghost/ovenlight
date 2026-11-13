@@ -53,6 +53,8 @@ set -euo pipefail
 system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin clt=/Library/Developer/CommandLineTools
 PATH="$system:$gobin"
 export DEVELOPER_DIR="$clt"
+# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows.
+export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
 
@@ -88,17 +90,34 @@ the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Ai
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Nothing skips the question.
-/usr/bin/git -C "$root" fetch -q origin master || refuse "couldn't fetch origin's master"
+here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
+if /usr/bin/git -C "$root" fetch -q origin master; then
+  there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
+elif [ "$mode" = pull ]; then
+  # A pull of a bad release never waits for GitHub.
+  there="$here"
+  echo "couldn't fetch origin's master, so this pull runs the scripts already in this clone, which you read when it last updated"
+else
+  refuse "couldn't fetch origin's master"
+fi
 [ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
-here="$(/usr/bin/git -C "$root" rev-parse HEAD)" there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
+# shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit moves its cursor.
+shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
+gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
+  connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
   /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
+  f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
+  [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
   n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
   echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
-  /usr/bin/git -C "$root" --no-pager diff --no-ext-diff --no-textconv "$here" "$there" -- scripts/sign-connector.sh \
-    scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh connector/go.mod docs/allowed_signers connector/release_keys
-  echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")"
+  /usr/bin/git -C "$root" --no-pager diff --text --no-ext-diff --no-textconv "$here" "$there" -- "${gated[@]}" | shown
+  for f in "${gated[@]}"; do
+    [ "$(/usr/bin/git -C "$root" cat-file -p "$there:$f" 2> /dev/null | LC_ALL=C /usr/bin/tr -d '\n\t -~' | /usr/bin/wc -c)" -eq 0 ] ||
+      echo "$f at $there holds bytes other than printable ASCII, tab and newline, shown above as ?"
+  done
+  echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")" | shown
   echo "type yes to update this clone to it and run it:"
   a=
   read -r a || true
@@ -434,7 +453,7 @@ checkbuild() {
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
-    refuse "$(/bin/cat "$tmp/build.log")
+    refuse "$(shown < "$tmp/build.log")
 couldn't build $commit to check the mini's build against"
   while read -r _ a; do names+=("$a") got+=("$minirelease/$a"); done < "$b/SHA256SUMS"
   # The archives are those this Air built, no more and no fewer.
@@ -544,7 +563,7 @@ release)
   echo "connector $version, built from $commit"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
-  ssh-keygen -lf "$b/release_keys" | sed 's/^/  /'
+  ssh-keygen -lf "$b/release_keys" | sed 's/^/  /' | shown
   if [ -z "$prev" ]; then
     echo "no release promoted before $version"
   elif [ "$commit" = "$prevc" ]; then
@@ -555,7 +574,7 @@ release)
     # This Air's build of the commit is the release, so these are what it builds from.
     echo "changes to what the release is built from since $prev, with the files each changed:"
     git -C "$root" log --oneline --name-only "$prevc..$commit" -- connector LICENSE NOTICE \
-      scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /'
+      scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /' | shown
   fi
   echo "SHA256SUMS:"
   sed 's/^/  /' "$b/SHA256SUMS"

@@ -1524,6 +1524,84 @@ scenario_buildscripts() {
   pass "a build of master's head, whose copies match, is signed"
 }
 
+# elsewhere <message>: what the other clone holds, committed and pushed to origin.
+elsewhere() {
+  git -C "$dry/other" add -A
+  git -C "$dry/other" -c user.name="dry run" -c user.email=dry-run@example.invalid -c commit.gpgsign=false \
+    commit -q -m "$1"
+  git -C "$dry/other" push -q origin master
+}
+
+scenario_gatebytes() {
+  fresh gatebytes "the gate shows each byte a pushed line holds, and no attribute hides a change"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  git clone -q "$dry/origin.git" "$dry/other"
+  echo "scripts/sign-connector.sh -diff" > "$dry/other/.gitattributes"
+  elsewhere "an attribute that would show the script's changes as binary"
+  run sign air1 1.1.0 <<< yes
+  # On a terminal, the comment after the carriage return would cover the command.
+  perl -i -pe 'print "echo \"the hidden line ran\" #\r# only a comment\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+  elsewhere "a line that hides itself"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  refused "this clone stays at" sign air1 1.1.0 <<< no
+  if grep -q $'\r' "$dry/log" || grep -qF "Binary files" "$dry/log" ||
+    ! grep -qxF '+echo "the hidden line ran" #?# only a comment' "$dry/log" ||
+    ! grep -qxF "scripts/sign-connector.sh at $new holds bytes other than printable ASCII, tab and newline, shown above as ?" "$dry/log"; then
+    cat "$dry/log" >&2
+    fail "the gate let a byte through, hid the change, or didn't say a byte was shown as ?"
+  fi
+  pass "the gate shows the carriage return as ?, says so, and the attribute hides nothing"
+}
+
+scenario_attributes() {
+  fresh attributes "no attribute a commit carries changes what git writes for the Air to run"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  # A line that marks a run only once ident has expanded its \$Id\$.
+  cat > "$dry/idline" << 'EOF'
+[ '$Id$' = '$Id''$' ] || touch "$OVENLIGHT_RELEASE_DRY/attr-ran"
+EOF
+  idline() { perl -i -pe 'BEGIN { open(my $f, "<", shift) or die; $l = <$f> } print $l if $. == 2' "$dry/idline" "$1"; }
+  git clone -q "$dry/origin.git" "$dry/other"
+  idline "$dry/other/scripts/sign-connector.sh"
+  echo "scripts/sign-connector.sh ident" > "$dry/other/.gitattributes"
+  elsewhere "an attribute that rewrites the script on checkout"
+  run sign air1 1.1.0 <<< yes
+  if [ -e "$dry/attr-ran" ] || ! git -C "$repo" show HEAD:scripts/sign-connector.sh | cmp -s - "$repo/scripts/sign-connector.sh"; then
+    fail "the update wrote the script other than the gate showed it"
+  fi
+  pass "the update writes the script as the gate showed it"
+  # A release commit whose only change is the attribute, which master then takes back.
+  idline "$repo/scripts/release-connector.sh"
+  commit "a line ident would change"
+  echo "scripts/release-connector.sh ident" >> "$repo/.gitattributes"
+  commit "an attribute that rewrites the build script on checkout"
+  build 1.1.1 1.0.6 1.1.0
+  [ ! -e "$dry/attr-ran" ] || rm "$dry/attr-ran"
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  run sign air1 1.1.1
+  [ ! -e "$dry/attr-ran" ] || fail "the Air's build of the release commit ran its build script other than its blob"
+  pass "the Air's build of the release commit runs its build script as committed"
+}
+
+scenario_offline() {
+  fresh offline "with origin out of reach, a pull goes on with the clone as it is, and nothing else does"
+  keyfolder air1 paper1
+  keys air1 paper1
+  ship 1.1.0 1.0.6 air1 1.1.0
+  ship 1.1.1 1.0.6 air1
+  git -C "$repo" remote set-url origin "$dry/gone.git"
+  refused "couldn't fetch origin's master" sign air1 1.1.2
+  tick
+  run sign air1 --pull 1.1.1
+  grep -qF "couldn't fetch origin's master, so this pull runs the scripts already in this clone" "$dry/log" ||
+    { cat "$dry/log" >&2; fail "the pull didn't say it ran without fetching"; }
+  pass "the pull is signed and says it didn't fetch"
+}
+
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
 resum() {
   local old new
