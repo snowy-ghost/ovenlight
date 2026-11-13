@@ -236,6 +236,28 @@ class GuestManagerTests {
         assertTrue("nothing was claimed", s.clients.requests.none { it.url.toString() == claimURL })
     }
 
+    /**
+     * A join whose membership goes while the join waits leaves no phase, so the link opened
+     * again isn't stuck on "Joining…" until a relaunch. Stop Joining can land after a join reads
+     * its claim, which then writes a phase with the membership still saved, before the removal
+     * Stop Joining started deletes it.
+     */
+    @Test
+    fun testAJoinWhoseMembershipGoesWhileItWaitsLeavesNoPhase() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(echoInvite).copy(pendingClaims = listOf(PendingClaim(echoInvite, Instant.now())))
+        s.nodes.memberships.upsert(membership)
+        var waiting: JoinPhase? = null
+        s.clients.onStart = {
+            waiting = s.guests.phase(echoInvite)
+            s.nodes.memberships.delete(membership.id) // as the removal ends
+        }
+        s.guests.retry(echoInvite)
+        assertEquals("waiting for its node", JoinPhase.Joining, waiting)
+        assertNull(s.guests.phase(echoInvite))
+    }
+
     @Test
     fun testANetworkFailureKeepsTheInviteForTryAgain() = runTest {
         val s = setup()
