@@ -1195,6 +1195,11 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertFalse(Claim.borrowsAName(invite(host: notes), from: [("Riley", riley)]), "a second invite from the same network")
         XCTAssertFalse(Claim.borrowsAName(invite(owner: "Jordan", host: elsewhere), from: [("Riley", riley)]), "another name")
         XCTAssertFalse(Claim.borrowsAName(invite(host: elsewhere), from: []), "no shares on the phone")
+        let other = Membership(id: "m2", invite: invite(host: elsewhere))
+        for host in [notes, elsewhere] {
+            XCTAssertFalse(Claim.borrowsAName(invite(host: host), from: [("Riley", riley), ("Riley", other)]),
+                           "two owners of the name on two networks, an invite from \(host)")
+        }
         XCTAssertTrue(Claim.borrowsAName(invite(owner: "RILEY", host: elsewhere), from: [("riley", riley)]), "case doesn't count")
         XCTAssertTrue(Claim.borrowsAName(invite(owner: "Riley\u{200B}", host: elsewhere), from: [("Riley", riley)]),
                       "nor a character that doesn't show")
