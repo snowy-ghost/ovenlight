@@ -2033,7 +2033,7 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
         let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
         let coach = "coach.taildef456.ts.net"
         let kept = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
@@ -2053,7 +2053,7 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(gone, [[coach]], "only the app whose tag no peer carries")
         await registry.remove(kept.id)
         await registry.remove(dropped.id)
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
