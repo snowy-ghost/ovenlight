@@ -712,7 +712,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   flow itself is in [protocol.md](protocol.md#joining-on-the-phone). The app then appears
   on the launcher labeled "from \<owner>". An invite for an app already here offers Join
   Again rather than claiming on its own, and a membership's saved names change only when
-  a claim succeeds.
+  a claim succeeds. A claim that gives no owner name keeps the saved one.
 - **Failures** say what happened without naming the network: key already used, no longer
   valid, invite canceled, used on another phone, or the owner's computer not answering
   (the invite is kept for Try Again).

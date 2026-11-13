@@ -255,7 +255,8 @@ within 30 days.
   guest's phone never waits for you. The connector refuses and deletes any key Tailscale
   returns, for an invite or an app node, that isn't tagged, reusable or preauthorized as
   asked, lasts longer than asked or never expires. If the delete fails, the refusal names
-  the key to delete by hand.
+  the key to delete by hand. On Headscale, a key that never expires is refused and
+  expired rather than deleted, and if expiring it fails, the refusal says so.
 - A review invite, for an app store's review (`share --review`, terminal only;
   [development.md](development.md#app-review-invites)), has a reusable key instead, valid
   for 90 days, and up to 10 devices can claim it. Its key is deleted once the tenth has,
@@ -347,7 +348,10 @@ within 30 days.
 - **The names on the join sheet** (who sent the invite, for which app, and for whom) come
   from the link, so whoever sends it can write anything there. Once a guest joins,
   Ovenlight shows the owner's, the app's and the guest's own names as the owner's
-  computer gives them, so those are the ones to trust.
+  computer gives them, so those are the ones to trust. When the owner's name is that of
+  someone who already shares apps with this phone, and none of those apps are on the
+  invite's network, the sheet also says the invite comes from a different network and
+  shows the app's address.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
