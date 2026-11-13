@@ -3452,11 +3452,16 @@ func TestMailboxSimulatorRelayStepBackWhileTheLedgerRebuilds(t *testing.T) {
 	m.relay.mu.Unlock()
 	m.setRelay("")
 	m.write("coach")
-	for i := 0; !g.had || h.had; i++ {
+	for i := 0; g.had == h.had; i++ {
 		if i == 30 {
 			t.Fatalf("setup: no round sent one guest's copy and held the other's: %v", m.did)
 		}
 		m.live(time.Minute)
+	}
+	// The two copies tie, so which one goes depends on the slots' names, which one seed
+	// draws differently on Windows. From here h is the guest whose copy was held.
+	if h.had {
+		h = g
 	}
 	m.note("the relay's clock steps back 3 minutes")
 	m.skew -= 3 * time.Minute
