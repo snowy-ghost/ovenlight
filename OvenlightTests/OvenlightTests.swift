@@ -419,7 +419,7 @@ final class NavigationPolicyTests: XCTestCase {
         request.url = nil
         var decision: WKNavigationActionPolicy?
         coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(request, type: .other)) { decision = $0 }
-        XCTAssertEqual(decision, .cancel)
+        XCTAssertEqual(decision?.rawValue, WKNavigationActionPolicy.cancel.rawValue)
     }
 
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
