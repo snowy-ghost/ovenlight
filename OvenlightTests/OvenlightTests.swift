@@ -441,11 +441,11 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     func testOvenlightAsksBeforeOpeningAnyAppIOSDoesnt() {
-        for link in ["sms:+15550100", "shortcuts://run-shortcut?name=x", "mailto:me@example.com"] {
+        for link in ["sms:+15550100", "shortcuts://run-shortcut?name=x", "mailto:me@example.com",
+                     "FaceTime:me@example.com", "facetime-audio:me@example.com"] {
             XCTAssertTrue(NavigationPolicy.asksBeforeOpening(URL(string: link)!), link)
         }
         XCTAssertFalse(NavigationPolicy.asksBeforeOpening(URL(string: "tel:+15550100")!), "iOS asks before a call")
-        XCTAssertFalse(NavigationPolicy.asksBeforeOpening(URL(string: "FaceTime:me@example.com")!))
         let long = URL(string: "shortcuts://run-shortcut?name=" + String(repeating: "x", count: 100))!
         XCTAssertEqual(NavigationPolicy.target(of: long).count, 82, "quoted and cut short")
     }
@@ -672,6 +672,20 @@ final class PageOverSheetsTests: XCTestCase {
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
         XCTAssertEqual(ask.title, "Open in Another App?")
         ask.dismiss(animated: false)
+    }
+
+    /// A script's click on a FaceTime link meets Ovenlight's ask the first time, before iOS ever
+    /// gets the link, as any other app's does: only a call relies on iOS's own.
+    func testAFaceTimeLinkAsksFirst() async throws {
+        for link in ["facetime-audio:someone@example.com", "facetime:someone@example.com"] {
+            let (coordinator, top, _) = try pageOnTop()
+            coordinator.openExternally(URL(string: link)!, tapped: true)
+            try await Task.sleep(for: .milliseconds(500))
+            let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "\(link) went to iOS with no ask")
+            XCTAssertEqual(ask.title, "Open in Another App?")
+            XCTAssertEqual(ask.message, "Notes wants to open \u{201C}\(link)\u{201D}.")
+            await withCheckedContinuation { done in ask.dismiss(animated: false) { done.resume() } }
+        }
     }
 
     /// A link for Claude goes to Claude's app only on a tap within 10 seconds of the person's
