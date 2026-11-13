@@ -1102,6 +1102,39 @@ func TestRecordsInAFolderOthersCanWriteAreIgnored(t *testing.T) {
 	}
 }
 
+// A record that isn't a regular file, such as a FIFO another account left while the folder
+// let it, counts as another account's: the start goes on past it, removing it, rather than
+// waiting at the open for a writer that never comes.
+func TestRecordThatIsNoFile(t *testing.T) {
+	logs := t.TempDir()
+	fifo := filepath.Join(logs, "coach.pid")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int)
+	go func() {
+		stray := strayGroup(logs, "coach")
+		s := newSupervisors(logs)
+		s.timings = quick
+		s.endOrphans()
+		done <- stray
+	}()
+	select {
+	case stray := <-done:
+		if stray != 0 {
+			t.Errorf("strayGroup: %d, want none", stray)
+		}
+	case <-time.After(5 * time.Second):
+		if w, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			w.Close() // lets the open that waits go on
+		}
+		t.Fatal("waited at the record's open")
+	}
+	if _, err := os.Lstat(fifo); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the record: %v, want it removed", err)
+	}
+}
+
 // An app log folder that is a link is judged by the folder it leads to, which the start,
 // logs and the records' writes all use: an orphan recorded there is ended, unless others
 // can write into that folder.

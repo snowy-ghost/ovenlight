@@ -854,8 +854,13 @@ func strayGroup(logDir, slug string) int {
 // readRecord reads the record name from root through one handle, and whether the
 // connector's account owns the file. Only a record it owns counts, whatever the folder's
 // judgment now: another account could have made one while the folder let it, before the
-// connector made the folder the owner's alone or the owner did.
+// connector made the folder the owner's alone or the owner did. A record that isn't a
+// regular file, such as a FIFO whose open would wait for a writer, counts as another
+// account's: the folder judged, nothing can swap it before the open.
 func readRecord(root *os.Root, name string) (rec groupRecord, owned bool, err error) {
+	if info, err := root.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return rec, false, err
+	}
 	f, err := root.Open(name)
 	if err != nil {
 		return rec, false, err
