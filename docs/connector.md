@@ -615,13 +615,17 @@ a few seconds (about 10 on Linux, up to a minute on Windows). If the new release
 serve your apps again within 10 minutes, the connector goes back to the one before.
 Unpublishing an app before the new release serves it again also makes the connector go
 back. On Windows, so does running Stop or Restart from [Start and stop](#start-and-stop)
-in those 10 minutes. A restart or shutdown of your computer in those 10 minutes starts the
-10 minutes over, and so does signing out of a work, school or domain account and in again.
-A release before group links (1.1.5 and earlier) doesn't know a group link made in those
-10 minutes: it can't be claimed or stopped until the update comes back the next night, and
-anyone who opens it meanwhile is turned away. Share group links after the update has
-settled. A failed update, whether it went back or its download broke off, is tried again
-at the start of the next night, busy or not.
+in those 10 minutes. A restart or shutdown of your computer in those 10 minutes starts
+the 10 minutes over, and so does signing out of a work, school or domain account and in
+again. A release before group links (1.1.5 and earlier) doesn't know a group link made in
+those 10 minutes: it can't be claimed or stopped until the update comes back the next
+night, and anyone who opens it meanwhile is turned away. Share group links after the
+update has settled. A failed update, whether it went back or its download broke off, is
+tried again at the start of the next night, busy or not.
+
+On Windows the connector's file is missing for an instant while an update, or going back
+to the release before, swaps it in. A power cut just then leaves the scheduled task
+nothing to start and no `ovenlight` command: run the [install command](#install) again.
 
 `ovenlight status` shows the last check, a release waiting its turn and when it installs,
 the last update, one that failed, and whether yours has a known security problem.
