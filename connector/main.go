@@ -827,7 +827,7 @@ func cmdPublish(args []string) error {
 	}
 	// Without a credential the connector can't turn off a new node's key expiry, and
 	// only doctor warns, a month before it runs out.
-	if _, err := tsapi.LoadCredentials(credentialsPath(p.config)); err != nil && !res.Replaced && res.node != nil {
+	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil {
 		if note := keyExpiryNote(app.Slug, res.node.DNSName, res.node.KeyExpiry, res.LoginURL != ""); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}
@@ -951,7 +951,7 @@ func deleteAppNode(p *paths, slug string) error {
 	if len(ids) == 0 {
 		return nil // it never logged in
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil {
 		return err
 	}
@@ -1065,7 +1065,7 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	}
 	s := &out.Sharing
 	s.Owner, s.OwnerLabel = cfg.Owner, cfg.OwnerLabel
-	if creds, err := tsapi.LoadCredentials(credentialsPath(p.config)); err == nil {
+	if creds, err := loadCredentials(p.config); err == nil {
 		s.Credential = creds.Type + " " + creds.Fingerprint()
 	} else if !errors.Is(err, tsapi.ErrNoCredentials) {
 		s.CredentialErr = err.Error()

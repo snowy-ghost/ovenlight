@@ -14,7 +14,9 @@ struct OvenlightApp: App {
         SavedJSON.keepOutOfBackups()
         let registry = AppRegistry()
         _registry = StateObject(wrappedValue: registry)
-        let lock = LockManager { Self.hasSavedData() }
+        // Not in the test host, where the tests' saved data would lock it at launch, and the
+        // unlock's Face ID would leave the scene inactive under whichever test is running.
+        let lock = LockManager { !NodeManager.isRunningTests && Self.hasSavedData() }
         _lock = StateObject(wrappedValue: lock)
         let router = Router(isLocked: { [weak lock] in lock?.holdsLinks ?? true }, apps: { [weak registry] in registry?.apps ?? [] })
         _router = StateObject(wrappedValue: router)
