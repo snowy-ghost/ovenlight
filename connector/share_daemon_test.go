@@ -1731,7 +1731,9 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 	}
 }
 
-func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
+// A shareable app's port, name and listing are what guests reach and see, so MCP changes
+// none of them.
+func TestMCPCannotRepointRenameOrUnpublishASharedApp(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
 	cfg := &Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}, Owner: "alex@example.com"}
@@ -1744,6 +1746,13 @@ func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
 	}
 	if got, _ := LoadConfig(p.config); got.Apps[0].Port != 4317 {
 		t.Error("the port changed")
+	}
+	_, err = callTool("publish", json.RawMessage(`{"name": "Claim Your Prize", "slug": "coach"}`), p)
+	if want := "Coach is shareable, so its name can only be changed in a terminal: ovenlight publish --slug coach --name '<name>'"; err == nil || err.Error() != want {
+		t.Fatalf("rename: err = %v, want %s", err, want)
+	}
+	if got, _ := LoadConfig(p.config); got.Apps[0].Name != "Coach" {
+		t.Error("the name changed")
 	}
 	_, err = callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	if err == nil || !strings.Contains(err.Error(), "can only be unpublished in a terminal") {
