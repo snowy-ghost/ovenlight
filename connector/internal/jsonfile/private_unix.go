@@ -38,14 +38,24 @@ func CheckPrivate(path string) error {
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into. Its group
 // may write when that's uid's private group: their primary group, named after them, as
 // Linux makes for each account, while a Mac's staff is shared.
-func CheckFolderOf(dir string, uid int) error {
+func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, false) }
+
+// CheckParentOf refuses a folder where another account could rename what uid makes in it:
+// as CheckFolderOf, but root may own it and others may write into it with the sticky bit
+// set, as in /tmp, where only an entry's owner can rename it.
+func CheckParentOf(dir string, uid int) error { return checkFolder(dir, uid, true) }
+
+func checkFolder(dir string, uid int, parent bool) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if ok && int(st.Uid) != uid {
+	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
 		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	if parent && info.Mode()&os.ModeSticky != 0 {
+		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
 		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, perm)

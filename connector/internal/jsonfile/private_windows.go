@@ -238,6 +238,9 @@ const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDel
 // fileDeleteChild is FILE_DELETE_CHILD. x/sys doesn't name it.
 const fileDeleteChild = 0x40
 
+// CheckParentOf is CheckFolderOf on Windows, whose sticky bit and root have no twin.
+func CheckParentOf(dir string, uid int) error { return CheckFolderOf(dir, uid) }
+
 // CheckFolderOf refuses a folder the current user doesn't own, or that anyone but them,
 // SYSTEM and the Administrators group can write into, now or in what it will hold. Windows
 // has no uid, so it takes none.

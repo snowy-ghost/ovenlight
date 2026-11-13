@@ -253,11 +253,11 @@ func starterFolderPrivate(dir string) error {
 	return nil
 }
 
-// starterParentPrivate refuses, on Windows, a parent folder for the starter that another
-// account owns or can write into, now or in what it will hold. A folder made in it takes
-// its access list, and another account that can delete from it could swap the folder for a
-// junction of its own once made. A parent not made yet is the nearest folder above it that
-// exists, since what new makes beneath that takes its access list.
+// starterParentPrivate refuses a parent folder for the starter where another account could
+// swap the folder for its own once made (see CheckParentOf). On Windows that is one it owns
+// or can write into, now or in what it will hold, since a folder made in it takes its
+// access list. A parent not made yet is the nearest folder above it that exists, since
+// what new makes beneath that takes its place there.
 func starterParentPrivate(parent string) error {
 	for {
 		_, err := os.Stat(parent)
@@ -270,7 +270,7 @@ func starterParentPrivate(parent string) error {
 		}
 		parent = up
 	}
-	if err := jsonfile.CheckFolderOf(parent, os.Geteuid()); err != nil {
+	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); err != nil {
 		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
 	}
 	return nil
@@ -281,12 +281,10 @@ func starterParentPrivate(parent string) error {
 // the connector runs as the owner. When it fails, it removes what it wrote, so the same
 // command can run again. It makes dir before it looks at what's there, so what it removes
 // is only ever what it made: a name something else holds, or takes meanwhile, is that
-// thing's. On Windows it checks the parent before it makes anything.
+// thing's. It checks the parent before it makes anything.
 func writeStarter(dir string, app starterApp) (err error) {
-	if runtime.GOOS == "windows" {
-		if err := starterParentPrivate(filepath.Dir(dir)); err != nil {
-			return err
-		}
+	if err := starterParentPrivate(filepath.Dir(dir)); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
