@@ -773,6 +773,11 @@ final class GuestManager: ObservableObject {
         if hosts.first != invite.host {
             log.notice("\(invite.host, privacy: .private(mask: .hash)) isn't among the peers, claiming through \(hosts.dropLast().joined(separator: ", "), privacy: .private(mask: .hash))")
         }
+        // One stopped while the status was read never shows Claiming.
+        guard pendingInvite(inviteID, in: membershipID) != nil else {
+            phases[key] = nil
+            return
+        }
         phases[key] = .claiming
         // A computer listed offline won't answer the claim soon: its starter copy, if it
         // left one, opens meanwhile.
