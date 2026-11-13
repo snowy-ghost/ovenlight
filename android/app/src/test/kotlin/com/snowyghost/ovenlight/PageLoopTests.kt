@@ -117,6 +117,7 @@ class PageLoopTests {
     /** A tapped link to the app's own sign-in, which its server redirects to [to]. */
     private fun signIn(to: String) {
         go("https://recipes.e2e.ts.net/sign-in", tapped = true)
+        edges.mainFrameRequested(Trip("https://recipes.e2e.ts.net/sign-in"))
         edges.shouldOverrideUrlLoading(Trip(to, redirect = true))
     }
 
@@ -406,7 +407,8 @@ class PageLoopTests {
      * A redirect out of the app is the person's only when the request that started its chain
      * was: a tapped link to the app's own sign-in opens on its first hop out, but a script's move
      * to the app's own address that redirects out asks after a scroll, as its move straight
-     * there would, and so does a reload's once the tapped page has committed.
+     * there would, and so does a reload's once the tapped page has committed, or a step back's
+     * after a tapped link that never committed.
      */
     @Test
     fun testARedirectOutIsThePersonsOnlyWhenItsChainStartedWithATap() {
@@ -429,12 +431,20 @@ class PageLoopTests {
         edges.pageStarted("https://recipes.e2e.ts.net/a")
         edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
         askedFirst("a reload's redirect once the tapped page has committed")
+        touch()
+        go("https://recipes.e2e.ts.net/report.pdf", tapped = true)
+        edges.mainFrameRequested(Trip("https://recipes.e2e.ts.net/report.pdf"))
+        // A download, which never commits, then a step back WebView offers only to shouldInterceptRequest.
+        edges.mainFrameRequested(Trip("https://recipes.e2e.ts.net/before"))
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a step back's redirect after a tapped link that never committed")
     }
 
     /**
      * A form's POST, which WebView names only to shouldInterceptRequest, gets its answer out of
      * the app unasked only when Chromium gave it the gesture and the page was tapped within the
-     * window: after a scroll it asks, as does a script's POST after a tap, which carries no gesture.
+     * window: after a scroll it asks, as does one with no gesture after a tap (once Chromium's
+     * activation from the tap has run out, about 5 s).
      */
     @Test
     fun testAPostsAnswerIsThePersonsOnlyAfterATap() {
@@ -451,7 +461,7 @@ class PageLoopTests {
         touch()
         post("https://recipes.e2e.ts.net/send", tapped = false)
         edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
-        askedFirst("a script's POST after a tap")
+        askedFirst("a POST with no gesture after a tap")
         touch()
         post("https://other.example/send", tapped = true)
         edges.pageStarted("https://other.example/send")

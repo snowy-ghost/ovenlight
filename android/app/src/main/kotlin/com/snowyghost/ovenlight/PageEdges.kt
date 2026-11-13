@@ -269,8 +269,8 @@ class PageEdges(
 
     /**
      * The address of the main-frame request that started the chain WebView is on, and when, if
-     * it was the person's: a tapped link's (shouldOverrideUrlLoading) or a tapped form's POST
-     * ([mainFrameRequested]); null when it wasn't. A redirect out of the app, and the answer to a
+     * it was the person's: a tapped link's (shouldOverrideUrlLoading) or a form's POST after a
+     * tap ([mainFrameRequested]); null when it wasn't. A redirect out of the app, and the answer to a
      * POST, are the person's only within its window ([chainIsTheirs]), so a page's own move to
      * its own address that redirects outside asks as its move straight there does.
      */
@@ -280,14 +280,20 @@ class PageEdges(
 
     /**
      * The page's client's shouldInterceptRequest for a main-frame request, off the main thread.
-     * A form's POST, which shouldOverrideUrlLoading never sees, starts a chain here: the
-     * person's when it carries Chromium's gesture, which a tapped submit does and a script's
-     * doesn't, and the page was tapped or keyed within the window, with no stand-in.
+     * A form's POST, which shouldOverrideUrlLoading never sees, starts a chain here as a link
+     * does, with no stand-in: the person's when it carries Chromium's gesture (a submit within a
+     * few seconds of a real tap or key, a script's too) and the page was tapped or keyed within
+     * the window. A GET for another address, such as a step back or a reload that
+     * shouldOverrideUrlLoading isn't offered, ends the chain.
      */
     fun mainFrameRequested(request: WebResourceRequest) {
-        if (request.isRedirect || request.method == "GET") return
-        chain = (AppPage.withoutFragment(request.url.toString()) to SystemClock.elapsedRealtime())
-            .takeIf { request.hasGesture() && (view as? PageWebView)?.tapped() == true }
+        if (request.isRedirect) return
+        val address = AppPage.withoutFragment(request.url.toString())
+        if (request.method == "GET") {
+            if (chain?.first != address) chain = null
+            return
+        }
+        chain = (address to SystemClock.elapsedRealtime()).takeIf { request.hasGesture() && (view as? PageWebView)?.tapped() == true }
     }
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
