@@ -56,7 +56,12 @@ done
 # -mode=binary: the library's symbols are stripped (-s), so govulncheck would read only its
 # module list and flag every advisory in any module it links. govulncheck itself is built with
 # the Go on android/core's go line: one built with an older Go refuses packages that need a
-# newer one.
+# newer one. It and the scans take go's default proxy and checksum database, as the core's
+# build does (scripts/build-android-core.sh), so no setting of the shell's swaps the checker.
+GOCACHE="$(GOTOOLCHAIN=local go env GOCACHE)"
+GOMODCACHE="$(GOTOOLCHAIN=local go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+unset GOFLAGS GONOSUMDB GOPRIVATE GONOPROXY GOINSECURE
 core_tags="$(cat "$android/core/build-tags")"
 [ -n "$core_tags" ] || fail "no tags in android/core/build-tags"
 GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' "$android/core/go.mod")" GOBIN="$work/bin" \
