@@ -1020,8 +1020,9 @@ func (s *Store) Keep(keep func(userID string) bool) {
 // member's was, when it was their only device), so it tells their other devices at most
 // that one of theirs opened the start page, and when. They have no copy until they open
 // the app again. The member's file is replaced in one write, so a crash leaves the old
-// one or the new one, and a build under way keeps nothing.
-func (s *Store) Forget(userID string) {
+// one or the new one, and a build under way keeps nothing. It returns the error of that
+// write, or of removing the file, which leaves the old one on disk until a later save.
+func (s *Store) Forget(userID string) error {
 	s.mu.Lock()
 	s.loadLocked()
 	m := s.members[userID]
@@ -1032,7 +1033,19 @@ func (s *Store) Forget(userID string) {
 	if i < 0 {
 		s.mu.Unlock()
 		s.Keep(func(id string) bool { return id != userID })
-		return
+		s.files.Lock()
+		defer s.files.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, left := s.removed[userID]; !left {
+			return nil
+		}
+		err := removeMember(s.memberPath(userID)) // again, for its error
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			delete(s.removed, userID)
+			return nil
+		}
+		return err
 	}
 	r := m.Requests[i]
 	if m.stop != nil {
@@ -1044,8 +1057,9 @@ func (s *Store) Forget(userID string) {
 	s.members[userID] = f
 	s.changedLocked(f)
 	s.mu.Unlock()
-	s.Flush()
+	err := s.flush(userID)
 	s.collect()
+	return err
 }
 
 // forgotten is a member Forget left only their start page's record, who hasn't opened the
@@ -1086,7 +1100,10 @@ func (s *Store) Delete() error {
 
 // Flush saves the members whose paths or copy changed. One that can't be saved is tried
 // again at the next save.
-func (s *Store) Flush() {
+func (s *Store) Flush() { s.flush("") }
+
+// flush is Flush, returning the error of writing userID's file, if any.
+func (s *Store) flush(userID string) (failed error) {
 	s.files.Lock()
 	defer s.files.Unlock()
 	s.mu.Lock()
@@ -1116,7 +1133,11 @@ func (s *Store) Flush() {
 			m.saved = mans[i]
 		}
 		s.mu.Unlock()
+		if err != nil && m.UserID == userID {
+			failed = err
+		}
 	}
+	return failed
 }
 
 func (s *Store) changedLocked(m *member) {

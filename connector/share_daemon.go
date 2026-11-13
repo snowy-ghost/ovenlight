@@ -860,12 +860,14 @@ type moveResult struct {
 // under the new name. When it takes another person ID, the old person's Keep Warm copy of
 // each of its apps goes, holding what the device opened, to be rebuilt at their next
 // open, all but whether they opened its start page (see copies.Store.Forget), before the
-// move is saved, so a crash between leaves the move undone and the copy gone; its phone's
-// registrations follow (sweepPush), and the mailbox replaces what it held as the old
-// person. The old name's invites given a fresh person lose the starters built as the old
-// one, and the next round builds them again.
+// move is saved, so a crash between leaves the move undone and the copy gone, and one it
+// can't delete undoes the move (errNotMoved); its phone's registrations follow
+// (sweepPush), and the mailbox replaces what it held as the old person. The old name's
+// invites given a fresh person lose the starters built as the old one, and the next round
+// builds them again.
 func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	d.sh.mu.Lock()
+	before := d.sh.st.clone()
 	m, err := d.sh.st.moveDevice(deviceID, ref)
 	if err != nil {
 		d.sh.mu.Unlock()
@@ -876,7 +878,11 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	old := Guest{Person: m.FromPerson}.UserID()
 	if m.rekeyed() {
 		for _, g := range m.Guests {
-			copies.Open(copiesDir(d.stateDir, g.App)).Forget(old)
+			if err := copies.Open(copiesDir(d.stateDir, g.App)).Forget(old); err != nil {
+				d.sh.st = before
+				d.sh.mu.Unlock()
+				return moveResult{}, fmt.Errorf("%w: %s's Keep Warm paths for %s can't be deleted on this computer: %v", errNotMoved, m.FromName, g.App, err)
+			}
 		}
 	}
 	saveErr := d.sh.saveLocked()

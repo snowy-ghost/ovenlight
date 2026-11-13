@@ -808,12 +808,27 @@ func (st *sharingState) reachOf(inv Invite) []string {
 
 var errNoGuestDevice = errors.New("no current guest device")
 
+// errNotMoved is a move undone because the old person's Keep Warm paths couldn't be
+// deleted first (see daemon.moveDevice).
+var errNotMoved = errors.New("nothing moved")
+
 // moved is what moveDevice did: whose the device was, its records now, and the old
 // name's open invites it gave a fresh person, whose starters were built as the old one.
 type moved struct {
 	FromPerson, FromName string
 	Guests               []Guest
 	Rekeyed              []Invite
+}
+
+// clone is the state with its own copy of everything moveDevice changes, so a move can be
+// undone.
+func (st *sharingState) clone() sharingState {
+	c := *st
+	c.Guests, c.Invites, c.Feedback = slices.Clone(st.Guests), slices.Clone(st.Invites), slices.Clone(st.Feedback)
+	for i := range c.Invites {
+		c.Invites[i].Devices = slices.Clone(c.Invites[i].Devices)
+	}
+	return c
 }
 
 // rekeyed reports whether the device took another person ID, rather than its person a

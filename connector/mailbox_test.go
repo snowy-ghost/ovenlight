@@ -12199,24 +12199,40 @@ func TestMailboxARemovalGoesWhileTheAppFailsItsBuilds(t *testing.T) {
 	}
 }
 
-// A slot saved without its paths is due once, at its pace: the build sends nothing, since
-// the copy is the same, and notes the paths, so the paces after bring no build.
-func TestMailboxASlotSavedWithoutItsPathsIsDueOnce(t *testing.T) {
+// Sam's slot takes a copy whose PUT lands but whose answer is lost, so it's in doubt. Then
+// a build drops /home and the app fails Sam's builds: the slot still takes the copy without
+// /home at its pace, since the relay may hold either copy, and both have /home.
+func TestMailboxARemovalReachesASlotInDoubt(t *testing.T) {
 	s, sam := homeScene(t)
-	key, box := slotOf(t, sam.device), s.d.pilot.box
-	box.ledger.Edit(func(f *mailbox.Record) {
-		slot := f.Slots[key]
-		slot.Paths = nil
-		f.Slots[key] = slot
-	})
-	seq, before := s.manifest(sam).Seq, s.builds("Sam")
-	s.live(mailboxPace)
-	if n := s.builds("Sam") - before; n != 1 || box.ledger.Read().Slots[key].Paths == nil {
-		t.Errorf("in its pace, %d builds of Sam's copy, and the slot's paths: %v", n, box.ledger.Read().Slots[key].Paths)
+	key := slotOf(t, sam.device)
+	var lost atomic.Bool
+	s.relay.mu.Lock()
+	s.relay.storeThen = func(name string) *push.Error {
+		if name == key && lost.CompareAndSwap(false, true) {
+			return &push.Error{Status: http.StatusBadGateway}
+		}
+		return nil
 	}
-	s.live(3 * mailboxPace)
-	if n := s.builds("Sam") - before; n != 1 || s.manifest(sam).Seq != seq {
-		t.Errorf("four paces with nothing changed brought %d builds of Sam's copy, and its slot went from seq %d to %d", n, seq, s.manifest(sam).Seq)
+	s.relay.mu.Unlock()
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	s.write("coach")
+	s.live(mailboxPace)
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; !lost.Load() || slot.Sum != "" || !holdsPath(s.manifest(sam), "/app.js") {
+		t.Fatalf("setup: the PUT in doubt %v, the slot's sum %q", lost.Load(), slot.Sum)
+	}
+	dropHome(s)
+	s.clock.add(copies.Fresh) // so the round builds Sam's copy again
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.fails = "Sam"
+	a.mu.Unlock()
+	before := s.builds("Sam")
+	s.live(mailboxPace)
+	if s.builds("Sam") == before {
+		t.Fatal("no build of Sam's copy was tried")
+	}
+	if man := s.manifest(sam); man.Kind != mailbox.KindCopy || holdsPath(man, "/home") || !holdsPath(man, "/") {
+		t.Errorf("at its pace, with the app failing, Sam's slot in doubt: %+v", man)
 	}
 }
 
@@ -12240,10 +12256,10 @@ func TestMailboxAnAddedPathWaitsForAWrite(t *testing.T) {
 	}
 }
 
-// A slot's paths are saved with its sum and cleared with it. A copy whose write-ahead
-// can't be saved doesn't go, and the slot keeps the old copy's sum and paths. Written
-// ahead, the slot saved has neither while the PUT is under way, and once it lands, both
-// are the new copy's.
+// A slot's paths are saved with its sum. A copy whose write-ahead can't be saved doesn't
+// go, and the slot keeps the old copy's sum and paths. Written ahead, the slot saved has
+// no sum and both copies' paths while the PUT is under way, and once it lands, the new
+// copy's sum and paths.
 func TestMailboxASlotsPathsAreSavedWithItsSum(t *testing.T) {
 	s, sam := homeScene(t)
 	key, box := slotOf(t, sam.device), s.d.pilot.box
@@ -12294,7 +12310,7 @@ func TestMailboxASlotsPathsAreSavedWithItsSum(t *testing.T) {
 		t.Fatal("the copy didn't go once the ledger saved")
 	}
 	switch {
-	case ahead.Sum != "" || ahead.Paths != nil:
+	case ahead.Sum != "" || !slices.Equal(ahead.Paths, old.Paths): // the new copy's are the old one's but /home
 		t.Errorf("written ahead, the slot saved: sum %q, paths %v", ahead.Sum, ahead.Paths)
 	case holdsPath(s.manifest(sam), "/home") || now.Sum == old.Sum || !slices.Equal(now.Paths, sums(s.manifest(sam))):
 		t.Errorf("landed, the slot saved: sum %s, paths %v, its copy's %v", now.Sum, now.Paths, sums(s.manifest(sam)))
@@ -12322,6 +12338,39 @@ func TestMailboxAnOversizedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
 	}
 	if want := []string{"copy", "copy", "copy", "off", "off", "off"}; !slices.Equal(kinds, want) {
 		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
+	}
+}
+
+// A move whose Forget of the old person's paths can't be saved isn't saved either: it's
+// undone and says nothing moved, so the old person's file on disk still matches the move.
+func TestMailboxAMoveWhoseForgetFailsIsNotSaved(t *testing.T) {
+	needDirModes(t)
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	s.d.nodes["coach"].copies.Flush()
+	members := filepath.Join(copiesDir(s.d.stateDir, "coach"), "members")
+	if err := os.Chmod(members, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(members, 0o700) })
+	saves := 0
+	t.Cleanup(func() { saveSharing = jsonfile.Save })
+	saveSharing = func(path string, v any) error { saves++; return jsonfile.Save(path, v) }
+	if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); !errors.Is(err, errNotMoved) {
+		t.Errorf("a move whose Forget failed: %v", err)
+	}
+	if g := s.d.sh.guestFor("nKim", "coach"); saves != 0 || g == nil || g.Person != sam {
+		t.Errorf("after it, %d saves, and the device is %+v, want still Sam's", saves, g)
+	}
+	st, err := loadSharingState(sharingPath(s.d.stateDir))
+	if g := st.activeGuest("nKim", "coach"); err != nil || g == nil || g.Person != sam {
+		t.Errorf("on disk, the device is %+v (%v), want still Sam's", g, err)
 	}
 }
 
