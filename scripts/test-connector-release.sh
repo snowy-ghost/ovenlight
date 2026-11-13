@@ -1619,9 +1619,11 @@ EOF
 # plant <path> <file> <message>: the other clone's commit adding that file at the path, pushed,
 # without writing it there, since on this volume it may land on another path's file.
 # unplant <path> <message>: one taking it out again.
-plant() {
-  git -C "$dry/other" -c core.ignorecase=false update-index --add --cacheinfo "100755,$(git -C "$dry/other" hash-object -w "$2"),$1"
-  planted "$3"
+# entry <mode> <id> <path> <message>: one adding that tree entry as it stands.
+plant() { entry 100755 "$(git -C "$dry/other" hash-object -w "$2")" "$1" "$3"; }
+entry() {
+  git -C "$dry/other" -c core.ignorecase=false update-index --add --cacheinfo "$1,$2,$3"
+  planted "$4"
 }
 unplant() {
   git -C "$dry/other" -c core.ignorecase=false rm -q --cached "$1"
@@ -1665,6 +1667,22 @@ scenario_casefolder() {
   plant Scripts/x "$dry/x" "a folder of scripts, but for case"
   refused "holds paths that are the same but for case" sign air1 1.1.0 <<< yes
   grep -qxF "  Scripts and scripts" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name both folders"; }
+  unchanged
+}
+
+scenario_link() {
+  planting link "the Air takes no head with a link, which no diff shows the file it stands for"
+  entry 120000 "$(printf ../scripts/sign-connector.sh | git -C "$dry/other" hash-object -w --stdin)" docs/notes "a link"
+  refused "holds links, submodules or other paths that aren't plain files" sign air1 1.1.0 <<< yes
+  grep -qxF "  120000 docs/notes" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name the link"; }
+  unchanged
+}
+
+scenario_gitlink() {
+  planting gitlink "the Air takes no head with a submodule, which git writes as a folder before the write check sees it"
+  entry 160000 "$(git -C "$dry/other" rev-parse HEAD)" connector/vendor "a submodule"
+  refused "holds links, submodules or other paths that aren't plain files" sign air1 1.1.0 <<< yes
+  grep -qxF "  160000 connector/vendor" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal didn't name the submodule"; }
   unchanged
 }
 

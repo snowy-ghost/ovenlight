@@ -100,13 +100,18 @@ gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
 # two paths that differ only so land on one file, the last written, which no diff shows. So
 # every path is printable ASCII, where case is all the volume folds, and no two paths, or
 # folders along them, are the same but for case. The list is NUL-separated, so a newline in a
-# name hides no path.
+# name hides no path. And each is a plain file, as every path here is: a link or a submodule
+# would put on disk what no diff shows.
 paths() {
   /usr/bin/git -C "$root" ls-tree -r -z --name-only "$1" > "$tmp/paths"
   if [ "$(LC_ALL=C /usr/bin/tr -d '\0 -~' < "$tmp/paths" | /usr/bin/wc -c)" -ne 0 ]; then
     refuse "$1 holds paths with bytes other than printable ASCII, shown as ?, which this Air's volume may write over another path's file: $2
 $(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '[^ -~]' | /usr/bin/sed 's/^/  /')"
   fi
+  /usr/bin/git -C "$root" ls-tree -r -z "$1" | LC_ALL=C /usr/bin/tr '\0' '\n' |
+    LC_ALL=C /usr/bin/awk '!/^100644 / && !/^100755 / { sub(/ [^\t]*\t/, " "); print "  " $0 }' > "$tmp/modes"
+  [ ! -s "$tmp/modes" ] || refuse "$1 holds links, submodules or other paths that aren't plain files, which no diff shows as what lands on disk: $2
+$(/bin/cat "$tmp/modes")"
   LC_ALL=C /usr/bin/tr '\0' '\n' < "$tmp/paths" | LC_ALL=C /usr/bin/awk '{
       n = split($0, p, "/"); s = ""
       for (i = 1; i <= n; i++) {
@@ -132,11 +137,10 @@ written() {
     m="${e%% *}" o="${e%%$'\t'*}" f="${e#*$'\t'}"
     o="${o##* }"
     wrong="$f in $1 isn't what $2 holds there"
-    case "$m" in
-    100644 | 100755) [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && printf '%s\n' "$o" >> "$tmp/want" && printf '%s\n' "$f" >> "$tmp/files" ;;
-    120000) [ -L "$1/$f" ] && [ "$(/usr/bin/readlink "$1/$f")" = "$(/usr/bin/git -C "$1" cat-file blob "$o")" ] ;;
-    *) false ;;
-    esac || return 1
+    case "$m" in 100644 | 100755) ;; *) return 1 ;; esac
+    if [ ! -f "$1/$f" ] || [ -L "$1/$f" ]; then return 1; fi
+    printf '%s\n' "$o" >> "$tmp/want"
+    printf '%s\n' "$f" >> "$tmp/files"
   done < "$tmp/tree"
   wrong="couldn't read the files in $1"
   /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || return 1
@@ -170,12 +174,12 @@ if [ "$here" != "$there" ]; then
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
   f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
-  paths "$there" "put it right on master"
   for f in "${gated[@]}"; do
     if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
       refuse "$f is gone from $there, so whatever this clone would run in its place shows in no diff: read the new head and update this clone by hand"
     fi
   done
+  paths "$there" "put it right on master"
   n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
   echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
   /usr/bin/git -C "$root" --no-pager diff --text --no-ext-diff --no-textconv "$here" "$there" -- "${gated[@]}" | shown
