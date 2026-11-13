@@ -60,7 +60,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), lacks: map[string]string{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -104,6 +104,11 @@ func (m *sim) serve(a *copyApp) http.HandlerFunc {
 		id, user, copied := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"), r.Header.Get(copyHeader) != ""
 		m.pages.Lock()
 		refused := user != "" && user == m.refused
+		// Any request of theirs that reaches the app counts as an opening while Keep Warm
+		// keeps them copies (recordForCopy), whatever the answer.
+		if id != "" && !copied && (m.keep == keepWarmEveryone || m.keep == keepWarmOwner && !strings.HasPrefix(id, "guest:")) {
+			delete(m.unseen, id)
+		}
 		switch {
 		case r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions:
 			for id, why := range m.lacks {
@@ -280,6 +285,11 @@ type sim struct {
 	// them (see restart), and "relearn" once they opened it again since, until a write has
 	// the next build ask for it.
 	lacks map[string]string
+	// unseen is, by person, that the copies store counts no opening of theirs lately, so it
+	// builds them none (ErrNoCopy) and their phones hold off or nothing, until a request of
+	// theirs reaches the app while Keep Warm keeps them copies (see serve): someone new
+	// after a move, and anyone whose openings a crash lost (see restart).
+	unseen map[string]bool
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -586,7 +596,9 @@ func (m *sim) starterAt(name string) *starter {
 func (m *sim) setKeepWarm(keepWarm string) {
 	m.note("Keep Warm %s", keepWarm)
 	was := m.keep
-	m.keep = keepWarm
+	m.pages.Lock()
+	m.keep = keepWarm // serve reads it
+	m.pages.Unlock()
 	m.keepWarm("coach", keepWarm)
 	// The copies of the people it leaves out go, refusals and all, and what they open while
 	// out isn't recorded, so the app keeps them none until a copy as them asks the app again,
@@ -740,10 +752,14 @@ func (m *sim) owedRecord(p *simPhone) bool {
 	return p.had && (p.gone >= 0 || m.keepsNone(p) || p.as != m.personOf(p))
 }
 
-// keepsNone is whether the app keeps p's person no copy now: Keep Warm leaves them out, or
-// the app's answers to the copies as them end their copy (see copyApp.noCopy).
+// keepsNone is whether the app keeps p's person no copy now: Keep Warm leaves them out, the
+// copies store counts no opening of theirs lately (see unseen), or the app's answers to the
+// copies as them end their copy (see copyApp.noCopy).
 func (m *sim) keepsNone(p *simPhone) bool {
-	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || m.foundNone(m.personOf(p))
+	m.pages.Lock()
+	unseen := m.unseen[m.personOf(p)]
+	m.pages.Unlock()
+	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || unseen || m.foundNone(m.personOf(p))
 }
 
 // foundNone is whether the app's answers to the copies as person end their copy, which the
@@ -1253,6 +1269,11 @@ func (m *sim) move() {
 	if !asked {
 		m.lacks[to] = "forgot"
 	}
+	// Someone new has opened nothing, so the phone holds off until they open the app
+	// (protocol.md's "Moving a phone"). A person renamed keeps their ID and all it holds.
+	if res.Person != p.person && !slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q != p && q.person == res.Person }) {
+		m.unseen[to] = true
+	}
 	m.pages.Unlock()
 	for _, q := range m.phones {
 		if q.dev.DeviceID == p.dev.DeviceID {
@@ -1427,12 +1448,17 @@ func (m *sim) restart(lost, crash bool) {
 		m.restartCopies(slug, crash)
 	}
 	// A crash loses what the copies store recorded since it last saved, a start page among
-	// them (see live), so the phone has no copy until it opens that page again.
+	// them (see live), so the phone has no copy until it opens that page again, and an
+	// opening, so a person whose only one lately it was has none until they open the app.
 	for _, p := range m.phones {
 		asked, _ := m.asks(m.personOf(p), homePage)
+		_, opened := m.d.node("coach").copies.Requests(m.personOf(p))
 		m.pages.Lock()
 		if why := m.lacks[m.personOf(p)]; crash && p.start == homePage && (why == "" || why == "relearn") && !asked {
 			m.lacks[m.personOf(p)] = "forgot"
+		}
+		if crash && opened.IsZero() {
+			m.unseen[m.personOf(p)] = true
 		}
 		m.pages.Unlock()
 	}
