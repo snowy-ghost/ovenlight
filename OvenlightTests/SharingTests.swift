@@ -1823,6 +1823,33 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.membershipID(for: waiting))
     }
 
+    /// A join whose membership goes while the join waits leaves no phase, so the link opened
+    /// again isn't stuck on "Joining…" until a relaunch. Stop Joining can land after a join
+    /// reads its claim, which then writes a phase with the membership still saved, before the
+    /// removal Stop Joining started deletes it.
+    @MainActor
+    func testAJoinWhoseMembershipGoesWhileItWaitsLeavesNoPhase() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        let guests = GuestManager.shared, nodes = NodeManager.shared
+        NetworkPath.shared.pretend(satisfied: true)
+        var waiting = Membership(invite: invite)
+        waiting.pendingClaims = [PendingClaim(invite: invite, accepted: .now)]
+        let membership = waiting
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await NodeManager.shared.removeGuest(membership.id) }
+        let node = try XCTUnwrap(nodes.guestNode(membership.id))
+        let begun = FirstResult<Void>(), proceed = FirstResult<Void>()
+        node.front.beforeStart = { begun.offer(()); await proceed.value }
+        let joining = Task { await guests.retry(invite) }
+        await begun.value
+        XCTAssertEqual(guests.phase(for: invite), .joining, "waiting for its node")
+        nodes.memberships.delete(membership.id) // as the removal ends
+        proceed.offer(())
+        await joining.value
+        XCTAssertNil(guests.phase(for: invite))
+    }
+
     /// The join landing while its sheet shows opens the app once.
     @MainActor
     func testJoiningOpensTheApp() async throws {
