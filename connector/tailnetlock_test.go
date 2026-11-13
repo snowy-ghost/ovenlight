@@ -34,6 +34,11 @@ import (
 	"tailscale.com/types/logger"
 )
 
+// noPortMapping keeps every node a test starts from asking this computer's router for a
+// port. TestMain calls it once, before any node runs: tsnet reads the knob with no lock,
+// so a test that set it and put it back would race a node's goroutine still reading it.
+func noPortMapping() { envknob.Setenv("TS_DISABLE_PORTMAPPER", "true") }
+
 // On a tailnet with Tailnet Lock on, as Tailscale's own test control server keeps it, an
 // app's node that joins unsigned is locked out, and status and doctor give the command
 // that signs it. Once signed, it serves, and a phone that joins unsigned is named as kept
@@ -41,7 +46,6 @@ import (
 func TestTailnetLockedOut(t *testing.T) {
 	netns.SetEnabled(false) // as tsnet's own tests run, on loopback
 	t.Cleanup(func() { netns.SetEnabled(true) })
-	envknob.SetenvForTest(t, "TS_DISABLE_PORTMAPPER", "true") // no node asks this computer's router for a port
 	control := &testcontrol.Server{
 		DERPMap:                 testDERP(t),
 		DNSConfig:               &tailcfg.DNSConfig{Proxied: true},
