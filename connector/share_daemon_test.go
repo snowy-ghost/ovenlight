@@ -1148,6 +1148,30 @@ func TestFeedbackIsStoredWithScreenshot(t *testing.T) {
 	}
 }
 
+// A screenshot no saved record names, left by a crash between its write and the save or
+// by a save that failed, is removed when the sharing state opens, so the inbox's bound
+// covers every file in its folder.
+func TestOpeningSharingSweepsStrayScreenshots(t *testing.T) {
+	state := t.TempDir()
+	dir := feedbackDir(state)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kept.png", "stray.png"} {
+		writeFile(t, filepath.Join(dir, name), "png")
+	}
+	st := sharingState{Feedback: []Feedback{{ID: "kept", Screenshot: "kept.png", ScreenshotBytes: 3}, {ID: "note"}}}
+	if err := jsonfile.Save(sharingPath(state), &st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSharing(state); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "kept.png")) || exists(filepath.Join(dir, "stray.png")) {
+		t.Errorf("kept.png there: %v, stray.png there: %v; want only kept.png", exists(filepath.Join(dir, "kept.png")), exists(filepath.Join(dir, "stray.png")))
+	}
+}
+
 // The inbox keeps the newest feedback: past its bytes or its item count, the sender's
 // oldest item goes, or the oldest overall when the sender has none.
 func TestFeedbackInboxRolls(t *testing.T) {
