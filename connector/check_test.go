@@ -22,9 +22,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -271,7 +271,16 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 // headers, though its body never ends.
 func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
 	defer func(c *http.Client) { appClient = c }(appClient)
-	appClient = &http.Client{Timeout: 300 * time.Millisecond, CheckRedirect: appClient.CheckRedirect}
+	// A client timeout would end the stream, and also an answer a busy run made late: this
+	// client gives up on a stream's body as its headers come, however long they took.
+	appClient = &http.Client{Timeout: time.Minute, CheckRedirect: appClient.CheckRedirect, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && resp.Header.Get("Content-Type") == "text/event-stream" {
+			resp.Body.Close()
+			resp.Body = io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded))
+		}
+		return resp, err
+	})}
 	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/live", http.StatusFound)
@@ -286,13 +295,23 @@ func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
 	}
 }
 
+// roundTripFunc is an http.RoundTripper made of a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // probeHome's try reads as closed unanswered only when the app accepted the connection
 // and ended it without a byte: closed or reset, before or after the request. A refusal,
 // a timeout or any byte ends publish's wait, a TLS-only server's 400 included. It sends
 // the upstream check's request, and the check tries a silent app once, not again.
 func TestProbeHome(t *testing.T) {
 	defer func(c *http.Client) { appClient = c }(appClient)
-	appClient = &http.Client{Timeout: 300 * time.Millisecond}
+	// An app that answers or ends the connection gets as long as a busy run takes, and only
+	// a silent one's tries a short wait, which it stays silent past until the test ends.
+	appClient = &http.Client{Timeout: time.Minute}
+	const silentWait = 300 * time.Millisecond
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
 	accepting := func(handle func(*net.TCPConn)) int {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -326,16 +345,21 @@ func TestProbeHome(t *testing.T) {
 		{"reset", accepting(func(c *net.TCPConn) { c.SetLinger(0); c.Close() }), true},
 		{"closed after the request", accepting(func(c *net.TCPConn) { c.Read(make([]byte, 1024)); c.Close() }), true},
 		{"refused", refused.Addr().(*net.TCPAddr).Port, false},
-		{"silent", accepting(func(c *net.TCPConn) { time.Sleep(time.Second); c.Close() }), false},
+		{"silent", accepting(func(c *net.TCPConn) { <-hold; c.Close() }), false},
 		{"a byte", appServer(t, goodApp(t)).Port, false},
 		{"TLS only", tlsOnly.Listener.Addr().(*net.TCPAddr).Port, false},
 	} {
+		appClient.Timeout = time.Minute
+		if tc.name == "silent" {
+			appClient.Timeout = silentWait
+		}
 		err := probeHome(App{Port: tc.port})
 		t.Logf("%s: %v", tc.name, err)
 		if closedUnanswered(err) != tc.closed {
 			t.Errorf("%s: %v reads as closed unanswered: %v", tc.name, err, !tc.closed)
 		}
 	}
+	appClient.Timeout = time.Minute
 	var mu sync.Mutex
 	var asked []string
 	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +378,17 @@ func TestProbeHome(t *testing.T) {
 	mu.Unlock()
 
 	accepted := make(chan string, 8)
-	silent := accepting(func(c *net.TCPConn) { accepted <- c.RemoteAddr().String(); time.Sleep(time.Second); c.Close() })
+	silent := accepting(func(c *net.TCPConn) { accepted <- c.RemoteAddr().String(); <-hold; c.Close() })
+	// The check's own try connects with no deadline, so a busy run's timer can't end it
+	// before the app counts it, then times out at once; a probe after it gets the short wait.
+	appClient = &http.Client{Timeout: silentWait, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		c, err := net.Dial("tcp", r.URL.Host)
+		if err != nil {
+			return nil, err
+		}
+		c.Close()
+		return nil, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	})}
 	upstreamCheck(App{Name: "Coach", Slug: "coach", Port: silent}, "", plain)
 	mark, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", silent)) // accepted after every try the check made
 	if err != nil {
@@ -1547,17 +1581,22 @@ func TestCheckAppThatDoesNotAnswer(t *testing.T) {
 	}
 
 	// One that answers / but no other path: each series stops at its first unanswered request.
+	// The requests are counted as the check sends them, since a busy run's timeout can end
+	// one before the app has it.
 	release := make(chan struct{})
-	var asked atomic.Int32
+	var asked []string
+	appClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Path)
+		return http.DefaultTransport.RoundTrip(r)
+	})
 	app = appServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			asked.Add(1)
 			<-release
 		}
 	})
 	defer close(release) // before the server closes, which waits for its handlers
-	if c := servedFilesCheck(app, testHost, nil, nil, plain); c.Status != statusWarn || !strings.Contains(c.Message, "didn't answer GET /.env (no answer in 200ms)") || asked.Load() != 1 {
-		t.Errorf("served files, %d requests: %+v", asked.Load(), c)
+	if c := servedFilesCheck(app, testHost, nil, nil, plain); c.Status != statusWarn || !strings.Contains(c.Message, "didn't answer GET /.env (no answer in 200ms)") || !slices.Equal(asked, []string{"/.env"}) {
+		t.Errorf("served files, asked %q: %+v", asked, c)
 	}
 }
 
