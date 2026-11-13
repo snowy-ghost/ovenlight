@@ -1800,6 +1800,94 @@ scenario_failedcheckout() {
   done
 }
 
+scenario_interrupted() {
+  planting interrupted "an update killed once git has written the new tree leaves the old one in use, and the next run asks again"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/interrupted-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+  # A path only this head holds, by which the hook finds the killed run's temporary folder.
+  local u="docs/killed-$$-$RANDOM" d
+  echo note > "$dry/other/$u"
+  elsewhere "a change the Air's clone takes"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  # The hook kills the signing script that ran git, as a closed window or a power cut ends it.
+  cat > "$hooks/post-checkout" << EOF
+#!/bin/sh
+grep -lF "$u" "\$(getconf DARWIN_USER_TEMP_DIR)"tmp.*/paths > "$dry/killedtmp" 2> /dev/null
+p=\$PPID
+while [ "\$p" -gt 1 ]; do
+  case "\$(ps -o command= -p "\$p")" in */scripts/sign-connector.sh*) kill -KILL "\$p"; exit 0 ;; esac
+  p="\$(ps -o ppid= -p "\$p" | tr -d ' ')"
+done
+exit 1
+EOF
+  chmod +x "$hooks/post-checkout"
+  if sign air1 1.1.0 <<< yes > "$dry/log" 2>&1; then cat "$dry/log" >&2; fail "the run wasn't killed"; fi
+  d="$(cat "$dry/killedtmp")"
+  [ -n "$d" ] || fail "the hook didn't find the killed run's temporary folder"
+  rm -r "${d%/paths}"
+  [ -f "$trees/$new/$u" ] || fail "the run was killed before git wrote the new tree"
+  [ ! -e "$dry/interrupted-ran" ] || fail "the Air ran the new tree's script"
+  unchanged
+  rm "$hooks/post-checkout"
+  run sign air1 1.1.0 <<< yes
+  if ! grep -qF "origin's master is 1 commit ahead of this clone, at $new" "$dry/log" || [ ! -e "$dry/interrupted-ran" ] ||
+    [ "$(git -C "$repo" rev-parse HEAD)" != "$new" ] || [ ! -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ]; then
+    cat "$dry/log" >&2
+    fail "the next run didn't show the diff again, take the head and sign with its script"
+  fi
+  pass "the next run showed the diff again, took the head and signed with its script"
+}
+
+scenario_stalecwd() {
+  planting stalecwd "a shell left in the old tree after an update runs nothing from it"
+  echo >> "$dry/other/LICENSE"
+  elsewhere "a change the Air's clone takes"
+  local first
+  first="$(cd "$repo" && pwd -P)"
+  run sign air1 1.1.0 <<< yes
+  [ "$(cd "$repo" && pwd -P)" != "$first" ] && [ -d "$first" ] || fail "the update didn't move the link to a new tree beside the old one"
+  # shellcheck disable=SC2016 # bash -c expands them
+  refused "this copy of the script is in $first, which isn't where ${trees%/*}/repo leads now: cd ${trees%/*}/repo again, then run it" \
+    bash -c 'cd "$1" && scripts/sign-connector.sh --check' stale "$first"
+}
+
+scenario_sweep() {
+  planting sweep "after yes, an update clears what else is in the trees' folder, and nothing a link there names"
+  mkdir "$dry/outside" "$trees/leftover"
+  echo keep > "$dry/outside/keep"
+  echo note > "$trees/leftover/x"
+  ln -s "$dry/outside" "$trees/stray"
+  # As a run cut short between making the new link and renaming it leaves it.
+  ln -s "$dry/outside" "$trees/.next"
+  echo >> "$dry/other/LICENSE"
+  elsewhere "a change the Air's clone takes"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  refused "this clone stays at $old" sign air1 1.1.0 <<< no
+  [ -d "$trees/leftover" ] && [ -L "$trees/stray" ] && [ -L "$trees/.next" ] || fail "a no cleared the trees' folder"
+  pass "a no leaves the trees' folder as it was"
+  run sign air1 1.1.0 <<< yes
+  # shellcheck disable=SC2012 # the names here are plain ASCII
+  [ "$(ls -A "$trees")" = "$(printf '%s\n' first "$new" | sort)" ] || fail "the trees' folder holds $(ls -A "$trees" | paste -sd ' ' -), not the old tree and the new"
+  [ "$(ls -A "$dry/outside")" = keep ] && [ "$(cat "$dry/outside/keep")" = keep ] || fail "the update changed what a link in the trees' folder names"
+  pass "the update cleared the trees' folder but for the old tree and the new, and left what its links named"
+}
+
+scenario_plainclone() {
+  planting plainclone "where ~/src/ovenlight is a clone, as in the owner's own account, the Air shows what changes and leaves the update to him"
+  rm "$repo"
+  git clone -q "$dry/origin.git" "$repo"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/plain-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+  elsewhere "a new script"
+  refused "this clone stays at $old, since it isn't a tree in $trees: once you've read the above, update it by hand (git pull --ff-only)" sign air1 1.1.0 <<< yes
+  # shellcheck disable=SC2016 # the line as the diff shows it
+  grep -qxF '+touch "$OVENLIGHT_RELEASE_DRY/plain-ran"' "$dry/log" || { cat "$dry/log" >&2; fail "it didn't show the diff"; }
+  [ ! -L "$repo" ] && [ ! -e "$dry/plain-ran" ] && [ "$(ls -A "$trees")" = first ] || fail "it wrote the clone, made a tree or ran the new script"
+  unchanged
+  git -C "$repo" pull -q --ff-only
+  run sign air1 1.1.0
+  [ -e "$dry/plain-ran" ] && [ -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ] || { cat "$dry/log" >&2; fail "after a pull by hand it didn't sign with the new script"; }
+  pass "after a pull by hand it signs with the new script"
+}
+
 scenario_writtenbuild() {
   planting writtenbuild "the Air builds nothing but the bytes of the release commit, whatever changes them after git writes them"
   mkdir -p "$dry/template/hooks"
