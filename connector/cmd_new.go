@@ -253,12 +253,14 @@ func starterFolderPrivate(dir string) error {
 	return nil
 }
 
-// starterParentPrivate refuses a parent folder for the starter where another account could
-// swap the folder for its own once made (see CheckParentOf). On Windows that is one it owns
-// or can write into, now or in what it will hold, since a folder made in it takes its
-// access list. A parent not made yet is the nearest folder above it that exists, since
-// what new makes beneath that takes its place there.
-func starterParentPrivate(parent string) error {
+// makeStarterParent makes the starter's parent folder and any missing above it, after
+// refusing the nearest one that exists where another account could swap what's made in it
+// for its own (see CheckParentOf). On Windows that is a folder another account owns or can
+// write into, now or in what it will hold, since a folder made in it takes its access list.
+// Each folder it makes must be new: one another account made first, as it could in /tmp,
+// would be theirs to change.
+func makeStarterParent(parent string) error {
+	var missing []string
 	for {
 		_, err := os.Stat(parent)
 		if err == nil {
@@ -268,13 +270,25 @@ func starterParentPrivate(parent string) error {
 		if !errors.Is(err, fs.ErrNotExist) || up == parent {
 			return err
 		}
-		parent = up
+		missing, parent = append(missing, parent), up
 	}
 	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); err != nil {
 		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
 	}
+	afterParentCheck()
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], 0o755); errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%s appeared before new could make it, so another account could change the app's code: choose another folder with --dir", missing[i])
+		} else if err != nil {
+			return err
+		}
+	}
 	return nil
 }
+
+// afterParentCheck runs between makeStarterParent's check and its first make, for a test to
+// make a folder there as another account could.
+var afterParentCheck = func() {}
 
 // writeStarter writes the starter app into dir, which must be missing, or empty and the
 // owner's alone: another account that can write into it could change the app's code, which
@@ -283,10 +297,7 @@ func starterParentPrivate(parent string) error {
 // is only ever what it made: a name something else holds, or takes meanwhile, is that
 // thing's. It checks the parent before it makes anything.
 func writeStarter(dir string, app starterApp) (err error) {
-	if err := starterParentPrivate(filepath.Dir(dir)); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	if err := makeStarterParent(filepath.Dir(dir)); err != nil {
 		return err
 	}
 	made := true
