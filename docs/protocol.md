@@ -115,11 +115,12 @@ When the connector's read of the app fails, the answer leaves `shareTarget` out,
 phone keeps the target it saved. In `shareTarget`, `action` is a path on the app's own
 origin, `method` is `GET` or `POST`, and `params` holds `text`, `url` or both, and may
 hold `title`. Phones drop a target whose `action`, `method`, `enctype` and `params` names
-come to more than 2,048 UTF-16 units together, counted as this answer gives them. The phone
-sends a share with
-`Ovenlight-Share: 1` where it can (Android's POST takes no headers), which keeps the request
-out of the sender's copy and doesn't reach the app. The phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
-in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
+come to more than 2,048 UTF-16 units together, counted as this answer gives them. The
+phone sends a share with `Ovenlight-Share: 1` where it can (Android's POST takes no
+headers), which keeps the request out of the sender's copy and doesn't reach the app. The
+phone cleans `name` as it does [a link's labels](#invite-links), and ignores an answer
+with `version` below 1 or a `name` that comes out missing. How the connector fills it in:
+[app-contract.md](app-contract.md#discovery-name-icon-and-color).
 
 ### `POST /__ovenlight/claim`
 
@@ -490,8 +491,15 @@ sorts them by name.
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
-The phone trims labels (`owner`, `name`, `to`), drops control characters, and keeps at
-most 64 characters.
+The phone cleans the labels (`owner`, `name`, `to`). It drops control and format
+characters, except the zero-width non-joiner and joiner (U+200C, U+200D) and the tag
+characters in flags such as England's (U+E0020 to U+E007F). It turns line and paragraph
+separators into spaces, trims the ends and keeps at most 64 characters as people see
+them. A character of more than 16 code points keeps its first 16 and ends the label.
+A label left with no visible character ([as for names](#post-__ovenlightclaim)) counts
+as missing: the join sheet then calls the owner "Someone", names the app by `app` and
+leaves out whom the invite is for. Names in the claim's answer and in `whoami` are
+cleaned the same way, and one that comes out missing renames nothing.
 
 The key is a credential until it is used up: by one device, or by 10 for a review or group
 invite. It expires after 7 days (90 days for a review invite, 3 for a group invite).
@@ -533,6 +541,10 @@ holds it until the hold ends.
    `not_found` is final, and `name_taken` is too: the phone asks for another name.
    Anything else, `unknown_caller` while the connector doesn't know the new device yet
    and any answer without a known code among them, is retried for up to 25 seconds; the invite is then kept for Try Again.
+
+The phone tells joins apart by the link's control server, network and invite ID together.
+A link with the same invite ID from another control server or network is a separate join:
+it shows none of this one's progress and can't open, retry or stop it.
 
 A second invite from the same owner (same control server and network) reuses the node
 and only claims. The node may not reach the invite's app yet: the invite's host is
