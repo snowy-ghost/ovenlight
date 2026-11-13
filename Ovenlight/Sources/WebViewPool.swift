@@ -208,6 +208,9 @@ final class WebViewPool: ObservableObject {
         view.setCameraCaptureState(.none)
     }
 
+    /// Ends a page's streams as its view goes (`discard`). A test swaps it to see which it reached.
+    var stopsCapture: @MainActor (WKWebView) -> Void = WebViewPool.stopCapture(in:)
+
     /// Drops a coordinator whose route is stale, or whose page ended out of its window and is
     /// back in it, unless the pool already replaced it, and tells the app's screen to fetch a
     /// new view.
@@ -242,6 +245,7 @@ final class WebViewPool: ObservableObject {
         // view still runs goes anywhere until a new view routes the store again.
         NodeManager.shared.detach(id)
         views[id]?.configuration.websiteDataStore.proxyConfigurations = [MembershipNode.closedProxy]
+        views[id].map(stopsCapture)
         views[id]?.stopLoading()
         coordinators[id]?.stop()
         if let owed = coordinators[id]?.shareFailureOwed { owedShareFailures[id] = owed }

@@ -1434,6 +1434,26 @@ final class PageLoadPathsTests: XCTestCase {
 }
 
 final class MediaCapturePolicyTests: XCTestCase {
+    /// A page the pool drops for a new view (its route changed, its process ended, its node
+    /// logged out) stops its microphone and camera as it goes, as on close and lock: WebKit may
+    /// keep the old view running.
+    @MainActor
+    func testReplacingAPageStopsItsCapture() {
+        let pool = WebViewPool.shared
+        let app = WebApp(name: "Probe", startURL: URL(string: "https://app.tail1.ts.net/")!)
+        let (webView, coordinator) = pool.webView(for: app)
+        var stopped: [WKWebView] = []
+        let saved = pool.stopsCapture
+        pool.stopsCapture = { stopped.append($0) }
+        defer {
+            pool.stopsCapture = saved
+            pool.discard(app.id)
+        }
+        pool.replace(coordinator)
+        XCTAssertEqual(stopped.count, 1, "the dropped page's capture runs on")
+        XCTAssertTrue(stopped.first === webView)
+    }
+
     /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
     @MainActor
     func testLockingSuspendsAPagesMedia() async throws {
