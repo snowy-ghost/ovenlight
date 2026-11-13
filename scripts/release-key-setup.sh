@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/zsh -f
 # Key setup, on the Air, in Terminal (not over ssh): makes the paper backup key, prints it
 # twice, checks a typed-back copy, and files both public keys and a test index's signature by
 # each key in the key folder, never in ~/Sync, where a link an agent syncs would write into
