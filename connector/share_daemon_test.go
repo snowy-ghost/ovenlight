@@ -708,20 +708,22 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	}
 }
 
-// A policy with no rules has no rule to change: doctor and a refused invite give the way
-// out, the allow-all grant for setup-sharing to narrow, or revoking the guests.
+// A policy with no rules has no rule to change, and while an app is shareable it counts
+// that app's next guests, so revoking every guest can't clear it: with no guest and no
+// open invite, doctor and a refused invite still fail it and give the one way out, the
+// allow-all grant for setup-sharing to narrow.
 func TestNoRulesPolicyNamesTheWayOut(t *testing.T) {
 	d, f := testDaemon(t)
 	f.SetPolicy([]byte(`{"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"]}}`))
 	f.Mu.Lock()
-	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
 	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy")
 	_, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
 	for what, text := range map[string]string{"doctor": c.Message + "\n" + c.Fix, "invite": fmt.Sprint(err)} {
 		if !strings.Contains(text, "neither acls nor grants") || !strings.Contains(text, policy.AllowAllGrant) ||
-			!strings.Contains(text, "ovenlight setup-sharing") || !strings.Contains(text, "ovenlight revoke") || strings.Contains(text, "change its source") {
+			!strings.Contains(text, "ovenlight setup-sharing") || strings.Contains(text, "revoke") || strings.Contains(text, "change its source") {
 			t.Errorf("%s: %s", what, text)
 		}
 	}
