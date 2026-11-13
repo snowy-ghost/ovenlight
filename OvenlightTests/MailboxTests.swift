@@ -346,9 +346,9 @@ final class MailboxFetchTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
         let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
         let made = "2026-10-23T18:31:00Z"

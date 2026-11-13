@@ -1365,7 +1365,7 @@ final class PushRegistrationTests: XCTestCase {
             let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                     invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
             await guests.accept(invite)
-            let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+            let id = try XCTUnwrap(guests.membershipID(for: invite))
             left.append(id)
             XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
             XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1422,7 +1422,7 @@ final class PushRegistrationTests: XCTestCase {
         }
         let first = invite()
         await guests.accept(first)
-        let left = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: first))
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: left, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         nodes.memberships.update(left) { $0.guestName = "Sam" }
@@ -1433,11 +1433,11 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(guests.knownName(for: again), "the name field starts empty")
         XCTAssertEqual(guests.preflight(again), .ready)
         await guests.accept(again, name: "Sam")
-        let joined = try XCTUnwrap(guests.membershipID(for: again.invite))
+        let joined = try XCTUnwrap(guests.membershipID(for: again))
         XCTAssertNotEqual(joined, left, "it joined through the membership kept to send the removal")
         XCTAssertTrue(registration.owes(through: left), "the removal still goes from its own node")
         XCTAssertNotNil(nodes.guestNode(left))
-        await guests.cancel(again.invite)
+        await guests.cancel(again)
         await nodes.removeGuest(joined)
         await nodes.removeGuest(left)
     }
@@ -1458,7 +1458,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let id = try XCTUnwrap(guests.membershipID(for: invite))
         addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1494,7 +1494,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: invite))
         let again = Membership(invite: invite)
         addTeardownBlock { @MainActor in
             await nodes.removeGuest(left)

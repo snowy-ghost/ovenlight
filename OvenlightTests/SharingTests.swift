@@ -1285,10 +1285,10 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite, name: "Annie")
-        await guests.rename(invite.invite, to: "Annie B")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "still waiting")
+        await guests.rename(invite, to: "Annie B")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "still waiting")
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite }?.name, "Annie B")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1302,16 +1302,16 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite, name: "Annie")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
         // As the connector's refusal left it, before Ovenlight was closed.
         store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
         await guests.resumePending()
-        XCTAssertEqual(guests.phases[invite.invite], .nameTaken("Annie"), "the taken name went again")
-        await guests.rename(invite.invite, to: "Annie B")
+        XCTAssertEqual(guests.phase(for: invite), .nameTaken("Annie"), "the taken name went again")
+        await guests.rename(invite, to: "Annie B")
         let claim = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
         XCTAssertEqual(claim.name, "Annie B")
         XCTAssertNil(claim.nameTaken, "the new name waits as taken")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1339,14 +1339,14 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(first, name: "Annie")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first), "kept for Try Again")
         store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
         await guests.accept(second, name: "Annie")
-        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID, "one network, one membership")
-        XCTAssertEqual(guests.phases[first.invite], .nameTaken("Annie"))
-        XCTAssertEqual(guests.phases[second.invite], .joining, "it waits for the rename")
-        await guests.cancel(second.invite)
-        await guests.cancel(first.invite)
+        XCTAssertEqual(guests.membershipID(for: second), membershipID, "one network, one membership")
+        XCTAssertEqual(guests.phase(for: first), .nameTaken("Annie"))
+        XCTAssertEqual(guests.phase(for: second), .joining, "it waits for the rename")
+        await guests.cancel(second)
+        await guests.cancel(first)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1363,16 +1363,16 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(first, name: "Annie")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first), "kept for Try Again")
         store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
         await guests.accept(second, name: "Annie")
-        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID, "one network, one membership")
+        XCTAssertEqual(guests.membershipID(for: second), membershipID, "one network, one membership")
         // As the first's end, name-taken, carries on the claims behind it (`run`).
         guests.resumeClaims(in: membershipID, answered: [Discovery.normalizedHost(second.host)])
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(guests.phases[second.invite], .joining, "it waits for the rename")
-        await guests.cancel(second.invite)
-        await guests.cancel(first.invite)
+        XCTAssertEqual(guests.phase(for: second), .joining, "it waits for the rename")
+        await guests.cancel(second)
+        await guests.cancel(first)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1401,8 +1401,8 @@ final class GuestCleanupTests: XCTestCase {
         Thread.sleep(forTimeInterval: 5.5)
         released.offer(())
         await ended.value
-        XCTAssertNotEqual(guests.phases[invite.invite], .failed(.stuck), "the time away made it stuck")
-        await guests.cancel(invite.invite)
+        XCTAssertNotEqual(guests.phase(for: invite), .failed(.stuck), "the time away made it stuck")
+        await guests.cancel(invite)
         await nodes.removeGuest(membership.id)
     }
 
@@ -1426,13 +1426,13 @@ final class GuestCleanupTests: XCTestCase {
         Task { try? await Task.sleep(for: .seconds(15)); ended.offer(false) }
         let returned = await ended.value
         XCTAssertTrue(returned, "the join waited on the logout for good")
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.stuck))
+        XCTAssertEqual(guests.phase(for: invite), .failed(.stuck))
         XCTAssertEqual(JoinError.stuck.title(owner: "Riley", app: "Echo Board"), "Can’t Finish Joining Riley’s Echo Board")
         XCTAssertEqual(JoinError.stuck.message(owner: "Riley", app: "Echo Board"), ConnectionCopy.stuck)
-        XCTAssertEqual(guests.membershipID(for: invite.invite), membership.id, "the invite waits for the relaunch")
+        XCTAssertEqual(guests.membershipID(for: invite), membership.id, "the invite waits for the relaunch")
         released.offer(())
         node.stepLimit = .seconds(20)
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await nodes.removeGuest(membership.id)
     }
 
@@ -1460,12 +1460,97 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite, name: "Annie")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
         let saved = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
         XCTAssertEqual(saved.name, "Annie")
         XCTAssertTrue(saved.invite.isGroup)
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// An invite ID is the sender's to choose, so a group's link puts one in every member's
+    /// hands. Another network's link with the ID of a join under way shows nothing of that
+    /// join under its own names, and its Stop Joining leaves that join and its starter alone.
+    @MainActor
+    func testAnInviteIDNamesAJoinOnlyInItsOwnNetwork() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let id = UUID().uuidString
+        let riley = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                               invite: id, host: echo, name: "Echo Board", to: "Sam")
+        let other = InviteLink(control: URL(string: "http://127.0.0.1:10")!, key: "tskey-2", owner: "Riley", app: "photos",
+                               invite: id, host: "photos.tailabc123.ts.net", name: "Book Club Photos", to: "Sam")
+        await guests.accept(riley)
+        XCTAssertEqual(guests.phase(for: riley), .failed(.network), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: riley))
+        let starter = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID,
+                                                       sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: id))
+
+        XCTAssertNil(guests.phase(for: other), "another network's join showed under this link's names")
+        XCTAssertNil(guests.starterApp(for: other), "this link's Open would open another network's starter")
+        XCTAssertNil(guests.membershipID(for: other))
+        await guests.cancel(other)
+        XCTAssertEqual(guests.membershipID(for: riley), membershipID, "Stop Joining withdrew another network's join")
+        XCTAssertEqual(guests.phase(for: riley), .failed(.network))
+        XCTAssertTrue(registry.apps.contains { $0.id == starter.id }, "and took its starter")
+
+        // Joined too, the other network's invite waits in a membership of its own, and its
+        // Stop Joining still leaves Riley's.
+        await guests.accept(other)
+        let otherID = try XCTUnwrap(guests.membershipID(for: other))
+        XCTAssertNotEqual(otherID, membershipID)
+        XCTAssertEqual(guests.phase(for: other), .failed(.network))
+        XCTAssertNil(guests.starterApp(for: other))
+        await guests.cancel(other)
+        XCTAssertNil(guests.membershipID(for: other))
+        XCTAssertEqual(guests.membershipID(for: riley), membershipID)
+        XCTAssertTrue(registry.apps.contains { $0.id == starter.id })
+
+        await guests.cancel(riley)
+        XCTAssertFalse(registry.apps.contains { $0.id == starter.id })
+        await NodeManager.shared.removeGuest(membershipID)
+        await NodeManager.shared.removeGuest(otherID)
+    }
+
+    /// A join saved before joins were known by their network goes on under the link that
+    /// started it: one 1.0.2 saved (a claim waiting) with a starter TestFlight build 40 added
+    /// for it. Stop Joining ends it, with its starter.
+    @MainActor
+    func testAJoinSavedByAnEarlierBuildResumesAndStops() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let id = UUID().uuidString, inviteID = UUID().uuidString
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"""
+            [{"id":"\#(id)","ownerName":"Riley","controlURL":"http://127.0.0.1:9","networkDomain":"taildef456.ts.net","guestName":"",
+              "created":0,"joined":false,"hostName":"ovenlight-x","pendingClaims":[{"accepted":0,"invite":{"control":"http://127.0.0.1:9",
+              "key":"tskey-1","owner":"Riley","app":"echo-board","invite":"\#(inviteID)","host":"echo-board.taildef456.ts.net",
+              "name":"Echo Board","to":"Sam"}}]}]
+            """#.utf8).write(to: dir.appendingPathComponent("memberships.json"))
+        NodeManager.shared.memberships.upsert(try XCTUnwrap(MembershipStore(directory: dir)[id]))
+        // As build 40 saved a starter: its invite's ID, in its membership.
+        let starter = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: id, sharedBy: "Riley",
+                                                       dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: inviteID))
+        // The same link, opened again.
+        let link = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                              invite: inviteID, host: echo, name: "Echo Board", to: "Sam")
+
+        await guests.resumePending()
+        for _ in 0..<50 where guests.phase(for: link) != .failed(.network) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(guests.phase(for: link), .failed(.network), "the saved join didn't go on under its link")
+        XCTAssertEqual(guests.membershipID(for: link), id)
+        XCTAssertEqual(guests.starterApp(for: link)?.id, starter.id)
+        await guests.cancel(link)
+        XCTAssertNil(guests.membershipID(for: link))
+        XCTAssertNil(guests.phase(for: link))
+        XCTAssertFalse(registry.apps.contains { $0.id == starter.id }, "Stop Joining left the starter")
+        await NodeManager.shared.removeGuest(id)
     }
 
     /// Kim waits on Riley's invite for her when she opens his group link: her claim stays
@@ -1482,19 +1567,19 @@ final class GuestCleanupTests: XCTestCase {
         let group = InviteLink(control: control, key: "tskey-g", owner: "Riley", app: "notes", invite: UUID().uuidString,
                                host: notes, name: "Notes", to: "", group: true)
         await guests.accept(personal)
-        XCTAssertEqual(guests.phases[personal.invite], .failed(.network))
+        XCTAssertEqual(guests.phase(for: personal), .failed(.network))
         XCTAssertNil(guests.knownName(for: group), "the name field starts empty")
         await guests.accept(group, name: "Kim")
-        let membershipID = try XCTUnwrap(guests.membershipID(for: personal.invite))
-        for _ in 0..<50 where guests.phases[group.invite] != .failed(.network) { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(guests.phases[group.invite], .failed(.network), "it waits, kept for later")
-        XCTAssertEqual(guests.phases[personal.invite], .failed(.network), "hers went first")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: personal))
+        for _ in 0..<50 where guests.phase(for: group) != .failed(.network) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(guests.phase(for: group), .failed(.network), "it waits, kept for later")
+        XCTAssertEqual(guests.phase(for: personal), .failed(.network), "hers went first")
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [personal.invite, group.invite])
         // Withdrawing hers lets the group's go on.
-        await guests.cancel(personal.invite)
-        XCTAssertEqual(guests.membershipID(for: group.invite), membershipID)
+        await guests.cancel(personal)
+        XCTAssertEqual(guests.membershipID(for: group), membershipID)
         XCTAssertFalse(Claim.waits(group.invite, in: MembershipStore()[membershipID], apps: []))
-        await guests.cancel(group.invite)
+        await guests.cancel(group)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1508,12 +1593,12 @@ final class GuestCleanupTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
                                 invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Eugene")
         await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
         let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
         node.onGuestName("Annie")
         XCTAssertEqual(guests.knownName(for: invite), "Annie")
         XCTAssertEqual(MembershipStore()[membershipID]?.guestName, "Annie")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1527,7 +1612,7 @@ final class GuestCleanupTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
                                 invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
         await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -1538,10 +1623,10 @@ final class GuestCleanupTests: XCTestCase {
         let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
         await guests.claimed(invite.invite, in: membershipID, ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley"), node: node)
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [invite.invite])
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.network), "not joined")
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network), "not joined")
         XCTAssertEqual(registry.apps.count, 0)
         guests.registry = launcher
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1556,17 +1641,17 @@ final class GuestCleanupTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
                                 invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
         await guests.accept(invite)
-        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: invite))
         _ = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: left, sharedBy: "Riley"))
         let leave = Task { await guests.leave(left) }
         await Task.yield()
         XCTAssertNotNil(NodeManager.shared.memberships[left], "the leave hasn't ended")
         await guests.accept(invite)
         await leave.value
-        let joined = try XCTUnwrap(guests.membershipID(for: invite.invite), "the new claim stays")
+        let joined = try XCTUnwrap(guests.membershipID(for: invite), "the new claim stays")
         XCTAssertNotEqual(joined, left)
         XCTAssertEqual(MembershipStore()[joined]?.pendingClaims.map(\.invite.invite), [invite.invite])
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(joined)
     }
 
@@ -1582,11 +1667,11 @@ final class GuestCleanupTests: XCTestCase {
                                 invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
         XCTAssertEqual(guests.preflight(invite), .refused(.wrongNetwork))
         await guests.accept(invite)
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.wrongNetwork))
-        XCTAssertNil(guests.membershipID(for: invite.invite), "no membership waits on it")
+        XCTAssertEqual(guests.phase(for: invite), .failed(.wrongNetwork))
+        XCTAssertNil(guests.membershipID(for: invite), "no membership waits on it")
         XCTAssertEqual(JoinError.wrongNetwork.message(owner: "Riley", app: "Echo Board"),
                        "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await registry.remove(held.id)
         XCTAssertEqual(guests.preflight(invite), .ready)
     }
@@ -1605,15 +1690,15 @@ final class GuestCleanupTests: XCTestCase {
         }
         let first = invite()
         await guests.accept(first)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first))
         let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID,
                                                    sharedBy: "Riley"))
         let again = invite()
         await guests.accept(again)
-        XCTAssertEqual(guests.phases[again.invite], .joined(app.id))
+        XCTAssertEqual(guests.phase(for: again), .joined(app.id))
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [first.invite, again.invite],
                        "kept for when its computer wakes")
-        for waiting in [first, again] { await guests.cancel(waiting.invite) }
+        for waiting in [first, again] { await guests.cancel(waiting) }
         await registry.remove(app.id)
         await NodeManager.shared.removeGuest(membershipID)
     }
@@ -1678,10 +1763,10 @@ final class GuestCleanupTests: XCTestCase {
         let start = ContinuousClock.now
         await guests.accept(invite)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
-        let membershipID = guests.membershipID(for: invite.invite)
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        let membershipID = guests.membershipID(for: invite)
         XCTAssertNotNil(membershipID, "kept for Try Again")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         if let membershipID { await NodeManager.shared.removeGuest(membershipID) }
     }
 
@@ -1699,19 +1784,19 @@ final class GuestCleanupTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         let joined = invite(echo)
         await guests.accept(joined)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: joined.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: joined))
         let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
         // The app is here, so the join ends as joined even offline.
         await guests.accept(joined)
-        XCTAssertEqual(guests.phases[joined.invite], .joined(app.id))
+        XCTAssertEqual(guests.phase(for: joined), .joined(app.id))
         let waiting = invite(notes)
         await guests.accept(waiting)
-        XCTAssertEqual(guests.phases[waiting.invite], .failed(.network))
+        XCTAssertEqual(guests.phase(for: waiting), .failed(.network))
 
         await guests.leave(membershipID)
-        XCTAssertNil(guests.phases[joined.invite], "its app is gone")
-        XCTAssertNil(guests.phases[waiting.invite], "withdrawn")
-        XCTAssertNil(guests.membershipID(for: waiting.invite))
+        XCTAssertNil(guests.phase(for: joined), "its app is gone")
+        XCTAssertNil(guests.phase(for: waiting), "withdrawn")
+        XCTAssertNil(guests.membershipID(for: waiting))
     }
 
     /// The join landing while its sheet shows opens the app once.
@@ -1725,7 +1810,7 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
         let router = Router()
         var opened: [UUID] = []
         let watch = router.$openApp.compactMap { $0?.id }.sink { opened.append($0) }
@@ -1735,13 +1820,13 @@ final class GuestCleanupTests: XCTestCase {
             .environmentObject(registry).environmentObject(router))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        for _ in 0..<40 where !guests.shownJoins.contains(invite.invite) { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertTrue(guests.shownJoins.contains(invite.invite), "the sheet is up")
+        for _ in 0..<40 where !guests.shownJoins.contains(.init(invite)) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(guests.shownJoins.contains(.init(invite)), "the sheet is up")
         XCTAssertEqual(opened, [])
         let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
         // The app is here, so the join ends as joined even offline.
         await guests.accept(invite)
-        XCTAssertEqual(guests.phases[invite.invite], .joined(app.id))
+        XCTAssertEqual(guests.phase(for: invite), .joined(app.id))
         for _ in 0..<40 where opened.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(opened, [app.id])
         // Anything else changing while it shows opens nothing more.
@@ -1761,8 +1846,8 @@ final class GuestCleanupTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         defer { NetworkPath.shared.pretend(satisfied: true) }
         await guests.accept(invite)
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
         // Joined before, with this invite, for an app already here, failed for the network:
         // then the owner removed the device.
         let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
@@ -1771,10 +1856,10 @@ final class GuestCleanupTests: XCTestCase {
         try XCTUnwrap(NodeManager.shared.guestNode(membershipID)).onLoginLost()
         for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "its data is the removed device's: the claim adds it afresh")
-        XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
-        XCTAssertEqual(guests.membershipID(for: invite.invite), membershipID)
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        XCTAssertEqual(guests.membershipID(for: invite), membershipID)
         XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.joined, false, "it registers with the invite's key")
-        await guests.cancel(invite.invite)
+        await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
