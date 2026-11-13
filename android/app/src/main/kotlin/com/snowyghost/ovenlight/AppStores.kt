@@ -56,8 +56,9 @@ class WebProfiles(
 
     /**
      * What a page of the app could load again without asking its app node: the HTTP cache. The
-     * page's own data stays (cookies, localStorage, IndexedDB), and so does a service worker, as
-     * only deleting the profile's data removes one. As the host's app node changes
+     * page's own data stays (cookies, localStorage, IndexedDB), and so does a service worker a 1.0.x
+     * page registered, as only deleting the profile's data removes one. No 1.1.0 page can register
+     * one: [NoServiceWorkers] refuses every worker's requests in every profile. As the host's app node changes
      * (AppModel.wipeForNode). With WebView not started, at its start ([ProfileCacheClears]).
      */
     suspend fun clearReplayed(store: UUID) {
