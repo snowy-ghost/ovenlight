@@ -126,6 +126,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	// The check reads the owner and the access list, which the label leaves alone, so it
 	// comes first and a refused folder is never labeled.
 	if err := readyStateFolder(stateDir); err != nil {
+		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
 		return err
 	}
 	if err := labelStateDir(stateDir); err != nil {
@@ -435,16 +436,15 @@ func (d *daemon) reload() error {
 }
 
 // reloadLogged is the start's reload, and SIGHUP's, which log what fails. A release on
-// trial that is refused its config folder serves nothing, so it rolls back at once, with
-// the folder's sentence as the reason, rather than at the trial's end blaming the apps.
+// trial refused its config folder rolls back (see rollBackRefused).
 func (d *daemon) reloadLogged(what string) {
 	err := d.reload()
 	if err == nil {
 		return
 	}
 	log.Printf("%s: %v", what, err)
-	if t := d.trial; t != nil && t.running() && errors.As(err, new(configFolderError)) && t.rollback(err, d) {
-		t.exit("rolled back to " + t.rec.From)
+	if errors.As(err, new(configFolderError)) && d.trial.rollBackRefused(err, d) {
+		d.trial.exit("rolled back to " + d.trial.rec.From)
 	}
 }
 
@@ -937,10 +937,11 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // in its files would take an inheritable entry whatever their modes.
 //
 // It judges an app log folder of its own the same way, the state folder missing or not,
-// since status and doctor read it either way: an account that could write into it could
-// plant a record of a process group for the connector to end (endOrphans), and what the
-// apps print there can include their secrets. Inside the state folder, the state folder's
-// judgment covers it.
+// since logs reads it either way: what the apps print there can include their secrets,
+// and an account that could write into it could plant a record of a process group for the
+// connector to end, though endOrphans and strayGroup judge the folder they read records
+// from themselves (recordFolder). Inside the state folder, the state folder's judgment
+// covers it.
 func stateFolderPrivate(stateDir string) error {
 	err := folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
 		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")

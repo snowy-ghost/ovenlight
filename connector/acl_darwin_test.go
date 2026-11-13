@@ -325,7 +325,8 @@ func TestSwapInChecksTheAppLogFolder(t *testing.T) {
 
 // A log folder inside the state folder, as with --state, on Linux and for the development
 // connector, is judged with the state folder and no further: the answer is the state
-// folder's, as it was, since no other account reaches into a state folder that passes.
+// folder's, as it was. Its records are judged where they're read, wherever the folder is
+// (TestRecordsInAFolderOthersCanWriteAreIgnored).
 func TestLogFolderInsideTheStateFolder(t *testing.T) {
 	state := t.TempDir()
 	logs := appLogDir(state)
@@ -395,5 +396,68 @@ func TestHiddenListsNameTheirFix(t *testing.T) {
 		if err := c.check(); err != nil {
 			t.Errorf("after the advice: %v", err)
 		}
+	}
+}
+
+// A release on trial refused its state folder at its start, as 1.1.5, which judges no
+// access list, swaps it in onto one, rolls back at once with the folder's sentence and
+// its advice as the reason, which update shows, rather than at its next start blaming a
+// crash.
+func TestTrialEndsWhenItsStateFolderIsRefused(t *testing.T) {
+	tr, dir, installed := startTrialing(t)
+	was := serviceTrial
+	serviceTrial = tr.trial
+	t.Cleanup(func() { serviceTrial = was })
+	addEntry(t, dir, "everyone allow add_file,delete_child")
+	want := dir + ` has an access list that lets other accounts write into it, so another program could stand in for the connector: make the folder yours alone, or choose another with --state. ` +
+		`ls -led "` + dir + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
+	if err := runDaemon(filepath.Join(dir, "config.json"), dir, devOptions{}, false); err == nil || err.Error() != want {
+		t.Fatalf("the start: %v, want %s", err, want)
+	}
+	if again, _ := beginTrial(dir, "1.2.0", tr.clock.now); again != nil { // the service's next start
+		t.Error("still on trial")
+	}
+	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+}
+
+// errorText keeps the longest refusal the connector can record as an update's failure
+// whole: a folder's, with the ls -led and chmod -RN advice that names it twice more, for
+// each folder an update or a start judges and each rule, under a home folder whose account
+// name is 32 characters, the longest macOS allows.
+func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state, configPath := defaultStateDir(), defaultConfigPath()
+	logs, config := appLogDir(state), filepath.Dir(configPath)
+	for _, dir := range []string{state, logs, config} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	longest := ""
+	for _, c := range []struct {
+		dir   string
+		check func() error
+	}{
+		{state, func() error { return stateFolderPrivate(state) }},
+		{logs, func() error { return stateFolderPrivate(state) }},
+		{config, func() error { _, err := configFolderPrivate(configPath); return err }},
+	} {
+		for _, entry := range []string{"everyone allow add_file,delete_child", "everyone allow read,file_inherit,directory_inherit"} {
+			addEntry(t, c.dir, entry)
+			err := c.check()
+			runAdvice(t, "-N", c.dir)
+			if err == nil || !strings.HasPrefix(err.Error(), c.dir+" has an access list") {
+				t.Fatalf("%s with %q: %v", c.dir, entry, err)
+			}
+			if s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32)); len([]rune(s)) > len([]rune(longest)) {
+				longest = s
+			}
+		}
+	}
+	if got := errorText(errors.New(longest)); got != longest {
+		t.Errorf("errorText cuts the longest folder refusal (%d characters) to %q", len([]rune(longest)), got)
 	}
 }
