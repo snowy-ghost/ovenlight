@@ -167,7 +167,9 @@ func newTestUpdater(t *testing.T, srv *releaseServer, dir, v string, start time.
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &daemon{stateDir: dir}
+	// The config beside the state, as on Windows, so a real swap judges this folder, not
+	// the working directory.
+	d := &daemon{configPath: filepath.Join(dir, "config.json"), stateDir: dir}
 	tu := &testUpdater{clock: &fakeClock{start}}
 	tu.updater = &updater{d: d, base: srv.URL, v: v, now: tu.clock.now, st: *st, swap: d.swapIn}
 	if !realSwap {
