@@ -2191,6 +2191,35 @@ class WebViewPoolTests {
     }
 
     /**
+     * A notification's tap over the copy, which holds its page: the copy shows the page, and once
+     * the app is live it picks up there from the tapped node alone. The copy's page doesn't end
+     * the tap.
+     */
+    @Test
+    fun testATapOverACopyNamesItsNodeOnceLive() {
+        val app = recipes(recipeBox + Answer("/plans", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = "<h1>Plans</h1>"))
+        val reachable = AtomicBoolean(true)
+        val named = CopyOnWriteArrayList<String?>()
+        val page = open(app, reachable = reachable::get) { request ->
+            if (copyMade.value != null) return@open null
+            if (request.url.path == "/plans") named += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            live()
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain { page.reload() }
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val plans = "${app.startURL}plans"
+        onMain { page.open(plans, "n1") }
+        waitFor("the copy's page") { onMain { page.view.url == plans && page.view.progress == 100 } }
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live page", 20_000) { named.isNotEmpty() }
+        assertEquals(listOf<String?>("n1"), named.toList())
+    }
+
+    /**
      * A notification's page opened over a live page whose computer has gone: the load that fails
      * shows the copy, or the Can't Reach screen with no copy, never WebView's error page. Off
      * screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen), so only the

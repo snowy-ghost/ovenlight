@@ -5200,6 +5200,27 @@ final class KeepWarmSessionTests: XCTestCase {
         try await stepGoesNowhere(in: webView, { webView.goBack() }, "the live page came back into the copy")
     }
 
+    /// A notification's tap over the copy, which holds its page: the copy shows the page, and
+    /// once the app is live it picks up there from the tapped node alone, named and past the
+    /// cache. The copy's page doesn't end the tap.
+    func testATapOverACopyNamesItsNodeOnceLive() async throws {
+        let (coordinator, webView, node) = try await downAppsCopy()
+        coordinator.open(URL(string: "https://\(appHost)/list")!, node: "n1")
+        try await waitForPage(in: webView) { $0.path == "/list" }
+        let loads = MainFrameRequests(coordinator)
+        webView.navigationDelegate = loads
+        defer { webView.navigationDelegate = coordinator }
+        try await goLive(coordinator, through: node)
+        func named() -> Bool {
+            loads.requests.contains {
+                $0.url?.path == "/list" && $0.value(forHTTPHeaderField: WebCoordinator.nodeHeader) == "n1"
+                    && $0.cachePolicy == .reloadIgnoringLocalCacheData
+            }
+        }
+        for _ in 0..<50 where !named() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(named(), "the live app's page went without its node: \(loads.requests.map { $0.allHTTPHeaderFields ?? [:] })")
+    }
+
     /// The live app picked up at /list after its copy, whose start page stays in the history.
     /// Later, Back from /notes goes to the live start page, at the copy's start page's address.
     func testBackGoesBetweenLivePagesAfterACopy() async throws {
@@ -5450,6 +5471,30 @@ final class BackAtCommit: NSObject, WKNavigationDelegate {
         guard coordinator?.copyMade != nil, steps < times else { return }
         steps += 1
         webView.goBack()
+    }
+}
+
+/// Passes a page's navigation callbacks on to its coordinator, noting each main-frame request.
+@MainActor
+final class MainFrameRequests: NSObject, WKNavigationDelegate {
+    private weak var coordinator: WebCoordinator?
+    private(set) var requests: [URLRequest] = []
+
+    init(_ coordinator: WebCoordinator) { self.coordinator = coordinator }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || coordinator?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        coordinator?.responds(to: selector) == true ? coordinator : super.forwardingTarget(for: selector)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame != false { requests.append(action.request) }
+        guard let coordinator else { return decisionHandler(.allow) }
+        coordinator.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     }
 }
 

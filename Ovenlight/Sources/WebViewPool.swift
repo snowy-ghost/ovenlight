@@ -948,7 +948,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func loadPage(_ url: URL, in webView: WKWebView) -> WKNavigation? {
         let request = request(for: url)
         let navigation = webView.load(request)
-        if request.value(forHTTPHeaderField: Self.nodeHeader) != nil { tapNavigation = navigation }
+        // Only a live load ends the tap: a copy's leaves the live app to name the node.
+        if copyMade == nil, request.value(forHTTPHeaderField: Self.nodeHeader) != nil { tapNavigation = navigation }
         return navigation
     }
 
