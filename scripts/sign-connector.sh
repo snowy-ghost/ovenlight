@@ -193,14 +193,14 @@ if [ "$here" != "$there" ]; then
   a=
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
-  /usr/bin/git -C "$root" merge -q --ff-only "$there"
-  # A refused write goes back, so no later run, with here and there the same, runs what was
-  # refused.
-  if ! written "$root" "$there"; then
+  # A refused write goes back, and so does a merge that failed after writing some files, so no
+  # later run executes what git wrote.
+  wrong="git couldn't update this clone to $there"
+  if ! /usr/bin/git -C "$root" merge -q --ff-only "$there" || ! written "$root" "$there"; then
     w="$wrong" wrong="git couldn't reset it"
     { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
       refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
-    refuse "$w, so this clone is back at $here: find what changed it on this Air, then sign again"
+    refuse "$w, so this clone is back at $here: find out why on this Air, then sign again"
   fi
   # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
   # anew, so this shell's open script is still the old one.

@@ -1778,6 +1778,23 @@ scenario_writtenreset() {
   pass "the script changed after git wrote it never ran, and nothing was signed"
 }
 
+scenario_failedmerge() {
+  planting failedmerge "the Air runs nothing a merge wrote before it failed partway"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/merge-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+  mkdir "$dry/other/zzz"
+  echo note > "$dry/other/zzz/x"
+  elsewhere "a change the Air's clone takes, and a file after it"
+  new="$(git -C "$dry/other" rev-parse HEAD)"
+  # A folder git can't write in, so the merge writes the script and then fails.
+  mkdir "$repo/zzz"
+  chmod a-w "$repo/zzz"
+  for _ in 1 2; do
+    refused "git couldn't update this clone to $new, so this clone is back at $old" sign air1 1.1.0 <<< yes
+    [ ! -e "$dry/merge-ran" ] || fail "the Air ran the script a failed merge wrote"
+    unchanged
+  done
+}
+
 scenario_writtenbuild() {
   planting writtenbuild "the Air builds nothing but the bytes of the release commit, whatever changes them after git writes them"
   mkdir -p "$dry/template/hooks"
