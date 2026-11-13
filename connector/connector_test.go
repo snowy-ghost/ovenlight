@@ -496,6 +496,10 @@ func TestBuildSiteManifestThemeNewline(t *testing.T) {
 func TestRootWithAnotherHomeRefused(t *testing.T) {
 	other := t.TempDir()
 	t.Setenv("HOME", other)
+	// The XDG folders are the test's to set, not the account's running it: GitHub's Linux
+	// runner sets XDG_CONFIG_HOME to its own ~/.config, which root would rightly refuse.
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	// A current folder that isn't root's alone, whoever runs the test.
 	elsewhere := t.TempDir()
 	if err := os.Chmod(elsewhere, 0o777); err != nil {
