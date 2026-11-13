@@ -1139,6 +1139,53 @@ class WebViewPoolTests {
     }
 
     /**
+     * The loads whose answer names the node to onReceivedHttpError, which AppPage counts an
+     * other_node on (namedNode): a load with the header, its reload and its same-origin
+     * redirect, never a page's own location change. WebView's own part, through a test server
+     * on the network path, since a page's answers come from shouldInterceptRequest.
+     */
+    @Test
+    fun testOnlyALoadThatNamedTheNodeNamesItToItsAnswer() {
+        val otherNode = "409 Conflict\r\n${ConnectorError.header}: ${ConnectorError.OtherNode.code}\r\nCache-Control: no-store"
+        NodeServer(mapOf("/today" to otherNode, "/hop" to "302 Found\r\nLocation: /today")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val finished = CopyOnWriteArrayList<String>()
+            val answered = CopyOnWriteArrayList<String?>()
+            val view = onMain {
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : TestWebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            finished += url
+                        }
+
+                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                            if (request.isForMainFrame) answered += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+                        }
+                    }
+                }
+            }
+            try {
+                val named = mapOf(AppPage.NODE_HEADER to "n1")
+                load(view, finished, server.url("/today"), named)
+                waitFor("the tap's answer") { answered.size == 1 }
+                onMain { view.reload() }
+                waitFor("the reload's answer") { answered.size == 2 }
+                load(view, finished, server.url("/hop"), named)
+                waitFor("the redirect's answer") { answered.size == 3 }
+                assertEquals("n1", server.node("/today"))
+                load(view, finished, server.url("/"))
+                evaluate(view, "location.href = '/today'; 1")
+                waitFor("the page's own load's answer") { answered.size == 4 }
+                assertEquals(listOf("n1", "n1", "n1", null), answered.toList())
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
      * A tapped page's redirect, on its own origin, names the node too: WebView keeps the header.
      * WebView's own part alone, through a test server, since a page's answers come from
      * shouldInterceptRequest, which can't redirect.
