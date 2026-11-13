@@ -588,7 +588,9 @@ func TestSyncRemovesAGuestOnlyOnALaterList(t *testing.T) {
 // writtenPolicy is the policy Ovenlight writes for apps on the fake's first one.
 func writtenPolicy(t *testing.T, apps ...string) []byte {
 	t.Helper()
-	body, _, _, err := policy.Plan(tsapitest.New().Policy, nil, policy.Config{Owner: "alex@example.com", Apps: apps})
+	f := tsapitest.New()
+	defer f.Close()
+	body, _, _, err := policy.Plan(f.Policy, nil, policy.Config{Owner: "alex@example.com", Apps: apps})
 	if err != nil {
 		t.Fatal(err)
 	}
