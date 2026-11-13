@@ -342,8 +342,18 @@ func TestSetupSharingRestoreBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
+	edited := string(f.Policy) + "// Alex's hand edit\n"
+	f.SetPolicy([]byte(edited))
 	if err := run.restore(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	// The policy it replaced is kept beside the backups, where --rollback doesn't pick it.
+	kept, _ := filepath.Glob(filepath.Join(backupDir(run.stateDir), "*.replaced"))
+	if len(kept) != 1 || mustRead(t, kept[0]) != edited || !strings.Contains(out.String(), kept[0]) {
+		t.Errorf("the replaced policy isn't kept (%v):\n%s", kept, out)
+	}
+	if _, body, _ := latestBackup(run.stateDir); string(body) != defaultPolicy {
+		t.Errorf("the latest backup is now:\n%s", body)
 	}
 	if want := "It removes the grants of coach, so guests can't open them, and a guest's phone that still reaches another of your apps deletes them after about three minutes.\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("restore doesn't name the apps it removes:\n%s", out)

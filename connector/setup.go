@@ -480,7 +480,8 @@ func (s *setupRun) checkRestore(ctx context.Context, path string, backup []byte)
 	return err
 }
 
-// restore puts the latest backup back, after the owner types yes.
+// restore puts the latest backup back, after the owner types yes. The policy it replaces
+// is kept beside the backups as <time>.hujson.replaced, a name latestBackup doesn't pick.
 func (s *setupRun) restore(parent context.Context) error {
 	path, backup, err := latestBackup(s.stateDir)
 	if err != nil {
@@ -518,12 +519,23 @@ func (s *setupRun) restore(parent context.Context) error {
 	if err := s.api.ValidatePolicy(ctx, backup); err != nil {
 		return fmt.Errorf("nothing changed: %w", err)
 	}
-	if _, err := s.api.SetPolicy(ctx, backup, cur.ETag); err != nil {
-		if tsapi.IsConflict(err) {
-			return errors.New("the policy changed while you were deciding, so nothing changed; run it again")
-		}
-		return err
+	pending, err := saveBackup(s.stateDir, cur.Body, time.Now())
+	if err != nil {
+		return fmt.Errorf("couldn't save the live policy first, so nothing changed: %w", err)
 	}
+	_, err = s.api.SetPolicy(ctx, backup, cur.ETag)
+	if tsapi.IsConflict(err) {
+		os.Remove(pending)
+		return errors.New("the policy changed while you were deciding, so nothing changed; run it again")
+	}
+	replaced := strings.TrimSuffix(pending, pendingSuffix) + ".replaced"
+	if os.Rename(pending, replaced) != nil {
+		replaced = pending
+	}
+	if err != nil { // the write may have landed
+		return fmt.Errorf("%w; the live policy it was replacing is saved in %s", err, replaced)
+	}
+	s.printf("The policy it replaced is saved in %s.\n", replaced)
 	got, err := s.api.GetPolicy(ctx)
 	if err != nil {
 		return fmt.Errorf("restored, but reading it back failed: %w", err)
