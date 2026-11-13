@@ -507,10 +507,20 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertTrue(started)
         defer { node.front.stop() }
         let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opening = Task { await page.open(appName: app.name) }
-        await Task.yield()
-        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
-                                              mailbox: mailbox) { _ in page.close() }
+        // The store's lock keeps the open reading the copy until the revocation has closed it.
+        var stillShowing = false
+        let (opening, off) = try await holdingTheStoresLock { release in
+            let opening = Task { await page.open(appName: app.name) }
+            await Task.yield()
+            let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                                  mailbox: mailbox) { _ in
+                page.close()
+                stillShowing = KeepWarmSession.showing[app.dataStoreID] != nil
+                release()
+            }
+            return (opening, off)
+        }
+        XCTAssertTrue(stillShowing, "the open under way stopped counting as showing")
         XCTAssertEqual(off, .off, "the revocation's fetch was dropped as the copy's")
         let made = await opening.value
         XCTAssertNil(made, "the open closed meanwhile came to nothing")
