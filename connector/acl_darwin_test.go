@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,7 +201,12 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 // logFolderAdvice is the refusal of the installed connector's app log folder, logs, for
 // an entry that lets other accounts verb it.
 func logFolderAdvice(logs, verb, why string) string {
-	return logs + " has an access list that lets other accounts " + verb + " it, so " + why + `: make the folder yours alone. ls -led "` + logs +
+	if verb == "write into" {
+		why += ": make the folder yours alone" + openedUp
+	} else {
+		why += ": make the folder yours alone"
+	}
+	return logs + " has an access list that lets other accounts " + verb + " it, so " + why + `. ls -led "` + logs +
 		`" shows the list, and chmod -RN "` + logs + `" removes the folder's list and every list in it`
 }
 
@@ -324,9 +330,9 @@ func TestSwapInChecksTheAppLogFolder(t *testing.T) {
 }
 
 // A log folder inside the state folder, as with --state, on Linux and for the development
-// connector, is judged with the state folder and no further: the answer is the state
-// folder's, as it was. Its records are judged where they're read, wherever the folder is
-// (TestRecordsInAFolderOthersCanWriteAreIgnored).
+// connector, is judged at the start as one outside it is: a state folder that passes says
+// nothing about the folders in it, and the log folder's own refusal names the command
+// that clears it.
 func TestLogFolderInsideTheStateFolder(t *testing.T) {
 	state := t.TempDir()
 	logs := appLogDir(state)
@@ -337,11 +343,16 @@ func TestLogFolderInsideTheStateFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	addEntry(t, logs, "everyone allow add_file,delete_child")
+	want := logFolderAdvice(logs, "write into", "another account could have the connector end your programs")
+	if err := readyStateFolder(state); err == nil || err.Error() != want {
+		t.Errorf("a log folder others can write into: %v, want %s", err, want)
+	}
+	runAdvice(t, "-RN", logs)
 	if err := readyStateFolder(state); err != nil {
-		t.Errorf("a state folder that passes: %v", err)
+		t.Errorf("after the advice: %v", err)
 	}
 	addEntry(t, state, "everyone allow read,file_inherit,directory_inherit")
-	want := state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
+	want = state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
 		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
 	if err := readyStateFolder(state); err == nil || err.Error() != want {
 		t.Errorf("a state folder refused: %v, want %s", err, want)
@@ -409,7 +420,7 @@ func TestTrialEndsWhenItsStateFolderIsRefused(t *testing.T) {
 	serviceTrial = tr.trial
 	t.Cleanup(func() { serviceTrial = was })
 	addEntry(t, dir, "everyone allow add_file,delete_child")
-	want := dir + ` has an access list that lets other accounts write into it, so another program could stand in for the connector: make the folder yours alone, or choose another with --state. ` +
+	want := dir + ` has an access list that lets other accounts write into it, so another program could stand in for the connector: make the folder yours alone, or choose another with --state` + openedUp + `. ` +
 		`ls -led "` + dir + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
 	if err := runDaemon(filepath.Join(dir, "config.json"), dir, devOptions{}, false); err == nil || err.Error() != want {
 		t.Fatalf("the start: %v, want %s", err, want)
@@ -452,12 +463,49 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), c.dir+" has an access list") {
 				t.Fatalf("%s with %q: %v", c.dir, entry, err)
 			}
+			if write := strings.HasPrefix(entry, "everyone allow add_file"); write != strings.Contains(err.Error(), openedUp+". ls -led ") {
+				t.Errorf("%s with %q: %v, want the sentence after the advice for a write entry alone", c.dir, entry, err)
+			}
 			if s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32)); len([]rune(s)) > len([]rune(longest)) {
 				longest = s
 			}
 		}
 	}
+	t.Logf("the longest folder refusal: %d characters", len([]rune(longest)))
 	if got := errorText(errors.New(longest)); got != longest {
 		t.Errorf("errorText cuts the longest folder refusal (%d characters) to %q", len([]rune(longest)), got)
+	}
+}
+
+// An app log folder removed while the connector runs is made again by the next start of
+// the app, and takes the entry the folder above hands down: the supervisor judges it as
+// the connector's start does, so the app runs with its output not kept, and the refusal
+// is in the connector's log, at that start and every one after it.
+func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
+	var logs lockedBuffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	parent := t.TempDir()
+	s, dir := testSupervisors(t, quick)
+	s.logDir = filepath.Join(parent, "logs")
+	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}
+	s.apply([]App{app})
+	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "hello") }, "the output kept in the folder it made")
+	if err := os.RemoveAll(s.logDir); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, parent, "everyone allow add_file,delete_child,file_inherit,directory_inherit")
+	// The first start makes the folder, and the second, as the refusal's advice runs it,
+	// finds it there: both refuse it.
+	want := "[coach] can't keep the app's output: " + logFolderAdvice(s.logDir, "write into", "another account could have the connector end your programs")
+	for start := 1; start <= 2; start++ {
+		s.restart(app)
+		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+		if got := strings.Count(logs.String(), want); got != start {
+			t.Errorf("start %d: the connector's log holds the refusal %d times:\n%s", start, got, logs.String())
+		}
+		if appLog(s, "coach") != "" {
+			t.Errorf("start %d: the app's output was kept in a refused folder: %q", start, appLog(s, "coach"))
+		}
 	}
 }

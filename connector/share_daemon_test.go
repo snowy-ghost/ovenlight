@@ -1632,7 +1632,7 @@ func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
 	if err := cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	want := openToOthers(t, filepath.Dir(d.configPath)) + ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + openedUp
 	if err := d.reload(); err == nil || err.Error() != want {
 		t.Fatalf("reload: %v, want %s", err, want)
 	}
@@ -1791,8 +1791,10 @@ func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	}
 }
 
-// The default config folder is made the owner's alone at each load, as the state folder is
-// at each start, so a default install is never refused, whatever made its folder.
+// The default config folder is made the owner's alone at each load where only its mode
+// lets others read or enter it, as the state folder is at each start. One others could
+// write into is refused as found and left as it was: the commands in it may not be the
+// owner's.
 func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root and Windows leave the folder alone")
@@ -1805,7 +1807,7 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(d.configPath)
-	for _, mode := range []os.FileMode{0o775, 0o777} {
+	for _, mode := range []os.FileMode{0o755, 0o750} {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -1815,6 +1817,13 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
 			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
 		}
+	}
+	want := openToOthers(t, dir) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("0777: %v, want %s", err, want)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o777 {
+		t.Errorf("0777: the folder is %v (%v), want it left as it was", info.Mode(), err)
 	}
 }
 
@@ -3155,6 +3164,33 @@ func TestBackendLogStartsOverWhileRunning(t *testing.T) {
 	}
 	if err := jsonfile.CheckPrivate(path); err != nil {
 		t.Error(err)
+	}
+}
+
+// A link planted as an app's log, to a file of the owner's with no other name, is refused
+// before it is opened, on Windows too, whose open follows it: the app's output never
+// reaches the file, and a start over never empties it.
+func TestAppLogRefusesALink(t *testing.T) {
+	dir := t.TempDir()
+	kept, planted := filepath.Join(dir, "kept"), filepath.Join(dir, "coach.log")
+	writeFile(t, kept, "the owner's")
+	if err := os.Symlink(kept, planted); err != nil {
+		t.Skipf("this account can't make a link: %v", err)
+	}
+	want := planted + " is another account's file or also has another name, so what the app prints could reach another account"
+	for _, flag := range []int{0, os.O_TRUNC} {
+		f := &restartingFile{path: planted, max: maxAppLog, alone: true}
+		err := f.open(flag)
+		if err == nil {
+			f.Write([]byte("the app's secret\n"))
+			f.Close()
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("open(%d) = %v, want %q", flag, err, want)
+		}
+	}
+	if got := readFile(t, kept); got != "the owner's" {
+		t.Errorf("written or emptied through the planted link: %q", got)
 	}
 }
 

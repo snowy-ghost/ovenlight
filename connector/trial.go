@@ -504,7 +504,7 @@ func (t *trial) rollback(why error, loop *daemon) bool {
 
 // rollBackRefused rolls the release on trial, if any, back at once when it is refused its
 // state folder (at its start) or its config folder (at a load), with the folder's
-// sentence and its advice as the reason, which update shows: refused, it serves nothing,
+// sentence and its advice as the reason, which status shows: refused, it serves nothing,
 // and the trial's end would blame the apps, or its next start a crash. It reports whether
 // it did, after which the connector should exit.
 func (t *trial) rollBackRefused(why error, loop *daemon) bool {

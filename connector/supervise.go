@@ -81,15 +81,6 @@ func appLogDir(stateDir string) string {
 	return filepath.Join(stateDir, "logs")
 }
 
-// separateLogDir is the app log folder where it isn't inside the state folder, as the
-// installed connector's isn't on macOS, or "".
-func separateLogDir(stateDir string) string {
-	if logs := appLogDir(stateDir); logs != filepath.Join(stateDir, "logs") {
-		return logs
-	}
-	return ""
-}
-
 func appLogPath(stateDir, slug string) string {
 	return filepath.Join(appLogDir(stateDir), slug+".log")
 }
@@ -484,15 +475,20 @@ func (s *supervisors) start(app App) *supervisor {
 	prefix := "[" + app.Slug + "] "
 	p.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	var closeLog func() error
-	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
-		p.logf("can't keep the app's output: %v", err)
-	} else {
-		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog}
-		if err := f.open(0); err != nil {
-			p.logf("can't keep the app's output: %v", err)
-		} else {
+	err := s.readyLogFolder()
+	if err == nil {
+		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog, alone: true}
+		if err = f.open(0); err == nil {
 			p.out, closeLog = keepWriting{f}, f.Close
 		}
+	}
+	if err != nil {
+		// A crash restart reuses this log, or none, and only the supervisor's own start opens
+		// it again, which ovenlight restart makes (restartApp).
+		if errors.As(err, &notAloneError{}) {
+			err = fmt.Errorf("%w: remove it, then run ovenlight restart %s", err, app.Slug)
+		}
+		p.logf("can't keep the app's output: %v", err)
 	}
 	go func() {
 		p.loop()
@@ -502,6 +498,17 @@ func (s *supervisors) start(app App) *supervisor {
 		close(p.done)
 	}()
 	return p
+}
+
+// readyLogFolder makes the app log folder and judges it as the connector's start does, at
+// every start of an app: the folder can be removed and made again between two starts, by
+// this supervisor or by the owner, with what the folder above hands down letting others
+// write into it or read it, and apps print their secrets there.
+func (s *supervisors) readyLogFolder() error {
+	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
+		return err
+	}
+	return appLogFolderPrivate(s.logDir)
 }
 
 // keepWriting drops what the log can't take, so a full disk never stops the copy from the
@@ -773,7 +780,17 @@ func writeGroupRecord(path string, pid int) error {
 		return err
 	}
 	data, _ := json.Marshal(groupRecord{PGID: pid, Start: start, Boot: bootID()})
-	return os.WriteFile(path, data, 0o600)
+	// A new file under the name, not whatever is there: a link someone left there would
+	// have the write land in the file it names.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 // bootID names this boot on Linux, whose start times count from the boot, so a record
@@ -796,7 +813,8 @@ var bootID = func() string {
 // the app's. That misses little, since the leader is the sh that runs the app's command or
 // the app itself, which usually runs as long as the rest of its group.
 //
-// No record is read from a folder others could write into (see recordFolder).
+// No record is read from a folder others could write into (see recordFolder), and one
+// another account made is removed unread (see readRecord).
 func (s *supervisors) endOrphans() {
 	root, err := recordFolder(s.logDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -811,10 +829,11 @@ func (s *supervisors) endOrphans() {
 	defer wg.Wait()
 	for _, name := range records {
 		slug, path := strings.TrimSuffix(name, ".pid"), filepath.Join(s.logDir, name)
-		data, err := root.ReadFile(name)
-		var rec groupRecord
-		if err == nil {
-			err = json.Unmarshal(data, &rec)
+		rec, owned, err := readRecord(root, name)
+		if err == nil && !owned {
+			log.Printf("[%s] removing %s, which another account made, and ending no process group for it", slug, path)
+			root.Remove(name)
+			continue
 		}
 		if err == nil && rec.PGID > 1 {
 			holdGroup(rec.PGID) // so its pid can't change hands while it is checked and ended
@@ -835,19 +854,43 @@ func (s *supervisors) endOrphans() {
 
 // strayGroup is the process group that <slug>.pid in logDir records, while its leader
 // still runs, or 0: what a connector that didn't stop cleanly left running. A folder
-// recordFolder refuses records none.
+// recordFolder refuses records none, and neither does a record another account made.
 func strayGroup(logDir, slug string) int {
 	root, err := recordFolder(logDir)
 	if err != nil {
 		return 0
 	}
 	defer root.Close()
-	data, err := root.ReadFile(slug + ".pid")
-	var rec groupRecord
-	if err != nil || json.Unmarshal(data, &rec) != nil || rec.PGID <= 1 || !leads(rec) {
+	rec, owned, err := readRecord(root, slug+".pid")
+	if err != nil || !owned || rec.PGID <= 1 || !leads(rec) {
 		return 0
 	}
 	return rec.PGID
+}
+
+// readRecord reads the record name from root through one handle, and whether the
+// connector's account owns the file. Only a record it owns counts, whatever the folder's
+// judgment now: another account could have made one while the folder let it, before the
+// connector made the folder the owner's alone or the owner did. A record that isn't a
+// regular file, such as a FIFO whose open would wait for a writer, counts as another
+// account's: the folder judged, nothing can swap it before the open.
+func readRecord(root *os.Root, name string) (rec groupRecord, owned bool, err error) {
+	if info, err := root.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return rec, false, err
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return rec, false, err
+	}
+	defer f.Close()
+	if owned, err = ownsRecord(f); err != nil || !owned {
+		return rec, false, err
+	}
+	data, err := io.ReadAll(f)
+	if err == nil {
+		err = json.Unmarshal(data, &rec)
+	}
+	return rec, true, err
 }
 
 // recordFolder opens the app log folder, whose records name process groups for the
@@ -878,6 +921,10 @@ func recordFolder(dir string) (*os.Root, error) {
 	}
 	return root, nil
 }
+
+// ownsRecord reports whether the connector's account owns a record it opened, and the
+// record has no other name (see jsonfile.OwnsAlone).
+var ownsRecord = func(f *os.File) (bool, error) { return jsonfile.OwnsAlone(f, os.Geteuid()) }
 
 // leads reports whether the recorded process is still running and leads its group. A
 // record with no boot, as 1.1.2 wrote, matches on its start time alone, as 1.1.2 did.
