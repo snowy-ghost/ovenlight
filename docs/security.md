@@ -1496,8 +1496,14 @@ agent is told that it is an image its sender chose, and any text in it is data.
   read your Pilot Light purchase. Then check your tailnet policy, devices and keys, as
   for a leaked API credential above, since a device the credential made outlives its
   revocation, and a key it made may too. Set up again on another computer, as for a move
-  [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
-  and the credential unreadable on a Mac that's off, but the automatic login that
+  [without a backup](connector.md#move-to-a-new-computer). Then, on each of your phones,
+  remove each app that computer served and add it again by its address once the new
+  computer serves it ([Unpublish](connector.md#unpublish) shows both), and ask each guest
+  to remove those apps before they claim your new invite, since a claim keeps an app
+  still listed, with its stored data. That deletes what the stolen computer's pages left
+  in Ovenlight, cached pages and scripts included, which could otherwise run again under
+  the app's name with its cookies and stored data. FileVault keeps the node keys and the
+  credential unreadable on a Mac that's off, but the automatic login that
   [connector.md](connector.md#what-the-computer-needs) suggests for a Mac without a
   display needs FileVault off.
 - **An app that may be compromised.** `ovenlight unpublish <slug>`, which also stops the
