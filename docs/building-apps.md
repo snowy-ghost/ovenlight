@@ -220,7 +220,9 @@ it forwards:
 | `Ovenlight-User-Id` | the owner's Tailscale login | `guest:<person ID>`, the same on all their devices |
 | `Ovenlight-User` | the owner's name | the name the owner gave them, or that they typed joining a group link: a label |
 
-Decide rights by `Ovenlight-Role` and `Ovenlight-User-Id`, never by name.
+Decide rights by `Ovenlight-Role` and `Ovenlight-User-Id`, never by name. Send no
+`Ovenlight-*` or `X-Ovenlight-*` header: the connector removes each one from the app's
+answers.
 
 Values that aren't plain ASCII arrive RFC 2047 encoded (`=?utf-8?...?=`). Only the owner
 and invited guests get through; everyone else gets 403 from the connector. Pick the

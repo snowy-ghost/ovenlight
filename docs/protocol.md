@@ -79,6 +79,7 @@ text with the header only.
 | `not_invited` | a guest device with no claim on this app, or a claim with an unknown, expired, canceled or removed invite |
 | `used_elsewhere` | the invite was already used by another device (a review or group invite, by 10) |
 | `other_person` | the device belongs to another guest |
+| `other_node` | the request named, in `Ovenlight-Node`, an app node other than this one, or this node doesn't know its own ID yet (a 409) |
 | `name_taken` | a group invite claimed under a name taken here (see `POST /__ovenlight/claim`) |
 | `owner_only` | the admin API refused someone other than the owner; on port 443, a caller who is neither the owner nor a guest of this app |
 | `two_owners` | the admin API refused everyone: with no owner recorded, the apps' nodes are signed in to two Tailscale accounts, so the computer has no owner (`ovenlight doctor` names the app) |
@@ -98,6 +99,12 @@ answer as it would without one.
 
 Anything under `/__ovenlight/` is the connector's and never reaches the app; an unknown
 path there is 404 `not_found`, in plain text.
+
+A request may carry `Ovenlight-Node`, the Tailscale stable node ID of the one app node it
+is for, as a phone's notification tap does. When that isn't this node's ID, the connector
+answers 409 `other_node` ([Other refusals](#other-refusals)) before the app sees the
+request. A request without the header isn't checked. Like every `Ovenlight-*` header, it
+never reaches the app.
 
 ### `GET /.well-known/ovenlight.json`
 
@@ -346,7 +353,8 @@ Before any of the above, the connector answers with plain text and the code in
 | 403 | `not_invited` | You're not invited to this app. | a device with the app's guest tag and no claim |
 | 403 | `owner_only` | This app is private to its owner. | anyone else |
 
-Past them, an upgrade other than WebSocket gets 400 `bad_request`, also in plain text.
+Past them, a request whose `Ovenlight-Node` isn't this node's ID gets 409 `other_node`,
+and an upgrade other than WebSocket 400 `bad_request`, both in plain text.
 
 ## Port 8443: the admin API
 
@@ -653,8 +661,15 @@ one someone shared, when its host is a `ts.net` name:
   replaces it by the collapse ID, and the extension also removes any left with that key.
   One that arrives after a newer one for the same computer shows the newer one's words
   instead.
-- **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
-  isn't on the app's own origin opens the app where it was.
+- **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path
+  that isn't on the app's own origin opens the app where it was. The load asks only the
+  app node the push key that opened the message was made for, not whichever node holds
+  the app's name now: it carries that node's stable ID in `Ovenlight-Node`, skips the web
+  cache, and keeps the header through its retries and reloads until the page loads. A 409
+  `other_node` counts only for a load that named a node. On one, the phone does what it
+  does for a new node ([An app's node](#an-apps-node-on-the-phone)) and opens the start
+  page without the header. So a notification from a stolen computer can't open its path
+  on the owner's new one.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`, which
@@ -734,7 +749,7 @@ On Android:
   Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
   `sleep`) as false at the next registration.
 - **A tap** opens the app at the message's `path`, under the same rule, once Ovenlight is
-  unlocked.
+  unlocked, and loads it from the node its push key was made for, as on iPhone.
 
 ### Push grants
 
@@ -779,6 +794,32 @@ to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` 
   row 400 days after its last use. When its token or FID changes, it deletes the old
   address's row, keeping that address and its secret until the relay answers 204 (it
   tries at each return to the front), and claims the new one.
+
+## An app's node, on the phone
+
+From version 1.1.0, Ovenlight remembers the Tailscale stable node ID listed at each app's
+host, for an app whose host is a name under the MagicDNS name of the tailnet the phone
+reaches it through. It reads them while it's open and connected, once its node's network
+map has loaded. An app at any other address isn't pinned, so none of this applies to it.
+
+- **A node gone.** When an app with a push key is missing from the list, the phone acts
+  at the first read an hour or more after the first one that missed it. It deletes the
+  app's push key and takes its push grant back from the relay, and it closes the app's
+  pages and deletes what it would for a new node (below), the Keep Warm copy included.
+  The app stays listed. Listed again, it gets a new key at its next registration.
+- **A new node.** When the app's host is listed under another stable ID, as after the app
+  is set up again on another computer, the phone closes the app's pages and, before the
+  next load, deletes its Keep Warm copy (the new node's comes the next time the phone
+  asks for one) and what could replay without a page asking. On iPhone that is every kind
+  of website data but cookies, session storage, local storage, IndexedDB, WebSQL and the
+  file system, so the HTTP and memory caches, Cache Storage and service worker
+  registrations go. On Android it is the app's HTTP cache, and a service worker its pages
+  registered under Ovenlight 1.0.x stays until the app's data is cleared or the app is
+  removed. What the page's own code reads (its cookies, local storage and IndexedDB)
+  stays on both phones for the new node's pages to read as before. The phone also
+  replaces the app's push key, if it has one, with a new one, which goes to whichever
+  node holds the app's name at the next registration. This applies to every pinned app,
+  with a push key or without.
 
 ## When sharing ends, on the phone
 

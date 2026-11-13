@@ -81,8 +81,11 @@ replaced by the laptop's.
 
 Every incoming `Tailscale-*`, `Ovenlight-*` and `X-Ovenlight-*` header is dropped,
 spelled with any punctuation for a hyphen too, and then set by the connector from
-Tailscale's WhoIs for the calling device. Only the owner and invited guests reach the app;
-everyone else gets 403 from the connector.
+Tailscale's WhoIs for the calling device. Only the owner and invited guests reach the
+app. Everyone else gets 403 from the connector. The connector also removes every
+`Ovenlight-*` and `X-Ovenlight-*` header, in the same spellings, from the app's answers
+(WebSocket upgrades, informational answers and trailers included), since a phone reads
+them as the connector's own. No app may send one.
 
 | Header | Owner | Guest |
 | --- | --- | --- |
