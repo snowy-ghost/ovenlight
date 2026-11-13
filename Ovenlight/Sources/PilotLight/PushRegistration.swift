@@ -105,8 +105,6 @@ final class PushRegistration: NSObject, ObservableObject {
     private var removing: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
-    /// Each absent host's reads in a row (`NodePins`), this process's own.
-    private var absentRuns: [String: (since: Date, last: Date)] = [:]
     /// Hosts whose renewal or drop is under way or waits its turn (`followNodes`): no read
     /// judges them, and no tap opens their page, until it ends.
     private var following: Set<String> = []
@@ -273,9 +271,8 @@ final class PushRegistration: NSObject, ObservableObject {
         guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
         let hosts = Set(apps.map { PushKeys.normalized($0.host) }).subtracting(following)
         let saved = pins
-        var read = NodePins(pins: saved, runs: absentRuns)
+        var read = NodePins(pins: saved)
         let (seen, verdicts) = read.read(status, hosts: hosts, keyed: hosts.filter { keys.contains(PushKeys.account($0)) }, now: now)
-        absentRuns = read.runs
         if read.pins != saved { pins = read.pins }
         // Each host given a verdict, at once, so no other read renews a host this one will.
         following.formUnion(verdicts.keys)

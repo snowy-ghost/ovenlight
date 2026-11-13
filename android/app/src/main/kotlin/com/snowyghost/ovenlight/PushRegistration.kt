@@ -743,9 +743,6 @@ class PushRegistration(
         get() = preferences.getString(PINS_KEY)?.let { runCatching { json.decodeFromString<Map<String, NodePins.Pin>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(PINS_KEY, json.encodeToString(value))
 
-    /** Each absent host's reads in a row ([NodePins]), this process's own. */
-    private val absentRuns = mutableMapOf<String, NodePins.Run>()
-
     /** Hosts whose renewal or drop is under way or waits its turn ([followNodes]): no read judges them, and no tap opens their page, until it ends. */
     private val following = mutableSetOf<String>()
 
@@ -761,7 +758,7 @@ class PushRegistration(
         val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
         val keyed = withContext(io) { hosts.filter(keys::has).toSet() }
         val saved = nodePins
-        val pins = NodePins(saved.toMutableMap(), absentRuns)
+        val pins = NodePins(saved.toMutableMap())
         // Past the hop, with each host given a verdict taken at once, so no other read renews a host this one will.
         val (seen, verdicts) = pins.read(status, hosts - following, keyed, now().toEpochMilli())
         if (pins.pins != saved) nodePins = pins.pins

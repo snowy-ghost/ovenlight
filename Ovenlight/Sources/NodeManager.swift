@@ -1261,9 +1261,10 @@ struct PeerAbsence {
 /// pinned, keyed or not, so a key made later holds to the node listed before it. A keyed host
 /// listed under another ID is a node made anew, and the old one's saved state (a stolen
 /// computer's, say) may still hold the key's grant, so the key is made anew (`renew`). A keyed
-/// host missing from every loaded read for `hold`, and from each in a row for the last
-/// `confirm`, loses its key (`drop`). A host with a verdict keeps its pin until the caller has
-/// acted on it. Pins are saved; the reads in a row are this process's own.
+/// host missing from every loaded read for `hold` loses its key at the next one (`drop`), and a
+/// false drop heals as a fresh key: listed again, the host is pinned at first sight and its next
+/// registration makes the key. A host with a verdict keeps its pin until the caller has acted
+/// on it. Pins are saved.
 struct NodePins {
     enum Verdict: Equatable { case renew(String), drop }
     struct Pin: Codable, Equatable {
@@ -1271,14 +1272,7 @@ struct NodePins {
         var absentSince: Date?
     }
     static let hold: TimeInterval = 3600
-    /// Past Tailscale's 2-minute map-poll watchdog, so a map left from before iOS suspended
-    /// Ovenlight runs out before it can drop.
-    static let confirm: TimeInterval = 180
-    /// Reads further apart start the run again: three of the ready node's 10-second polls.
-    static let gap: TimeInterval = 30
     var pins: [String: Pin]
-    /// Each absent host's first and last read of its run.
-    var runs: [String: (since: Date, last: Date)]
 
     /// The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap),
     /// each map poll's first is whole, and Online says the node is in its poll.
@@ -1289,7 +1283,7 @@ struct NodePins {
     /// One read of the node the apps at `hosts` go through: those of them on its tailnet, and
     /// what each of the `keyed` ones needs.
     mutating func read(_ status: TailnetStatus, hosts: Set<String>, keyed: Set<String>, now: Date) -> (seen: Set<String>, verdicts: [String: Verdict]) {
-        guard Self.isLoaded(status), let suffix = status.tailnet?.magicDNSSuffix else { hosts.forEach { runs[$0] = nil }; return ([], [:]) }
+        guard Self.isLoaded(status), let suffix = status.tailnet?.magicDNSSuffix else { return ([], [:]) }
         let listed = Dictionary(status.peers.map { (Discovery.normalizedHost($0.dnsName), $0.id) }) { _, last in last }
         let seen = hosts.filter { $0.hasSuffix("." + suffix) }
         var verdicts: [String: Verdict] = [:]
@@ -1297,19 +1291,13 @@ struct NodePins {
             if let id = listed[host] {
                 // No ID tells nothing of which node it is.
                 if id.isEmpty { continue }
-                runs[host] = nil
                 if keyed.contains(host), let pinned = pins[host]?.id, pinned != id { verdicts[host] = .renew(id) } else { pins[host] = Pin(id: id) }
                 continue
             }
             guard keyed.contains(host) else { continue }
             let since = pins[host]?.absentSince ?? now
             pins[host, default: Pin()].absentSince = since
-            let run = runs[host].flatMap { now.timeIntervalSince($0.last) <= Self.gap ? $0.since : nil } ?? now
-            runs[host] = (run, now)
-            if now.timeIntervalSince(since) >= Self.hold, now.timeIntervalSince(run) >= Self.confirm {
-                verdicts[host] = .drop
-                runs[host] = nil
-            }
+            if now.timeIntervalSince(since) >= Self.hold { verdicts[host] = .drop }
         }
         return (seen, verdicts)
     }
