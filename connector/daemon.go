@@ -123,10 +123,9 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
-	ownStateFolder(stateDir)
 	// The check reads the owner and the access list, which the label leaves alone, so it
 	// comes first and a refused folder is never labeled.
-	if err := stateFolderPrivate(stateDir); err != nil {
+	if err := readyStateFolder(stateDir); err != nil {
 		return err
 	}
 	if err := labelStateDir(stateDir); err != nil {
@@ -885,6 +884,16 @@ func ownStateFolder(stateDir string) {
 	if os.Chmod(stateDir, mode) == nil {
 		log.Printf("made %s yours alone (mode was %v)", stateDir, info.Mode().Perm())
 	}
+}
+
+// readyStateFolder is each start's check of its state folder: made the owner's alone where
+// ownStateFolder can, and refused where stateFolderPrivate still finds others can write.
+// An update runs it before its swap, since a release refused here would only roll back.
+// That is the running release's check, so a swap refuses only where this release couldn't
+// restart either.
+func readyStateFolder(stateDir string) error {
+	ownStateFolder(stateDir)
+	return stateFolderPrivate(stateDir)
 }
 
 // stateFolderError is stateFolderPrivate's refusal, which says what to do, so status and

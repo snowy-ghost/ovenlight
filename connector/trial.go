@@ -438,14 +438,20 @@ func (t *trial) failure(d *daemon) error {
 	// outage keeps the release, as does none while every app's node is signed out, which
 	// holds them on purpose, or after a wake past the relay's alert, which wakeQuiet
 	// holds. One it found malformed doesn't: its 400 comes before it touches the watch.
-	// A loop that hangs holding its lock is left to the backstop.
+	// A watch the relay ended since the swap owes none, as when the process before stops
+	// one no longer wanted as it exits: only the relay's answer sets Ended, and one dated
+	// after the swap ended the watch the swap saw. Arming a watch with a check-in that has
+	// no answer yet leaves an older Ended in place, so that one excuses nothing. A loop that
+	// hangs holding its lock is left to the backstop.
 	if t.rec.Watched && !d.signedOut(t.now()) {
 		p := d.pilot
 		if !p.mu.TryLock() {
 			return errHeartbeatHeld
 		}
-		alerted := p.st.mayWatch() != "" && p.alarmLocked().Before(p.wake.awake)
-		tried := alerted || !p.lastBeat.Equal(p.st.Sent) && !p.malformed
+		watched := p.st.mayWatch() != ""
+		alerted := watched && p.alarmLocked().Before(p.wake.awake)
+		ended := !watched && p.st.Ended != nil && p.st.Ended.At.After(t.rec.At)
+		tried := ended || alerted || !p.lastBeat.Equal(p.st.Sent) && !p.malformed
 		p.mu.Unlock()
 		if !tried {
 			return fmt.Errorf("%s didn't check in within its trial: %w", t.rec.To, errNoCheckIn)

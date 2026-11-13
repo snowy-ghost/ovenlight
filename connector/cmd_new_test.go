@@ -130,6 +130,84 @@ func TestWriteStarterRefusesAFolderOthersCanWrite(t *testing.T) {
 	}
 }
 
+// On macOS and Linux a parent others can write into without the sticky bit is refused
+// before anything is made, since another account could rename the app's folder away and
+// put its own in its place. A parent not made yet is judged by the nearest folder above
+// it, and isn't made. Windows' side is cmd_new_windows_test.go.
+func TestWriteStarterRefusesAParentOthersCanWriteUnix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores modes")
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	want := parent + " is a folder other users can write into (mode -rwxrwxrwx), so they could change the app's code: choose another folder with --dir"
+	for _, dir := range []string{filepath.Join(parent, "list"), filepath.Join(parent, "apps", "list")} {
+		if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %s", dir, err, want)
+		}
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Errorf("made %d entries in the parent (%v)", len(entries), err)
+	}
+}
+
+// A sticky parent passes, as /tmp does though root owns it: others can't rename what the
+// owner makes there, including the folders new makes on the way to the app's.
+func TestWriteStarterTakesAStickyParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores modes")
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(parent, "list"), filepath.Join(parent, "apps", "list")} {
+		if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001}); err != nil {
+			t.Errorf("%s in a sticky parent: %v", dir, err)
+		}
+	}
+	if info, err := os.Stat("/tmp"); err != nil || info.Mode()&fs.ModeSticky == 0 {
+		return
+	}
+	dir, err := os.MkdirTemp("/tmp", "ol-new-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001}); err != nil {
+		t.Errorf("a folder in /tmp: %v", err)
+	}
+}
+
+// A folder that appears where new was about to make one, as another account could make it
+// in a sticky parent once new has checked that, is refused and gets nothing written: it
+// would be theirs to change.
+func TestWriteStarterRefusesAFolderMadeAfterTheCheck(t *testing.T) {
+	parent := t.TempDir()
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps := filepath.Join(parent, "apps")
+	defer func(f func()) { afterParentCheck = f }(afterParentCheck)
+	afterParentCheck = func() {
+		if err := os.Mkdir(apps, 0o777); err != nil {
+			t.Error(err)
+		}
+		os.Chmod(apps, 0o777)
+	}
+	want := apps + " appeared before new could make it, so another account could change the app's code: choose another folder with --dir"
+	if err := writeStarter(filepath.Join(apps, "list"), starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if entries, err := os.ReadDir(apps); err != nil || len(entries) != 0 {
+		t.Errorf("made %d entries in the folder (%v)", len(entries), err)
+	}
+}
+
 // A link, which another account may have planted and can repoint later, is refused even
 // when it leads to an empty folder of the owner's.
 func TestWriteStarterRefusesALink(t *testing.T) {

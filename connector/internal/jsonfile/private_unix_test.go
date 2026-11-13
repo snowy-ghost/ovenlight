@@ -3,8 +3,10 @@
 package jsonfile
 
 import (
+	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"testing"
 )
@@ -38,5 +40,33 @@ func TestCheckFolderOfGroupWrite(t *testing.T) {
 func shareWithEveryone(t *testing.T, path string) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A link in a sticky folder others can write into is refused as a parent, or anywhere above
+// one, when another account owns it, since that account could point it somewhere else, even
+// at a folder that passes. uid -1 stands in for another account owning what the test makes.
+// The owner's own link passes, as do root's, such as /tmp and /var on a Mac.
+func TestCheckParentOfALinkOthersCanRepoint(t *testing.T) {
+	sticky := t.TempDir()
+	if err := os.Chmod(sticky, 0o777|fs.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(sticky, "link")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{link, filepath.Join(link, "usr")} {
+		if err := CheckParentOf(dir, -1); err == nil || err.Error() != link+" is a link another account could point somewhere else" {
+			t.Errorf("%s: %v, want %s is a link another account could point somewhere else", dir, err, link)
+		}
+		if err := CheckParentOf(dir, os.Getuid()); err != nil {
+			t.Errorf("%s through the owner's own link: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{"/tmp", "/var", "/etc"} {
+		if err := CheckParentOf(dir, -1); err != nil {
+			t.Errorf("%s: %v", dir, err)
+		}
 	}
 }

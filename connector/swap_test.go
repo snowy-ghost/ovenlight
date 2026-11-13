@@ -154,6 +154,37 @@ func TestSwapIn(t *testing.T) {
 	}
 }
 
+// A state folder others can write into is checked as the release's start checks it. On
+// Windows nothing is swapped, and the update fails with the start's own sentence, so the
+// release isn't swapped in and rolled back each night. On macOS and Linux the swap makes
+// the folder the owner's alone, as the start would, and goes ahead.
+func TestSwapInChecksTheStateFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root leaves the folder alone")
+	}
+	d, installed, next := swapRig(t)
+	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	u := &updater{d: d, now: time.Now, swap: d.swapIn}
+	u.apply(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest})
+	if runtime.GOOS != "windows" {
+		if err := stateFolderPrivate(d.stateDir); err != nil || u.st.Failed != nil || readFile(t, installed) == "old" {
+			t.Errorf("the folder: %v, the failure: %+v, want the folder made private and the release swapped in", err, u.st.Failed)
+		}
+		return
+	}
+	if f := u.st.Failed; f == nil || f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+	if readFile(t, installed) != "old" || exists(prevBinary(installed)) || exists(filepath.Join(d.stateDir, updateTrialFile)) {
+		t.Error("something was swapped or left behind")
+	}
+	select {
+	case <-d.exits:
+		t.Error("an exit")
+	default:
+	}
+}
+
 // A release that doesn't run here, or says it's another version, isn't swapped in, and
 // nothing is left behind.
 func TestSwapInRefuses(t *testing.T) {

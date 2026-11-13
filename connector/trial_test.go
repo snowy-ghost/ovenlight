@@ -826,6 +826,18 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		stoppedOnce(t, relay)
 	})
 
+	t.Run("an end from before the swap", func(t *testing.T) {
+		// A watch ended before the swap, then armed again, still owes its check-in.
+		tr, d, dir, installed := start(t, down)
+		d.pilot.st.Ended = &sentCheckIn{Proof: "proof1", At: at(0, 1, 30)}
+		if !tr.pass(11 * time.Minute) {
+			t.Fatal("not over")
+		}
+		if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "check in") {
+			t.Errorf("%+v", f)
+		}
+	})
+
 	// The relay down, or refusing the purchase, keeps the release.
 	for name, refuse := range map[string]*push.Error{
 		"the relay down": down,
@@ -937,6 +949,69 @@ func TestTrialSleepsBeforeItsFirstCheckIn(t *testing.T) {
 				t.Errorf("didn't pass (exits %q)", tr.exits)
 			}
 		})
+	}
+}
+
+// A watch armed at the swap and stopped by the process before as it exits, since the
+// alert was turned off between the swap and the exit, owes the release no check-in: the
+// release passes, though its first ask after that stop comes later than its trial ends.
+func TestTrialPassesWhenWatchEndedAtSwap(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	rec := trialTo(t, "1.2.0", nsLatest)
+	rec.Apps, rec.Watched = []string{"coach"}, true
+	dir, installed := trialRig(t, rec)
+	clock := &fakeClock{at(0, 2, 30).Add(40 * time.Second)}
+	d, relay, _ := pilotDaemon(t)
+	d.pilot.now, d.pilot.wake.boot = clock.now, nil
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, clock.t.Add(30*24*time.Hour)))
+	d.heartbeat()
+	if !d.sleepWatchArmed(clock.t) {
+		t.Fatal("no watch armed at the swap")
+	}
+	if err := setAlerts(d.pilot, false); err != nil {
+		t.Fatal(err)
+	}
+	d.endHeartbeat()
+	if len(relay.calls("/v1/heartbeat/stop")) != 1 {
+		t.Fatal("the process before didn't stop the watch")
+	}
+	p, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.relay.Base, p.now, p.wake.boot = relay.URL, clock.now, nil
+	d.pilot = p
+
+	clock.t = at(0, 2, 31)
+	tr := &trialing{clock: clock}
+	if tr.trial, _ = beginTrial(dir, "1.2.0", clock.now); tr.trial == nil {
+		t.Fatal("no trial")
+	}
+	tr.exit = func(why string) { tr.exits = append(tr.exits, why) }
+	d.stateDir = dir
+	d.upd = &updater{d: d, now: clock.now}
+	d.nodes["coach"].serving = true
+	tr.attach(d)
+	n := len(relay.calls("/v1/heartbeat"))
+	over := false
+	for end := clock.t.Add(11 * time.Minute); !over && clock.t.Before(end); {
+		clock.t = clock.t.Add(awakeTick)
+		d.upd.polls.Add(1)
+		d.pilot.noteAwake()
+		d.heartbeat()
+		over = tr.tick()
+	}
+	if !over {
+		t.Fatal("not over")
+	}
+	if got := len(relay.calls("/v1/heartbeat")) - n; got != 0 {
+		t.Errorf("check-ins during the trial: %d, want none, as the ask after the stop waits %v", got, endedWait)
+	}
+	if len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+		t.Errorf("didn't pass (exits %q)", tr.exits)
 	}
 }
 

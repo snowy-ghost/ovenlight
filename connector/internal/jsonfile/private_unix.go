@@ -38,14 +38,43 @@ func CheckPrivate(path string) error {
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into. Its group
 // may write when that's uid's private group: their primary group, named after them, as
 // Linux makes for each account, while a Mac's staff is shared.
-func CheckFolderOf(dir string, uid int) error {
+func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, false) }
+
+// CheckParentOf refuses a folder where another account could rename what uid makes in it:
+// as CheckFolderOf, but root may own it and others may write into it with the sticky bit
+// set, as in /tmp, where only an entry's owner can rename it. On the path of an absolute
+// dir, it also refuses a link in a folder others can write into unless uid or root owns the
+// link, as in a sticky folder, where only the link's owner can replace it. Linux's
+// fs.protected_symlinks, where it's on, stops uid following such a link there, and macOS has
+// no such guard. It doesn't catch a link or folder of uid's inside a folder others can write
+// into without the sticky bit, or inside another account's folder, where that account could
+// replace it: refusing those would refuse honest layouts, such as a volume mounted to ignore
+// ownership.
+func CheckParentOf(dir string, uid int) error {
+	for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		up, err := os.Stat(filepath.Dir(p))
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid && st.Uid != 0 && (err != nil || up.Mode().Perm()&0o022 != 0) {
+			return fmt.Errorf("%s is a link another account could point somewhere else", p)
+		}
+	}
+	return checkFolder(dir, uid, true)
+}
+
+func checkFolder(dir string, uid int, parent bool) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if ok && int(st.Uid) != uid {
+	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
 		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	if parent && info.Mode()&os.ModeSticky != 0 {
+		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
 		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, perm)
