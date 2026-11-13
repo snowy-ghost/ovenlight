@@ -481,9 +481,15 @@ func (u *updater) fail(version string, err error) {
 	u.save()
 }
 
-// errorText is an update's error as status and doctor show it: on one line and short, since
-// some of it, such as a downloaded binary's output, isn't ours.
-func errorText(err error) string { return clip(err.Error(), 300) }
+// errorText is an update's error as status and doctor show it: on one line and bounded,
+// since some of it, such as a downloaded binary's output, isn't ours.
+func errorText(err error) string { return clip(err.Error(), maxErrorText) }
+
+// maxErrorText has to hold the longest refusal a start or an update records whole: a
+// folder's on macOS, whose advice names the folder twice more, under a home folder whose
+// account name is 32 characters, 516 in all (TestFolderRefusalsFitAnUpdateFailure). The
+// command that removes the list comes last, and it is the part the owner can't guess.
+const maxErrorText = 600
 
 // noteFailure records a failed update of version at at, counting it with the failures of
 // that version before it.

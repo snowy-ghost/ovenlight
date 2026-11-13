@@ -417,7 +417,47 @@ func TestTrialEndsWhenItsStateFolderIsRefused(t *testing.T) {
 	if again, _ := beginTrial(dir, "1.2.0", tr.clock.now); again != nil { // the service's next start
 		t.Error("still on trial")
 	}
-	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != errorText(errors.New(want)) {
+	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
 		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+}
+
+// errorText keeps the longest refusal the connector can record as an update's failure
+// whole: a folder's, with the ls -led and chmod -RN advice that names it twice more, for
+// each folder an update or a start judges and each rule, under a home folder whose account
+// name is 32 characters, the longest macOS allows.
+func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state, configPath := defaultStateDir(), defaultConfigPath()
+	logs, config := appLogDir(state), filepath.Dir(configPath)
+	for _, dir := range []string{state, logs, config} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	longest := ""
+	for _, c := range []struct {
+		dir   string
+		check func() error
+	}{
+		{state, func() error { return stateFolderPrivate(state) }},
+		{logs, func() error { return stateFolderPrivate(state) }},
+		{config, func() error { _, err := configFolderPrivate(configPath); return err }},
+	} {
+		for _, entry := range []string{"everyone allow add_file,delete_child", "everyone allow read,file_inherit,directory_inherit"} {
+			addEntry(t, c.dir, entry)
+			err := c.check()
+			runAdvice(t, "-N", c.dir)
+			if err == nil || !strings.HasPrefix(err.Error(), c.dir+" has an access list") {
+				t.Fatalf("%s with %q: %v", c.dir, entry, err)
+			}
+			if s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32)); len([]rune(s)) > len([]rune(longest)) {
+				longest = s
+			}
+		}
+	}
+	if got := errorText(errors.New(longest)); got != longest {
+		t.Errorf("errorText cuts the longest folder refusal (%d characters) to %q", len([]rune(longest)), got)
 	}
 }
