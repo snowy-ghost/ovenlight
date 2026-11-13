@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -594,7 +595,16 @@ func TestTrialBackstop(t *testing.T) {
 	defer d.mu.Unlock()
 	defer func(tick, quiet, after time.Duration) { awakeTick, quietFor, backstopAfter = tick, quiet, after }(awakeTick, quietFor, backstopAfter)
 	awakeTick, quietFor, backstopAfter = time.Millisecond, 20*time.Millisecond, 10*time.Millisecond
-	tr.now = time.Now
+	// Each reading is a tick on from the last, however late the scheduler delivers it, so
+	// every tick the backstop takes counts. Behind a lock, since the stuck tick reads it too.
+	var clockMu sync.Mutex
+	clock, step := tr.clock.t, awakeTick
+	tr.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		clock = clock.Add(step)
+		return clock
+	}
 	ticked := make(chan bool, 1)
 	go func() { ticked <- tr.pass(time.Minute) }() // stuck on d.mu, as the release's own trial is
 	done, stopped := make(chan struct{}), make(chan struct{})
