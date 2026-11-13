@@ -23,6 +23,7 @@ import (
 	"testing/cryptotest"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -59,7 +60,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), lacks: map[string]string{}, rooted: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), lacks: map[string]string{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -97,8 +98,7 @@ const homePage = "/home"
 // homePage, which it answers m.refused 404, or no-store, while m.page says so, as copyApp
 // does /. It follows what the copies store keeps of homePage for each person: a copy's ask
 // for it answered tells it's kept, refused that it goes (see lacks), and a write has the
-// next build ask everyone for what they opened again. And whose / it answered live, which
-// the copies store counts as an opening (see rooted).
+// next build ask everyone for what they opened again.
 func (m *sim) serve(a *copyApp) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, user, copied := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"), r.Header.Get(copyHeader) != ""
@@ -128,8 +128,6 @@ func (m *sim) serve(a *copyApp) http.HandlerFunc {
 			delete(m.lacks, id)
 		case r.URL.Path == homePage && m.lacks[id] != "":
 			m.lacks[id] = "relearn"
-		case r.URL.Path == "/" && !copied && id != "" && (!refused || m.page != "/"):
-			m.rooted[id] = true
 		}
 		m.pages.Unlock()
 		a.ServeHTTP(w, r)
@@ -147,12 +145,13 @@ func (m *sim) lacksOf(p *simPhone) string {
 }
 
 // unjudged is whether what p's slot is owed waits on more than the mailbox: the app refuses
-// its person's / or answers it no-store, which holds their copy back (see refuseAs), or the
+// its person's / or answers it no-store, which holds their copy back (see refuseAs), but for
+// a phone that starts elsewhere when that / is one they never opened, or the
 // copies store may have forgotten the start page p opens the app at, until p opens it again
 // and a write follows (see lacks).
 func (m *sim) unjudged(p *simPhone) bool {
 	why := m.lacksOf(p)
-	return m.refused == p.name && m.page == "/" || why == "forgot" || why == "relearn"
+	return m.refused == p.name && m.page == "/" && !(m.soft && p.start != "/") || why == "forgot" || why == "relearn"
 }
 
 // sim is one sequence: the scene, what it did, and what it expects of each phone.
@@ -267,16 +266,20 @@ type sim struct {
 	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time            // its since then
 
-	// page is the start page the app refuses m.refused at, "/" or homePage, and how how (see refuseAs).
+	// page is the start page the app refuses m.refused at, "/" or homePage, and how how
+	// (see refuseAs). soft is whether that / is one the copies store never counted them
+	// opening, so their phones that start elsewhere keep their copies.
 	page, how string
-	// pages is held by serve, which runs on the app's goroutines, for page, how and the two below.
+	soft      bool
+	startAt   string // when set, the start page of each phone that registers, for the named scenes below
+	// pages is held by serve, which runs on the app's goroutines, for page, how and lacks.
 	pages sync.Mutex
 	// lacks is, by person, why the copies store may hold no homePage for them: "refused" once
 	// a copy as them found it refused or no-store, so their copy goes without it (rule 8's
-	// paths), "forgot" once Keep Warm left them out or a move took their paths, and
-	// "relearn" once they opened it again since, until a write has the next build ask for it.
-	lacks  map[string]string
-	rooted map[string]bool // the people the app answered / live since Keep Warm last left them out
+	// paths), "forgot" once Keep Warm left them out, a move took their paths or a crash lost
+	// them (see restart), and "relearn" once they opened it again since, until a write has
+	// the next build ask for it.
+	lacks map[string]string
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -414,6 +417,7 @@ func (m *sim) step() {
 		m.rename()
 	}
 	m.readd()
+	m.tapRoot()
 	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
@@ -604,7 +608,6 @@ func (m *sim) setKeepWarm(keepWarm string) {
 			delete(a.refusedAt, id)
 			m.pages.Lock()
 			m.lacks[id] = "forgot"
-			delete(m.rooted, id)
 			m.pages.Unlock()
 		}
 	}
@@ -629,16 +632,17 @@ func (m *sim) refuse() {
 
 // refuseAs has the app refuse p's person's start page, the one p opens the app at, or
 // answer it no-store, as how says, or with a nil p answer the person it refuses again. A /
-// the copies store may never have counted as opened, for a person with a phone that starts
-// elsewhere, as when only an invite's starter asked for it, is left answering: copyApp
-// rules a refused / as an opened one.
+// the copies store never counted as opened, for a person with a phone that starts
+// elsewhere, goes like any path: its refusal leaves their copy, which copyApp rules as for
+// one unopened, and its no-store answer leaves it answering, as copyApp ends any copy then.
 func (m *sim) refuseAs(p *simPhone, how string) {
-	name, was, page := "", m.refused, m.page
+	name, was, page, soft := "", m.refused, m.page, false
 	if p != nil {
 		name, was, page = p.name, p.name, p.start
+		soft = page == "/" && m.rootless(m.personOf(p))
 	}
-	if p != nil && page == "/" && m.rootless(m.personOf(p)) {
-		m.note("the app keeps answering %s's start page, which they may never have opened", p.name)
+	if soft && how != "refuses" {
+		m.note("the app keeps answering %s's start page, which they never opened", p.name)
 		return
 	}
 	if page == "/" {
@@ -647,11 +651,14 @@ func (m *sim) refuseAs(p *simPhone, how string) {
 		m.note("the app %s %s's start page %s", how, was, page)
 	}
 	m.pages.Lock()
-	m.refused, m.page, m.how = name, page, how
+	m.refused, m.page, m.how, m.soft = name, page, how, soft
 	m.pages.Unlock()
 	a := m.apps["coach"]
 	a.mu.Lock()
 	a.refuses, a.private = "", ""
+	if soft {
+		a.unopened[m.personOf(p)] = true
+	}
 	switch {
 	case page != "/":
 	case how == "refuses":
@@ -660,14 +667,70 @@ func (m *sim) refuseAs(p *simPhone, how string) {
 		a.private = name
 	}
 	a.mu.Unlock()
+	if p != nil && page == homePage && m.srng.IntN(2) == 0 {
+		m.another(p)
+	}
 }
 
-// rootless is whether person has a phone that starts elsewhere and the app answered them no
-// / live since Keep Warm last left them out (see rooted).
+// another has, before any write, another phone of p's person register, or register again,
+// so a copy as them goes now and drops the start page the app refuses: their other slots,
+// held by the pace their last copy went in, then owe that removal by the mailbox's
+// removal-due rule alone (see currentIn).
+func (m *sim) another(p *simPhone) {
+	if p.person == "" {
+		m.made++
+		m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+		return
+	}
+	var sibs []*simPhone
+	for _, q := range m.phones {
+		if q != p && q.gone < 0 && m.personOf(q) == m.personOf(p) && m.named(q) {
+			sibs = append(sibs, q)
+		}
+	}
+	if len(sibs) == 0 {
+		return
+	}
+	q := sibs[m.srng.IntN(len(sibs))]
+	if m.srng.IntN(2) == 0 {
+		m.newKey(q)
+		return
+	}
+	m.clock.add(time.Second) // as registerAgain, which opens the app on m.rng's draw
+	rec := m.send("coach", q.dev, http.MethodPost, pushPath, q.device.body(true))
+	m.note("%s registers %s again with its key: %d", q.name, q.dev.DeviceID, rec.Code)
+}
+
+// tapRoot has, now and then, a phone that starts elsewhere open / live while the app refuses
+// its person a / they never opened, as a link in the app's page would: the copies store
+// records the opening alone (recordForCopy), so the phone keeps its copy (see unjudged).
+func (m *sim) tapRoot() {
+	if !m.soft || m.srng.IntN(3) > 0 {
+		return
+	}
+	for _, p := range m.phones {
+		if p.name == m.refused && p.start != "/" && p.gone < 0 && m.named(p) {
+			rec := m.send("coach", p.dev, http.MethodGet, "/", "")
+			m.note("%s opens / live: %d", p.dev.DeviceID, rec.Code)
+			return
+		}
+	}
+}
+
+// rootless is whether person has a phone that starts elsewhere and the copies store counts
+// no / they opened, as when they only ever opened the app there, or only an invite's
+// starter asked for / (see asks).
 func (m *sim) rootless(person string) bool {
-	m.pages.Lock()
-	defer m.pages.Unlock()
-	return !m.rooted[person] && slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q.start != "/" && m.personOf(q) == person })
+	_, opened := m.asks(person, "/")
+	return !opened && slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q.start != "/" && m.personOf(q) == person })
+}
+
+// asks is whether the copies store's builds ask for path as person, and whether it counts
+// as a page they opened.
+func (m *sim) asks(person, path string) (asked, opened bool) {
+	rs, _ := m.d.node("coach").copies.Requests(person)
+	i := slices.IndexFunc(rs, func(r copies.Request) bool { return r.Path == path })
+	return i >= 0, i >= 0 && rs[i].Opened
 }
 
 // owedRecord is whether p's phone is owed a revocation record in its slot: once a copy
@@ -956,6 +1019,9 @@ func (m *sim) register(dev Identity, name, person string) *simPhone {
 	if m.srng.IntN(6) == 0 {
 		p.start = homePage
 	}
+	if m.startAt != "" {
+		p.start = m.startAt
+	}
 	rec := m.send("coach", dev, http.MethodPost, pushPath, dv.body(true))
 	m.note("%s registers %s: %d", name, dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
@@ -1180,8 +1246,13 @@ func (m *sim) move() {
 	}
 	// The copies store forgets what the old person opened (copies.Store.Forget), and the
 	// new one may never have opened the moved phone's start page.
+	to := Guest{Person: res.Person}.UserID()
+	asked, _ := m.asks(to, homePage)
 	m.pages.Lock()
-	m.lacks[from], m.lacks[Guest{Person: res.Person}.UserID()] = "forgot", "forgot"
+	m.lacks[from] = "forgot"
+	if !asked {
+		m.lacks[to] = "forgot"
+	}
 	m.pages.Unlock()
 	for _, q := range m.phones {
 		if q.dev.DeviceID == p.dev.DeviceID {
@@ -1354,6 +1425,16 @@ func (m *sim) restart(lost, crash bool) {
 	m.reread(ledger)
 	for slug := range m.d.nodes {
 		m.restartCopies(slug, crash)
+	}
+	// A crash loses what the copies store recorded since it last saved, a start page among
+	// them (see live), so the phone has no copy until it opens that page again.
+	for _, p := range m.phones {
+		asked, _ := m.asks(m.personOf(p), homePage)
+		m.pages.Lock()
+		if why := m.lacks[m.personOf(p)]; crash && p.start == homePage && (why == "" || why == "relearn") && !asked {
+			m.lacks[m.personOf(p)] = "forgot"
+		}
+		m.pages.Unlock()
 	}
 	// A registry whose last save worked starts again from exactly what it held.
 	regPath, held := filepath.Join(m.d.stateDir, "push.json"), m.d.pilot.reg.All()
@@ -2685,6 +2766,13 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 	if m.lacksOf(p) == "refused" {
 		return m.isOff(p, man, ok, sealed)
 	}
+	// No copy as a person whose homePage the app refused keeps it, whatever page the phone starts at.
+	m.pages.Lock()
+	lost := m.lacks[m.personOf(p)] == "refused"
+	m.pages.Unlock()
+	if lost && slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == homePage }) {
+		return false
+	}
 	sum := sha256.Sum256([]byte(m.greeting("coach", p.name)))
 	i := slices.IndexFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start })
 	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && i >= 0 && man.Entries[i].Body == hex.EncodeToString(sum[:])
@@ -3554,5 +3642,100 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 	m.live(mailboxPace)
 	if man, ok := m.open(g); !ok || man.Kind != mailbox.KindRemoved {
 		t.Errorf("the guest's slot holds %q a pace after the removal, want removed: %v", man.Kind, m.did)
+	}
+}
+
+// startElsewhere is a scene's sequence, with the day's writes to spare, and the phones that
+// register in it start at homePage.
+func startElsewhere(t *testing.T) *sim {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = homePage
+	return m
+}
+
+// owner registers one more of the owner's phones.
+func (m *sim) owner() *simPhone {
+	m.made++
+	return m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+}
+
+// A guest's phone starts at /home and holds a copy with it, and the app then 404s /home for
+// them. The copy without it in their slot works as an off for that phone (rule B): the
+// phone that reads it holds no copy.
+func TestMailboxSimulatorStartElsewhereRefused(t *testing.T) {
+	m := startElsewhere(t)
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.read(g)
+	if h := m.heldOf(g); h.person != m.personOf(g) {
+		t.Fatalf("setup: the guest's phone holds %q's copy, want %q's: %v", h.person, m.personOf(g), m.did)
+	}
+	m.refuseAs(g, "refuses")
+	m.write("coach")
+	m.live(mailboxPace)
+	if kind, off := m.holdsOff(g); !off {
+		t.Errorf("the guest's slot holds %q, which leaves the phone a copy, a pace after the app refused /home: %v", kind, m.did)
+	}
+	m.read(g)
+	if h := m.heldOf(g); h.person != "" {
+		t.Errorf("the guest's phone holds %q's copy a pace after the app refused /home: %v", h.person, m.did)
+	}
+}
+
+// The owner's phone that starts at /home and one that starts at / each took a copy in the
+// pace, and the app then 404s /home. Before any write, a third of the owner's phones
+// registers, so a copy without /home goes to it. The / phone's slot, held by the pace its
+// copy went in, gets the copy without /home within a pace by the removal-due rule alone.
+func TestMailboxSimulatorStartElsewhereRemovalReachesHeldSlots(t *testing.T) {
+	m := startElsewhere(t)
+	h := m.owner()
+	m.startAt = "/"
+	r := m.owner()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !m.current(h) || !m.current(r) {
+		t.Fatalf("setup: the owner's slots don't hold their copies: %v", m.did)
+	}
+	m.refuseAs(h, "refuses")
+	m.owner()
+	m.live(mailboxPace + 2*time.Minute)
+	man, ok := m.open(r)
+	if !ok || man.Kind != mailbox.KindCopy || slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == homePage }) {
+		t.Errorf("the / phone's slot holds %q with /home a pace after the app refused it: %v", man.Kind, m.did)
+	}
+}
+
+// A guest whose phone starts at /home never opened /, and the app refuses them /. Their
+// phone opens / live, as a link in the app's page would, and the copies store records that
+// opening alone: their copies go without / and keep /home, so the phone keeps its copy
+// past the refusal's 10 minutes' grace.
+func TestMailboxSimulatorStartElsewhereTapsARefusedRoot(t *testing.T) {
+	m := startElsewhere(t)
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if _, opened := m.asks(m.personOf(g), "/"); opened || !m.current(g) {
+		t.Fatalf("setup: the guest opened / (%v), or their slot doesn't hold their copy: %v", opened, m.did)
+	}
+	root := *g
+	root.start = "/"
+	m.refuseAs(&root, "refuses")
+	if !m.soft {
+		t.Fatalf("setup: the app's refusal of / counts for the guest: %v", m.did)
+	}
+	rec := m.send("coach", g.dev, http.MethodGet, "/", "")
+	m.note("%s opens / live: %d", g.dev.DeviceID, rec.Code)
+	for range 3 {
+		m.write("coach")
+		m.live(6 * time.Minute)
+	}
+	m.read(g)
+	if h := m.heldOf(g); h.person != m.personOf(g) || !m.current(g) {
+		t.Errorf("the guest's phone holds %q's copy, their slot current %v, 18 minutes after they opened a refused /: %v", h.person, m.current(g), m.did)
 	}
 }
