@@ -2036,6 +2036,42 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual([blank.owner, blank.appName, blank.app], ["Riley", "Echo Board", "echo-board"], "the invite's where the answer has none")
     }
 
+    /// A claim answer with no owner name keeps the name the share already has: a second link to
+    /// it can't rename its owner to whatever that link says. A first join has only the link's.
+    @MainActor
+    func testAClaimAnswerWithNoOwnerKeepsTheSharesName() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let control = URL(string: "http://127.0.0.1:9")!
+        let first = InviteLink(control: control, key: "tskey-1", owner: "Riley", app: "echo-board", invite: UUID().uuidString,
+                               host: echo, name: "Echo Board", to: "Sam")
+        await guests.accept(first)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first), "kept for Try Again")
+        addTeardownBlock { @MainActor in
+            for app in registry.apps where app.membershipID == membershipID { await registry.remove(app.id) }
+            await NodeManager.shared.removeGuest(membershipID)
+        }
+        let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
+        await guests.claimed(first.invite, in: membershipID, ClaimResponse(), node: node)
+        XCTAssertEqual(registry.apps.first { $0.membershipID == membershipID }?.sharedBy, "Riley", "a first join takes the link's name")
+
+        let second = InviteLink(control: control, key: "tskey-2", owner: "Your Bank", app: "notes", invite: UUID().uuidString,
+                                host: notes, name: "Notes", to: "Sam")
+        await guests.accept(second)
+        XCTAssertEqual(guests.membershipID(for: second), membershipID, "the same network's share")
+        await guests.claimed(second.invite, in: membershipID, ClaimResponse(), node: node)
+        let apps = registry.apps.filter { $0.membershipID == membershipID }
+        XCTAssertEqual(apps.count, 2)
+        XCTAssertEqual(apps.map(\.sharedBy), ["Riley", "Riley"], "the second link renamed the owner")
+        XCTAssertEqual(MembershipStore()[membershipID]?.ownerName, "Riley")
+        await guests.accept(second)
+        await guests.claimed(second.invite, in: membershipID, ClaimResponse(owner: "Riley Chen"), node: node)
+        XCTAssertEqual(registry.apps.filter { $0.membershipID == membershipID }.map(\.sharedBy), ["Riley Chen", "Riley Chen"],
+                       "the owner's computer's own name still renames it")
+    }
+
     /// A guest node's status, as the node reports it, with these peers online or not.
     private func status(_ backend: String = "Running", peers: [String: Bool]) throws -> TailnetStatus {
         let list = peers.map { #""\#($0.key)":{"DNSName":"\#($0.key).","Online":\#($0.value)}"# }.joined(separator: ",")

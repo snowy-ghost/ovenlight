@@ -137,9 +137,10 @@ struct ClaimResponse: Decodable, Equatable {
     /// Who the connector says this phone joined as.
     var name: String? = nil
 
-    /// The names to save, cleaned like an invite's, with the invite's for any left out.
-    func names(for invite: InviteLink) -> (owner: String, appName: String, app: String) {
-        (InviteLink.label(owner) ?? invite.owner, InviteLink.label(appName) ?? invite.name, InviteLink.label(app) ?? invite.app)
+    /// The names to save, cleaned like an invite's, with the invite's for any left out. An owner
+    /// left out keeps the name the share has (`owner`): only a first join takes the link's.
+    func names(for invite: InviteLink, owner kept: String? = nil) -> (owner: String, appName: String, app: String) {
+        (InviteLink.label(owner) ?? kept ?? invite.owner, InviteLink.label(appName) ?? invite.name, InviteLink.label(app) ?? invite.app)
     }
 }
 
@@ -813,10 +814,12 @@ final class GuestManager: ObservableObject {
     /// before its key was made anew leaves the claim to make it (`renewKey`).
     func claimed(_ inviteID: String, in membershipID: String, _ response: ClaimResponse, node: MembershipNode) async {
         guard let invite = pendingInvite(inviteID, in: membershipID) else { return }
-        let (owner, appName, slug) = response.names(for: invite)
         guard let registry, !registry.isShared(invite.host, outside: membershipID) else {
             return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
         }
+        // A link's names are its sender's words: an answer with no owner renames no share already here.
+        let shared = registry.apps.first { !$0.isStarter && $0.membershipID == membershipID }?.sharedBy
+        let (owner, appName, slug) = response.names(for: invite, owner: shared)
         let host = Discovery.normalizedHost(invite.host)
         let here = registry.apps.contains { !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host }
         // A starter app for the host, whichever invite opened it, is the one returned.
