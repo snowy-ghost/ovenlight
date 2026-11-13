@@ -378,16 +378,17 @@ this phone, and their starter copies are built again for that person. Whenever t
 takes another person's ID, its feedback moves with it, its notification registrations
 follow it, so the old person's notifications stop reaching it, and the old person's Keep
 Warm copies and recorded paths for its apps are deleted from this computer before the
-move is saved. The move keeps whether the old person opened each app's start page and
-when the app began refusing it, so a refusal that began before the move still ends their
-copy. If the deletion fails, the move is refused, and `ovenlight guests --move` and the
-phone show
+move is saved. So the old person's other phones lose their copy of each of those apps
+until one of them next opens it with this computer reachable. The move keeps whether the
+old person opened each app's start page and when the app began refusing it, so a refusal
+that began before the move still ends their copy. If the deletion fails, the move is
+refused, and `ovenlight guests --move` and the phone show
 `nothing moved: <name>'s Keep Warm paths for <slug> can't be deleted on this computer: <error>`.
-With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
-old person, whatever the pace or the clocks. The connector sends a wipe again until the
-relay takes it. While the relay answers busy or not at all, it waits 5 minutes between
-tries, or longer when the relay asks for that. The holds after a refusal, or once the
-day's room for revocations is spent, are under `GET /v1/pilot-light` in
+With Pilot Light the next mailbox round the relay takes wipes the copies this phone held
+as the old person, whatever the pace or the clocks. The connector sends a wipe again
+until the relay takes it. While the relay answers busy or not at all, it waits 5 minutes
+between tries, or longer when the relay asks for that. The holds after a refusal, or once
+the day's room for revocations is spent, are under `GET /v1/pilot-light` in
 [protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
 ledger after sending the copies, the phone instead keeps them until the new person's copy
 reaches it, 30 days at most. In any case the phone deletes them as soon as it next

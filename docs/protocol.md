@@ -396,11 +396,13 @@ Where the device goes depends on whether it is the only device its person has ev
 - **Otherwise** (the only one, to someone already shared with, or one of several): the
   device takes the other person's ID, or a new one for someone new, and the old person's
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
-  they were made on it. Its feedback and notification registration move with it. With
-  Pilot Light the next mailbox round the relay takes, whatever the pace or the clocks,
-  wipes the copy the phone holds, unless this computer lost its mailbox ledger since
-  sending it ([security.md](security.md#invites)). The phone fetches its new person's when
-  it next reaches this computer.
+  they were made on it. So the old person's other devices lose their copy of each of
+  those apps until one of them next opens it with this computer reachable. The device's
+  feedback and notification registration move with it. With Pilot Light the next mailbox
+  round the relay takes, whatever the pace or the clocks, wipes the copy the phone holds,
+  unless this computer lost its mailbox ledger since sending it
+  ([security.md](security.md#invites)). The phone fetches its new person's when it next
+  reaches this computer.
 
 Each guest phone keeps, for each app, the person ID its computer last took it for: the
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
