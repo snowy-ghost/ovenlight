@@ -2250,7 +2250,8 @@ class PushTests {
     @Test
     fun testAChangeOfNodeHoldsLoadsUntilItsWipeEnds() = runTest {
         val clock = PinClock()
-        val push = pinning(clock)
+        // The read's hop to IO runs with the test's own, so runCurrent takes the change past it.
+        val push = pinning(clock, io = StandardTestDispatcher(testScheduler))
         val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
         val apps = listOf(chores, notes)
         push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
