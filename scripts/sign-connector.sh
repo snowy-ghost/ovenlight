@@ -126,7 +126,8 @@ $(/bin/cat "$tmp/same")"
 # written <clone> <commit>: whether the clone's files are the blobs of the commit it's at and
 # it's clean, so whatever wrote them, nothing runs here but what was shown. Each file's raw
 # bytes, through no filter, hash to its blob's id, the id every check here already trusts, in
-# one git for the whole tree. When not, $wrong says what isn't.
+# one git for the whole tree, each path after ./, since it unquotes a line starting with ".
+# When not, $wrong says what isn't.
 written() {
   local e m o f
   wrong="couldn't list $2 in $1"
@@ -140,12 +141,12 @@ written() {
     case "$m" in 100644 | 100755) ;; *) return 1 ;; esac
     if [ ! -f "$1/$f" ] || [ -L "$1/$f" ]; then return 1; fi
     printf '%s\n' "$o" >> "$tmp/want"
-    printf '%s\n' "$f" >> "$tmp/files"
+    printf './%s\n' "$f" >> "$tmp/files"
   done < "$tmp/tree"
   wrong="couldn't read the files in $1"
   /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || return 1
   if ! /usr/bin/cmp -s "$tmp/want" "$tmp/got"; then
-    f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* /, ""); print }')"
+    f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* \.\//, ""); print }')"
     wrong="${f%%$'\n'*} in $1 isn't what $2 holds there"
     return 1
   fi

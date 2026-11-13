@@ -1686,6 +1686,15 @@ scenario_gitlink() {
   unchanged
 }
 
+scenario_quoted() {
+  planting quoted "the Air takes a head with a file whose name starts with a quote, as git wrote it"
+  echo note > "$dry/x"
+  plant '"q"' "$dry/x" "a name in quotes"
+  run sign air1 1.1.0 <<< yes
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$dry/other" rev-parse HEAD)" ] || fail "the Air's clone didn't take origin's head"
+  pass "the Air took the head and signed"
+}
+
 scenario_nonascii() {
   planting nonascii "the Air takes no head with a path holding a byte other than printable ASCII"
   echo "echo another" > "$dry/x"
