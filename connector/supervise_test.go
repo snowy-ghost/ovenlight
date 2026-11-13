@@ -986,6 +986,27 @@ func TestRestartStartsAFreshProcess(t *testing.T) {
 	}
 }
 
+// Shutdown stops the apps without waiting on opMu, which a reload or a conversion can hold
+// while it starts a node. launchd kills the connector 5 seconds after its SIGTERM unless
+// the plist says otherwise, and the apps, in process groups of their own, would outlive it.
+func TestShutdownStopsTheAppsWhileOpMuIsHeld(t *testing.T) {
+	d, _ := testDaemon(t)
+	s, dir := testSupervisors(t, quick)
+	d.procs = s
+	d.cfg.Apps[0].Run, d.cfg.Apps[0].Dir = "exec sleep 30", dir
+	s.apply(d.cfg.Apps)
+	var st ProcessStatus
+	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	d.opMu.Lock()
+	unlock := sync.OnceFunc(d.opMu.Unlock)
+	defer unlock()
+	done := make(chan struct{})
+	go func() { d.shutdown(); close(done) }()
+	waitFor(t, func() bool { return gone(t, st.PID) }, "the app to stop while opMu is held")
+	unlock()
+	<-done
+}
+
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
 // one ends those whose leader is still the recorded process, and only those.
 func TestEndOrphans(t *testing.T) {
