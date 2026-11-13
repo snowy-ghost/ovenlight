@@ -236,7 +236,7 @@ data class InviteLink(
          * A display label: trimmed, without control characters, its line and paragraph separators
          * spaces, at most 64 characters as people see them. A character can carry any number of
          * combining marks, so only 16 code points a character are kept, and one cut short ends the
-         * label. Null unless a character shows ([shows]), as a name of only fillers or marks reads as none.
+         * label. Null unless a character shows ([shows]), as a name of only fillers, spaces or variation selectors reads as none.
          */
         fun label(text: String?): String? {
             if (text == null) return null

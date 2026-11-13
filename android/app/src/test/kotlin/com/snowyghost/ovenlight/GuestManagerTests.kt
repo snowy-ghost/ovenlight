@@ -236,6 +236,65 @@ class GuestManagerTests {
         assertTrue("nothing was claimed", s.clients.requests.none { it.url.toString() == claimURL })
     }
 
+    /**
+     * A join whose membership goes while the join waits leaves no phase, so the link opened
+     * again isn't stuck on "Joining…" until a relaunch. Stop Joining can land after a join reads
+     * its claim, which then writes a phase with the membership still saved, before the removal
+     * Stop Joining started deletes it.
+     */
+    @Test
+    fun testAJoinWhoseMembershipGoesWhileItWaitsLeavesNoPhase() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(echoInvite).copy(pendingClaims = listOf(PendingClaim(echoInvite, Instant.now())))
+        s.nodes.memberships.upsert(membership)
+        var waiting: JoinPhase? = null
+        s.clients.onStart = {
+            waiting = s.guests.phase(echoInvite)
+            s.nodes.memberships.delete(membership.id) // as the removal ends
+        }
+        s.guests.retry(echoInvite)
+        assertEquals("waiting for its node", JoinPhase.Joining, waiting)
+        assertNull(s.guests.phase(echoInvite))
+    }
+
+    /** Stop Joining while the claim's status read is out sends no claim, so a one-use invite the person declined isn't used. */
+    @Test
+    fun testStopJoiningDuringTheStatusReadSendsNoClaim() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.clients.onStatus = {
+            // The first read once the node has joined is the claim's.
+            s.guests.membershipID(echoInvite)?.takeIf { s.nodes.memberships[it]?.joined == true }?.let { id ->
+                s.nodes.memberships.update(id) { it.copy(pendingClaims = emptyList()) } // as Stop Joining lands
+            }
+        }
+        s.guests.accept(echoInvite)
+        assertEquals("no claim", 0, s.clients.requests.count { it.url.toString() == claimURL })
+        assertTrue(s.registry.apps.isEmpty())
+        assertNull(s.guests.phase(echoInvite))
+    }
+
+    /**
+     * Android only: a starter app's owner is only its link's word, and a share being left is
+     * going, so neither lends a name the join screen warns about; an app joined does, under its
+     * membership's owner name.
+     */
+    @Test
+    fun testAStarterAppOrAShareBeingLeftLendsNoName() = runTest {
+        val s = setup()
+        val riley = Membership(echoInvite)
+        s.nodes.memberships.upsert(riley)
+        val borrowed = guideInvite.copy(host = "house-guide.tailevil99.ts.net")
+        s.registry.addShared("Echo Board", echoInvite.host, "echo-board", riley.id, "Riley", starterExpires = Instant.now().plusSeconds(3600), starterInvite = echoInvite.invite)!!
+        assertFalse("a starter app's owner", s.guests.borrowsAName(borrowed))
+        s.registry.addShared("House Guide", guideInvite.host, "house-guide", riley.id, "Riley")!!
+        assertTrue("an app joined", s.guests.borrowsAName(borrowed))
+        s.nodes.memberships.upsert(riley.copy(leaving = true))
+        assertFalse("a share being left", s.guests.borrowsAName(borrowed))
+    }
+
     @Test
     fun testANetworkFailureKeepsTheInviteForTryAgain() = runTest {
         val s = setup()

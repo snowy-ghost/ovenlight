@@ -314,7 +314,7 @@ class GuestManager(
             // One invite at a time per membership: a node that hasn't joined registers with one
             // key, and the next invite needs the node started over with its own.
             setPhase(key, JoinPhase.Joining)
-            inOrder(membershipID) { join(inviteID, membershipID) }
+            inOrder(membershipID) { join(inviteID, membershipID, key) }
         } finally {
             inFlight.remove(key)
         }
@@ -337,32 +337,37 @@ class GuestManager(
         if (joins[membershipID] === job) joins.remove(membershipID)
     }
 
-    private suspend fun join(inviteID: String, membershipID: String) {
+    /**
+     * Every phase it writes goes to [key], the join's from its start: looked up again, a key would
+     * be gone with a membership deleted meanwhile, and the last write, which clears what an
+     * earlier one said, would be lost.
+     */
+    private suspend fun join(inviteID: String, membershipID: String, key: JoinKey) {
         nodes.guestNode(membershipID)?.let { node ->
             val ahead = Claim.ahead(inviteID, store[membershipID], registry.apps)
             // One ahead waits for another name, whose rename carries this on: it waits joining, as [start] leaves it.
             if (ahead.any { it.nameTaken == true }) return
             if (ahead.isNotEmpty()) {
                 log("invite $inviteID waits for the claims before it")
-                return fail(inviteID, membershipID, JoinError.Network, node)
+                return fail(inviteID, membershipID, key, JoinError.Network, node)
             }
         }
         store[membershipID]?.takeIf { Claim.registersAgain(inviteID, it, registry.apps) }?.let {
             // Registered again with the group's key, its node is a new device.
             log("$membershipID: no app and no other claim, registering again for group invite $inviteID")
             nodes.guestNode(membershipID)?.let { node ->
-                if (!node.logOutAndForget(untilStuck = true)) return fail(inviteID, membershipID, JoinError.Stuck, node)
+                if (!node.logOutAndForget(untilStuck = true)) return fail(inviteID, membershipID, key, JoinError.Stuck, node)
             }
             store.update(membershipID) { it.copy(joined = false) }
         }
         val invite = pendingInvite(inviteID, membershipID)
         val node = nodes.guestNode(membershipID)
         if (invite == null || node == null) {
-            setPhase(inviteID, membershipID, null)
+            setPhase(key, null)
             return
         }
         // With no network, waiting can't help: it says so now, and tries again as Ovenlight comes to the front.
-        if (!isOnline()) return fail(inviteID, membershipID, JoinError.Network, node)
+        if (!isOnline()) return fail(inviteID, membershipID, key, JoinError.Network, node)
         // Put this invite's key first, and restart a node started with another.
         val membership = store[membershipID]
         if (membership != null && !membership.joined && membership.pendingClaims.firstOrNull()?.invite?.invite != inviteID) {
@@ -386,20 +391,20 @@ class GuestManager(
             delay(500)
         }
         if (pendingInvite(inviteID, membershipID) == null) {
-            setPhase(inviteID, membershipID, null) // canceled by the person
+            setPhase(key, null) // canceled by the person
             return
         }
-        if (up != null) return fail(inviteID, membershipID, up.registering(group = invite.isGroup), node)
+        if (up != null) return fail(inviteID, membershipID, key, up.registering(group = invite.isGroup), node)
         // The key must have put the node in the network the invite names; a link that pairs
         // someone's app with another network's key would otherwise claim there.
         val suffix = node.magicDNSSuffix()
         when (val landing = Claim.landing(invite, suffix, registeredNow = !wasJoined)) {
             Claim.Landing.InNetwork -> Unit
-            Claim.Landing.Unknown -> return fail(inviteID, membershipID, JoinError.Network, node)
+            Claim.Landing.Unknown -> return fail(inviteID, membershipID, key, JoinError.Network, node)
             is Claim.Landing.Elsewhere -> {
                 log("invite $inviteID names ${invite.networkDomain} but the node is in ${suffix.orEmpty()}")
                 if (landing.leave) node.logOutAndForget()
-                return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                return fail(inviteID, membershipID, key, JoinError.WrongNetwork, node)
             }
         }
         // Only a node that started with no saved login registered with this invite's key: one that
@@ -407,11 +412,16 @@ class GuestManager(
         val registered = node.registeredWith == invite.key
         store.update(membershipID) { it.copy(joined = true).registered(inviteID, registered) }
 
-        setPhase(inviteID, membershipID, JoinPhase.Claiming)
         val apps = registry.apps.filter { it.membershipID == membershipID }.map { it.host }
         val status = node.readStatus()
         val through = Claim.through(invite, apps, status)
         if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
+        // One stopped while the status was read never shows Claiming, and sends no claim.
+        if (pendingInvite(inviteID, membershipID) == null) {
+            setPhase(key, null)
+            return
+        }
+        setPhase(key, JoinPhase.Claiming)
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID, status)
         val pending = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
@@ -420,7 +430,7 @@ class GuestManager(
         // is added once it has, so it opens.
         if (outcome is Claim.Step.Claimed && through.isNotEmpty()) waitForPeer(node, invite.host, timeoutMillis = 30_000)
         if (pendingInvite(inviteID, membershipID) == null) {
-            setPhase(inviteID, membershipID, null) // canceled while claiming; nothing is added
+            setPhase(key, null) // canceled while claiming; nothing is added
             return
         }
         when (outcome) {
@@ -431,32 +441,32 @@ class GuestManager(
                 }
                 val names = outcome.response.names(invite, kept)
                 val here = registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host && !it.isStarter }
-                if (AppRegistry.isShared(registry.apps, invite.host, outside = membershipID)) return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                if (AppRegistry.isShared(registry.apps, invite.host, outside = membershipID)) return fail(inviteID, membershipID, key, JoinError.WrongNetwork, node)
                 // A starter app for the host, whichever invite opened it, is the one returned. One
                 // that couldn't be saved keeps the claim, which the connector answers again.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
-                    ?: return fail(inviteID, membershipID, JoinError.Network, node)
+                    ?: return fail(inviteID, membershipID, key, JoinError.Network, node)
                 // A `removed` sealed to its old key before this claim, as a deferred wake or the
                 // relay can still bring, would otherwise end access just given again.
                 if (here) renewPushKey(app)
                 store.update(membershipID) { it.claimed(invite, names.owner, outcome.response.name) }
                 log("claimed ${invite.host}")
-                setPhase(inviteID, membershipID, JoinPhase.Joined(app.id))
+                setPhase(key, JoinPhase.Joined(app.id))
                 node.rediscover()
             }
-            is Claim.Step.Failed -> fail(inviteID, membershipID, outcome.error, node)
+            is Claim.Step.Failed -> fail(inviteID, membershipID, key, outcome.error, node)
             Claim.Step.NameTaken -> {
                 val taken = pending?.name.orEmpty()
                 log("invite $inviteID: the name is taken")
                 store.update(membershipID) { it.nameTaken(inviteID) }
-                setPhase(inviteID, membershipID, JoinPhase.NameTaken(taken))
+                setPhase(key, JoinPhase.NameTaken(taken))
                 Notice.nameTaken(taken, invite, screenShown = router.showsInvite(JoinKey(invite)))?.let { notice ->
                     show(notice)
                 }
             }
             Claim.Step.Retry -> {
                 openStarter(inviteID, membershipID, node.readStatus())
-                fail(inviteID, membershipID, JoinError.Network, node)
+                fail(inviteID, membershipID, key, JoinError.Network, node)
             }
         }
     }
@@ -488,13 +498,14 @@ class GuestManager(
         ) ?: starters.removeCopy(starter.storeID)
     }
 
-    private suspend fun fail(inviteID: String, membershipID: String, joinError: JoinError, node: MembershipNode) {
+    private suspend fun fail(inviteID: String, membershipID: String, key: JoinKey, joinError: JoinError, node: MembershipNode) {
         // Offline, being online is the first thing to fix.
         val error = if (isOnline()) joinError.onNode(lockedOut = node.isLockedOut) else joinError
         log("invite $inviteID failed: $error")
         val invite = pendingInvite(inviteID, membershipID)
         val failure = JoinFailure.of(error, invite, membershipID, registry.apps)
-        setPhase(inviteID, membershipID, failure.phase)
+        // One stopped meanwhile says nothing.
+        setPhase(key, if (invite == null) null else failure.phase)
         // A node that never joined shouldn't sit on a refused or unused key; the next start
         // registers with the next invite's key.
         if (store[membershipID]?.joined == false) node.stop()

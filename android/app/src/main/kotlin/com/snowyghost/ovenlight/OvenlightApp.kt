@@ -772,13 +772,15 @@ class Router(
         fun item(key: String) = items.firstOrNull { removingPercentEncoding(it[0]) == key }?.getOrNull(1)?.let(::removingPercentEncoding)
         val id = item("id")
         val name = item("app")?.takeIf { opensByName }
-        pendingPage = null
-        waitingSince = null
-        pending = when {
+        val wanted: (WebApp) -> Boolean = when {
             id != null -> { app -> app.id.toString() == id }
             name != null -> { app -> sameName(app.name, name) }
+            // A link that opens nothing changes nothing: a notification's app still opens at its page.
             else -> return
         }
+        pendingPage = null
+        waitingSince = null
+        pending = wanted
         appsChanged(apps())
     }
 
