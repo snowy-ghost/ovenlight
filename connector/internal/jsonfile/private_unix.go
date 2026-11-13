@@ -12,15 +12,16 @@ import (
 	"syscall"
 )
 
-// Owns reports whether uid owns f, judged by the file opened rather than by a name looked
-// up again.
-func Owns(f *os.File, uid int) (bool, error) {
+// OwnsAlone reports whether uid owns f and f has no other name, judged by the file opened
+// rather than by a name looked up again. A second name is a hard link, which another
+// account can make to a file it doesn't own.
+func OwnsAlone(f *os.File, uid int) (bool, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return false, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && int64(st.Uid) == int64(uid), nil
+	return ok && int64(st.Uid) == int64(uid) && st.Nlink == 1, nil
 }
 
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.

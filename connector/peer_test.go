@@ -3,10 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -40,8 +38,8 @@ func TestSandboxKind(t *testing.T) {
 
 // A command refuses a state folder others can write into, and leaves it as it is: there
 // another account or a sandboxed program could put a socket of its own in the connector's
-// place. On Windows the connector refuses it too, and doesn't label it. On macOS and Linux
-// it makes the folder its own instead (TestDaemonMakesItsFolderPrivate).
+// place. The connector refuses it too, makes nothing in it, and on Windows doesn't label
+// it.
 func TestStateFolderOthersCanWrite(t *testing.T) {
 	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
 	if err != nil {
@@ -58,9 +56,6 @@ func TestStateFolderOthersCanWrite(t *testing.T) {
 	if _, err := callDaemon(filepath.Join(state, "not-made"), "status", time.Second); !errors.Is(err, errDaemonDown) {
 		t.Errorf("a folder not made yet: %v, want %v", err, errDaemonDown)
 	}
-	if runtime.GOOS != "windows" {
-		return
-	}
 	label := labelOf(t, state)
 	stopped := make(chan error, 1)
 	go func() { stopped <- runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false) }()
@@ -72,8 +67,8 @@ func TestStateFolderOthersCanWrite(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the connector started in the folder")
 	}
-	if _, err := os.Stat(socketPath(state)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the connector made its socket: %v", err)
+	if made, err := os.ReadDir(state); err != nil || len(made) != 0 {
+		t.Errorf("the connector made %v in the folder (%v)", made, err)
 	}
 	if now := labelOf(t, state); now != label {
 		t.Errorf("the connector labeled the folder it refused: %q, was %q", now, label)

@@ -1041,6 +1041,7 @@ func backendLogger(path string) (*restartingFile, func(string, ...any)) {
 type restartingFile struct {
 	path   string
 	max    int64
+	flag   int // added to each open's flags
 	mu     sync.Mutex
 	f      *os.File
 	size   int64
@@ -1048,7 +1049,7 @@ type restartingFile struct {
 }
 
 func (r *restartingFile) open(flag int) error {
-	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|flag, 0o600)
+	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|r.flag|flag, 0o600)
 	if err != nil {
 		return err
 	}

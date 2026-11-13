@@ -888,19 +888,21 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
 
-// ownFolder makes the owner's state folder, or default config folder, theirs alone, as
-// install.sh and MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as
-// they are. The folders hold the credentials, and no one else can then reach the control
-// socket in the moment between its bind and its chmod. Only the connector does: a command
-// changes nothing. Another user's folder refuses the change, and the check after it
-// refuses the folder. Root, who could change it, and Windows, whose modes mean nothing,
-// leave it alone.
+// ownFolder makes the owner's state folder, app log folder or default config folder
+// theirs alone, as install.sh and MkdirPrivate make it, where only its mode lets others
+// read or enter it, and leaves its setuid, setgid and sticky bits as they are. The folders
+// hold the credentials, and no one else can then reach the control socket in the moment
+// between its bind and its chmod. Only the connector does: a command changes nothing.
+// A folder others could write into, which CheckFolderOf refuses, is left as it is for the
+// check after it to refuse as found: what it holds may not be the owner's, and a folder
+// mended and used would use it. Root, who could change it, and Windows, whose modes mean
+// nothing, leave it alone.
 func ownFolder(dir string) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		return
 	}
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm()&0o077 == 0 {
+	if err != nil || info.Mode().Perm()&0o077 == 0 || jsonfile.CheckFolderOf(dir, os.Geteuid()) != nil {
 		return
 	}
 	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o077
@@ -909,18 +911,21 @@ func ownFolder(dir string) {
 	}
 }
 
-// readyStateFolder is each start's check of its state folder, and of an app log folder of
-// its own, which it makes first: made the owner's alone where ownFolder can, and refused
-// where stateFolderPrivate still finds others can write or read.
+// readyStateFolder is each start's check of its state folder and its app log folder, which
+// it makes once the state folder passes, so nothing is made in a refused one: made the
+// owner's alone where ownFolder can, and refused where stateFolderPrivate finds others can
+// write or read.
 // An update runs it before its swap, since a release refused here would only roll back.
 // That is the running release's check, so a swap refuses only where this release couldn't
 // restart either.
 func readyStateFolder(stateDir string) error {
 	ownFolder(stateDir)
-	if logs := separateLogDir(stateDir); logs != "" {
-		os.MkdirAll(logs, 0o700) // a failure leaves it to the app's start to log
-		ownFolder(logs)
+	if err := stateFolderAlone(stateDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	logs := appLogDir(stateDir)
+	os.MkdirAll(logs, 0o700) // a failure leaves it to the app's start to log
+	ownFolder(logs)
 	return stateFolderPrivate(stateDir)
 }
 
@@ -936,25 +941,28 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // refuses one whose access list lets them read it, since the node keys and the store proof
 // in its files would take an inheritable entry whatever their modes.
 //
-// It judges an app log folder of its own the same way, the state folder missing or not,
-// since logs reads it either way: what the apps print there can include their secrets,
-// and an account that could write into it could plant a record of a process group for the
-// connector to end, though endOrphans and strayGroup judge the folder they read records
-// from themselves (recordFolder). Inside the state folder, the state folder's judgment
-// covers it.
+// It judges the app log folder the same way, inside the state folder or not, and the state
+// folder missing or not, since logs reads it either way: what the apps print there can
+// include their secrets, and an account that could write into it could plant a record of a
+// process group for the connector to end, or a link for the app's output to be written
+// through. A state folder that passes says nothing about the folders in it.
 func stateFolderPrivate(stateDir string) error {
-	err := folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
-		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
+	err := stateFolderAlone(stateDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if logs := separateLogDir(stateDir); logs != "" {
-		if err := folderPrivate(logs, ", so another account could have the connector end your programs: make the folder yours alone",
-			", so another account could read what your apps print, which can include their secrets: make the folder yours alone"); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	if err := folderPrivate(appLogDir(stateDir), ", so another account could have the connector end your programs: make the folder yours alone",
+		", so another account could read what your apps print, which can include their secrets: make the folder yours alone"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return err
+}
+
+// stateFolderAlone is stateFolderPrivate's judgment of the state folder without its log
+// folder.
+func stateFolderAlone(stateDir string) error {
+	return folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
+		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
 }
 
 // folderPrivate is stateFolderPrivate's refusal of dir, with what to add for an account

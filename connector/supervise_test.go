@@ -1056,23 +1056,28 @@ func TestCloseStopsAnAppAReloadIsRestarting(t *testing.T) {
 	}
 }
 
-// A record in an app log folder others can write into is acted on by no one, wherever the
-// folder is: inside a state folder that passes, here 0711 with logs at 0777, as much as
-// outside one. Another account could have planted it to have the connector end the
-// owner's programs, so the start ends no group, and status shows none.
+// A log folder at 0777 inside a state folder that passes is refused at the start with the
+// log folder's sentence, and left as it was. Should the supervisors read it anyway, a
+// record there is acted on by no one: another account could have planted it to have the
+// connector end the owner's programs, so the start ends no group, and status shows none.
 func TestRecordsInAFolderOthersCanWriteAreIgnored(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root leaves the folder alone")
+	}
 	state := t.TempDir()
 	logs := appLogDir(state)
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for dir, mode := range map[string]os.FileMode{state: 0o711, logs: 0o777} {
-		if err := os.Chmod(dir, mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := stateFolderPrivate(state); err != nil {
+	want := openToOthers(t, logs) + ", so another account could have the connector end your programs: make the folder yours alone"
+	if err := stateFolderAlone(state); err != nil {
 		t.Fatalf("the state folder: %v", err)
+	}
+	if err := readyStateFolder(state); err == nil || err.Error() != want {
+		t.Errorf("the start: %v, want %s", err, want)
+	}
+	if info, err := os.Stat(logs); err != nil || info.Mode().Perm() != 0o777 {
+		t.Errorf("the log folder is %v (%v), want it left as it was", info.Mode(), err)
 	}
 	victim := exec.Command("sleep", "30")
 	newProcessGroup(victim)
@@ -1135,6 +1140,40 @@ func TestRecordThatIsNoFile(t *testing.T) {
 	}
 }
 
+// A link planted as an app's log or its record, as another account could while the folder
+// let it, is never written through to the file it names: the app runs with its output
+// unkept, and the record is written as a new file in the link's place.
+func TestLinksPlantedAsTheLogAndRecord(t *testing.T) {
+	s, dir := testSupervisors(t, quick)
+	elsewhere := t.TempDir()
+	for _, name := range []string{"log", "record"} {
+		writeFile(t, filepath.Join(elsewhere, name), "the owner's")
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "log"), filepath.Join(s.logDir, "coach.log")); err != nil {
+		t.Fatal(err)
+	}
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}})
+	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
+	record := filepath.Join(s.logDir, "coach.pid")
+	if err := os.Symlink(filepath.Join(elsewhere, "record"), filepath.Join(s.logDir, "notes.pid")); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := procStatus(s, "coach")
+	if err := writeGroupRecord(filepath.Join(s.logDir, "notes.pid"), st.PID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"log", "record"} {
+		if got := readFile(t, filepath.Join(elsewhere, name)); got != "the owner's" {
+			t.Errorf("written through the planted %s: %q", name, got)
+		}
+	}
+	for _, p := range []string{record, filepath.Join(s.logDir, "notes.pid")} {
+		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("%s: %v (%v), want a regular file", p, info, err)
+		}
+	}
+}
+
 // An app log folder that is a link is judged by the folder it leads to, which the start,
 // logs and the records' writes all use: an orphan recorded there is ended, unless others
 // can write into that folder.
@@ -1186,7 +1225,8 @@ func TestRecordsThroughALinkedLogFolder(t *testing.T) {
 
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
 // one ends those whose leader is still the recorded process, and only those, from records
-// its own account made: one another account planted is removed and acted on by no one.
+// its own account made with no other name: one another account planted, or a link another
+// account made to the owner's record, is removed and acted on by no one.
 func TestEndOrphans(t *testing.T) {
 	logDir := t.TempDir()
 	group := func() int {
@@ -1211,11 +1251,16 @@ func TestEndOrphans(t *testing.T) {
 		}
 		return owns(f)
 	}
-	orphan, other, rebooted, older, planted := group(), group(), group(), group(), group()
-	for name, pid := range map[string]int{"coach.pid": orphan, "planted.pid": planted} {
+	orphan, other, rebooted, older, planted, linked := group(), group(), group(), group(), group(), group()
+	for name, pid := range map[string]int{"coach.pid": orphan, "planted.pid": planted, "linked.pid": linked} {
 		if err := writeGroupRecord(filepath.Join(logDir, name), pid); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The owner's own record, with a second name elsewhere: what a link to an old record
+	// would look like.
+	if err := os.Link(filepath.Join(logDir, "linked.pid"), filepath.Join(t.TempDir(), "elsewhere.pid")); err != nil {
+		t.Fatal(err)
 	}
 	// Another start time: a later process given the recorded pid.
 	data, _ := json.Marshal(groupRecord{PGID: other, Start: 1})
@@ -1235,7 +1280,7 @@ func TestEndOrphans(t *testing.T) {
 	os.WriteFile(filepath.Join(logDir, "notes-1.1.2.pid"), data, 0o600)
 	os.WriteFile(filepath.Join(logDir, "junk.pid"), []byte("{"), 0o600)
 	// While no connector runs, status says what the last one left running.
-	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes-1.1.2"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none"), strayGroup(logDir, "planted")}; !reflect.DeepEqual(got, []int{orphan, older, 0, 0, 0, 0, 0}) {
+	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes-1.1.2"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none"), strayGroup(logDir, "planted"), strayGroup(logDir, "linked")}; !reflect.DeepEqual(got, []int{orphan, older, 0, 0, 0, 0, 0, 0}) {
 		t.Errorf("strayGroup: %v, want the orphans, %d and %d, alone", got, orphan, older)
 	}
 	if got := processLine(appStatus{UnsupervisedPID: orphan}); got != fmt.Sprintf("still running from the last connector (pid %d), unsupervised", orphan) {
@@ -1251,8 +1296,8 @@ func TestEndOrphans(t *testing.T) {
 	if !groupAlive(other) || !groupAlive(rebooted) {
 		t.Error("a group whose leader isn't the recorded process was ended")
 	}
-	if !groupAlive(planted) {
-		t.Error("ended the group another account's record names")
+	if !groupAlive(planted) || !groupAlive(linked) {
+		t.Error("ended the group a planted or linked record names")
 	}
 	if left, _ := filepath.Glob(filepath.Join(logDir, "*.pid")); len(left) != 0 {
 		t.Errorf("records left: %v", left)

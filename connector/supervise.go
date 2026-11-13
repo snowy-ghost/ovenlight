@@ -81,15 +81,6 @@ func appLogDir(stateDir string) string {
 	return filepath.Join(stateDir, "logs")
 }
 
-// separateLogDir is the app log folder where it isn't inside the state folder, as the
-// installed connector's isn't on macOS, or "".
-func separateLogDir(stateDir string) string {
-	if logs := appLogDir(stateDir); logs != filepath.Join(stateDir, "logs") {
-		return logs
-	}
-	return ""
-}
-
 func appLogPath(stateDir, slug string) string {
 	return filepath.Join(appLogDir(stateDir), slug+".log")
 }
@@ -487,7 +478,7 @@ func (s *supervisors) start(app App) *supervisor {
 	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
 		p.logf("can't keep the app's output: %v", err)
 	} else {
-		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog}
+		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog, flag: noFollow}
 		if err := f.open(0); err != nil {
 			p.logf("can't keep the app's output: %v", err)
 		} else {
@@ -773,7 +764,17 @@ func writeGroupRecord(path string, pid int) error {
 		return err
 	}
 	data, _ := json.Marshal(groupRecord{PGID: pid, Start: start, Boot: bootID()})
-	return os.WriteFile(path, data, 0o600)
+	// A new file under the name, not whatever is there: a link someone left there would
+	// have the write land in the file it names.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 // bootID names this boot on Linux, whose start times count from the boot, so a record
@@ -905,9 +906,9 @@ func recordFolder(dir string) (*os.Root, error) {
 	return root, nil
 }
 
-// ownsRecord reports whether the connector's account owns a record it opened (see
-// jsonfile.Owns).
-var ownsRecord = func(f *os.File) (bool, error) { return jsonfile.Owns(f, os.Geteuid()) }
+// ownsRecord reports whether the connector's account owns a record it opened, and the
+// record has no other name (see jsonfile.OwnsAlone).
+var ownsRecord = func(f *os.File) (bool, error) { return jsonfile.OwnsAlone(f, os.Geteuid()) }
 
 // leads reports whether the recorded process is still running and leads its group. A
 // record with no boot, as 1.1.2 wrote, matches on its start time alone, as 1.1.2 did.

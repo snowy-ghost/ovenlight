@@ -283,12 +283,19 @@ func CheckFolderOf(dir string, _ int) error {
 	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", dir, who))
 }
 
-// Owns reports whether f's owner is one CheckFolderOf trusts: the current user, SYSTEM or
-// the Administrators group, which owns what a connector run with administrator rights
-// makes. It reads the owner through f's handle, not its name. Windows has no uid, so it
-// takes none.
-func Owns(f *os.File, _ int) (bool, error) {
-	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+// OwnsAlone reports whether f's owner is one CheckFolderOf trusts (the current user,
+// SYSTEM or the Administrators group, which owns what a connector run with administrator
+// rights makes) and f has no other name. It reads both through f's handle, not its name.
+// Windows has no uid, so it takes none.
+func OwnsAlone(f *os.File, _ int) (bool, error) {
+	h := windows.Handle(f.Fd())
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return false, err
+	} else if info.NumberOfLinks != 1 {
+		return false, nil
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}

@@ -16,6 +16,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// noFollow is nothing on Windows, whose open has no flag for it: making a file link there
+// takes the Create symbolic links right, an administrator's unless Developer Mode is on.
+const noFollow = 0
+
 // Windows has no process groups or login shell. An app's group is its process and every
 // process it started, found from the process list by parent, and its environment is the
 // connector's own, with what Windows keeps for the account read again (see loginEnv).

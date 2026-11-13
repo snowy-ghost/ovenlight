@@ -324,9 +324,9 @@ func TestSwapInChecksTheAppLogFolder(t *testing.T) {
 }
 
 // A log folder inside the state folder, as with --state, on Linux and for the development
-// connector, is judged with the state folder and no further: the answer is the state
-// folder's, as it was. Its records are judged where they're read, wherever the folder is
-// (TestRecordsInAFolderOthersCanWriteAreIgnored).
+// connector, is judged at the start as one outside it is: a state folder that passes says
+// nothing about the folders in it, and the log folder's own refusal names the command
+// that clears it.
 func TestLogFolderInsideTheStateFolder(t *testing.T) {
 	state := t.TempDir()
 	logs := appLogDir(state)
@@ -337,11 +337,16 @@ func TestLogFolderInsideTheStateFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	addEntry(t, logs, "everyone allow add_file,delete_child")
+	want := logFolderAdvice(logs, "write into", "another account could have the connector end your programs")
+	if err := readyStateFolder(state); err == nil || err.Error() != want {
+		t.Errorf("a log folder others can write into: %v, want %s", err, want)
+	}
+	runAdvice(t, "-RN", logs)
 	if err := readyStateFolder(state); err != nil {
-		t.Errorf("a state folder that passes: %v", err)
+		t.Errorf("after the advice: %v", err)
 	}
 	addEntry(t, state, "everyone allow read,file_inherit,directory_inherit")
-	want := state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
+	want = state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
 		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
 	if err := readyStateFolder(state); err == nil || err.Error() != want {
 		t.Errorf("a state folder refused: %v, want %s", err, want)

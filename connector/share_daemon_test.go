@@ -1791,8 +1791,10 @@ func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	}
 }
 
-// The default config folder is made the owner's alone at each load, as the state folder is
-// at each start, so a default install is never refused, whatever made its folder.
+// The default config folder is made the owner's alone at each load where only its mode
+// lets others read or enter it, as the state folder is at each start. One others could
+// write into is refused as found and left as it was: the commands in it may not be the
+// owner's.
 func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root and Windows leave the folder alone")
@@ -1805,7 +1807,7 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(d.configPath)
-	for _, mode := range []os.FileMode{0o775, 0o777} {
+	for _, mode := range []os.FileMode{0o755, 0o750} {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -1815,6 +1817,13 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
 			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
 		}
+	}
+	want := openToOthers(t, dir) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("0777: %v, want %s", err, want)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o777 {
+		t.Errorf("0777: the folder is %v (%v), want it left as it was", info.Mode(), err)
 	}
 }
 
