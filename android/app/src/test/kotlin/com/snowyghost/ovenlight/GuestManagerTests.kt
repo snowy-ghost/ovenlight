@@ -130,7 +130,7 @@ class GuestManagerTests {
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
         deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(), io: CoroutineDispatcher? = null,
-        main: CoroutineDispatcher? = null,
+        main: CoroutineDispatcher? = null, wiping: (String) -> Unit = {},
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -139,7 +139,7 @@ class GuestManagerTests {
             clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
             scope, io ?: dispatcher, { testScheduler.currentTime }, {},
         )
-        val registry = offlineRegistry(ovenlight, forgetPush)
+        val registry = offlineRegistry(ovenlight, forgetPush, wiping = wiping)
         val router = Router()
         val guests = GuestManager(
             nodes, registry, router, scope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
@@ -379,6 +379,18 @@ class GuestManagerTests {
         assertNull("the notice waits for the app to go", s.guests.notice.value)
         s.router.appDismissed()
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
+    }
+
+    /** Stopping sharing deletes the app's data store, and the copy kept with it, at once (KeepWarmTests has the copy). */
+    @Test
+    fun testRemovingASharedAppDeletesItsDataStore() = runTest {
+        val wiped = mutableListOf<String>()
+        val s = setup(wiping = { wiped += it })
+        val app = s.registry.addShared("Echo Board", "echo-board.tailabc123.ts.net", "echo-board", UUID.randomUUID().toString(), "Riley")!!
+        s.guests.accessEnded(listOf(app))
+        runCurrent()
+        assertTrue(s.registry.apps.isEmpty())
+        assertEquals(listOf("clear ${app.dataStoreID}", "delete ${app.dataStoreID}"), wiped)
     }
 
     /** Two shares ending together are each said: the second waits for the first to be answered. */

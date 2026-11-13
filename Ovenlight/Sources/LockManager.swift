@@ -5,8 +5,13 @@ import SwiftUI
 @MainActor
 final class LockManager: ObservableObject {
     @Published private(set) var isLocked: Bool {
-        didSet { if !isLocked { defaults.removeObject(forKey: Self.lockedByHandKey) } }
+        didSet {
+            if !isLocked { defaults.removeObject(forKey: Self.lockedByHandKey) }
+            if isLocked, !oldValue { didLock() }
+        }
     }
+    /// Runs as Ovenlight locks: every page's microphone and camera stop, so none runs under the lock.
+    var didLock: @MainActor () -> Void = { WebViewPool.shared.stopCapture() }
     @Published private(set) var isAuthenticating = false
     @Published var lastError: String?
     /// This iPhone has no passcode, so there is nothing to unlock with and Ovenlight stays

@@ -405,6 +405,12 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(values.isExcludedFromBackup, true)
     }
 
+    /// A share waiting for its app can be read only while the iPhone is unlocked. The simulator
+    /// reports no file protection, so this reads the options the hand-off is written with.
+    func testAWaitingShareIsUnreadableWhileLocked() {
+        XCTAssertTrue(ShareHandoff.writeOptions.contains(.completeFileProtection))
+    }
+
     func testAShareGoesAfter24Hours() throws {
         let handoff = handoff()
         try handoff.write(ShareItem(text: "Soup"))

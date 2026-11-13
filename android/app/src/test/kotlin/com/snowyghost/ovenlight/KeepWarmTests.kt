@@ -1175,6 +1175,7 @@ class KeepWarmTests {
         assertNotEquals(app.dataStoreID, newID)
         assertEquals("a mailbox copy for Sam would come in", "guest:p-annie", shared.person(newID))
         assertNull(shared.person(app.dataStoreID))
+        assertFalse("the copy outlived the data it was cleared with", shared.exists(app.dataStoreID))
     }
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
