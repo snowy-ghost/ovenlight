@@ -140,9 +140,6 @@ func (n *appNode) adminHandler() http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d != nil {
-			defer d.noteRequest()()
-		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		var c caller
@@ -159,6 +156,9 @@ func (n *appNode) adminHandler() http.Handler {
 		if !ok || c.Role != RoleOwner {
 			writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner only")
 			return
+		}
+		if d != nil {
+			defer d.noteRequest()()
 		}
 		rec.Header().Set(versionHeader, version())
 		switch {

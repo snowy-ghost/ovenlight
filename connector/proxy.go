@@ -152,9 +152,6 @@ func fromAppPage(r *http.Request) bool {
 // invite, serves ovenlight.json itself and proxies everything else to the app with
 // verified identity headers.
 func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if n.host != nil {
-		defer n.host.noteRequest()()
-	}
 	start := time.Now()
 	rec := &statusRecorder{ResponseWriter: w}
 	var c caller
@@ -188,6 +185,9 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer done()
 	}
 	n.decide(&c)
+	if n.host != nil && (c.Role == RoleOwner || c.Role == RoleGuest) {
+		defer n.host.noteRequest()() // only an admitted caller holds the updater back
+	}
 	switch {
 	case r.URL.Path == claimPath && (c.Role == RoleUnclaimed || c.Role == RoleGuest) && n.host != nil:
 		n.host.handleClaim(rec, r, c.Identity, n.App())

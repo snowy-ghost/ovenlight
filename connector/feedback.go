@@ -262,6 +262,19 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 	writeJSON(w, http.StatusOK, feedbackSentView{ID: fb.ID})
 }
 
+// sweepScreenshots removes the files in the feedback folder that no record in st names: a
+// screenshot is written before its record is saved, so a crash in between, or a save that
+// failed, leaves one the inbox's bound doesn't count. Only the connector's start runs it,
+// before any feedback can arrive.
+func sweepScreenshots(stateDir string, st *sharingState) {
+	entries, _ := os.ReadDir(feedbackDir(stateDir))
+	for _, e := range entries {
+		if !slices.ContainsFunc(st.Feedback, func(f Feedback) bool { return f.Screenshot == e.Name() }) {
+			os.Remove(filepath.Join(feedbackDir(stateDir), e.Name()))
+		}
+	}
+}
+
 // screenshotPath returns where a feedback item's screenshot is stored, refusing names
 // that aren't plain file names.
 func screenshotPath(stateDir string, fb Feedback) (string, bool) {

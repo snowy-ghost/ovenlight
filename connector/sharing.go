@@ -247,6 +247,7 @@ func openSharing(stateDir string) (*sharing, error) {
 	if err != nil {
 		return nil, err
 	}
+	sweepScreenshots(stateDir, &st)
 	sh := &sharing{path: sharingPath(stateDir), st: st, now: time.Now}
 	if st.OpenedSince.IsZero() {
 		// Saved with the first sync when there are guests to note, else with the first change.

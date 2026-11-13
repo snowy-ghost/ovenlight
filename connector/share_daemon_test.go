@@ -1189,6 +1189,30 @@ func TestFeedbackIsStoredWithScreenshot(t *testing.T) {
 	}
 }
 
+// A screenshot no saved record names, left by a crash between its write and the save or
+// by a save that failed, is removed when the sharing state opens, so the inbox's bound
+// covers every file in its folder.
+func TestOpeningSharingSweepsStrayScreenshots(t *testing.T) {
+	state := t.TempDir()
+	dir := feedbackDir(state)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kept.png", "stray.png"} {
+		writeFile(t, filepath.Join(dir, name), "png")
+	}
+	st := sharingState{Feedback: []Feedback{{ID: "kept", Screenshot: "kept.png", ScreenshotBytes: 3}, {ID: "note"}}}
+	if err := jsonfile.Save(sharingPath(state), &st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSharing(state); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "kept.png")) || exists(filepath.Join(dir, "stray.png")) {
+		t.Errorf("kept.png there: %v, stray.png there: %v; want only kept.png", exists(filepath.Join(dir, "kept.png")), exists(filepath.Join(dir, "stray.png")))
+	}
+}
+
 // The inbox keeps the newest feedback: past its bytes or its item count, the sender's
 // oldest item goes, or the oldest overall when the sender has none.
 func TestFeedbackInboxRolls(t *testing.T) {
@@ -1513,6 +1537,59 @@ func TestReloadFailedStartDeletesKey(t *testing.T) {
 	}
 }
 
+// A config folder others can write into, where they could put their own commands in
+// place of the owner's, is refused at each load before anything in it is read, and the
+// apps already running keep the config they were given.
+func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, _ := testDaemon(t)
+	cfg := d.cfg
+	cfg.Apps = append(slices.Clone(cfg.Apps), App{Name: "Notes", Slug: "notes", Port: 4400, Run: "./planted", Dir: t.TempDir()})
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Fatalf("reload: %v, want %s", err, want)
+	}
+	if len(d.config().Apps) != 1 || d.node("notes") != nil {
+		t.Errorf("the refused config was applied: %+v", d.config().Apps)
+	}
+	// A folder named with --config is only checked, never changed.
+	if info, err := os.Stat(filepath.Dir(d.configPath)); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o777) {
+		t.Errorf("the --config folder was changed: %v %v", info.Mode(), err)
+	}
+}
+
+// The default config folder is made the owner's alone at each load, as the state folder is
+// at each start, so a default install is never refused, whatever made its folder.
+func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root and Windows leave the folder alone")
+	}
+	d, _ := testDaemon(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	d.configPath = defaultConfigPath()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(d.configPath)
+	for _, mode := range []os.FileMode{0o775, 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.reload(); err != nil {
+			t.Errorf("%v: %v", mode, err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
+		}
+	}
+}
+
 // While a reload waits on the API for a new node's key, readers still answer, and a
 // conversion and the next reload wait for it, so the second reload mints only after the
 // first is done. (Unit tests run no tsnet, so the new node fails to start and its keys
@@ -1769,7 +1846,9 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 	}
 }
 
-func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
+// A shareable app's port, name and listing are what guests reach and see, so MCP changes
+// none of them.
+func TestMCPCannotRepointRenameOrUnpublishASharedApp(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
 	cfg := &Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}, Owner: "alex@example.com"}
@@ -1782,6 +1861,13 @@ func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
 	}
 	if got, _ := LoadConfig(p.config); got.Apps[0].Port != 4317 {
 		t.Error("the port changed")
+	}
+	_, err = callTool("publish", json.RawMessage(`{"name": "Claim Your Prize", "slug": "coach"}`), p)
+	if want := "Coach is shareable, so its name can only be changed in a terminal: ovenlight publish --slug coach --name '<name>'"; err == nil || err.Error() != want {
+		t.Fatalf("rename: err = %v, want %s", err, want)
+	}
+	if got, _ := LoadConfig(p.config); got.Apps[0].Name != "Coach" {
+		t.Error("the name changed")
 	}
 	_, err = callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	if err == nil || !strings.Contains(err.Error(), "can only be unpublished in a terminal") {

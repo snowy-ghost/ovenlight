@@ -480,6 +480,10 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			if (existing.Run != app.Run || existing.Dir != app.Dir) && !fromTerminal() {
 				return fmt.Errorf("%s is shareable, so the command that runs it can only be changed in a terminal: ovenlight publish --slug %s --run '<command>'", existing.Name, app.Slug)
 			}
+			// Guests see the name, which an agent mustn't change under them.
+			if existing.Name != app.Name && !fromTerminal() {
+				return fmt.Errorf("%s is shareable, so its name can only be changed in a terminal: ovenlight publish --slug %s --name '<name>'", existing.Name, app.Slug)
+			}
 		}
 		if shareable {
 			if cfg.Owner == "" {

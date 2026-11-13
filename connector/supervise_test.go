@@ -809,12 +809,12 @@ func TestMCPCannotSetACommand(t *testing.T) {
 	if got, _ := LoadConfig(p.config); len(got.Apps) != 1 || got.Apps[0] != coach {
 		t.Errorf("the apps changed: %+v", got.Apps)
 	}
-	// Leaving run out keeps it, so renaming the app still works.
-	out, err := callTool("publish", json.RawMessage(fmt.Sprintf(`{"port": %d, "name": "Interview Coach", "slug": "coach"}`, coach.Port)), p)
+	// Leaving run out keeps it, so republishing the app still works.
+	out, err := callTool("publish", json.RawMessage(fmt.Sprintf(`{"port": %d, "name": "Coach", "slug": "coach"}`, coach.Port)), p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := LoadConfig(p.config); got.Apps[0].Run != "npm start" || got.Apps[0].Name != "Interview Coach" {
+	if got, _ := LoadConfig(p.config); got.Apps[0].Run != "npm start" {
 		t.Errorf("the app is %+v", got.Apps[0])
 	}
 	if note := out.(*publishResult).Note; strings.Contains(note, "--run") {
@@ -825,7 +825,7 @@ func TestMCPCannotSetACommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, _ := LoadConfig(p.config); got.Apps[0].Port != coach.Port || got.Apps[0].Name != "Coach" {
-		t.Errorf("renamed without a port: %+v", got.Apps[0])
+		t.Errorf("republished without a port: %+v", got.Apps[0])
 	}
 	if tool := mcpTools[slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == "publish" })]; !reflect.DeepEqual(tool.InputSchema["required"], []string{"name"}) {
 		t.Errorf("publish requires %v", tool.InputSchema["required"])

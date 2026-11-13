@@ -185,6 +185,30 @@ func TestSwapInChecksTheStateFolder(t *testing.T) {
 	}
 }
 
+// A config folder others can write into, which the release's first load would refuse,
+// fails the update with that sentence on every system, and nothing is swapped, so an
+// update never leaves the owner with a connector that serves nothing.
+func TestSwapInChecksTheConfigFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, installed, next := swapRig(t)
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	u := &updater{d: d, now: time.Now, swap: d.swapIn}
+	u.apply(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest})
+	if f := u.st.Failed; f == nil || f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+	if readFile(t, installed) != "old" || exists(prevBinary(installed)) || exists(filepath.Join(d.stateDir, updateTrialFile)) {
+		t.Error("something was swapped or left behind")
+	}
+	select {
+	case <-d.exits:
+		t.Error("an exit")
+	default:
+	}
+}
+
 // A release that doesn't run here, or says it's another version, isn't swapped in, and
 // nothing is left behind.
 func TestSwapInRefuses(t *testing.T) {
