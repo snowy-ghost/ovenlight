@@ -12692,6 +12692,38 @@ func TestMailboxAMovedPhonesRequestInFlightIsNotTheOldPersons(t *testing.T) {
 	}
 }
 
+// Feedback the moved phone was still sending as Sam lands as its new person's, as the
+// feedback it sent before the move does.
+func TestMailboxAMovedPhonesFeedbackInFlightIsItsNewPersons(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	n := s.d.node("coach")
+	whoIsAs(n, kimDev)
+	body, upload := io.Pipe()
+	served := make(chan struct{})
+	go func() {
+		n.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://"+cmp.Or(n.DNSName(), "coach.tail1.ts.net")+feedbackPath, body))
+		close(served)
+	}()
+	upload.Write([]byte(`{"note": `)) // returns once the handler, past deciding who calls, reads it
+	res, err := s.d.moveDevice("nKim", guestRef{To: "Max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload.Write([]byte(`"hi"}`))
+	upload.Close()
+	<-served
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	if fb := s.d.sh.st.Feedback; len(fb) != 1 || fb[0].UserID != "guest:"+res.Person || fb[0].From != "Max" {
+		t.Errorf("the feedback is %+v, want Max's", fb)
+	}
+}
+
 // relayPace and relayDayEnd are paceOf and dayEnd on the fake relay's own clock, the Date
 // it serves.
 func relayPace(t time.Time) time.Time   { return mailbox.Wire(paceOf(mailbox.RelayDate(t))) }
