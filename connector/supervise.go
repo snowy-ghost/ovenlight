@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -15,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // The connector can keep an app's own process running, so the app outlives the terminal
@@ -791,13 +795,23 @@ var bootID = func() string {
 // belong to an unrelated process by now, and its group would be indistinguishable from
 // the app's. That misses little, since the leader is the sh that runs the app's command or
 // the app itself, which usually runs as long as the rest of its group.
+//
+// No record is read from a folder others could write into (see recordFolder).
 func (s *supervisors) endOrphans() {
-	records, _ := filepath.Glob(filepath.Join(s.logDir, "*.pid"))
+	root, err := recordFolder(s.logDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	} else if err != nil {
+		log.Printf("ending no process group recorded in %s: %v", s.logDir, err)
+		return
+	}
+	defer root.Close()
+	records, _ := fs.Glob(root.FS(), "*.pid")
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for _, path := range records {
-		slug := strings.TrimSuffix(filepath.Base(path), ".pid")
-		data, err := os.ReadFile(path)
+	for _, name := range records {
+		slug, path := strings.TrimSuffix(name, ".pid"), filepath.Join(s.logDir, name)
+		data, err := root.ReadFile(name)
 		var rec groupRecord
 		if err == nil {
 			err = json.Unmarshal(data, &rec)
@@ -815,19 +829,49 @@ func (s *supervisors) endOrphans() {
 			log.Printf("[%s] ending process group %d, which a connector that didn't stop cleanly left running", slug, rec.PGID)
 			wg.Go(func() { endStrayGroup(rec.PGID, s.timings.grace) })
 		}
-		os.Remove(path)
+		root.Remove(name)
 	}
 }
 
 // strayGroup is the process group that <slug>.pid in logDir records, while its leader
-// still runs, or 0: what a connector that didn't stop cleanly left running.
+// still runs, or 0: what a connector that didn't stop cleanly left running. A folder
+// recordFolder refuses records none.
 func strayGroup(logDir, slug string) int {
-	data, err := os.ReadFile(filepath.Join(logDir, slug+".pid"))
+	root, err := recordFolder(logDir)
+	if err != nil {
+		return 0
+	}
+	defer root.Close()
+	data, err := root.ReadFile(slug + ".pid")
 	var rec groupRecord
 	if err != nil || json.Unmarshal(data, &rec) != nil || rec.PGID <= 1 || !leads(rec) {
 		return 0
 	}
 	return rec.PGID
+}
+
+// recordFolder opens the app log folder, whose records name process groups for the
+// connector to end, refusing it as jsonfile.OpenFolderOf does where another account could
+// write into it, inside the state folder or outside it: that account could plant a record
+// to have the connector end the owner's programs. The records are read through what it
+// returns, the folder judged.
+func recordFolder(dir string) (*os.Root, error) {
+	f, err := jsonfile.OpenFolderOf(dir, os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	judged, err := f.Stat()
+	opened, rootErr := root.Stat(".")
+	if err != nil || rootErr != nil || !os.SameFile(judged, opened) {
+		root.Close()
+		return nil, fmt.Errorf("%s changed as it was checked", dir)
+	}
+	return root, nil
 }
 
 // leads reports whether the recorded process is still running and leads its group. A

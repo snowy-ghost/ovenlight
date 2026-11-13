@@ -1057,6 +1057,55 @@ func TestCloseStopsAnAppAReloadIsRestarting(t *testing.T) {
 }
 
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
+// A record in an app log folder others can write into is acted on by no one, wherever the
+// folder is: inside a state folder that passes, here 0711 with logs at 0777, as much as
+// outside one. Another account could have planted it to have the connector end the
+// owner's programs, so the start ends no group, and status shows none.
+func TestRecordsInAFolderOthersCanWriteAreIgnored(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("modes mean nothing on Windows")
+	}
+	state := t.TempDir()
+	logs := appLogDir(state)
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]os.FileMode{state: 0o711, logs: 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stateFolderPrivate(state); err != nil {
+		t.Fatalf("the state folder: %v", err)
+	}
+	victim := exec.Command("sleep", "30")
+	newProcessGroup(victim)
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { victim.Wait(); close(ended) }()
+	t.Cleanup(func() { signalGroup(victim.Process.Pid, true); <-ended })
+	record := filepath.Join(logs, "coach.pid")
+	if err := writeGroupRecord(record, victim.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if got := strayGroup(logs, "coach"); got != 0 {
+		t.Errorf("strayGroup: %d, want none", got)
+	}
+	s := newSupervisors(logs)
+	s.timings = quick
+	s.endOrphans()
+	select {
+	case <-ended:
+		t.Error("ended the planted group")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Errorf("the record: %v", err)
+	}
+}
+
 // one ends those whose leader is still the recorded process, and only those.
 func TestEndOrphans(t *testing.T) {
 	logDir := t.TempDir()

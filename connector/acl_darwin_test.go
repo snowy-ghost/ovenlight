@@ -325,7 +325,8 @@ func TestSwapInChecksTheAppLogFolder(t *testing.T) {
 
 // A log folder inside the state folder, as with --state, on Linux and for the development
 // connector, is judged with the state folder and no further: the answer is the state
-// folder's, as it was, since no other account reaches into a state folder that passes.
+// folder's, as it was. Its records are judged where they're read, wherever the folder is
+// (TestRecordsInAFolderOthersCanWriteAreIgnored).
 func TestLogFolderInsideTheStateFolder(t *testing.T) {
 	state := t.TempDir()
 	logs := appLogDir(state)

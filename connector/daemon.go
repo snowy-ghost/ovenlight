@@ -937,10 +937,11 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // in its files would take an inheritable entry whatever their modes.
 //
 // It judges an app log folder of its own the same way, the state folder missing or not,
-// since status and doctor read it either way: an account that could write into it could
-// plant a record of a process group for the connector to end (endOrphans), and what the
-// apps print there can include their secrets. Inside the state folder, the state folder's
-// judgment covers it.
+// since logs reads it either way: what the apps print there can include their secrets,
+// and an account that could write into it could plant a record of a process group for the
+// connector to end, though endOrphans and strayGroup judge the folder they read records
+// from themselves (recordFolder). Inside the state folder, the state folder's judgment
+// covers it.
 func stateFolderPrivate(stateDir string) error {
 	err := folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
 		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
