@@ -246,12 +246,18 @@ private struct JoinInviteView: View {
     /// What VoiceOver hears as joining moves on: the screen's title, and why it failed.
     private func announcement(for phase: JoinPhase?) -> String? {
         switch phase {
-        case .joining, .claiming: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
+        case .joining, .claiming: joining(phase)
         case .joined: ConnectionCopy.joined(added(phase)?.name ?? invite.name)
         case .failed(let error): "\(error.title(owner: invite.owner, app: invite.name)). \(error.message(owner: invite.owner, app: invite.name))"
         case .nameTaken(let taken): ConnectionCopy.nameTaken(taken)
         case nil: nil
         }
+    }
+
+    /// The title while joining runs: an app already here, joined again, by its own names.
+    private func joining(_ phase: JoinPhase?) -> String {
+        let app = added(phase)
+        return ConnectionCopy.joining(owner: app?.sharedBy ?? invite.owner, app: app?.name ?? invite.name)
     }
 
     private func layout(for phase: JoinPhase?) -> some View {
@@ -310,7 +316,7 @@ private struct JoinInviteView: View {
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(error.message(owner: invite.owner, app: invite.name))
             case (.joining, _), (.claiming, _):
-                title(ConnectionCopy.joining(owner: invite.owner, app: invite.name))
+                title(joining(phase))
                 detail(ConnectionCopy.joiningDetail)
                 ProgressView().padding(.top, 6)
             case (nil, .refused(let error)):
@@ -575,9 +581,10 @@ struct PendingInvitesBanner: View {
 
     private func row(_ invite: InviteLink) -> some View {
         HStack(spacing: 12) {
-            AppIconView(app: WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
+            let app = held(invite)
+            AppIconView(app: app ?? WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(invite.name).font(.subheadline.weight(.semibold))
+                Text(app?.name ?? invite.name).font(.subheadline.weight(.semibold))
                 Text(status(invite)).font(.footnote)
             }
             Spacer(minLength: 8)
@@ -607,8 +614,16 @@ struct PendingInvitesBanner: View {
         guests.phase(for: invite)?.stopReason(owner: invite.owner, app: invite.name)
     }
 
+    /// The app the invite is for, when the phone already holds it: a new invite to it waits
+    /// for its computer under the app's own names, as the join's screen shows it.
+    private func held(_ invite: InviteLink) -> WebApp? {
+        if case .alreadyAdded(let app) = guests.preflight(invite) { return app }
+        return nil
+    }
+
     private func status(_ invite: InviteLink) -> String {
-        stopReason(invite) ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
+        let app = held(invite)
+        return stopReason(invite) ?? ConnectionCopy.joining(owner: app?.sharedBy ?? invite.owner, app: app?.name ?? invite.name)
     }
 }
 

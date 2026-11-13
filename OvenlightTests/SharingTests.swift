@@ -1891,10 +1891,19 @@ final class GuestCleanupTests: XCTestCase {
     /// label and hint.
     @MainActor
     private func joinSheet(_ invite: InviteLink, registry: AppRegistry, title: String? = nil) async throws -> (labels: [String], hints: [String]) {
+        let title = title ?? ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name)
+        let found = try await accessibility(of: JoinFlowView(request: JoinRequest(invite: .success(invite)))
+            .environmentObject(registry).environmentObject(Router()), showing: title)
+        XCTAssertTrue(found.labels.contains(title), "the sheet is up: \(found.labels)")
+        return found
+    }
+
+    /// What VoiceOver finds in `root`, once a label holds `text`: each element's label and hint.
+    @MainActor
+    private func accessibility(of root: some View, showing text: String) async throws -> (labels: [String], hints: [String]) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
-            .environmentObject(registry).environmentObject(Router()))
+        window.rootViewController = UIHostingController(rootView: root)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func read(_ object: NSObject) -> (labels: [String], hints: [String]) {
@@ -1911,11 +1920,8 @@ final class GuestCleanupTests: XCTestCase {
             return (labels, hints)
         }
         let view = try XCTUnwrap(window.rootViewController?.view)
-        let title = title ?? ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name)
-        for _ in 0..<40 where !read(view).labels.contains(title) { try await Task.sleep(for: .milliseconds(50)) }
-        let found = read(view)
-        XCTAssertTrue(found.labels.contains(title), "the sheet is up: \(found.labels)")
-        return found
+        for _ in 0..<40 where !read(view).labels.contains(where: { $0.contains(text) }) { try await Task.sleep(for: .milliseconds(50)) }
+        return read(view)
     }
 
     /// A link that borrows the name of an owner whose apps the phone has, from another network,
@@ -1957,7 +1963,7 @@ final class GuestCleanupTests: XCTestCase {
     /// which its owner's computer gave, not as a second link to it says.
     @MainActor
     func testTheJoinSheetNamesAnAppAlreadyAddedAsTheAppHasIt() async throws {
-        let control = URL(string: "https://controlplane.tailscale.com")!
+        let control = URL(string: "http://127.0.0.1:9")!
         let first = InviteLink(control: control, key: "tskey-1", owner: "Riley", app: "echo-board", invite: UUID().uuidString,
                                host: "echo-board.taildef456.ts.net", name: "Echo Board", to: "Sam")
         let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
@@ -1979,22 +1985,40 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertTrue(sheet.labels.contains("Open Echo Board"), "\(sheet.labels)")
         XCTAssertFalse(sheet.labels.contains { $0.contains("Bank") }, "the link's names: \(sheet.labels)")
 
-        // Joining with it while the sheet shows ends as joined, the app being here, and
-        // VoiceOver hears the app's name too.
+        // Join Again while the sheet shows, held at its node's start: the sheet, the launcher's
+        // banner and VoiceOver name the app as the app has it while the join runs.
         var said: [String] = []
         let post = Announcer.post
         Announcer.post = { said.append(String($0.characters)) }
         defer { Announcer.post = post }
-        NetworkPath.shared.pretend(satisfied: false)
-        defer { NetworkPath.shared.pretend(satisfied: true) }
+        NetworkPath.shared.pretend(satisfied: true)
         addTeardownBlock { @MainActor in await GuestManager.shared.cancel(doctored) }
+        let node = try XCTUnwrap(NodeManager.shared.guestNode(membership.id))
+        let begun = FirstResult<Void>(), proceed = FirstResult<Void>()
+        node.front.beforeStart = { begun.offer(()); await proceed.value }
+        node.bringUp = { _ in throw URLError(.cannotConnectToHost) }
         let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene))
         window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(doctored)))
             .environmentObject(registry).environmentObject(Router()))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         for _ in 0..<40 where !GuestManager.shared.shownJoins.contains(.init(doctored)) { try await Task.sleep(for: .milliseconds(50)) }
-        await GuestManager.shared.accept(doctored)
+        let joining = Task { await GuestManager.shared.accept(doctored) }
+        await begun.value
+        XCTAssertEqual(GuestManager.shared.phase(for: doctored), .joining)
+        let words = ConnectionCopy.joining(owner: "Riley", app: "Echo Board")
+        let running = try await joinSheet(doctored, registry: registry, title: words)
+        XCTAssertFalse(running.labels.contains { $0.contains("Bank") }, "the link's names: \(running.labels)")
+        let banner = try await accessibility(of: PendingInvitesBanner(open: { _ in }).environmentObject(NodeManager.shared), showing: words)
+        XCTAssertTrue(banner.labels.contains { $0.contains("Echo Board") && $0.contains(words) }, "\(banner.labels)")
+        XCTAssertFalse(banner.labels.contains { $0.contains("Bank") }, "the link's names: \(banner.labels)")
+        for _ in 0..<40 where !said.contains(words) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(said.contains(words), "\(said)")
+        XCTAssertFalse(said.contains { $0.contains("Bank") }, "the link's names: \(said)")
+
+        // Its computer not answering, the join ends as joined, the app being here.
+        proceed.offer(())
+        await joining.value
         XCTAssertEqual(GuestManager.shared.phase(for: doctored), .joined(app.id))
         let joined = ConnectionCopy.joined("Echo Board")
         for _ in 0..<40 where !said.contains(joined) { try await Task.sleep(for: .milliseconds(50)) }
