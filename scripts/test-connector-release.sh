@@ -1849,6 +1849,18 @@ scenario_behindhead() {
   pass "the summary says the build is 2 commits behind master's head"
 }
 
+scenario_airrecords() {
+  fresh airrecords "the Air's check build reads the Air's history, never the records in its own ~/Sync"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  # A copy of the mini's records, as an import leaves, with a record no build could read.
+  mkdir "$dry/sync/releases/1.0.0"
+  echo '{}' > "$dry/sync/releases/1.0.0/promote-5.json"
+  run sign air1 1.1.0
+  pass "the Air built and signed past a record in its ~/Sync with no .base"
+}
+
 scenario_offline() {
   fresh offline "with origin out of reach, a pull goes on with the clone as it is, and nothing else does"
   keyfolder air1 paper1

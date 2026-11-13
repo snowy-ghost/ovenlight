@@ -76,8 +76,9 @@ version=
 case "$mode" in release | promote | pull) version="${1:?$usage}" ;; esac
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck disable=SC2034 # the lib reads it
-air=1
+# The lib reads it, here and in the check build's release-connector.sh, so both read this
+# Air's history.
+export air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
 # shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit or the mini moves its cursor.
