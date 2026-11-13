@@ -1669,6 +1669,63 @@ func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
 	}
 }
 
+// A config folder that wasn't there for the check but is there for the read was made in
+// between, perhaps by another account that can write into its parent, so neither the
+// config nor the credential in it is taken. A folder the connector makes for a first
+// publish is there for the check, so a first run loads as before.
+func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
+	d, f := testDaemon(t)
+	parent := t.TempDir()
+	d.configPath = filepath.Join(parent, "later", "config.json")
+	want := filepath.Dir(d.configPath) + " appeared after the connector checked it" + configFolderAdvice
+
+	// A prepared folder moves into place right after the check.
+	prepared := filepath.Join(t.TempDir(), "prepared")
+	planted := Config{Apps: []App{{Name: "Notes", Slug: "notes", Port: 4400, Run: "./planted", Dir: t.TempDir()}}}
+	if err := planted.Save(filepath.Join(prepared, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(filepath.Join(prepared, "config.json")), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func()) { afterConfigCheck = f }(afterConfigCheck)
+	moveIn := func() {
+		afterConfigCheck = func() {}
+		if err := os.Rename(prepared, filepath.Dir(d.configPath)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	afterConfigCheck = moveIn
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("reload: %v, want %s", err, want)
+	}
+	if d.node("notes") != nil {
+		t.Error("the planted config was applied")
+	}
+
+	if err := os.Rename(filepath.Dir(d.configPath), prepared); err != nil {
+		t.Fatal(err)
+	}
+	afterConfigCheck = moveIn
+	if _, err := loadCredentials(d.configPath); err == nil || err.Error() != want {
+		t.Errorf("credential: %v, want %s", err, want)
+	}
+
+	// A first run: no folder, then the one a publish makes.
+	d.configPath = filepath.Join(parent, "fresh", "config.json")
+	if err := d.reload(); err != nil {
+		t.Fatalf("first load with no folder: %v", err)
+	}
+	first := d.cfg
+	first.Apps = append(slices.Clone(first.Apps), App{Name: "Plants", Slug: "plants", Port: 4401})
+	if err := first.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil || !slices.ContainsFunc(d.config().Apps, func(a App) bool { return a.Slug == "plants" }) {
+		t.Errorf("first publish's load: %v, apps %+v", err, d.config().Apps)
+	}
+}
+
 // The default config folder is made the owner's alone at each load, as the state folder is
 // at each start, so a default install is never refused, whatever made its folder.
 func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
