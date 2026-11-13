@@ -208,15 +208,24 @@ func TestWriteStarterRefusesAFolderMadeAfterTheCheck(t *testing.T) {
 	}
 }
 
+// plantLink makes name a link to target: on Windows a junction, which any account can make,
+// and elsewhere a symbolic link.
+func plantLink(target, name string) error {
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", name, target).CombinedOutput(); err != nil {
+			return fmt.Errorf("mklink /J: %v: %s", err, out)
+		}
+		return nil
+	}
+	return os.Symlink(target, name)
+}
+
 // A link, which another account may have planted and can repoint later, is refused even
 // when it leads to an empty folder of the owner's.
 func TestWriteStarterRefusesALink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("links need privileges on Windows")
-	}
 	target := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "list")
-	if err := os.Symlink(target, dir); err != nil {
+	if err := plantLink(target, dir); err != nil {
 		t.Fatal(err)
 	}
 	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
@@ -236,33 +245,31 @@ func TestWriteStarterRefusesALink(t *testing.T) {
 // link to an empty folder of the owner's once new has looked at it. new judges what it
 // looked at, so the swap gets past no check and nothing is written through the link,
 // which that account could later point at its own code. The folder is open to others'
-// writes, standing in for another account's, since a test can't make one.
+// writes, standing in for another account's, since a test can't make one. Windows refuses
+// a parent others can write into, so there the parent is the owner's and the swap the
+// owner's own.
 func TestWriteStarterRefusesAFolderSwappedAfterTheLook(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("links need privileges on Windows, and a parent others can write into is refused")
-	}
 	parent, target := t.TempDir(), t.TempDir()
-	if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
+			t.Fatal(err)
+		}
 	}
 	dir := filepath.Join(parent, "list")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
+	want := openToOthers(t, dir) + ", so they could change the app's code: choose another name, or another folder with --dir"
 	defer func(f func()) { afterFolderLook = f }(afterFolderLook)
 	afterFolderLook = func() {
 		if err := os.Rename(dir, dir+".old"); err != nil {
 			t.Error(err)
 		}
-		if err := os.Symlink(target, dir); err != nil {
+		if err := plantLink(target, dir); err != nil {
 			t.Error(err)
 		}
 	}
 	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
-	want := dir + " is a folder other users can write into (mode -rwxrwxrwx), so they could change the app's code: choose another name, or another folder with --dir"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %s", err, want)
 	}
@@ -274,14 +281,11 @@ func TestWriteStarterRefusesAFolderSwappedAfterTheLook(t *testing.T) {
 // A folder of the owner's that can't be opened is refused with why, not as one other
 // accounts could change.
 func TestWriteStarterSaysWhyAFolderWontOpen(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a folder its owner can't read, which Windows and root don't have")
-	}
 	dir := filepath.Join(t.TempDir(), "list")
-	if err := os.Mkdir(dir, 0o300); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	ownerCantRead(t, dir)
 	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
 	if !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "could change") {
 		t.Errorf("err = %v, want permission denied as it is", err)
@@ -291,11 +295,8 @@ func TestWriteStarterSaysWhyAFolderWontOpen(t *testing.T) {
 // A name that something already holds, which reading it as a folder can take for a
 // missing one, as a link to nothing, is refused and left as it is.
 func TestNewLeavesALinkToNothing(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("links need privileges on Windows")
-	}
 	dir := filepath.Join(t.TempDir(), "list")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
+	if err := plantLink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil {

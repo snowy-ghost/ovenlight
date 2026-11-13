@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -44,5 +47,25 @@ func TestWriteStarterRefusesAParentOthersCanWrite(t *testing.T) {
 		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
 			t.Errorf("%s: made %d entries in the parent (%v)", others, len(entries), err)
 		}
+	}
+}
+
+// A parent with no access list is refused as one anyone can write into, and one new can't
+// read the access list of comes back as that error alone, not as a claim that other
+// accounts could change the app's code.
+func TestWriteStarterSaysWhyAParentIsRefused(t *testing.T) {
+	parent := t.TempDir()
+	if err := windows.SetNamedSecurityInfo(parent, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := parent + " has no access list, so anyone can write into it, so they could change the app's code: choose another folder with --dir"
+	if err := writeStarter(filepath.Join(parent, "list"), starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil || err.Error() != want {
+		t.Errorf("no access list: err = %v, want %s", err, want)
+	}
+	parent = t.TempDir()
+	ownerCantRead(t, parent)
+	err := writeStarter(filepath.Join(parent, "list"), starterApp{Name: "List", Slug: "list", Port: 20001})
+	if !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "could change") {
+		t.Errorf("unreadable access list: err = %v, want access denied alone", err)
 	}
 }

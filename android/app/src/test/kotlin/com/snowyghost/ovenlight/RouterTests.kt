@@ -52,7 +52,7 @@ class RouterTests {
     fun testAHeldLinkForAnAppRemovedMeanwhileOpensNothing() {
         val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
         var listed = listOf(notes)
-        val router = Router(apps = { listed })
+        val router = Router(apps = { listed }, opensByName = true)
         // As AppModel.handleLink holds it while Send feedback has a note.
         router.heldLink = { router.handle(URI("ovenlight://open?app=Notes")) }
         listed = emptyList()
@@ -124,7 +124,7 @@ class RouterTests {
     fun testALinkUnderASignInTabSwapsTheOpenApp() {
         val first = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
         val second = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
-        val router = Router(apps = { listOf(first, second) })
+        val router = Router(apps = { listOf(first, second) }, opensByName = true)
         router.open(first)
         router.appAppeared()
         router.presentTab(RootSheet.Login(URI("https://login.tailscale.com/a/abc")))
@@ -151,7 +151,7 @@ class RouterTests {
     @Test
     fun testALinkedAppNotListedStopsWaitingAfterDiscovery() {
         var now = 1_000_000L
-        val router = Router(now = { now })
+        val router = Router(now = { now }, opensByName = true)
         val budget = WebApp(name = "Budget", startURL = URI("https://budget.example.com/"))
         router.handle(URI("ovenlight://open?app=Budget"))
         now += Router.LINK_WAIT_MILLIS
@@ -171,7 +171,7 @@ class RouterTests {
     fun testALinkedAppWaitsForTheUnlock() {
         var locked = true
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
-        val router = Router(isLocked = { locked }, apps = { listOf(app) })
+        val router = Router(isLocked = { locked }, apps = { listOf(app) }, opensByName = true)
         router.handle(URI("ovenlight://open?app=coach"))
         assertNull("nothing opens under the lock screen", router.openApp.value)
         locked = false
@@ -193,6 +193,20 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
     }
 
+    /**
+     * Android only: a release build opens no app by name, since any app or page could send the
+     * link and a name is easy to guess. A shortcut's link by ID still opens its app.
+     */
+    @Test
+    fun testOpeningAnAppByNameIsDebugOnly() {
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
+        val router = Router(apps = { listOf(app) }, opensByName = false)
+        router.handle(URI("ovenlight://open?app=Coach"))
+        assertNull("opened by name", router.openApp.value)
+        router.handle(URI("ovenlight://open?id=${app.id}"))
+        assertEquals(app.id, router.openApp.value?.id)
+    }
+
     /** On a return from the background, a link arrives before the lock does. */
     @Test
     fun testALinkedAppWaitsWhileTheLockIsDue() {
@@ -204,7 +218,7 @@ class RouterTests {
         // Stands in for the fingerprint or screen lock, which a test can't pass; the rest is the app's own check.
         var unlocked = false
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
-        val router = Router(isLocked = { !unlocked && lock.holdsLinks }, apps = { listOf(app) })
+        val router = Router(isLocked = { !unlocked && lock.holdsLinks }, apps = { listOf(app) }, opensByName = true)
         lock.didEnterBackground()
         now += 60_000
         router.handle(URI("ovenlight://open?app=coach"))
@@ -250,6 +264,25 @@ class RouterTests {
         val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url })
         router.openNotification("chores.example.ts.net", "/today")
         assertNull(router.openApp.value)
+        ready = true
+        router.appsChanged(listOf(app))
+        assertEquals(app.id, router.openApp.value?.id)
+        assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
+    }
+
+    /**
+     * Android only: a link that opens nothing (a release build's open by name, an open naming
+     * no app) leaves a tapped notification waiting to open its app at its page.
+     */
+    @Test
+    fun testALinkThatOpensNothingKeepsANotificationsPage() {
+        var ready = false
+        val opened = mutableListOf<Pair<String, String>>()
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url }, opensByName = false)
+        router.openNotification("chores.example.ts.net", "/today")
+        router.handle(URI("ovenlight://open?app=Chores"))
+        router.handle(URI("ovenlight://open?page=1"))
         ready = true
         router.appsChanged(listOf(app))
         assertEquals(app.id, router.openApp.value?.id)

@@ -2,6 +2,10 @@ package com.snowyghost.ovenlight
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -119,6 +123,8 @@ object WebViewSetup {
             return
         }
         ProfileDeletions.run(context)
+        // The default profile's too, which no app's view uses (configure covers theirs).
+        ServiceWorkerController.getInstance().setServiceWorkerClient(NoServiceWorkers)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         overrideProxy(context, "http://${TailnetCore.proxyAddress}") { if (!pretendingOld) mutableState.value = State.Ready }
     }
@@ -126,6 +132,8 @@ object WebViewSetup {
     /** An app view's settings, set once, after its profile. */
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(view: WebView) {
+        // Before the view's first load: the profile's workers start only for its pages.
+        WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(NoServiceWorkers)
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -188,6 +196,17 @@ object WebViewSetup {
 
     fun meetsRequirement(versionName: String?): Boolean =
         (versionName?.substringBefore('.')?.toIntOrNull() ?: 0) >= MINIMUM_MAJOR_VERSION
+}
+
+/**
+ * Apps get no service worker. page.js hides navigator.serviceWorker, but a page can still reach
+ * it, and a worker's requests skip the view's own client, the copy server's included. So every
+ * profile's workers get this client, which refuses each request: the script, its imports and
+ * every fetch, even for a worker that registered before this client was set.
+ */
+object NoServiceWorkers : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArray(0).inputStream())
 }
 
 /**

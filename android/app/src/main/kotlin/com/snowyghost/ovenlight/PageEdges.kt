@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -21,7 +22,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -112,7 +111,8 @@ import kotlinx.coroutines.withContext
  * iOS's WebCoordinator): links that leave the app, other apps, a POST to another site, the
  * page's alert, confirm and prompt, its file input, fullscreen video and geolocation. Nothing
  * leaves while the page is off screen or Ovenlight is locked, since a page's script can fake a
- * tap and its dialog would show under the app's name over something else. Main thread only.
+ * tap and its dialog would show under the app's name over something else. Main thread only,
+ * apart from [mainFrameRequested].
  */
 class PageEdges(
     private val app: WebApp,
@@ -161,8 +161,8 @@ class PageEdges(
             override fun dropped() = answer.dropped()
         }
 
-        /** "Open in another app?" for a trip to another site the page took by itself, past a few in a row ([trip]), [tapped] as the trip was. */
-        class OpenSite(val url: URI, val tapped: Boolean) : FromPage(NavigationPolicy.target(url), offersQuiet = true) {
+        /** "Open in another app?" for a trip to another site that wasn't the person's, or past a few in a row ([trip]), [theirs] as the trip was. */
+        class OpenSite(val url: URI, val theirs: Boolean) : FromPage(NavigationPolicy.target(url), offersQuiet = true) {
             override fun dropped() = Unit
         }
 
@@ -230,6 +230,13 @@ class PageEdges(
 
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
+        val tapped = request.hasGesture() && personActed()
+        val chainWasTheirs = chainIsTheirs()
+        if (request.isForMainFrame) {
+            val address = AppPage.withoutFragment(request.url.toString())
+            // A redirect within the app carries its chain on.
+            chain = if (!request.isRedirect) (address to SystemClock.elapsedRealtime()).takeIf { tapped } else chain?.takeIf { chainWasTheirs }?.copy(first = address)
+        }
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
         return when (val decision = decide(url, request.isForMainFrame, request.hasGesture())) {
             NavigationPolicy.Decision.Allow -> false
@@ -240,8 +247,8 @@ class PageEdges(
             is NavigationPolicy.Decision.OpenExternally -> {
                 // WebView may name a redirect stopped here to the page's callbacks too ([skipped]).
                 stopped = decision.url to SystemClock.elapsedRealtime()
-                // A redirect carries no gesture even after a tap, so its trip counts on the touch alone ([handsToClaude]).
-                openExternally(decision.url, tapped = request.hasGesture() || request.isRedirect)
+                // A redirect carries no gesture even after a tap, so its trip is the person's as the request that started its chain was.
+                openExternally(decision.url, theirs = if (request.isRedirect) chainWasTheirs else tapped)
                 true
             }
         }
@@ -250,6 +257,44 @@ class PageEdges(
     /** The policy's decision on an address for this page. */
     private fun decide(url: URI, isMainFrame: Boolean, tapped: Boolean): NavigationPolicy.Decision =
         NavigationPolicy.decide(url, app.startURL, isMainFrame, tapped, controlHosts(), inStarter())
+
+    /**
+     * The person's own act, as a trip needs alongside Chromium's gesture: a tap or key on the page
+     * within its window ([PageWebView.tapped]), or any press with an accessibility service on,
+     * whose clicks reach the page with no touch. A form's POST takes the tap or key alone
+     * ([mainFrameRequested]).
+     */
+    private fun personActed(): Boolean =
+        (view as? PageWebView)?.tapped() == true || context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
+
+    /**
+     * The address of the main-frame request that started the chain WebView is on, and when, if
+     * it was the person's: a tapped link's (shouldOverrideUrlLoading) or a form's POST after a
+     * tap ([mainFrameRequested]); null when it wasn't. A redirect out of the app, and the answer to a
+     * POST, are the person's only within its window ([chainIsTheirs]), so a page's own move to
+     * its own address that redirects outside asks as its move straight there does.
+     */
+    @Volatile private var chain: Pair<String, Long>? = null
+
+    private fun chainIsTheirs(): Boolean = chain?.let { SystemClock.elapsedRealtime() - it.second < AppPage.TOUCH_WINDOW_MILLIS } == true
+
+    /**
+     * The page's client's shouldInterceptRequest for a main-frame request, off the main thread.
+     * A form's POST, which shouldOverrideUrlLoading never sees, starts a chain here as a link
+     * does, with no stand-in: the person's when it carries Chromium's gesture (a submit within a
+     * few seconds of a real tap or key, a script's too) and the page was tapped or keyed within
+     * the window. A GET for another address, such as a step back or a reload that
+     * shouldOverrideUrlLoading isn't offered, ends the chain.
+     */
+    fun mainFrameRequested(request: WebResourceRequest) {
+        if (request.isRedirect) return
+        val address = AppPage.withoutFragment(request.url.toString())
+        if (request.method == "GET") {
+            if (chain?.first != address) chain = null
+            return
+        }
+        chain = (address to SystemClock.elapsedRealtime()).takeIf { request.hasGesture() && (view as? PageWebView)?.tapped() == true }
+    }
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
@@ -301,7 +346,11 @@ class PageEdges(
     private fun skipped(url: String?) {
         url ?: return
         val decision = judge(url)
-        if (decision == NavigationPolicy.Decision.Allow) return
+        // An app page committed, so the chain ended there: a reload or a step back starts none.
+        if (decision == NavigationPolicy.Decision.Allow) {
+            chain = null
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         // While the way back loads, WebView may still name the stopped address, and stopping
         // then would stop the way back. The end of that window checks again.
@@ -313,8 +362,8 @@ class PageEdges(
         val last = stopped
         if (decision is NavigationPolicy.Decision.OpenExternally && (last == null || last.first != decision.url || now - last.second > RETURN_MILLIS)) {
             stopped = decision.url to now
-            // No gesture to read, as for a redirect: the person's touch decides ([handsToClaude]).
-            trip(decision.url, tapped = true)
+            // The POST's own request, or the one whose redirect this is, decides ([chain]).
+            trip(decision.url, theirs = chainIsTheirs())
         }
     }
 
@@ -341,20 +390,20 @@ class PageEdges(
         }
     }
 
-    /** Web pages open in a Custom Tab, an excursion, as a [trip] ([tapped] as it was); the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
-    fun openExternally(url: URI, tapped: Boolean) {
+    /** Web pages open in a Custom Tab, an excursion, as a [trip] ([theirs] as it was); the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
+    fun openExternally(url: URI, theirs: Boolean) {
         if (!mayRaise) return
         val scheme = url.scheme?.lowercase()
         if (url.toString().length > NavigationPolicy.maxHandOffLength) {
             OvenlightLog.i("${app.host}: refused a $scheme link too long to hand on")
             return
         }
-        if (scheme == "http" || scheme == "https") return trip(url, tapped)
+        if (scheme == "http" || scheme == "https") return trip(url, theirs)
         // An intent: link to a web page is that page, through the checks a plain link to it gets.
         val page = if (scheme == "intent") pageIn(url.toString()) else null
         if (page != null) {
             if (decide(page, isMainFrame = true, tapped = true) is NavigationPolicy.Decision.OpenExternally) {
-                trip(page, tapped)
+                trip(page, theirs)
             } else {
                 OvenlightLog.i("${app.host}: refused an intent link to a web page")
             }
@@ -381,8 +430,8 @@ class PageEdges(
     }
 
     /** A web page in a Custom Tab, an excursion, or in Claude's app ([openInClaude]); true when it opened. */
-    private fun openSite(url: URI, tapped: Boolean): Boolean =
-        openInClaude(url, tapped) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
+    private fun openSite(url: URI, theirs: Boolean): Boolean =
+        openInClaude(url, theirs) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
 
     /**
      * Fix with Claude's composer or a box's Add to Claude ([NavigationPolicy.opensInClaude]) straight to Claude's app, in
@@ -390,8 +439,8 @@ class PageEdges(
      * Otherwise, or when the start fails (no app, or a SecurityException), it's false, and the tab
      * opens as for any site. An explicit package needs no `<queries>` entry.
      */
-    private fun openInClaude(url: URI, tapped: Boolean): Boolean = NavigationPolicy.opensInClaude(url) &&
-        handsToClaude(tapped, mayRaise, (view as? PageWebView)?.lastTouch, SystemClock.elapsedRealtime()) &&
+    private fun openInClaude(url: URI, theirs: Boolean): Boolean = NavigationPolicy.opensInClaude(url, app.host) &&
+        handsToClaude(theirs, mayRaise, (view as? PageWebView)?.lastTap, SystemClock.elapsedRealtime()) &&
         context.startOrFalse(
             Intent(Intent.ACTION_VIEW, url.toString().toUri()).setPackage(CLAUDE_PACKAGE).addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -401,18 +450,21 @@ class PageEdges(
     private var onTrip = false
 
     /**
-     * A trip to another site, tapped or not, such as a sign-in's redirect or a POST ([skipped]):
-     * one at a time, none while a dialog shows or the last trip's tab is open. Each counts in
-     * the run with the page's dialogs, since a script can click a link once it has a tap, so a
-     * page that sends the person off again as each tab closes is asked about, with the way out,
-     * rather than opening a tab each time.
+     * A trip to another site, such as a sign-in's redirect or a POST ([skipped]): one at a time,
+     * none while a dialog shows or the last trip's tab is open. It opens at once only when it's
+     * [theirs]: a link with Chromium's gesture and the person's act ([personActed]), or a redirect
+     * or a POST's answer in a chain the person started ([chain]); Claude's links follow the same
+     * rule on the tap itself ([handsToClaude]). Otherwise it asks first, naming the address, since a site
+     * in the tab can send the person on to another app unasked. Each counts in the run with the page's dialogs,
+     * since a script can click a link on each touch, so a page that sends the person off again as
+     * each tab closes is asked about from the fourth, with the way out.
      */
-    private fun trip(url: URI, tapped: Boolean) {
+    private fun trip(url: URI, theirs: Boolean) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
         // Off screen, locked or away nothing opens, nor what's too long to hand on, as openExternally logs.
-        if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url, tapped)
-        if (nextInRun()) return show(Dialog.OpenSite(url, tapped))
-        onTrip = openSite(url, tapped)
+        if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url, theirs)
+        if (nextInRun() || !theirs) return show(Dialog.OpenSite(url, theirs))
+        onTrip = openSite(url, theirs)
     }
 
     /** The intent that hands [url] to another app, or null when it would reach Ovenlight itself. */
@@ -518,8 +570,8 @@ class PageEdges(
 
     fun open(dialog: Dialog.OpenSite) {
         dismiss(dialog)
-        // Its Open is a tap on Ovenlight's dialog, not the page: the trip's own tap and the page's touch decide ([openInClaude]).
-        if (mayAct) onTrip = openSite(dialog.url, dialog.tapped)
+        // Its Open is a tap on Ovenlight's dialog, not the page: the trip's own rule and the page's tap decide ([openInClaude]).
+        if (mayAct) onTrip = openSite(dialog.url, dialog.theirs)
     }
 
     /** The page went: as [takenAway], and no way back is checked any more. */
@@ -1068,6 +1120,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
         )
     }
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
+    val guard = rememberOverlayGuard(dialog)
+    val quietAndWhy: @Composable () -> Unit = {
+        quiet()
+        guard.Reason()
+    }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(
             onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
@@ -1101,10 +1158,10 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
+                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quietAndWhy)
             },
             confirmButton = {
-                GoAheadButton(dialog, stringResource(R.string.open)) {
+                GoAheadButton(dialog, stringResource(R.string.open), guard) {
                     if (stopMore) edges.quietDialogs()
                     edges.open(dialog)
                 }
@@ -1120,11 +1177,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
                 DialogText(
                     dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.message, it) }
                         ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.message),
-                    quiet,
+                    quietAndWhy,
                 )
             },
             confirmButton = {
-                GoAheadButton(dialog, stringResource(R.string.open)) {
+                GoAheadButton(dialog, stringResource(R.string.open), guard) {
                     if (stopMore) edges.quietDialogs()
                     edges.open(dialog)
                 }
@@ -1160,12 +1217,13 @@ internal const val PROMPT_DELAY_MILLIS = 500L
 internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long) = focused && nowMillis - sinceMillis >= PROMPT_DELAY_MILLIS
 
 /**
- * Whether a link for Claude goes to Claude's app: the navigation was [tapped] (a script's click
- * counts as one), the person touched the page ([PageWebView.lastTouch], elapsed realtime) under
- * [AppPage.TOUCH_WINDOW_MILLIS] ago, and the page is [onTop] ([PageEdges.mayRaise]).
+ * Whether a link for Claude goes to Claude's app: the navigation was [tapped] (the person's,
+ * as PageEdges.trip judges it), the person tapped or keyed the page ([PageWebView.lastTap],
+ * elapsed realtime) under [AppPage.TOUCH_WINDOW_MILLIS] ago, with no stand-in, and the page is
+ * [onTop] ([PageEdges.mayRaise]).
  */
-internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTouch: Long?, now: Long): Boolean =
-    tapped && onTop && lastTouch != null && now - lastTouch < AppPage.TOUCH_WINDOW_MILLIS
+internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTap: Long?, now: Long): Boolean =
+    tapped && onTop && lastTap != null && now - lastTap < AppPage.TOUCH_WINDOW_MILLIS
 
 /**
  * The go-ahead of one of Ovenlight's own prompts, shown for [prompt]. Not at once: the page's
@@ -1174,9 +1232,9 @@ internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTouch: Long?, no
  * focus back.
  */
 @Composable
-internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
+internal fun GoAheadButton(prompt: Any, label: String, guard: OverlayGuard, onClick: () -> Unit) {
     val counts = rememberGoAhead(prompt)
-    UnobscuredButton(label) { if (counts()) onClick() }
+    UnobscuredButton(label, guard) { if (counts()) onClick() }
 }
 
 /** Whether a go-ahead for [prompt] counts as it's tapped ([goAheadCounts]), the wait starting as [prompt] shows or its window takes focus. */
@@ -1189,42 +1247,66 @@ internal fun rememberGoAhead(prompt: Any): () -> Boolean {
 
 /**
  * A prompt's go-ahead, which below Android 12, where its window takes taps through another
- * app's overlay (see [GuardedFromOverlays]), drops such a tap and says why, as Android's own
- * permission prompts did. Everything else on the screen still takes taps under a screen dimmer.
+ * app's overlay (see [GuardedFromOverlays]), drops such a tap, as Android's own permission
+ * prompts did, and a tap while another app's window covers any part of the screen
+ * ([OVERLAID]), which could hide the words above the button. [guard]'s [OverlayGuard.Reason],
+ * in the same window, says why. Everything else on the screen still takes taps under a screen
+ * dimmer.
  */
 @Composable
-internal fun UnobscuredButton(label: String, onClick: () -> Unit) {
-    val guard = rememberOverlayGuard()
+internal fun UnobscuredButton(label: String, guard: OverlayGuard, onClick: () -> Unit) {
     TextButton(onClick = guard.tap(onClick), modifier = guard.modifier) { Text(label) }
 }
 
-/** What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, and its click through [tap]. */
-internal class OverlayGuard(private val context: Context) {
+/** A touch through another app's window, or with one over another part of the screen. */
+private const val OVERLAID = MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
+
+/**
+ * What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, its
+ * click through [tap], and its [Reason] in the same window. The reason is in no window of its
+ * own, which would itself be over the screen and drop the person's next tap.
+ */
+internal class OverlayGuard {
     private var obscured = false
+
+    /** A tap was dropped, and no tap has gone through since. */
+    var dropped by mutableStateOf(false)
+        private set
 
     val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press) {
-                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 } == true
+                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and OVERLAID != 0 } == true
                 }
             }
         }
     }
 
     fun tap(onClick: () -> Unit): () -> Unit = {
-        if (obscured) Toast.makeText(context, R.string.page_obscured_tap, Toast.LENGTH_LONG).show() else onClick()
+        dropped = obscured
+        if (!obscured) onClick()
         // A press with no touch, from TalkBack say, counts.
         obscured = false
     }
+
+    /** Why the last tap was dropped, while it stands, read out as it shows. */
+    @Composable
+    fun Reason(modifier: Modifier = Modifier) {
+        if (!dropped) return
+        Text(
+            stringResource(R.string.page_obscured_tap),
+            modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
+/** A guard for one question, [key], so a reason never carries over to the next. */
 @Composable
-internal fun rememberOverlayGuard(): OverlayGuard {
-    val context = LocalContext.current
-    return remember { OverlayGuard(context) }
-}
+internal fun rememberOverlayGuard(key: Any?): OverlayGuard = remember(key) { OverlayGuard() }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */
 @Composable

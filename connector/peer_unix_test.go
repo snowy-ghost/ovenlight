@@ -19,6 +19,18 @@ func openToOthers(t *testing.T, dir string) string {
 	return dir + " is a folder other users can write into (mode -rwxrwxrwx)"
 }
 
+// ownerCantRead leaves dir's owner writing into it but not reading it, until the test ends.
+func ownerCantRead(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+}
+
 // The connector makes its own state folder owner-only, as one made under umask 022 or 002
 // isn't, and keeps its sticky and setgid bits. Then it starts: here as far as the state
 // lock, which the test holds.

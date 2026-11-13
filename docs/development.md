@@ -142,28 +142,60 @@ Try the Windows build on a PC with Smart App Control on before publishing. Then 
 the Air, with the release key behind Touch ID:
 
 ```sh
+cd ~/src/ovenlight-release
 scripts/sign-connector.sh 1.2.0
 ```
 
-First it fetches origin's master. When master is ahead of the Air's clone, it shows the
-diff in what runs or is trusted there (the signing script, the three build scripts,
-`connector/go.mod`, `docs/allowed_signers` and `connector/release_keys`) and how much the
-rest of the tree changes, and only once you type yes does it move the clone there and run
-the new copy. It refuses a clone with uncommitted changes or a head off master. It also
-refuses when one of those files is gone or isn't a regular file, since no diff would show
-what runs in its place. Signing a pull (`--pull`, below) goes on with the clone's own
-scripts when GitHub can't be reached. It runs only the system's tools, Go from
-`/usr/local/go` and the Command Line Tools' git, clang and ld, all of which only root can
-change, and it checks Apple's signature on git, clang and ld. Install the Go version
-`connector/go.mod` names: the script doesn't check it, and at any other the build fetches
-that release into the module cache, which isn't root's. What it prints from a commit or
-the mini comes through as printable text, and no attributes file in a commit changes what
-git writes or shows.
+It runs only from `~/src/ovenlight-release`, in every account on the Air: a link to a
+tree in `~/src/ovenlight-trees`, each tree a detached checkout of `~/src/ovenlight-git`,
+a clone with no files of its own. Your own clone at `~/src/ovenlight` signs nothing. Set
+it up once in each account that signs, in Terminal:
+
+```sh
+mkdir -p ~/src
+/usr/bin/git clone --no-checkout https://github.com/snowy-ghost/ovenlight.git ~/src/ovenlight-git
+GIT_ATTR_SOURCE="$(/usr/bin/git hash-object -t tree /dev/null)" /usr/bin/git -C ~/src/ovenlight-git worktree add -q --detach ~/src/ovenlight-trees/first origin/master
+ln -s ~/src/ovenlight-trees/first ~/src/ovenlight-release
+```
+
+`git status` in `~/src/ovenlight-git` then lists every file as a staged deletion, since
+its files live in the trees: leave it alone. A run from anywhere else is refused before
+it fetches, and so is a missing link or one leading outside `~/src/ovenlight-trees`. So
+is a shell left in a tree the link has moved from: cd `~/src/ovenlight-release` again.
+
+Each run first fetches origin's master. When master is ahead of the tree the link names,
+it shows the diff in what runs or is trusted there (the signing script, key setup, the
+three build scripts, `connector/go.mod`, `docs/allowed_signers` and
+`connector/release_keys`) and how much the rest of the tree changes, and only once you
+type yes does it check master out into a new tree and run the new copy there. It refuses
+a tree with uncommitted changes or a head off master. It also refuses when one of those
+files is gone or isn't a regular file, since no diff would show what runs in its place.
+To remove a listed file, take it off the signing script's list in one push, sign once so
+the diff shows that change, then delete the file in the next push. Signing a pull
+(`--pull`, below) goes on with the tree's own scripts when GitHub can't be reached.
+
+Before the diff, it refuses a head with a path holding a character outside printable
+ASCII, two paths or folders the same but for case, or an entry that isn't a plain file (a
+link or a submodule), since the Air's volume or git would put on disk what no diff shows.
+It holds the commit it builds to the same rule before cloning it. After git writes a
+tree, it runs or builds nothing from it until the tree is clean and every tracked file,
+with no filter applied, matches its blob in that commit. Only then does a yes move the
+link to the new tree, in one rename. A failure or an interruption leaves the link on the
+tree it named, as it was, and a refusal after a yes says the clone stays at its old head.
+A run whose prompt waited while another run moved the link is refused after its yes,
+before it touches anything. What it prints from a commit or the mini comes through as
+printable text, and no attributes file in a commit changes what git writes or shows.
+
+It runs only the system's tools, Go from `/usr/local/go` and the Command Line Tools' git
+(2.41 or later), clang and ld, all of which only root can change, and it checks Apple's
+signature on git, clang and ld. Install the Go version `connector/go.mod` names: the
+script doesn't check it, and at any other the build fetches that release into the module
+cache, which isn't root's.
 
 It copies the build's `SHA256SUMS`, index and archives from
 `~/src/ovenlight/build/release` on the mini, clones the commit and builds it itself with
 that commit's `scripts/release-connector.sh --unsigned`, whose build scripts and
-`connector/go.mod` must be the copies at the clone's head, the ones you read. It signs
+`connector/go.mod` must be the copies at the tree's head, the ones you read. It signs
 only when each archive is that build plus signatures: the macOS binary with a valid
 Developer ID signature from team A84T8TANK8, the hardened runtime and no entitlements,
 and each Windows binary and PowerShell script with a well-formed signature and nothing
@@ -302,10 +334,10 @@ gh release edit connector-v1.2.0 --latest
 
 The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 after it:
 
-1. On the Air, make the Touch ID key with the two commands under [Changing a release
-   key](#changing-a-release-key), if it isn't made yet. Then run key setup,
-   `scripts/release-key-setup.sh`, in Terminal there, not over ssh: it makes and prints the
-   paper key, and files both public keys and a test signature by each in
+1. On the Air, make the Touch ID key with the two commands under
+   [Changing a release key](#changing-a-release-key), if it isn't made yet. Then run
+   [key setup](#key-setup), `scripts/release-key-setup.sh`: it makes and prints the paper
+   key, and files both public keys and a test signature by each in
    `~/.ssh/ovenlight-release-keys/`.
 2. Before the updater reaches master, swap the mock release keys for the real ones, in
    one commit:
@@ -314,8 +346,8 @@ The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 aft
      signed releases up to 1.0.9 and their comments leave `allowed_signers`: a release up
      to 1.0.9 is checked with the file at its own tag.
    - `index.json.release-1.sig` and `index.json.release-2.sig`, which key setup signed
-     with the two real keys, are copied in the Air's clone from
-     `~/.ssh/ovenlight-release-keys/` into `connector/testdata/update/`.
+     with the two real keys, go from the Air's `~/.ssh/ovenlight-release-keys/` into
+     `connector/testdata/update/` on the computer that makes the commit.
    - The comments in `connector/keys.go` and `connector/sshsig_test.go` lose what they say
      about the mock keys.
    - `connector/testdata/update/sign.sh` loses the lines that delete
@@ -341,6 +373,26 @@ The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 aft
    `SHA256SUMS`, since master's `allowed_signers` no longer lists 1.0.9's key. So promote
    soon after the merge. Promote 1.1.1 a day later, the owners'
    first automatic update.
+
+#### Key setup
+
+Key setup, `scripts/release-key-setup.sh`, runs on the Air in Terminal, never over ssh,
+with Terminal's default terminal type (xterm-256color). On a new Air, read the script
+before running it, since in a new `~/src/ovenlight-release` the signing gate has shown
+you no diff of it. Print on a printer that keeps no copy or job history, or clear it
+there.
+
+The script prints two copies of the paper key. If it says it couldn't delete the print
+system's copy, run the `cancel -x` it prints. Then type the private key block back from
+one of them a line at a time, from `-----BEGIN` as line 1 to `-----END`. Each line shows
+as you type it and is checked when you press Return, and a wrong one is asked for again
+by its number. Spaces don't matter, and a pasted or scanned block works too (delete the
+scan afterwards). Once the block is in, the screen and Terminal's scrollback are cleared
+before the passphrase is asked for, and a wrong passphrase is asked for again without
+retyping the block. Once you've begun typing the block, the clipboard is emptied when the
+script ends. Under a terminal type other than the default, the scrollback may keep the
+block, so close the window afterwards. A run that stops after printing says to shred its
+pages: shred both copies before running it again, since a rerun's pages look the same.
 
 #### Changing a release key
 
@@ -375,11 +427,12 @@ For a planned move to a new Air, the old Air signs R:
    fingerprint on both paper copies. In the old Air's `~/.ssh/ovenlight-release-keys/`,
    the copy takes the place of `touchid.pub`. The new Air's folder gets that folder's
    `touchid.pub` and `backup.pub` the same way.
-2. In the new Air's clone, sign the new key's test signature (number 3 at the first
-   change):
+2. In the new Air's `~/src/ovenlight-release`, sign the new key's test signature (number
+   3 at the first change). It goes outside the tree, since a later update deletes the
+   tree. Then carry it, as the key was carried, to the computer that commits R:
 
    ```sh
-   SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib ssh-keygen -Y sign -q -f ~/.ssh/id_ecdsa_sk_rk_ovenlight-release -n ovenlight-test < connector/testdata/update/index.json > connector/testdata/update/index.json.release-3.sig
+   SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib ssh-keygen -Y sign -q -f ~/.ssh/id_ecdsa_sk_rk_ovenlight-release -n ovenlight-test < connector/testdata/update/index.json > ~/index.json.release-3.sig
    ```
 
 3. Commit R's keys and signature, then release R as usual on the old Air. A release needed
@@ -406,8 +459,8 @@ run sends the newest index in it to the mini.
    Keep `history` only if it came from a disk only the lost Air used and
    `scripts/sign-connector.sh --check` finds `latest.json` in it. Otherwise
    `rm -r history`, then write into a new file each key the `release_keys` in
-   `~/Sync/ovenlight/releases/` list whose fingerprint is on the current paper key's page,
-   printed or written on, except a paper key that was lost.
+   `~/Sync/ovenlight/releases/` list whose fingerprint is on the current paper key's
+   page, printed or written on, except a paper key that was lost.
    `cat ~/Sync/ovenlight/releases/*/release_keys | sort -u` lists those keys, and
    `ssh-keygen -lf -` on that list prints their fingerprints in the same order. Fetch
    tags first (`git fetch --tags origin`). Then
@@ -416,10 +469,10 @@ run sends the newest index in it to the mini.
    `connector-v<version>` tag is missing or names another commit, checks `latest.json`
    against it and prints it with the commit each release was built from: check the list,
    commits included, against the releases you published. If it's wrong, find out who
-   changed the records before you delete `history` and import again. Then run key setup
-   (`scripts/release-key-setup.sh`). It makes a new paper key, files both new public keys
-   and a test signature by each in `~/.ssh/ovenlight-release-keys/`. Its page also lists
-   the fingerprints of the keys earlier releases list.
+   changed the records before you delete `history` and import again. Then run
+   [key setup](#key-setup). It makes a new paper key, files both new public keys and a
+   test signature by each in `~/.ssh/ovenlight-release-keys/`. Its page also lists the
+   fingerprints of the keys earlier releases list.
 2. R lists the two new keys and the old paper key, and drops the lost key and its
    signature. Copy key setup's `index.json.release-1.sig` and `index.json.release-2.sig`
    in under the next two free numbers.

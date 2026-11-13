@@ -593,15 +593,22 @@ uninstall the connector from frees its place a month later. A reinstall that kee
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
 turns a computer away for this, `ovenlight pilot-light` says so.
 
+While a purchase is stored, on or turned down, `ovenlight pilot-light` shows this
+computer's code, such as `ae2a-bc68-ccda-3440-9116`, which support needs to add the
+computer to a purchase. `--json` leaves it out. When support has closed your purchase to
+the computers it named and the relay turns another computer away, `status` and
+`ovenlight pilot-light` say so and what to send to add it, as `doctor` does while the
+close holds that computer's mailbox back.
+
 ## Update
 
 The connector updates itself. Releases up to 1.0.9 don't: run the
 [install command](#install) once, and from then on it does.
 
 It checks once a day and installs a new release two days after it first sees it, at a
-quiet moment in the night: once nothing has used your apps or the connector for 10
-minutes. Each computer's night starts at its own time between 02:00 and 04:00 and ends at
-05:00, local time.
+quiet moment in the night: once neither you nor your guests have used your apps or the
+connector for 10 minutes. Each computer's night starts at its own time between 02:00 and
+04:00 and ends at 05:00, local time.
 
 - A release that fixes a security problem in yours goes in at the first quiet 10 minutes,
   day or night.
@@ -807,7 +814,8 @@ For apps on your own server, [Your own server](always-on.md#troubleshooting) has
 `--config <file>` and `--state <dir>`, to use an app list and state directory other than
 the installed connector's ([What it installs](#what-it-installs)). The connector, and
 every command that needs it, refuse a state directory another account owns or can write
-into ([On the computer](security.md#on-the-computer)).
+into, and the connector refuses such a folder for the app list too
+([On the computer](security.md#on-the-computer)).
 
 ### Apps
 

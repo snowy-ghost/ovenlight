@@ -122,6 +122,15 @@ enum class JoinError {
     }
 }
 
+/**
+ * An invite's join: its ID within the network it joins, as a membership matches an invite
+ * ([Membership.matches]). The ID is the sender's to choose, so another network's link can carry it too.
+ */
+data class JoinKey(val control: String, val network: String, val invite: String) {
+    constructor(invite: InviteLink) : this(invite.control.toString(), invite.networkDomain, invite.invite)
+    constructor(invite: String, membership: Membership) : this(membership.controlURL.toString(), membership.networkDomain, invite)
+}
+
 /** Where accepting one invite is. */
 sealed class JoinPhase {
     data object Joining : JoinPhase()
@@ -154,9 +163,12 @@ data class ClaimResponse(
 ) {
     data class Names(val owner: String, val appName: String, val app: String)
 
-    /** The names to save, cleaned like an invite's, with the invite's for any left out. */
-    fun names(invite: InviteLink): Names =
-        Names(InviteLink.label(owner) ?: invite.owner, InviteLink.label(appName) ?: invite.name, InviteLink.label(app) ?: invite.app)
+    /**
+     * The names to save, cleaned like an invite's, with the invite's for any left out. A share
+     * already here keeps its owner's name ([keptOwner]) instead of the invite's.
+     */
+    fun names(invite: InviteLink, keptOwner: String? = null): Names =
+        Names(InviteLink.label(owner) ?: keptOwner ?: invite.owner, InviteLink.label(appName) ?: invite.name, InviteLink.label(app) ?: invite.app)
 }
 
 object Claim {
@@ -246,6 +258,17 @@ object Claim {
      */
     fun knownName(invite: InviteLink, memberships: List<Membership>): String? =
         memberships.firstOrNull { it.matches(invite) }?.guestName?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Whether the invite's owner has the name of someone whose apps this phone has ([shares]:
+     * each app's owner and membership), compared as the connector compares names, while no app
+     * of that name's comes from the invite's network. A link can say any name; the network is
+     * the owner's own.
+     */
+    fun borrowsAName(invite: InviteLink, shares: List<Pair<String, Membership>>): Boolean {
+        val namesakes = shares.filter { GuestPerson.sameName(it.first, invite.owner) }
+        return namesakes.isNotEmpty() && namesakes.none { it.second.matches(invite) }
+    }
 
     /**
      * The claims accepted before a group invite's in its membership that it waits for: it goes

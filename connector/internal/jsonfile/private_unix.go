@@ -59,7 +59,7 @@ func CheckParentOf(dir string, uid int) error {
 		}
 		up, err := os.Stat(filepath.Dir(p))
 		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid && st.Uid != 0 && (err != nil || up.Mode().Perm()&0o022 != 0) {
-			return fmt.Errorf("%s is a link another account could point somewhere else", p)
+			return notPrivate(fmt.Sprintf("%s is a link another account could point somewhere else", p))
 		}
 	}
 	return checkFolder(dir, uid, true)
