@@ -176,16 +176,6 @@ type sim struct {
 	mode    string               // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
 	keep    string               // the app's Keep Warm
 	refused string               // the user whose start page the app refuses or answers no-store, "" for none
-	// page is the start page it refuses them, "/" or homePage, and how how (see refuseAs).
-	page, how string
-	// pages is held by serve, which runs on the app's goroutines, for page, how and the two below.
-	pages sync.Mutex
-	// lacks is, by person, why the copies store may hold no homePage for them: "refused" once
-	// a copy as them found it refused or no-store, so their copy goes without it (rule 8's
-	// paths), "forgot" once Keep Warm left them out or a move took their paths, and
-	// "relearn" once they opened it again since, until a write has the next build ask for it.
-	lacks  map[string]string
-	rooted map[string]bool // the people the app answered / live since Keep Warm last left them out
 	back    time.Duration        // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool      // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
@@ -276,6 +266,17 @@ type sim struct {
 	tried        map[string]time.Time // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
 	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time            // its since then
+
+	// page is the start page the app refuses m.refused at, "/" or homePage, and how how (see refuseAs).
+	page, how string
+	// pages is held by serve, which runs on the app's goroutines, for page, how and the two below.
+	pages sync.Mutex
+	// lacks is, by person, why the copies store may hold no homePage for them: "refused" once
+	// a copy as them found it refused or no-store, so their copy goes without it (rule 8's
+	// paths), "forgot" once Keep Warm left them out or a move took their paths, and
+	// "relearn" once they opened it again since, until a write has the next build ask for it.
+	lacks  map[string]string
+	rooted map[string]bool // the people the app answered / live since Keep Warm last left them out
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -1898,14 +1899,20 @@ func (m *sim) heldOf(p *simPhone) *simHeld {
 }
 
 // opens has p's phone open the app at its start page, whose answer names the person the
-// computer takes it for, while the node has the name the phone holds it at.
+// computer takes it for, while the node has the name the phone holds it at. When that is
+// someone else than it named before, the phone drops a copy held of anyone but them
+// (Guests.swift's onPersonID, CopyStore.see and KeepWarmSession.dropCopy, and their twins).
 func (m *sim) opens(p *simPhone) {
 	if !m.named(p) {
 		return
 	}
 	m.send("coach", p.dev, http.MethodGet, p.start, "")
 	if p.gone < 0 {
-		m.heldOf(p).whoami = m.personOf(p)
+		h, person := m.heldOf(p), m.personOf(p)
+		if h.whoami != "" && h.whoami != person && h.person != person {
+			h.person = ""
+		}
+		h.whoami = person
 	}
 }
 
