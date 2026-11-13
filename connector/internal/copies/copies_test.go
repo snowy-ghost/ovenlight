@@ -715,7 +715,9 @@ func TestForgetReplacesTheMembersFileInOneWrite(t *testing.T) {
 	}
 	writeMember = func(string, []byte) error { return errors.New("disk full") }
 	t.Cleanup(func() { writeMember = jsonfile.WriteFile })
-	s.Forget("sam")
+	if err := s.Forget("sam"); err == nil || err.Error() != "disk full" {
+		t.Errorf("Forget with the write failing: %v", err)
+	}
 	if m := readBack(); m == nil || !m.RefusedSince.Equal(refusedSince) || m.Manifest == nil || len(m.Requests) != 2 {
 		t.Fatalf("read back after a failed write: %+v", m)
 	}
@@ -728,6 +730,26 @@ func TestForgetReplacesTheMembersFileInOneWrite(t *testing.T) {
 	s.Flush()
 	if m := readBack(); m == nil || !m.RefusedSince.Equal(refusedSince) || m.Manifest != nil || len(m.Requests) != 1 || m.Requests[0].Path != "/" || !m.Requests[0].Opened {
 		t.Errorf("read back once saved: %+v", m)
+	}
+}
+
+// Forget of a member who never opened the start page removes their file, and says so when
+// it can't.
+func TestForgetSaysWhenItCantRemoveTheFile(t *testing.T) {
+	s, _ := storeIn(t)
+	opens(t, s, "kim", "/k", "")
+	s.Flush()
+	removeMember = func(string) error { return errors.New("access denied") }
+	t.Cleanup(func() { removeMember = jsonfile.Remove })
+	if err := s.Forget("kim"); err == nil || err.Error() != "access denied" {
+		t.Errorf("Forget with the removal failing: %v", err)
+	}
+	removeMember = jsonfile.Remove
+	if err := s.Forget("kim"); err != nil {
+		t.Errorf("Forget again: %v", err)
+	}
+	if _, err := os.Stat(s.memberPath("kim")); !os.IsNotExist(err) {
+		t.Errorf("kim's file: %v", err)
 	}
 }
 

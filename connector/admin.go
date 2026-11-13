@@ -97,6 +97,8 @@ func (n *appNode) adminHandler() http.Handler {
 		switch {
 		case errors.Is(err, errNoGuestDevice):
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		case errors.Is(err, errNotMoved):
+			writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 		case err != nil:
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 		default:

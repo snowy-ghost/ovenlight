@@ -370,7 +370,7 @@ func (t *boxTarget) paths() []string {
 	if t.man.Kind != mailbox.KindCopy {
 		return nil
 	}
-	sums := make([]string, 0, len(t.man.Entries))
+	var sums []string
 	for _, e := range t.man.Entries {
 		sums = append(sums, pathSum(e.Path))
 	}
@@ -384,17 +384,14 @@ func pathSum(path string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-// removalDue is whether the slot's confirmed copy keeps a path its person's copy as last
-// built has lost: a build took it away, for another phone or the direct path, so the slot
-// takes the copy at its pace rather than at the next write, poke or refresh. A slot saved
-// without its paths is due once (see settle). A path whose sum another shares looks
-// kept, which delays its removal to the refresh at most: offs never come this way.
+// removalDue is whether a copy the slot may have handed its phone keeps a path its
+// person's copy as last built has lost: a build took it away, for another phone or the
+// direct path, so the slot takes the copy at its pace rather than at the next write, poke
+// or refresh, its PUT in doubt or not. A path whose sum another shares looks kept, which
+// delays its removal to the refresh at most: offs never come this way.
 func removalDue(slot mailbox.Slot, saved *copies.Manifest) bool {
-	if saved == nil || slot.Kind != mailbox.KindCopy || slot.Sum == "" || len(slot.Unsent) > 0 {
+	if saved == nil || slot.Kind != mailbox.KindCopy {
 		return false
-	}
-	if slot.Paths == nil {
-		return true
 	}
 	kept := map[string]bool{}
 	for _, e := range saved.Entries {
@@ -1218,8 +1215,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			// A removal doesn't wait for the app: the slots it's due at take the copy as last
 			// built, whose bodies the store keeps while it names them.
 			saved := j.n.copies.Saved(j.userID)
-			if !j.spent && saved != nil && copies.LandsInCopy(saved.Entries, j.host) &&
-				(errors.Is(j.err, copies.ErrUnavailable) || errors.Is(j.err, copies.ErrNoAnswer)) {
+			if !j.spent && saved != nil && copies.LandsInCopy(saved.Entries, j.host) && errors.Is(j.err, copies.ErrUnavailable) {
 				objs = append(objs, r.copyTargets(app, j, saved, j.due)...)
 			}
 		case j.inv != nil:
@@ -1365,7 +1361,8 @@ func (r *boxRound) writeAhead() {
 	err := box.ledger.Commit(func(f *mailbox.Record) {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
-			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum, slot.Paths = t.app, t.man.Host, t.man.Kind, t.as, "", nil
+			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
+			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq, t.added, t.unsent = slot.Seq, nil, nil
@@ -2203,7 +2200,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 		}
 		for key := range lost {
 			if slot, ok := f.Slots[key]; ok {
-				slot.Sum, slot.Paths = "", nil
+				slot.Sum = "" // its paths stay: the phone may hold that copy
 				f.Slots[key] = slot
 			}
 		}
@@ -2211,15 +2208,8 @@ func (r *boxRound) settle(lost map[string]bool) {
 			delete(f.Bodies, h) // every slot naming it is lost: it was missing
 		}
 		for _, t := range r.targets {
-			slot, ok := f.Slots[t.key]
-			switch {
-			case t.landed:
+			if t.landed {
 				f.Slots[t.key] = r.rec.Slots[t.key]
-			case ok && slot.Paths == nil && t.man.Kind == mailbox.KindCopy && slot.Sum == t.sum():
-				// Built, and the relay holds it already: a slot saved without its paths notes
-				// them, so it's due only once (see removalDue).
-				slot.Paths = t.paths()
-				f.Slots[t.key] = slot
 			}
 		}
 		for key, slot := range f.Slots {
