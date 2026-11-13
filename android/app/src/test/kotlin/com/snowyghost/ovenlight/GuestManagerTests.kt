@@ -1169,6 +1169,24 @@ class GuestManagerTests {
         return s
     }
 
+    /**
+     * A claim answer that leaves out the owner's name renames nothing: a share already here keeps
+     * the name it has, rather than taking the new link's, which its sender wrote. A first join takes the link's.
+     */
+    @Test
+    fun testAClaimAnswerWithNoOwnerKeepsTheSharesNames() = runTest {
+        val s = joinedForHouseGuide()
+        val guide = s.registry.apps.single()
+        assertEquals("a first join takes the link's", "Riley", guide.sharedBy)
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$echoPeer", suffix = "taildef456.ts.net")
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"owner":"ㅤ"}""") else null }
+        s.guests.accept(echoInvite.copy(owner = "Your Bank"))
+
+        assertEquals(2, s.registry.apps.size)
+        assertEquals(listOf("Riley", "Riley"), s.registry.apps.map { it.sharedBy })
+        assertEquals("Riley", s.nodes.memberships[guide.membershipID!!]?.ownerName)
+    }
+
     /** The claim goes through House Guide, and Echo Board is added once the connector's retag brings it among the peers. */
     @Test
     fun testAnInviteUnderANewNameIsClaimedThroughAnotherApp() = runTest {

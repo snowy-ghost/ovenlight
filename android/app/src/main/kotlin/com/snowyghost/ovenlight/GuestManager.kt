@@ -416,7 +416,11 @@ class GuestManager(
         }
         when (outcome) {
             is Claim.Step.Claimed -> {
-                val names = outcome.response.names(invite)
+                // A share already here keeps its owner's name when the answer leaves it out: the link's is its sender's.
+                val kept = store[membershipID]?.ownerName?.takeIf { owner ->
+                    owner.isNotEmpty() && registry.apps.any { it.membershipID == membershipID && !it.isStarter }
+                }
+                val names = outcome.response.names(invite, kept)
                 val here = registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host && !it.isStarter }
                 if (AppRegistry.isShared(registry.apps, invite.host, outside = membershipID)) return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
                 // A starter app for the host, whichever invite opened it, is the one returned. One

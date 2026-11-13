@@ -163,9 +163,12 @@ data class ClaimResponse(
 ) {
     data class Names(val owner: String, val appName: String, val app: String)
 
-    /** The names to save, cleaned like an invite's, with the invite's for any left out. */
-    fun names(invite: InviteLink): Names =
-        Names(InviteLink.label(owner) ?: invite.owner, InviteLink.label(appName) ?: invite.name, InviteLink.label(app) ?: invite.app)
+    /**
+     * The names to save, cleaned like an invite's, with the invite's for any left out. A share
+     * already here keeps its owner's name ([keptOwner]) instead of the invite's.
+     */
+    fun names(invite: InviteLink, keptOwner: String? = null): Names =
+        Names(InviteLink.label(owner) ?: keptOwner ?: invite.owner, InviteLink.label(appName) ?: invite.name, InviteLink.label(app) ?: invite.app)
 }
 
 object Claim {
