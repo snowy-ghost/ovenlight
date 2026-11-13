@@ -169,6 +169,95 @@ func TestSandboxCantStandInForTheConnector(t *testing.T) {
 	}
 }
 
+// A program on a write-restricted token, as Codex's sandbox runs commands, can't open the
+// control socket, the state folder or the installed binary to change its owner or its
+// access list, since Windows checks WRITE_OWNER and WRITE_DAC against the restricting SIDs
+// as it does writes. So it can't grant itself a way to command the connector, stand in for
+// it or replace the binary the scheduled task runs.
+func TestRestrictedTokenCantChangeWhoMayWrite(t *testing.T) {
+	if what, state, ok := strings.Cut(os.Getenv("OVENLIGHT_TEST_REGRANT"), "="); ok {
+		path := map[string]string{"socket": socketPath(state), "folder": state, "binary": installedBinary(state)}[what]
+		fmt.Println(enabledPrivileges())
+		for _, access := range []uint32{windows.WRITE_OWNER, windows.WRITE_DAC} {
+			err := openAndGrantEveryone(path, access)
+			fmt.Printf("refused: %v (%v)\n", errors.Is(err, windows.ERROR_ACCESS_DENIED), err)
+		}
+		var err error
+		switch what {
+		case "socket":
+			var conn net.Conn
+			if conn, err = net.Dial("unix", path); err == nil {
+				conn.Close()
+			}
+		case "folder":
+			var ln net.Listener
+			if ln, err = listenControl(socketPath(state)); err == nil {
+				ln.Close()
+			}
+		case "binary":
+			err = os.WriteFile(path, []byte("planted"), 0o755)
+		}
+		fmt.Printf("refused: %v (%v)\n", errors.Is(err, windows.WSAEACCES) || errors.Is(err, os.ErrPermission), err)
+		return
+	}
+	for _, what := range []string{"socket", "folder", "binary"} {
+		t.Run(what, func(t *testing.T) {
+			state := installedStateFolder(t)
+			if what == "socket" {
+				ln, err := listenControl(socketPath(state))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ln.Close()
+			}
+			if err := os.Mkdir(filepath.Dir(installedBinary(state)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(installedBinary(state), []byte("the release"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := labelStateDir(state); err != nil {
+				t.Fatal(err)
+			}
+			out, wait := startChild(t, children[2], "TestRestrictedTokenCantChangeWhoMayWrite", "OVENLIGHT_TEST_REGRANT="+what+"="+state)
+			said, _ := io.ReadAll(out)
+			wait()
+			lines := strings.Split(string(said), "\n")
+			if len(lines) < 4 || lines[0] != "enabled: SeChangeNotifyPrivilege" {
+				t.Fatalf("the child didn't run on the token it was given:\n%s", said)
+			}
+			for i, step := range []string{"opening for WRITE_OWNER", "opening for WRITE_DAC", "then using the " + what} {
+				if !strings.HasPrefix(lines[i+1], "refused: true ") {
+					t.Errorf("%s: %s, want refused", step, lines[i+1])
+				}
+			}
+			if got, _ := os.ReadFile(installedBinary(state)); string(got) != "the release" {
+				t.Errorf("the binary now holds %q", got)
+			}
+		})
+	}
+}
+
+// openAndGrantEveryone opens path for access alone, not following a reparse point, so a
+// socket file too, and with WRITE_DAC grants Everyone, a restricting SID, everything. It
+// sets the list on the handle, which needs only WRITE_DAC: SetSecurityInfo reads it too.
+func openAndGrantEveryone(path string, access uint32) error {
+	h, err := windows.CreateFile(windows.StringToUTF16Ptr(path), access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	if access != windows.WRITE_DAC {
+		return nil
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;WD)")
+	if err != nil {
+		return err
+	}
+	return windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, sd)
+}
+
 // Another account on the computer can't connect to the control socket: Windows refuses
 // it at connect, before the connector reads a byte. It needs a second, non-administrator
 // account, named with its password in OVENLIGHT_TEST_OTHER_USER and
