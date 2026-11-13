@@ -48,6 +48,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	f.Policy = writtenPolicy(t, "coach")
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +176,20 @@ func TestShareClaimRevoke(t *testing.T) {
 	}
 }
 
+// Outside the sync, which first checks the credential reaches this tailnet, a device the
+// API doesn't find isn't reported deleted: another tailnet's credential answers that way.
+func TestRevokeDoesntReportANotFoundDeviceDeleted(t *testing.T) {
+	d, _ := testDaemon(t)
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	rr, err := d.revoke("sam", "", false) // nSam isn't in the fake's device list
+	if err != nil || len(rr.Removed) != 1 || len(rr.Deleted) != 0 || len(rr.Errors) != 1 ||
+		!strings.Contains(rr.Errors[0], "device nSam isn't in the tailnet your Tailscale API credential reaches") {
+		t.Fatalf("revoke: %+v %v", rr, err)
+	}
+}
+
 // A review invite is for an app store's review, which may come weeks later and on
 // several devices: a reusable guest key, valid for reviewInviteTTL, that admits up to
 // reviewInviteDevices devices of the reviewer, and marked so the owner sees it.
@@ -251,6 +266,11 @@ func TestReviewInvite(t *testing.T) {
 	}
 
 	// Revoking works as for anyone.
+	f.Mu.Lock()
+	for _, dev := range devices[:reviewInviteDevices] {
+		f.Devices = append(f.Devices, tsapi.Device{NodeID: dev.DeviceID, Tags: []string{guestTag}})
+	}
+	f.Mu.Unlock()
 	if rr, err := d.revoke("App Review", "", false); err != nil || len(rr.Removed) != reviewInviteDevices || len(rr.Deleted) != reviewInviteDevices {
 		t.Fatalf("revoke: %+v %v", rr, err)
 	}
@@ -685,6 +705,25 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
 		!strings.Contains(c.Fix, "autogroup:member and autogroup:shared") {
 		t.Errorf("doctor: %+v", c)
+	}
+}
+
+// A policy with no rules has no rule to change: doctor and a refused invite give the way
+// out, the allow-all grant for setup-sharing to narrow, or revoking the guests.
+func TestNoRulesPolicyNamesTheWayOut(t *testing.T) {
+	d, f := testDaemon(t)
+	f.SetPolicy([]byte(`{"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"]}}`))
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
+	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy")
+	_, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	for what, text := range map[string]string{"doctor": c.Message + "\n" + c.Fix, "invite": fmt.Sprint(err)} {
+		if !strings.Contains(text, "neither acls nor grants") || !strings.Contains(text, policy.AllowAllGrant) ||
+			!strings.Contains(text, "ovenlight setup-sharing") || !strings.Contains(text, "ovenlight revoke") || strings.Contains(text, "change its source") {
+			t.Errorf("%s: %s", what, text)
+		}
 	}
 }
 
@@ -1419,6 +1458,25 @@ func TestFirstLoginKeySkips(t *testing.T) {
 	d.firstLoginKey(m, d.appOwner(d.cfg))
 	if n.authKey != "" || m.authKey != "" || len(f.Requests) != 0 {
 		t.Errorf("keys %q %q, requests %v", n.authKey, m.authKey, f.Requests)
+	}
+}
+
+// A Headscale key with no expiration is refused and expired, rather than read as one that
+// ended in 1970.
+func TestHeadscaleKeyWithNoExpiryIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake headscale is a shell script")
+	}
+	dir := t.TempDir()
+	bin, calls := filepath.Join(dir, "headscale"), filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho \"$3 $4\" >> '" + calls + "'\n[ \"$4\" = create ] && echo '{\"id\": 7, \"key\": \"hskey-auth-x\", \"reusable\": false}'\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := headscaleAPI{bin: bin}.CreateAuthKey(t.Context(), tsapi.KeyRequest{Tags: []string{guestTag}, Expiry: inviteTTL})
+	got, _ := os.ReadFile(calls)
+	if err == nil || !strings.Contains(err.Error(), "no expiry; deleted it") || string(got) != "preauthkeys create\npreauthkeys expire\n" {
+		t.Errorf("err = %v, calls %q", err, got)
 	}
 }
 
@@ -3665,20 +3723,15 @@ func TestInviteRefusesAKeyWithNoExpiry(t *testing.T) {
 	if err1 == nil || err2 == nil || len(list) != 0 || len(f.Keys) != 2 || !f.Keys[0].Deleted || !f.Keys[1].Deleted {
 		t.Errorf("%v, %v: invites %+v, keys %+v", err1, err2, list, f.Keys)
 	}
-	f.Mu.Unlock()
 	// One whose deletion fails says so, and which key the owner has to delete.
-	useAPI(t, d, func(api controlAPI) controlAPI { return keyDeletesFail{api} })
+	f.FailKeyDeletes = true
+	f.Mu.Unlock()
 	_, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	f.Mu.Lock()
-	if len(f.Keys) != 3 || f.Keys[2].Deleted || err == nil || !strings.Contains(err.Error(), "deleting the key failed") || !strings.Contains(err.Error(), "Delete key "+f.Keys[2].ID) {
+	if len(f.Keys) != 3 || f.Keys[2].Deleted || err == nil || !strings.Contains(err.Error(), "couldn't delete it") || !strings.Contains(err.Error(), "delete key "+f.Keys[2].ID) {
 		t.Errorf("a failed deletion: %v, keys %+v", err, f.Keys)
 	}
 }
-
-// keyDeletesFail is the fake's API with every key deletion failing.
-type keyDeletesFail struct{ controlAPI }
-
-func (keyDeletesFail) DeleteKey(context.Context, string) error { return errors.New("deleting failed") }
 
 // Only Ovenlight sends feedback. A page on the app's own origin passes the cross-site
 // check, and its post would be filed in its viewer's name, the owner's included, for the

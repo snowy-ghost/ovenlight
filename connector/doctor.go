@@ -948,7 +948,7 @@ func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Con
 	case err != nil:
 		return []Check{{ID: "sharing-policy", Status: statusWarn, Message: "couldn't check what the tailnet policy lets guest devices reach: " + err.Error()}}
 	case len(risks) > 0:
-		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st), Actor: actorPerson}}
+		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st, risks), Actor: actorPerson}}
 	}
 	return nil
 }

@@ -1824,6 +1824,7 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	d.pilot.setProof("play:mine")
 	f := tsapitest.New()
 	t.Cleanup(f.Close)
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -1862,6 +1863,7 @@ func TestSweepPushWaitsForASecondList(t *testing.T) {
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	f := tsapitest.New()
 	t.Cleanup(f.Close)
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}

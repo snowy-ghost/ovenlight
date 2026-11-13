@@ -45,9 +45,13 @@ type Fake struct {
 	// block. Set it before the server gets requests.
 	BeforeCreateKey func()
 	// ForceReusable makes every minted key reusable, ForceSingleUse makes every one single
-	// use, DropKeyTags mints them untagged, and DropKeyExpiry with no expiry, as a
-	// misbehaving server would.
-	ForceReusable, ForceSingleUse, DropKeyTags, DropKeyExpiry bool
+	// use, DropKeyTags mints them untagged, DropKeyExpiry with no expiry and
+	// DropPreauthorized not preauthorized, as a misbehaving server would.
+	ForceReusable, ForceSingleUse, DropKeyTags, DropKeyExpiry, DropPreauthorized bool
+	// KeyExpiry, when set, makes every minted key expire that long after it is made.
+	KeyExpiry time.Duration
+	// FailKeyDeletes makes every key deletion fail with a server error.
+	FailKeyDeletes bool
 	// ListKeyIDsOnly makes the key list give only IDs, as older API versions do.
 	ListKeyIDsOnly bool
 
@@ -286,6 +290,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if f.DropKeyTags {
 			c.Tags = nil
 		}
+		if f.DropPreauthorized {
+			c.Preauthorized = false
+		}
+		if f.KeyExpiry != 0 {
+			req.ExpirySeconds = int64(f.KeyExpiry / time.Second)
+		}
 		now := time.Now().UTC().Truncate(time.Second)
 		k := FakeKey{
 			Key: tsapi.Key{ID: "k" + randHex(6), Description: req.Description, Created: now, UserID: f.TokenUser,
@@ -322,6 +332,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "key not found")
 
 	case strings.HasPrefix(path, tn+"/keys/") && r.Method == http.MethodDelete:
+		if f.FailKeyDeletes {
+			fail(w, http.StatusInternalServerError, "deletion failed")
+			return
+		}
 		id := strings.TrimPrefix(path, tn+"/keys/")
 		for i := range f.Keys {
 			if f.Keys[i].ID == id && !f.Keys[i].Deleted {
