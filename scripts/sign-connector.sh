@@ -53,7 +53,8 @@ set -euo pipefail
 system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin clt=/Library/Developer/CommandLineTools
 PATH="$system:$gobin"
 export DEVELOPER_DIR="$clt"
-# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows.
+# The empty tree's attributes, so none a commit carries rewrites what git writes or hides what it shows
+# (git 2.41 and later, which the Command Line Tools' git must be).
 export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
@@ -89,6 +90,9 @@ if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" cl
 /usr/bin/codesign -v -R='anchor apple' "$clt"/usr/bin/{git,clang,ld} 2> "$tmp/clt" ||
   refuse "$(/bin/cat "$tmp/clt")
 the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
+gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
+[[ "$gv" =~ $re ]] && [ $((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]})) -ge 2041 ] ||
+  refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them with Software Update"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
