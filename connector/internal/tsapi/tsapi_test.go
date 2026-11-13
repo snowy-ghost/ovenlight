@@ -171,25 +171,34 @@ func TestAuthKeys(t *testing.T) {
 }
 
 // A key the API made reusable, or single use when asked for a reusable one, or without
-// the tags asked for, is refused and deleted.
+// the tags asked for, not preauthorized or lasting longer than asked, is refused and
+// deleted, and the error says when the deletion failed.
 func TestMisbehavingKeyIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		set      func(*tsapitest.Fake)
 		reusable bool
 	}{
-		"reusable":   {func(f *tsapitest.Fake) { f.ForceReusable = true }, false},
-		"single use": {func(f *tsapitest.Fake) { f.ForceSingleUse = true }, true},
-		"untagged":   {func(f *tsapitest.Fake) { f.DropKeyTags = true }, false},
+		"reusable":          {func(f *tsapitest.Fake) { f.ForceReusable = true }, false},
+		"single use":        {func(f *tsapitest.Fake) { f.ForceSingleUse = true }, true},
+		"untagged":          {func(f *tsapitest.Fake) { f.DropKeyTags = true }, false},
+		"not preauthorized": {func(f *tsapitest.Fake) { f.DropPreauthorized = true }, false},
+		"longer expiry":     {func(f *tsapitest.Fake) { f.KeyExpiry = 90 * 24 * time.Hour }, false},
 	} {
 		f := tsapitest.New()
 		defer f.Close()
 		c.set(f)
 		api := newClient(t, f, f.TokenCredentials())
-		if _, err := api.CreateAuthKey(t.Context(), tsapi.KeyRequest{Tags: []string{"tag:x"}, Reusable: c.reusable, Expiry: time.Hour}); err == nil {
-			t.Errorf("%s: the key was accepted", name)
+		req := tsapi.KeyRequest{Tags: []string{"tag:x"}, Reusable: c.reusable, Preauthorized: true, Expiry: time.Hour}
+		if _, err := api.CreateAuthKey(t.Context(), req); err == nil || !strings.HasSuffix(err.Error(), "; deleted it") {
+			t.Errorf("%s: err = %v", name, err)
 		}
 		if !f.Keys[0].Deleted {
 			t.Errorf("%s: the key wasn't deleted", name)
+		}
+		f.FailKeyDeletes = true
+		if _, err := api.CreateAuthKey(t.Context(), req); err == nil || strings.Contains(err.Error(), "deleted it") ||
+			!strings.Contains(err.Error(), "couldn't delete it") || !strings.Contains(err.Error(), f.Keys[1].ID) {
+			t.Errorf("%s with the deletion failing: err = %v", name, err)
 		}
 	}
 }

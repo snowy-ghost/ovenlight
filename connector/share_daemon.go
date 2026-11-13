@@ -426,6 +426,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		d.sh.mu.Unlock()
 		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
 	}
+	// CreateAuthKey refuses a key with no expiry, so the invite's end is on Tailscale's
+	// clock, which a starter's hold takes as the relay's (see starterHold).
 	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review || inv.Group, Preauthorized: true,
 		Expiry: ttl, Description: desc})
 	if err != nil {
@@ -433,14 +435,6 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	inv.State, inv.KeyID, inv.KeyHash, inv.Reusable = inviteSent, key.ID, hashKey(key.Key), key.Reusable
 	inv.Expires = key.Expires
-	if inv.Expires.IsZero() {
-		// Every auth key expires, so the invite's end is on Tailscale's clock, which a
-		// starter's hold takes as the relay's (see starterHold): one without is refused.
-		if err := api.DeleteKey(ctx, key.ID); err != nil && !tsapi.IsNotFound(err) {
-			return shareResult{}, fmt.Errorf("no invite made: Tailscale gave its key no expiry, and deleting the key failed (%v). Delete key %s in the Tailscale admin console under Settings, Keys", err, key.ID)
-		}
-		return shareResult{}, errors.New("no invite made: Tailscale gave its key no expiry, so the key was deleted")
-	}
 	sign := d.inviteSign(inv, app, host)
 	inv.Signed, inv.Host = sign != "", host
 	d.sh.mu.Lock()
