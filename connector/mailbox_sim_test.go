@@ -225,7 +225,7 @@ type sim struct {
 	// kept in memory go again.
 	oldSave  bool
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
-	restarts []simRestart       // each start that forgets what landed: without the ledger, or with the round before its settle lost
+	restarts []simRestart       // each start that forgets what landed: without the ledger, from a save older than what landed (see oldSave), or with the round before its settle lost
 	wiped    map[time.Time]int  // the starts each relay day without the day's word saved, with the ledger or without
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
@@ -1610,11 +1610,12 @@ func (m *sim) live(d time.Duration) {
 		m.fresh = true
 		m.relay.mu.Unlock()
 		round := m.tick(time.Minute)
-		// A round the relay answers ends at its settle, whose Ledger.Edit saves the whole
-		// ledger when the file takes it. One whose builds ran past its timeout ends before
-		// its settle, so clearing here can only count a later start more strictly. In the
-		// other modes an index that fails ends the round before its settle.
-		if _, failing := m.failing["mailbox.json"]; round && !failing && (m.mode == "" || m.mode == "full" || m.mode == "spent") {
+		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
+		// takes it, unless its index fails, which only a relay down or cut does (busy and lose
+		// answer the index): a round that sends none settles in any mode. One whose builds ran
+		// past its timeout ends before its settle, so clearing here can only count a later
+		// start more strictly.
+		if _, failing := m.failing["mailbox.json"]; round && !failing && (m.mode != "down" && m.mode != "cut" || m.indexes() == indexes) {
 			m.oldSave = false
 		}
 		ran := m.indexes() > indexes
@@ -2197,8 +2198,7 @@ func (m *sim) checkHeld() {
 
 // costs checks the cost property: a device's revocations the relay took number at most 2 in
 // any hour in which neither its access nor its person's keep changed. Like invariants 6 and
-// 7 it holds between restarts, here each start that forgets what landed: without the
-// ledger, or with the round before its settle lost.
+// 7 it holds between restarts, here each start that forgets what landed (m.restarts).
 func (m *sim) costs() {
 	now, regs, from := m.clock.now().Add(m.back), m.d.pilot.reg.All(), 0
 	if len(m.restarts) > 0 {
@@ -3793,6 +3793,15 @@ func TestMailboxSimulatorRestartBeforeASaveCatchesUp(t *testing.T) {
 	m.live(10 * time.Minute)
 	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == g.dev.DeviceID && w.kind == mailbox.KindOff }) {
 		t.Fatalf("setup: no off went again after the start from the old save: %v", m.did)
+	}
+	// The excuse lasts only until a round settles with the file saving again: here the
+	// guest's removal brings one.
+	m.disk("mailbox.json")
+	m.disk("mailbox.json")
+	m.drop(g)
+	m.live(5 * time.Minute)
+	if m.oldSave {
+		t.Errorf("a round settled with mailbox.json saving again, and a start would still count as one from an old save: %v", m.did)
 	}
 }
 
