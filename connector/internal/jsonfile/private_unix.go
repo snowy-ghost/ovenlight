@@ -24,7 +24,7 @@ func LabelReadable(string) error { return nil }
 // LabeledPrivate is for Windows, where a folder can lack LabelPrivate's label.
 func LabeledPrivate(string) bool { return true }
 
-// CheckPrivate refuses a file other users can read.
+// CheckPrivate refuses a file other users can read, by its mode or as CheckUnreadable does.
 func CheckPrivate(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -32,6 +32,16 @@ func CheckPrivate(path string) error {
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("%s is readable by other users (mode %v)", path, info.Mode().Perm())
+	}
+	return CheckUnreadable(path)
+}
+
+// CheckUnreadable refuses, on macOS, a file or folder whose access list lets other
+// accounts read it, or the files a folder will hold, which take its inheritable entries
+// whatever their modes. It judges no mode, and elsewhere refuses nothing.
+func CheckUnreadable(path string) error {
+	if i := listEntry(path, nil, true); i >= 0 {
+		return &AccessListError{Path: path, Entry: i, verb: "read"}
 	}
 	return nil
 }
@@ -104,7 +114,7 @@ func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent b
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
 		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
-	if i := listEntry(dir, f); i >= 0 {
+	if i := listEntry(dir, f, false); i >= 0 {
 		return &AccessListError{Path: dir, Entry: i, verb: "write into"}
 	}
 	if parent && info.Mode()&os.ModeSticky != 0 {

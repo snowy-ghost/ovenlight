@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -60,6 +61,9 @@ func loadCredentials(configPath string) (tsapi.Credentials, error) {
 	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
 	if missing && !errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Credentials{}, madeAfterCheck(configPath)
+	}
+	if fix := accessListFix(err, filepath.Dir(configPath), "-RN"); fix != "" {
+		err = fmt.Errorf("%w%s", err, fix) // the folder's list too, which a new credential would take
 	}
 	return creds, err
 }

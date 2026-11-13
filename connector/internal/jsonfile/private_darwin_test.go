@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"testing"
 )
 
@@ -75,6 +76,34 @@ func TestFolderChecksReadAccessLists(t *testing.T) {
 					t.Errorf("%s %q, sticky %v: %v, want a refusal for entry %d", name, c.entries, sticky, err, c.refused)
 				}
 			}
+		}
+	}
+}
+
+// A file saved owner-only in a folder whose access list passes reading on to what it
+// holds is readable by other accounts all the same: CheckPrivate refuses it, and
+// CheckUnreadable the folder. Searching, and a deny entry, pass.
+func TestCheckPrivateReadsAccessLists(t *testing.T) {
+	dir := t.TempDir()
+	addEntry(t, dir, "everyone allow read,file_inherit")
+	path := filepath.Join(dir, "credentials.json")
+	if err := Save(path, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("saved %v, %v", info.Mode(), err)
+	}
+	for p, check := range map[string]func(string) error{path: CheckPrivate, dir: CheckUnreadable} {
+		err := check(p)
+		if listErr := (*AccessListError)(nil); !errors.As(err, &listErr) || listErr.Entry != 0 || err.Error() != p+" has an access list that lets other accounts read it" {
+			t.Errorf("%s: %v, want a refusal for entry 0", p, err)
+		}
+	}
+	for _, entry := range []string{"everyone allow search", "everyone deny read"} {
+		dir := t.TempDir()
+		addEntry(t, dir, entry)
+		if err := CheckUnreadable(dir); err != nil {
+			t.Errorf("%s: %v", entry, err)
 		}
 	}
 }

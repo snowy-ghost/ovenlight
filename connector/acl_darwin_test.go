@@ -41,3 +41,16 @@ func TestWriteStarterRefusesAParentWithAWriteEntry(t *testing.T) {
 		t.Errorf("made %d entries in the parent (%v)", len(entries), err)
 	}
 }
+
+// A state folder whose access list lets other accounts read it is refused, though it is
+// the owner's alone by its mode and no entry writes: the node keys made there would take
+// the entry. The refusal says how to clear the folder and what it holds.
+func TestStateFolderWithAReadEntry(t *testing.T) {
+	state := t.TempDir()
+	addEntry(t, state, "everyone allow read,file_inherit,directory_inherit")
+	want := state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
+		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
+	if err := stateFolderPrivate(state); err == nil || err.Error() != want {
+		t.Errorf("%v, want %s", err, want)
+	}
+}

@@ -301,6 +301,10 @@ func CheckPrivate(path string) error {
 	return fmt.Errorf("%s is readable by %s", path, who)
 }
 
+// CheckUnreadable is for macOS, whose folders pass their access lists on to the files made
+// in them whatever their modes. On Windows it judges no folder's readers.
+func CheckUnreadable(string) error { return nil }
+
 // trusted is the current user, SYSTEM or the Administrators group, or the creator of what a
 // folder will hold, which is the owner when they write it.
 func trusted(sid, me *windows.SID) bool {

@@ -9,11 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// An access list's rights and kinds, from XNU's sys/kauth.h. writeRights are Windows'
-// (private_windows.go), right for right.
+// An access list's rights and kinds, from XNU's sys/kauth.h. writeRights and readRights
+// are Windows' (private_windows.go), right for right.
 const (
-	aceKind       = 0xf // KAUTH_ACE_KINDMASK
-	aceAllow      = 1   // KAUTH_ACE_PERMIT
+	aceKind       = 0xf    // KAUTH_ACE_KINDMASK
+	aceAllow      = 1      // KAUTH_ACE_PERMIT
+	readData      = 1 << 1 // list, on a folder
 	addFile       = 1 << 2
 	deleteSelf    = 1 << 4
 	addFolder     = 1 << 5
@@ -22,16 +23,18 @@ const (
 	changeOwner   = 1 << 13
 	genericAll    = 1 << 21
 	genericWrite  = 1 << 23
+	genericRead   = 1 << 24
 	writeRights   = addFile | addFolder | deleteSelf | deleteChild | writeSecurity | changeOwner | genericWrite | genericAll
+	readRights    = readData | genericRead | genericAll | writeSecurity | changeOwner
 	filesecMagic  = 0x012cc16d // KAUTH_FILESEC_MAGIC
 )
 
 // listEntry is the number ls -le gives the first allow entry in path's access list, or
 // f's when f isn't nil, that grants anyone, whatever its inherit flags, a right in
-// writeRights, or -1. It doesn't map an entry back to the owner, which no call short of
+// writeRights, or with read in readRights, or -1. It doesn't map an entry back to the owner, which no call short of
 // the directory service does, so an entry naming them counts too. A list it can't read
 // counts as none, leaving the mode bits to decide.
-func listEntry(path string, f *os.File) int {
+func listEntry(path string, f *os.File, read bool) int {
 	attrs := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_EXTENDED_SECURITY}
 	buf := make([]byte, 4096) // a list holds 128 entries at most: 3116 bytes with its header
 	get := func(call, arg uintptr) (errno syscall.Errno) {
@@ -48,6 +51,9 @@ func listEntry(path string, f *os.File) int {
 	}
 	if errno != 0 {
 		return -1
+	}
+	if read {
+		return firstEntry(buf, readRights)
 	}
 	return firstEntry(buf, writeRights)
 }
