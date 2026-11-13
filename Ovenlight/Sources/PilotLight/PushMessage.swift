@@ -137,10 +137,6 @@ struct PushPresentation: Equatable {
 /// its apps' names.
 struct PushSeen {
     var file: URL = Self.standardFile
-    /// Where an older build kept these records: they leave it at the first write.
-    var defaults: UserDefaults = .standard
-    static let key = "pilotLight.seen"
-    static let newestKey = "pilotLight.newest"
     static let standardFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Ovenlight", isDirectory: true).appendingPathComponent("push-seen.json")
     /// Notifications arriving together can be worked out at once: each reads and writes its
@@ -179,7 +175,6 @@ struct PushSeen {
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
         try? JSONEncoder().encode(records).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        for key in [Self.key, Self.newestKey] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
     }
 
     /// Notes the ID, reporting whether it was shown already. It's kept until the message can't
