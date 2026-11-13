@@ -881,7 +881,13 @@ final class OwnerSharing: ObservableObject {
         machines = Self.keepingFailed(found, failed: failedHosts, previous: machines, asleep: owners.subtracting(nodes.ownersOnlineHosts))
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
-        problem = found.isEmpty ? failedHosts.min { $0.key < $1.key }?.value.message : nil
+        problem = found.isEmpty ? Self.problem(failed: failedHosts, lockedOut: nodes.owner.isLockedOut) : nil
+    }
+
+    /// Why a pass found no computer: on a node Tailnet Lock keeps out, the lock, asked or not;
+    /// else the first failure by host, or nil when nothing was asked.
+    static func problem(failed: [String: AdminError], lockedOut: Bool) -> String? {
+        lockedOut ? ConnectionCopy.lockedOutDetail : failed.min { $0.key < $1.key }?.value.message
     }
 
     /// This pass's machines, then each machine from before whose host failed this time, or is

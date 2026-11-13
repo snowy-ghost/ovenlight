@@ -662,4 +662,23 @@ class AdminAPITests {
         sharing.refresh(ownApps)
         assertEquals("gone from the owner's computers, it goes", emptyList<OwnerSharing.Machine>(), sharing.machines.value)
     }
+
+    /** On an owner node Tailnet Lock keeps out, no computer answering says to sign this phone, not that they may be asleep. */
+    @Test
+    fun testNoComputerAnsweringALockedOutOwnerSaysToSignIt() = runTest {
+        val clients = FakeClients()
+        val nodes = connectedOwner(clients) { null }
+        val lockedOut = """"Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"],"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOut, peers = "")
+        advanceTimeBy(11_000)
+        assertTrue(nodes.owner.isLockedOut)
+        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        sharing.refresh(ownApps)
+        assertEquals(ConnectionCopy.lockedOutDetail, sharing.problem.value)
+
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = appNodes)
+        advanceTimeBy(11_000)
+        sharing.refresh(ownApps)
+        assertEquals("signed, its computer asleep", AdminError.Unreachable.message, sharing.problem.value)
+    }
 }
