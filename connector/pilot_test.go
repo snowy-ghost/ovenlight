@@ -71,6 +71,12 @@ type fakeRelay struct {
 	// refusePut, when set, refuses each box PUT it answers an error for, by name and the
 	// object it carries.
 	refusePut func(name string, object []byte) *push.Error
+	// refuseAdmitted, when set, refuses each box PUT the relay admitted it answers an error
+	// for, by name, after the admission charged the day's write, as the relay's box answers
+	// busy (relay src/index.ts, store: admit, then reserve).
+	refuseAdmitted func(name string) *push.Error
+	// delivered is how many answers reached the connector: every one but those cut or lost.
+	delivered int
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
@@ -109,8 +115,21 @@ type fakeRelay struct {
 	alertedAt   int64
 	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
-	// none, answers carry no Date, so the connector goes by its own clock.
-	date func() time.Time
+	// none, answers carry no Date, so the connector goes by its own clock. boot, when set,
+	// is the computer's time since boot, by which the connector moves the last Date on
+	// until the next (see pilot.relayNowLocked). dated is the latest the connector's
+	// reading of the relay's clock reached where it can begin a pace (boxRound.store and
+	// budget), at a copy's or starter's write or a day's first answer: the Date the answer
+	// carried, or the last one before it moved on by boot as the request came. pacing is
+	// whether the box PUT being answered is a copy's or starter's write, as putHook says.
+	// last and lastBoot are the last Date and boot as it came, zero once the connector
+	// starts again, and day is the relay day the last box PUT's answer carried.
+	date        func() time.Time
+	boot        func() time.Duration
+	dated, last time.Time
+	lastBoot    time.Duration
+	pacing      bool
+	day         int64
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
 	// "computers" answers writes and day alone, "writes" answers {}.
 	answers string
@@ -177,9 +196,6 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			e = f.refusePut(name, raw)
 		}
 		conn := r.Header.Get("Ovenlight-Connector")
-		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && e == nil && r.Method == http.MethodPut && f.owners[name] != "" && f.owners[name] != conn {
-			e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
-		}
 		if items, _ := cmp.Or(body["messages"], body["devices"], body["down"]).([]any); e == nil && slices.ContainsFunc(items, func(m any) bool { return grantOf(m) == "" }) {
 			e = &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
 		}
@@ -207,6 +223,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				left, relayDay, computers = max(writes-f.wrote[day], 0), day.Unix()/86_400, len(f.writers[day])
 				if past {
 					left = 0
+				}
+				// The box reserves the name only after the admission, so it answers busy, then
+				// not_yours, on a write already charged (relay src/box.ts, reserve).
+				name := strings.TrimPrefix(r.URL.Path, "/v1/box/")
+				if f.refuseAdmitted != nil {
+					e = f.refuseAdmitted(name)
+				}
+				if e == nil && f.owners[name] != "" && f.owners[name] != conn {
+					e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
 				}
 			}
 		}
@@ -332,6 +357,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	})
 	// Every answer the relay takes adds until and any newer proof, as the relay does.
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		boot := f.boot
+		f.pacing = false // until putHook says, as an answer lost before it's recorded leaves it
+		f.mu.Unlock()
+		var went time.Duration // the computer's time since boot as the request went
+		if boot != nil {
+			went = boot()
+		}
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var sent struct {
@@ -366,11 +399,38 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		date := f.date
 		f.mu.Unlock()
 		w.Header()["Date"] = nil // the server's own, on the real clock
+		var dated time.Time
 		if date != nil {
-			w.Header().Set("Date", date().UTC().Format(http.TimeFormat))
+			dated = date().UTC().Truncate(time.Second)
+			w.Header().Set("Date", dated.Format(http.TimeFormat))
+		}
+		var booted time.Duration
+		if boot != nil {
+			booted = boot()
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
+		f.mu.Lock()
+		f.delivered++
+		put := strings.HasPrefix(r.URL.Path, "/v1/box/") && r.Method == http.MethodPut
+		day, carried := reply["day"].(float64)
+		first := put && carried && int64(day) != f.day
+		if put && carried {
+			f.day = int64(day)
+		}
+		if put && f.pacing || first {
+			// The connector sent the request reading the relay's clock as the last Date moved on.
+			if moved := f.last.Add(went - f.lastBoot); boot != nil && !f.last.IsZero() && went >= f.lastBoot && moved.After(f.dated) {
+				f.dated = moved
+			}
+			if dated.After(f.dated) {
+				f.dated = dated
+			}
+		}
+		if !dated.IsZero() {
+			f.last, f.lastBoot = dated, booted
+		}
+		f.mu.Unlock()
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -1381,6 +1441,28 @@ func TestNotify(t *testing.T) {
 	d.pilot.forgetProof()
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) {
 		t.Errorf("no purchase: %v", err)
+	}
+}
+
+// DC-MB11B-M1 (b): a phone registered before the node was renamed holds the app at the old
+// name, and the iPhone's extension drops an app's message under any other
+// (PushMessage.swift:240): its notification goes under the old name.
+func TestNotifyAfterARenameGoesUnderThePhonesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
+	nodeUp(n, "coach-2.tail1.ts.net")
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Bins", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the phone holding coach at coach.tail1.ts.net got its notification under %q, which it drops", got.Host)
 	}
 }
 
@@ -3371,18 +3453,24 @@ func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
 	}
 }
 
-// An app whose computer hasn't told its node its name yet can't notify: the phone shows
-// a message only as the app whose host it names.
-func TestNotifyWaitsForTheNodesName(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
+// The message's host is the name the phone registered through, so a node that has no name
+// yet (restarting) still notifies the phones registered for it.
+func TestNotifyDoesntWaitForTheNodesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
-	register(n, ownerID, newDevice(t, "a1").body(true))
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	n.mu.Lock()
-	n.dnsName = ""
-	n.mu.Unlock()
-	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
-		t.Fatalf("before the node's name: %v", err)
+	nodeUp(n, "")
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("before the node's name: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the notification went under %q, not the name the phone registered through", got.Host)
 	}
 }
 

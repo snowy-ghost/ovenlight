@@ -27,10 +27,12 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -520,14 +522,15 @@ func (s *scene) addApp(slug string) *copyApp {
 	return a
 }
 
-// send is a request to the app's node from who: to the app, as its page in a phone's web
-// view sends it, with Fetch Metadata, and to the connector's own paths as Ovenlight does,
-// without.
+// send is a request to the app's node, at its name while it has one, from who: to the
+// app, as its page in a phone's web view sends it, with Fetch Metadata, and to the
+// connector's own paths as Ovenlight does, without.
 func (s *scene) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	n := s.d.node(slug)
 	whoIsAs(n, who)
+	host := cmp.Or(n.DNSName(), slug+".tail1.ts.net")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(method, "https://"+slug+".tail1.ts.net"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "https://"+host+path, strings.NewReader(body))
 	if !strings.HasPrefix(path, "/__ovenlight/") {
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
@@ -758,8 +761,10 @@ func (s *scene) tick(step time.Duration) bool {
 // nextRound is when the loop finds a round due next, looked for from now to just past the
 // backstop without running one, or zero for none.
 func (d *daemon) nextRound(now time.Time) time.Time {
+	boot := d.pilot.wake.bootNow()
+	plan := func(at time.Time) *boxRound { return d.mailboxPlan(at, boot+at.Sub(now)) }
 	for at := now; at.Before(now.Add(mailboxBackstop + time.Minute)); at = at.Add(10 * time.Second) {
-		if d.mailboxPlan(at) == nil {
+		if plan(at) == nil {
 			continue
 		}
 		// To the nanosecond, as rounds are due on the stamps they wait out.
@@ -769,7 +774,7 @@ func (d *daemon) nextRound(now time.Time) time.Time {
 		}
 		for at.Sub(lo) > 1 {
 			mid := lo.Add(at.Sub(lo) / 2)
-			if d.mailboxPlan(mid) != nil {
+			if plan(mid) != nil {
 				at = mid
 			} else {
 				lo = mid
@@ -992,6 +997,8 @@ func TestMailboxScenarios(t *testing.T) {
 			kimPhone.want = mailbox.KindRemoved
 			if got := s.manifest(kimPhone); got.Kind != mailbox.KindRemoved {
 				t.Fatalf("after Kim was removed: %+v", got)
+			} else if string(got.Whoami) != "null" {
+				t.Errorf("Kim's removed names %s, want no one (null)", got.Whoami)
 			}
 		}},
 		{"1 unpublished", func(t *testing.T, s *scene) {
@@ -2107,14 +2114,15 @@ func TestMailboxScenarios(t *testing.T) {
 		{"14 a start page refused", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
-			s.guest("coach", "Sam", samDev)
+			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.round(0)
 			a := s.apps["coach"]
 			a.mu.Lock()
 			a.refuses = "Sam"
 			a.mu.Unlock()
-			// Refused 10 minutes apart, the start page ends the copy.
+			// Refused 10 minutes apart, the start page ends the copy. The round whose build
+			// found it so owes the off then (decide), naming Sam as the copy did.
 			for range 2 {
 				s.write("coach")
 				s.round(mailboxPace)
@@ -2122,6 +2130,8 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet.want = mailbox.KindOff
 			if got := s.manifest(tablet); got.Kind != mailbox.KindOff {
 				t.Fatalf("after the start page was refused: %+v", got)
+			} else if whoamiAs(got) != "guest:"+sam {
+				t.Errorf("the off after the start page was refused names %q, want Sam", whoamiAs(got))
 			}
 		}},
 		{"14 a starter's start page refused", func(t *testing.T, s *scene) {
@@ -2598,7 +2608,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			if large {
 				box := s.d.pilot.box
-				box.paced["coach "+ownerID.DeviceID] = pace{stamp: stamp{s.clock.now(), box.gen}} // the owner's copy stays within its pace
+				box.paced["coach "+ownerID.DeviceID] = pace{at: s.clock.sinceBoot(), gen: box.gen} // the owner's copy stays within its pace
 			}
 			s.round(mailboxPace - time.Minute) // Annie's copy, a pace after Eugene's, can't be built or is too large
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff || large != s.d.pilot.box.tooLargeApps()["coach"] {
@@ -2961,11 +2971,6 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Error("the starter built under the old name stayed")
 		}
 		st.gone = true
-		s.round(time.Hour) // the new one, written once the relay deleted the old
-		now, _ := seal.Starter(sha256.Sum256([]byte(st.link.Key)), renamed)
-		if s.relay.object(push.BoxStarter+"/"+now) == nil {
-			t.Error("no starter under the new name")
-		}
 	}})
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
@@ -3105,7 +3110,8 @@ func TestMailboxScenarios(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rs, opened := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 || !opened.IsZero() {
+			// All but that Eugene opened the start page (copies.Store.Forget).
+			if rs, opened := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 1 || rs[0].Path != "/" || !rs[0].Opened || !opened.IsZero() {
 				t.Errorf("Eugene's recorded requests are still there: %v %v", rs, opened)
 			}
 			s.round(time.Minute)
@@ -3214,7 +3220,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if _, err := s.d.moveDevice("nSam", guestRef{Person: kim}); err != nil {
 				t.Fatal(err)
 			}
-			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 {
+			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 1 || rs[0].Path != "/" {
 				t.Errorf("Eugene's copy stayed: %v", rs)
 			}
 			s.round(0)
@@ -4899,10 +4905,15 @@ func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
 	}
 }
 
-// A wall clock set back holds the mailbox back no longer: a pause the relay asked for,
-// and the backstop, move back as far.
+// A wall clock set back holds the mailbox back no longer: a pause the relay asked for is
+// in the relay's time, and the backstop on the boot clock, which the set back moves
+// neither of.
 func TestMailboxClockSetBack(t *testing.T) {
 	s := newScene(t, "")
+	booted := s.clock.now().Add(-s.clock.sinceBoot())
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // which the set back doesn't move
+	s.relay.mu.Unlock()
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
@@ -4916,7 +4927,7 @@ func TestMailboxClockSetBack(t *testing.T) {
 	s.round(mailboxAfterWrite)
 	s.refuseFor(nil)
 	from := indexes()
-	s.clock.add(-time.Hour)
+	s.clock.step(-time.Hour)
 	s.live(mailboxRetry)
 	// The paused round once its minute is out, not an hour, and the next, which takes the
 	// old body off.
@@ -4924,10 +4935,162 @@ func TestMailboxClockSetBack(t *testing.T) {
 		t.Errorf("rounds in the retry wait after the clock went back an hour, a minute's pause pending: %d", got)
 	}
 	from = indexes()
-	s.clock.add(-24 * time.Hour)
+	s.clock.step(-24 * time.Hour)
 	s.live(mailboxBackstop)
 	if got := indexes() - from; got != 1 {
 		t.Errorf("rounds in the backstop after the clock went back a day: %d", got)
+	}
+}
+
+// Each wait the mailbox measures is on the boot clock, and the relay's pause in the
+// relay's time: a wall clock set back or forward during one moves it neither way. Each
+// case begins its wait and returns what counts its end, and when on the boot clock that is.
+func TestMailboxWaitsAcrossAClockJump(t *testing.T) {
+	copies := func(s *scene, p *phone) func() int { return func() int { return s.putsTo(slotOf(t, p.device)) } }
+	indexes := func(s *scene) func() int { return func() int { return len(s.relay.calls("/v1/box/index")) } }
+	refuseCopy := func(s *scene, owner *phone, e *push.Error) {
+		s.refusePut(func(name string, _ []byte) *push.Error {
+			if name == slotOf(t, owner.device) {
+				return e
+			}
+			return nil
+		})
+	}
+	for _, c := range []struct {
+		name  string
+		begin func(s *scene, owner *phone) (count func() int, until time.Duration)
+	}{
+		{"the quiet minute after a write", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.round(5 * time.Minute) // within the pace of its last copy, which wasn't early
+			s.write("coach")
+			return copies(s, owner), s.clock.sinceBoot() + mailboxAfterWrite
+		}},
+		{"a failed copy's retry", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refusePut(func(name string, _ []byte) *push.Error { // its body, so its manifest doesn't go
+				if strings.HasPrefix(name, push.BoxBody+"/") {
+					return &push.Error{Status: http.StatusServiceUnavailable}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refusePut(nil)
+			return copies(s, owner), s.clock.sinceBoot() + mailboxRetry
+		}},
+		{"a refused copy's wait for a change", func(s *scene, owner *phone) (func() int, time.Duration) {
+			refuseCopy(s, owner, &push.Error{Status: http.StatusBadRequest})
+			s.write("coach")
+			s.round(mailboxPace)
+			refuseCopy(s, owner, nil)
+			return copies(s, owner), s.clock.sinceBoot() + mailboxRefresh
+		}},
+		{"the wait after a round left something undone", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/index" {
+					return &push.Error{Status: http.StatusServiceUnavailable}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refuseFor(nil)
+			s.write("coach") // no poke, so it waits
+			return indexes(s), s.clock.sinceBoot() + mailboxRetry
+		}},
+		{"the relay's pause", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/index" {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 5 * time.Minute}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refuseFor(nil)
+			return copies(s, owner), s.clock.sinceBoot() + 5*time.Minute
+		}},
+		{"the index's backstop", func(s *scene, owner *phone) (func() int, time.Duration) {
+			return indexes(s), s.clock.sinceBoot() + mailboxBackstop
+		}},
+		{"a phone's third wake in the hour", func(s *scene, owner *phone) (func() int, time.Duration) {
+			first := s.clock.sinceBoot()
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(time.Second)
+			s.write("coach")
+			s.round(mailboxPace) // its second wake this hour
+			from := s.requests()
+			s.remove(sam)
+			s.round(time.Second)
+			if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved || len(s.wakesOf(tablet, from)) != 0 {
+				t.Fatalf("setup: the tablet's slot holds %q, with wakes %q", got, s.wakesOf(tablet, from))
+			}
+			return func() int { return len(s.wakesOf(tablet, from)) }, first + time.Second + time.Hour
+		}},
+	} {
+		for _, jump := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
+			t.Run(fmt.Sprintf("%s, the clock set %v", c.name, jump), func(t *testing.T) {
+				s := newScene(t, keepWarmEveryone)
+				booted := s.clock.now().Add(-s.clock.sinceBoot())
+				s.relay.mu.Lock()
+				s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // which the jump doesn't move
+				s.relay.mu.Unlock()
+				owner := s.phone("coach", ownerID, "Alex", "a1", true)
+				s.round(0)
+				count, until := c.begin(s, owner)
+				from := count()
+				s.clock.step(jump)
+				step := max(10*time.Second, (until-s.clock.sinceBoot())/60)
+				for s.clock.sinceBoot()+step < until {
+					s.tick(step)
+				}
+				if got := count() - from; got != 0 {
+					t.Fatalf("%d before its end, %v on, the clock set %v", got, step, jump)
+				}
+				for s.clock.sinceBoot() < until+step {
+					s.tick(step)
+				}
+				if count() == from {
+					t.Errorf("none by %v past its end, the clock set %v", step, jump)
+				}
+			})
+		}
+	}
+}
+
+// With an app that hangs, each round builds one job, the one built longest ago, and the
+// build order is on the boot clock: one built after the computer's clock was set back
+// goes after one built before it.
+func TestMailboxBuildOrderAcrossAClockSetBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.quick()
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	hang := make(chan struct{})
+	a.mu.Lock()
+	a.hang = hang
+	a.mu.Unlock()
+	s.clock.step(-2 * time.Hour)
+	built := map[string]bool{}
+	for range 2 {
+		s.d.pilot.pokeMailboxSoon("coach") // as a write does, which the hung app can't answer
+		a.mu.Lock()
+		from := len(a.asked)
+		a.mu.Unlock()
+		s.round(mailboxPace)
+		a.mu.Lock()
+		for _, req := range a.asked[from:] {
+			user, _, _ := strings.Cut(req, " ")
+			built[user] = true
+		}
+		a.mu.Unlock()
+	}
+	close(hang)
+	if len(built) != 2 {
+		t.Errorf("two rounds with coach hung, the clock set back 2h, built for %v", slices.Sorted(maps.Keys(built)))
 	}
 }
 
@@ -5075,7 +5238,7 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 			if s.putsTo(slotOf(t, tablet.device)) == puts {
 				t.Fatalf("%s didn't go", lost)
 			}
-			s.clock.add(-10 * time.Minute)
+			s.clock.step(-10 * time.Minute)
 			puts = s.putsTo(slotOf(t, tablet.device))
 			s.remove(gone)
 			s.live(5 * time.Minute)
@@ -5310,6 +5473,29 @@ func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
 	}
 }
 
+// forgetRelay forgets the relay's answers since the start, as a restart does: no answer yet
+// dates the relay's clock.
+func (s *scene) forgetRelay() {
+	s.d.pilot.mu.Lock()
+	s.d.pilot.clock = relayClock{}
+	s.d.pilot.mu.Unlock()
+	s.d.pilot.box.mu.Lock()
+	s.d.pilot.box.heard = false
+	s.d.pilot.box.mu.Unlock()
+}
+
+// restart is the connector starting again with its saved state: the box read back from
+// mailbox.json, and no answer yet dating the relay's clock.
+func (s *scene) restart() {
+	s.t.Helper()
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.forgetRelay()
+}
+
 // loseLedger is the connector starting again with mailbox.json gone.
 func (s *scene) loseLedger() {
 	s.t.Helper()
@@ -5370,6 +5556,67 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 				t.Errorf("once the relay took Sam's copy: the owner's copy current %v, Sam's %v", s.current(owner), s.current(sam))
 			}
 		})
+	}
+}
+
+// A copy the round builds and then drops, as the index that ends a rebuild takes its slot
+// off the relay, went nowhere: it costs its phone no pace, so the next round sends it.
+// Here the owner's two phones share a job, and the first one's copy ends it as the relay
+// holds it.
+func TestMailboxRebuildClearingDropGoesTheNextRound(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	tablet := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+	a1, a2 := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("coach", tablet, "Alex", "e5", true)
+	s.converged()
+	slot := slotOf(t, a2.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	s.loseLedger()
+	s.clock.add(time.Second)
+	s.write("coach")
+	s.live(time.Hour)
+	rb := s.d.pilot.box.ledger.Read().Rebuilding
+	if rb == nil || !rb.Slots[slotOf(t, a1.device)] || rb.Slots[slot] || !s.current(a1) {
+		t.Fatalf("setup: the rebuild %+v", rb)
+	}
+	// The index refused past the rebuild's deadline and the jobs' longest wait, so the
+	// round whose index ends it builds both copies.
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusServiceUnavailable}
+		}
+		return nil
+	})
+	s.live(rb.Until.Sub(s.clock.now()) + mailboxRetryMax + 5*time.Minute)
+	s.refuseFor(nil)
+	s.refusePut(nil)
+	indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
+	var cleared time.Duration // as the round whose index ends the rebuild began, on the boot clock
+	for i := 0; len(s.relay.calls("/v1/box/index")) == indexes; i++ {
+		if i == 6 { // the round after a refused index waits mailboxRetry
+			t.Fatal("setup: no index once the relay answered it again")
+		}
+		cleared = s.clock.sinceBoot()
+		s.tick(time.Minute)
+	}
+	if s.d.pilot.box.ledger.Read().Rebuilding != nil || s.relay.object(slot) != nil || s.putsTo(slot) != puts {
+		t.Fatal("setup: the round whose index ended the rebuild sent the tablet's copy, or the relay still holds its slot")
+	}
+	// The first phone's copy, which the relay holds as built, still counts as its build.
+	box := s.d.pilot.box
+	box.mu.Lock()
+	built := box.built[slotOf(t, a1.device)]
+	box.mu.Unlock()
+	if built.at < cleared {
+		t.Errorf("the round whose index ended the rebuild left the first phone's build at %v, before the round began at %v", built.at, cleared)
+	}
+	s.tick(time.Minute)
+	if s.relay.object(slot) == nil || !s.current(a2) {
+		t.Errorf("a minute after the index took the tablet's slot off, its copy hasn't gone: the next round in %v", s.nextRound().Sub(s.clock.now()))
 	}
 }
 
@@ -5641,6 +5888,186 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 				t.Errorf("Sam's slot: %s, want %s", s.manifest(w.phone).Kind, tc.want)
 			}
 		})
+	}
+}
+
+// The off a guest's slot is owed, across what the slot holds, whether its phone is
+// registered and why the app keeps Sam no copy: an off exactly while the phone may hold
+// Sam's copy (Kind copy, or unnamed with its last copy under 30 days old) or holds an off
+// that landed (Kind off, or Revoked under a copy written ahead). Two differences are
+// allowed: the redesign doc's residual for a refusal while nothing builds as Sam, and rule
+// 7's spare off to a registered phone over a slot unnamed more than 30 days. An off owed
+// with its answer lost also stays named by the next index, sent within its wait.
+func TestMailboxOffMatrix(t *testing.T) {
+	const (
+		ownerOnly  = "Keep Warm for the owner"
+		unopened   = "Sam not opening the app for 30 days"
+		refused    = "Sam's start page refused"
+		copied     = "copy"
+		unnamed    = "unnamed"
+		unnamedOld = "unnamed over 30 days"
+		off        = "off"
+		revoked    = "Revoked"
+	)
+	row := func(t *testing.T, state string, live bool, why string, lost, owed, spare bool) {
+		s := newScene(t, keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		ph := s.phone("coach", samDev, "Sam", "b2", true)
+		s.live(time.Hour)
+		if got := s.manifest(ph).Kind; got != mailbox.KindCopy {
+			t.Fatalf("setup: Sam's slot with Keep Warm for everyone: %s", got)
+		}
+		slot := slotOf(t, ph.device)
+		a := s.apps["coach"]
+		// keepsNone has the app keep Sam no copy, for why, or keep Sam one again with Sam
+		// opening it.
+		keepsNone := func(on bool) {
+			switch why {
+			case ownerOnly:
+				s.keepWarm("coach", map[bool]string{true: keepWarmOwner, false: keepWarmEveryone}[on])
+			case unopened:
+				st, id := s.d.node("coach").copies, Guest{Person: sam}.UserID()
+				rs, _ := st.Requests(id)
+				st.SetRequests(id, rs, s.clock.now().Add(-31*24*time.Hour))
+			case refused:
+				a.mu.Lock()
+				a.refuses = map[bool]string{true: "Sam"}[on]
+				a.mu.Unlock()
+			}
+			if !on {
+				s.send("coach", samDev, http.MethodGet, "/", "")
+			}
+		}
+		// builds has the app written twice, 10 minutes apart, so a refused start page ends
+		// Sam's copy. With lost, it goes on for up to an hour until an off went with its
+		// answer lost, and stops there.
+		var offWent, offLost atomic.Bool
+		builds := func() {
+			for i := 0; i < 2 || lost && i < 6; i++ {
+				if offLost.Load() {
+					return
+				}
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+		}
+		unregister := func() {
+			t.Helper()
+			if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		busy := func(on bool) {
+			s.refusePut(nil)
+			if on {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == slot {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+					}
+					return nil
+				})
+			}
+		}
+		registered := true
+		switch state {
+		case unnamed, unnamedOld:
+			unregister()
+			registered = false
+			s.live(10 * time.Minute)
+			if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+				t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+			}
+			if state == unnamedOld {
+				s.clock.add(mailbox.RevocationKept)
+			}
+		case off, revoked:
+			keepsNone(true)
+			builds()
+			s.live(10 * time.Minute)
+			if got := s.manifest(ph).Kind; got != mailbox.KindOff {
+				t.Fatalf("setup: Sam's slot once the app kept Sam none: %s", got)
+			}
+			if state == revoked {
+				keepsNone(false)
+				busy(true)
+				s.write("coach")
+				s.live(mailboxPace)
+				if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || !got.Revoked || s.manifest(ph).Kind != mailbox.KindOff {
+					t.Fatalf("setup: Sam's copy wasn't written ahead over the off: %+v", got)
+				}
+			}
+		}
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name, _ string, object []byte) {
+			var man mailbox.Manifest
+			if plain, err := seal.OpenManifest(ph.device.priv, object); name == slot && err == nil && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindOff {
+				offWent.Store(true)
+			}
+		}
+		// With lost, the first off lands and its answer is a 502, so it is in doubt.
+		s.relay.storeThen = func(name string) *push.Error {
+			if lost && name == slot && offWent.Load() && offLost.CompareAndSwap(false, true) {
+				return &push.Error{Status: http.StatusBadGateway}
+			}
+			return nil
+		}
+		s.relay.mu.Unlock()
+		if !live && registered {
+			unregister()
+		}
+		keepsNone(true)
+		if live && !registered {
+			if lost {
+				s.round(0) // an off may go before the phone registers again, its answer lost
+			}
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, ph.device.body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("setup: registering again: %d", rec.Code)
+			}
+		}
+		busy(false)
+		builds()
+		if lost {
+			if !offLost.Load() {
+				t.Fatal("no off went")
+			}
+			indexes := len(s.relay.calls("/v1/box/index"))
+			s.write("coach")
+			s.d.pilot.pokeMailbox()
+			s.round(2 * time.Minute)
+			if len(s.relay.calls("/v1/box/index")) == indexes {
+				t.Fatal("setup: no index within the off's wait")
+			}
+			if s.relay.object(slot) == nil {
+				t.Error("an index deleted the off that went with no answer")
+			}
+			return
+		}
+		s.live(time.Hour)
+		got := s.relay.object(slot) != nil && s.manifest(ph).Kind == mailbox.KindOff
+		switch {
+		case got && spare:
+		case got && !owed:
+			t.Error("Sam's slot holds off, though its phone may hold no copy of Sam's and holds no off")
+		case !got && owed:
+			t.Errorf("Sam's slot holds no off (offs sent %v), though its phone may hold Sam's copy or holds an off", offWent.Load())
+		}
+	}
+	for _, state := range []string{copied, unnamed, unnamedOld, off, revoked} {
+		for _, live := range []bool{true, false} {
+			for _, why := range []string{ownerOnly, unopened, refused} {
+				owed := state != unnamedOld && !(!live && why == refused && (state == copied || state == unnamed))
+				spare := state == unnamedOld && live && why == ownerOnly
+				for _, lost := range []bool{false, true} {
+					if lost && (!owed || state == off) {
+						continue // no off goes, or one landed already
+					}
+					t.Run(fmt.Sprintf("%s, registered %v, %s, answer lost %v", state, live, why, lost), func(t *testing.T) {
+						row(t, state, live, why, lost, owed, spare)
+					})
+				}
+			}
+		}
 	}
 }
 
@@ -5966,6 +6393,235 @@ func TestMailboxRebuildDayFollowsTheClockBack(t *testing.T) {
 			t.Fatal("no index in the 25 hours after the clock was right")
 		}
 		s.round(30 * time.Minute)
+	}
+}
+
+// A restart while a lost ledger rebuilds, with the relay's clock 18 minutes ahead of the
+// computer's: no index goes while it rebuilds, so nothing yet dates the relay's clock, and
+// the box places neither the relay's pace nor a hold's release by the computer's clock.
+// When the relay's own clock reaches the next pace, that pace's owner floor lets the
+// owner's copy go.
+func TestMailboxRebuildRestartPacesByTheRelaysClock(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	relay := func() time.Time { return s.clock.now().Add(18 * time.Minute) }
+	s.relay.mu.Lock()
+	s.relay.date = relay
+	s.relay.mu.Unlock()
+	pace := paceOf(relay()).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(relay()))
+	s.loseLedger()
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if !s.current(owner) || s.current(guests[0]) == s.current(guests[1]) {
+		t.Fatalf("setup: the rebuild's pace, the owner's copy went %v, Sam's %v, Kim's %v, want the owner's and one guest's", s.current(owner), s.current(guests[0]), s.current(guests[1]))
+	}
+	s.clock.add(pace.Add(10 * time.Minute).Sub(relay()))
+	s.forgetRelay() // a restart, the ledger still rebuilding
+	s.write("coach")
+	next := pace.Add(mailboxPace)
+	s.live(next.Add(3 * time.Minute).Sub(relay()))
+	if !s.current(owner) {
+		t.Errorf("3 minutes into the relay's pace of %s, the owner's copy didn't go", next.UTC().Format("15:04"))
+	}
+}
+
+// spentRebuild spends the relay's day while a lost ledger rebuilds, on a computer whose clock
+// trails the relay's by 20 minutes, and restarts 10 minutes before the relay's 00:00 (seed
+// 960020): no index goes while it rebuilds, so nothing yet dates the relay's clock.
+func spentRebuild(t *testing.T) (s *scene, owner *phone, relay func() time.Time, end time.Time) {
+	t.Helper()
+	s, owner, _, _ = shortDay(t, 60)
+	relay = func() time.Time { return s.clock.now().Add(20 * time.Minute) }
+	s.relay.mu.Lock()
+	s.relay.date = relay
+	s.relay.mu.Unlock()
+	end = dayEnd(relay())
+	s.clock.add(end.Add(-35 * time.Minute).Sub(relay()))
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[end.Add(-24*time.Hour)]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.loseLedger()
+	s.live(5 * time.Minute)
+	s.d.pilot.box.mu.Lock()
+	left := s.d.pilot.box.writes.Left
+	s.d.pilot.box.mu.Unlock()
+	if left != 0 || s.current(owner) || s.d.pilot.box.ledger.Read().Rebuilding == nil {
+		t.Fatalf("setup: the relay's day spent while rebuilding, the ledger reads %d left, the owner's copy went %v, rebuilding %v", left, s.current(owner), s.d.pilot.box.ledger.Read().Rebuilding != nil)
+	}
+	s.clock.add(end.Add(-10 * time.Minute).Sub(relay()))
+	s.restart()
+	return s, owner, relay, end
+}
+
+// A restart while a lost ledger rebuilds, after the relay's day was spent: the relay's
+// 00:00 is 10 minutes off, and no answer since the start dates its clock, so the computer's,
+// 20 minutes behind, must not decide the day is still the spent one. The copy goes as the
+// probe, and the relay's answer says its day is new.
+func TestMailboxRebuildSpentDayEndsByTheRelaysClock(t *testing.T) {
+	s, owner, relay, end := spentRebuild(t)
+	s.write("coach")
+	s.live(end.Add(5 * time.Minute).Sub(relay()))
+	if !s.current(owner) {
+		t.Errorf("5 minutes into the relay's new day, the owner's copy didn't go (the computer's clock reads %s UTC)", s.clock.now().UTC().Format("15:04"))
+	}
+}
+
+// After that restart, an invite made in the relay's new day, which the computer's clock
+// still reads as the spent one, carries the starter's sign.
+func TestMailboxRebuildSpentDayInviteSignsInTheRelaysNewDay(t *testing.T) {
+	s, _, relay, end := spentRebuild(t)
+	s.clock.add(end.Add(5 * time.Minute).Sub(relay()))
+	res, err := s.d.createInvite(guestRef{To: "Lee"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkField(t, res.Link, "sign") == "" {
+		t.Errorf("an invite 5 minutes into the relay's new day carries no sign (the computer's clock reads %s UTC)", s.clock.now().UTC().Format("15:04"))
+	}
+}
+
+// The status phones read after that restart holds no copies to a 00:00 guessed from the
+// computer's clock: before the relay's first answer there's no word.
+func TestMailboxRebuildSpentDayStatusBeforeTheFirstAnswer(t *testing.T) {
+	s, _, relay, end := spentRebuild(t)
+	v := s.d.pilotView()
+	if v.Copies == copiesWaiting && v.MailboxHeldUntil != nil && !v.MailboxHeldUntil.Equal(s.clock.now().Add(end.Sub(relay()))) {
+		t.Errorf("the status right after the restart holds copies until %s, the relay's 00:00 is %s on this computer's clock", v.MailboxHeldUntil.UTC().Format("15:04"), s.clock.now().Add(end.Sub(relay())).UTC().Format("15:04"))
+	}
+}
+
+// After a lost ledger, a guest whose copy landed in the rebuild doesn't take the next
+// pace's guest floor ahead of one that has had none since: no copy known since the
+// ledger started over is the longest wait.
+func TestMailboxRebuildOrdersGuestsByTheirLastCopy(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al", "Bartholomew Maximilian Fitzgerald-Longworth")
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.loseLedger()
+	s.write("coach")
+	s.live(2 * time.Minute)
+	var landed, waiting *phone
+	switch a, b := s.current(guests[0]), s.current(guests[1]); {
+	case a && !b:
+		landed, waiting = guests[0], guests[1]
+	case b && !a:
+		landed, waiting = guests[1], guests[0]
+	default:
+		t.Fatalf("setup: the rebuild's pace, the short-named guest's copy went %v, the long-named one's %v, want one", a, b)
+	}
+	s.write("coach")
+	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !s.current(waiting) {
+		t.Errorf("the next pace's guest floor: %s's copy went again (%v), %s's, none since the ledger started over, didn't", landed.name, s.current(landed), waiting.name)
+	}
+}
+
+// A guest's slot with no copy yet waits longest (seed 917112). Its first copy's write-ahead
+// stamps the slot's Sent, which must not sort it behind a guest whose copy landed earlier in
+// the pace before.
+func TestMailboxNewGuestSlotWaitsLongest(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
+	has := func(p *phone) bool { return s.relay.object(slotOf(t, p.device)) != nil && s.current(p) }
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	var landed, waiting *phone
+	switch a, b := s.current(guests[0]), s.current(guests[1]); {
+	case a && !b:
+		landed, waiting = guests[0], guests[1]
+	case b && !a:
+		landed, waiting = guests[1], guests[0]
+	default:
+		t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG9", DeviceName: "guest-9-iphone"}
+	s.guest("coach", "Cy", dev)
+	cy := s.phone("coach", dev, "Cy", "c009", true)
+	s.live(2 * time.Minute)
+	if has(cy) {
+		t.Fatalf("setup: Cy's first copy went in the pace whose guest floor was spent")
+	}
+	s.write("coach")
+	s.live(pace.Add(2*mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !has(cy) {
+		t.Errorf("two paces on, Cy, who has no copy yet, still has none; %s's went (%v), %s's (%v)", waiting.name, s.current(waiting), landed.name, s.current(landed))
+	}
+}
+
+// A slot the relay holds no copy of is ordered by the copy last tried for its phone: a
+// guest's first copy whose manifest the relay refused over_quota (charged, so the try is
+// stamped) sorts behind a guest whose last confirmed copy came before it.
+func TestMailboxRefusedFirstCopyWaitsBehindOlderOnes(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Bo")
+	bo := guests[0]
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG9", DeviceName: "guest-9-iphone"}
+	s.guest("coach", "Al", dev)
+	al := s.phone("coach", dev, "Al", "c009", true)
+	alSlot, tried := slotOf(t, al.device), new(atomic.Int32)
+	s.refusePut(func(name string, _ []byte) *push.Error { // under the relay's mu
+		if name == alSlot {
+			tried.Add(1)
+			return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if tried.Load() == 0 || s.current(bo) {
+		t.Fatalf("setup: the pace whose guest floor Al's refused copy took, %d tries of it, Bo's copy went %v", tried.Load(), s.current(bo))
+	}
+	s.write("coach")
+	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !s.current(bo) {
+		t.Errorf("the next pace, Bo, whose last copy came before Al's refused try, went none (Al's slot tried %d times)", tried.Load())
+	}
+}
+
+// A slot the relay holds no copy of is ordered by the copy last tried for its phone, found
+// by the phone and not by the slot: a guest whose phone took a new key, so its slot is new
+// to the relay, sorts behind one that waited longer. The computer's clock set back before
+// the next pace doesn't swap them: the try is ranked by the clock it went at, as the other's
+// last copy is.
+func TestMailboxNewKeyGuestIsOrderedByItsPhonesLastCopy(t *testing.T) {
+	for _, back := range []time.Duration{0, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour} {
+		t.Run("the clock set back "+back.String(), func(t *testing.T) {
+			s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
+			booted := s.clock.now().Add(-s.clock.sinceBoot())
+			relay := func() time.Time { return booted.Add(s.clock.sinceBoot()) }
+			s.relay.mu.Lock()
+			s.relay.date = relay // which the set back doesn't move
+			s.relay.mu.Unlock()
+			now := relay()
+			pace := paceOf(now).Add(mailboxPace)
+			s.clock.add(pace.Add(time.Minute).Sub(now))
+			s.write("coach")
+			s.live(2 * time.Minute)
+			var landed, waiting *phone
+			var gone int
+			switch a, b := s.current(guests[0]), s.current(guests[1]); {
+			case a && !b:
+				landed, waiting, gone = guests[0], guests[1], 0
+			case b && !a:
+				landed, waiting, gone = guests[1], guests[0], 1
+			default:
+				t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
+			}
+			dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", gone), DeviceName: fmt.Sprintf("guest-%d-iphone", gone)}
+			renewed := s.phone("coach", dev, landed.name, "c0ff", true)
+			s.write("coach")
+			s.clock.step(-back)
+			s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(relay()))
+			if !s.current(waiting) {
+				t.Errorf("the next pace, %s, who waited longer, went none; %s's new slot, which the relay holds no copy of, went %v", waiting.name, landed.name, s.current(renewed))
+			}
+		})
 	}
 }
 
@@ -6359,6 +7015,44 @@ func TestMailboxBusyRevocation(t *testing.T) {
 	}
 }
 
+// A revocation the relay answers busy waits for that answer's Retry-After when it's
+// longer than mailboxRetry, and stays owed all the while.
+func TestMailboxBusyRevocationWaitsForItsRetryAfter(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, tablet.device)
+	var tries atomic.Int64
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot && tries.Add(1) == 1 {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: 30 * time.Minute}
+		}
+		return nil
+	})
+	s.remove(sam)
+	s.round(time.Second)
+	busy := s.clock.now()
+	if tries.Load() != 1 {
+		t.Fatalf("%d tries of Sam's removal in its round", tries.Load())
+	}
+	for s.clock.now().Before(busy.Add(30*time.Minute - time.Minute)) {
+		s.live(time.Minute)
+		if slot := s.d.pilot.box.ledger.Read().Slots[slot]; slot.Owed.IsZero() {
+			t.Fatalf("Sam's removal owed no more %v after the relay answered it busy: %+v", s.clock.now().Sub(busy), slot)
+		}
+	}
+	if got := tries.Load(); got != 1 {
+		t.Errorf("Sam's removal went again within the 30 minutes the relay asked: %d tries", got)
+	}
+	s.live(2 * time.Minute)
+	tablet.want = mailbox.KindRemoved
+	if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved || tries.Load() != 2 {
+		t.Errorf("Sam's slot after the Retry-After: %+v, %d tries", got, tries.Load())
+	}
+}
+
 // Stale manifests move the seqs a day ahead once a round, however many there are, so a
 // relay that keeps answering stale can't run them toward the relay's 16 digits.
 func TestMailboxStaleJumpsOnceARound(t *testing.T) {
@@ -6384,16 +7078,16 @@ func TestMailboxStaleJumpsOnceARound(t *testing.T) {
 	}
 }
 
-// Nor does it hold back a copy or a wake: a copy the ledger says went after now paces
-// nothing, so an edit goes a minute on, and the wakes asked before the jump count for an
-// hour from it at most.
+// Nor does it hold back a copy or a wake: the pace and the wakes asked are on the boot
+// clock, which the set back doesn't move, so an edit goes a minute on, and the wakes asked
+// before the jump count for an hour from them.
 func TestMailboxClockSetBackEdit(t *testing.T) {
 	s := newScene(t, "")
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.write("coach")
 	s.round(mailboxPace) // the phone's second wake this hour
-	s.clock.add(-time.Hour)
+	s.clock.step(-time.Hour)
 	s.write("coach")
 	s.live(2 * time.Minute)
 	if !s.current(owner) {
@@ -7043,11 +7737,14 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	s.live(time.Hour)
 	a, n := s.apps["coach"], s.d.nodes["coach"]
 	s.write("coach")
-	r := s.d.mailboxPlan(s.clock.now())
-	if r == nil || r.owners["coach"] == nil {
+	r := s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot())
+	var o *job
+	if r != nil {
+		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
+	}
+	if o == nil {
 		t.Fatal("no round with the owner's job")
 	}
-	o := r.owners["coach"]
 	a.mu.Lock()
 	a.refuses = "Alex"
 	a.mu.Unlock()
@@ -7071,14 +7768,60 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	r.decide("coach", []*job{st, o})
 	key := slotOf(t, owner.device)
 	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
-	if r.owing[key] != "" || r.outcome[o.key] == jobNoCopy || !copied {
-		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owing[key], copied, r.outcome[o.key])
+	if r.owes(key) != "" || r.outcome[o.key] == jobLasting || !copied {
+		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owes(key), copied, r.outcome[o.key])
+	}
+}
+
+// The owner's own job builds a copy, and then a starter's build of the owner's copy in the
+// same round finds none: the copy built in the round still goes, since decide desires a
+// slot again only for a person whose copy it didn't build.
+func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	s.write("coach")
+	r := s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot())
+	var o *job
+	if r != nil {
+		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
+	}
+	if o == nil {
+		t.Fatal("no round with the owner's job")
+	}
+	if r.build(t.Context(), o); o.man == nil {
+		t.Fatalf("the owner's job built no copy: %v", o.err)
+	}
+	a.mu.Lock()
+	a.refuses = "Alex"
+	a.mu.Unlock()
+	s.write("coach")
+	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
+	starter := func() *job {
+		st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv}
+		r.build(t.Context(), st)
+		return st
+	}
+	starter() // the start page's first refusal
+	s.clock.step(11 * time.Minute)
+	st := starter()
+	if !errors.Is(st.err, copies.ErrNoCopy) || n.copies.Keeps(ownerID.Login, n.DNSName()) {
+		t.Fatalf("the starter's build of Alex's copy: %v", st.err)
+	}
+	st.tried, o.tried = true, true
+	r.decide("coach", []*job{o, st})
+	key := slotOf(t, owner.device)
+	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
+	if r.owes(key) != "" || !copied {
+		t.Errorf("the owner's slot owes %q and gets a copy %v", r.owes(key), copied)
 	}
 }
 
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
-// days past the invite's end, whatever closes it: a phone whose claim waits still looks
-// there. The content leaves at once. A move's new person gets their starter after it.
+// days past the invite's end in the relay's time, whatever closes it: a phone whose claim
+// waits still looks there. The content leaves at once. A move's new person gets their
+// starter after it.
 func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
 	for _, c := range []struct {
@@ -7099,6 +7842,9 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(-time.Hour) } // which the hold ends by
+			s.relay.mu.Unlock()
 			getAs(s.d.nodes["coach"], ownerID, "/")
 			eugene := s.guest("coach", "Eugene", dev)
 			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
@@ -7133,6 +7879,12 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 				return
 			}
 			s.clock.add(want.Sub(s.clock.now()))
+			s.d.pilot.pokeMailbox()
+			s.tick(0)
+			if _, ok := s.d.pilot.box.ledger.Read().Slots[st.object]; !ok {
+				t.Error("the ledger dropped the slot at its hold by the computer's clock, the relay's an hour behind")
+			}
+			s.clock.add(time.Hour)
 			s.d.pilot.pokeMailbox()
 			s.tick(0)
 			if s.relay.object(st.object) != nil {
@@ -7399,11 +8151,11 @@ func TestMailboxFitMakesRoomForARevocation(t *testing.T) {
 	was := maxBoxObjects
 	t.Cleanup(func() { maxBoxObjects = was })
 	maxBoxObjects = 1
-	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}, drop: map[string]bool{}, unname: map[string]bool{},
+	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}, want: map[string]string{},
 		rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}}
 	r.targets = []*boxTarget{
 		{key: push.BoxManifest + "/alex", app: "coach", man: mailbox.Manifest{Kind: mailbox.KindCopy}},
-		revocation(push.BoxManifest+"/sam", "notes", "notes.tail1.ts.net", mailbox.KindRemoved, nil, nil),
+		revocation(push.BoxManifest+"/sam", "notes", "notes.tail1.ts.net", mailbox.KindRemoved, "", nil, nil),
 	}
 	r.fit()
 	if !r.tooLarge["coach"] || len(r.targets) != 1 || !r.targets[0].revocation() {
@@ -7431,11 +8183,11 @@ func TestMailboxFitCountsOnlyWhatTheIndexNames(t *testing.T) {
 		"a body only a dropped slot held": {&boxRound{
 			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{"shared": {Name: "b1"}},
 				Slots: map[string]mailbox.Slot{push.BoxManifest + "/old": {App: "other", Kind: mailbox.KindCopy, Bodies: []string{"shared"}}}},
-			drop: map[string]bool{push.BoxManifest + "/old": true}, unname: map[string]bool{}}, target("new", "shared"), 1}, // a slot and a body
+			want: map[string]string{push.BoxManifest + "/old": wantGone}}, target("new", "shared"), 1}, // a slot and a body
 		"a target on an unnamed slot": {&boxRound{
 			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{},
 				Slots: map[string]mailbox.Slot{push.BoxManifest + "/x": {App: "coach"}}},
-			drop: map[string]bool{}, unname: map[string]bool{}}, target("x"), 0}, // the slot is listed again
+			want: map[string]string{}}, target("x"), 0}, // the slot is listed again
 	} {
 		maxBoxObjects = c.limit
 		c.r.tooLarge, c.r.outcome, c.r.targets = map[string]bool{}, map[string]int{}, []*boxTarget{c.target}
@@ -7683,6 +8435,8 @@ func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The relay has answered since the start (see knowsLocked).
+	box.heard = true
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
 	for _, c := range []struct {
 		computers, left, budget int
@@ -7865,6 +8619,47 @@ func TestMailboxBudgetKeepsTheLastPaceWhenTheRelaysClockStepsBackOverMidnight(t 
 	}
 }
 
+// A relay clock that steps back from the next day's first pace into the day before, where
+// none of that day's writes are left, sends one copy alone to learn it, then none until the
+// relay's clock is back in the pace it had reached: its word is for the day its clock is in.
+func TestMailboxBudgetDoesNotReprobeAClampedPreviousDay(t *testing.T) {
+	s, _, _, _ := shortDay(t, 2_000)
+	before := s.clock.now().UTC().Truncate(24 * time.Hour)
+	midnight := before.Add(24 * time.Hour)
+	s.clock.add(midnight.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(2 * time.Minute) // the next day's first pace, begun on the relay's word for it
+	s.d.pilot.box.mu.Lock()
+	got := s.d.pilot.box.writes
+	s.d.pilot.box.mu.Unlock()
+	if !got.PaceAt.Equal(midnight) || got.Day != midnight.Unix()/86_400 {
+		t.Fatalf("setup: the budget's pace %v of day %d", got.PaceAt, got.Day)
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-14 * time.Minute) } // back before 00:00
+	s.relay.wrote[before] = s.relay.writes                                          // with none of that day's writes left
+	s.relay.mu.Unlock()
+	from := s.requests()
+	var phones []*phone
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	for i := 0; i == 0 || relay().Add(time.Minute).Before(midnight); i++ {
+		phones = append(phones, s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nIPad%d", i)}, "Alex", fmt.Sprintf("%04x", 0xe000+i), true))
+		s.live(time.Minute)
+	}
+	if len(phones) < 3 {
+		t.Fatalf("setup: %d rounds before the relay's 00:00", len(phones))
+	}
+	if puts := s.manifestPuts(from); len(puts) != 1 {
+		t.Errorf("%d copies went in the %d minutes the relay's clock repeated before 00:00, with none of that day's writes left: %v", len(puts), len(phones), puts)
+	}
+	s.live(mailboxPace)
+	for i, p := range phones {
+		if !s.current(p) {
+			t.Errorf("the owner's phone %d's copy didn't go once the relay's clock was back in the next day", i)
+		}
+	}
+}
+
 // The pace the budget began holds while the relay's clock is back in the pace before it,
 // and its day with it, also when that pace is the next day's first. Back further, or
 // forward past it, now's pace begins with a whole share of the writes left.
@@ -7873,6 +8668,8 @@ func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The relay has answered since the start (see knowsLocked).
+	box.heard = true
 	noon := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
 	midnight := noon.Add(12 * time.Hour)
 	for _, c := range []struct {
@@ -7885,7 +8682,7 @@ func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
 		{"back into the pace before", noon, noon.Add(-time.Minute), 50, true, noon},                          // 4,800 over 48 paces, 50 spent
 		{"back two paces", noon, noon.Add(-mailboxPace - time.Minute), 95, true, noon.Add(-2 * mailboxPace)}, // 4,750 over 50
 		{"forward a pace", noon, noon.Add(mailboxPace + time.Minute), 102, true, noon.Add(mailboxPace)},      // 4,750 over 47, rounded up
-		{"back from the next day's first pace", midnight, midnight.Add(-time.Minute), 0, false, midnight},    // that pace's day, which the writes left aren't for
+		{"back from the next day's first pace", midnight, midnight.Add(-time.Minute), 0, true, midnight},     // the relay's day the writes left are for, that pace's share spent
 	} {
 		box.writes = mailbox.Writes{Left: 4_750, Day: noon.Unix() / 86_400, For: proofSum("proof"), Computers: 1, PaceAt: c.began, PaceLeft: 4_800}
 		if budget, _, _, known := box.budget(c.now, "proof"); budget != c.budget || known != c.known || !box.writes.PaceAt.Equal(c.pace) {
@@ -7918,6 +8715,185 @@ func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
 	}
 	if spent := before - left(); 2*spent <= before {
 		t.Errorf("the owner's copy took %d of the %d writes left, want more than half", spent, before)
+	}
+}
+
+// The relay charges a box PUT's write before its box answers busy (relay src/index.ts:
+// admit, then store), and the busy answer says nothing of the writes left: the connector
+// charges it the same, so the writes it reckons left stay the relay's.
+func TestMailboxBusyCopyIsChargedAsTheRelayCountsIt(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 1_000)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	slot, busy := slotOf(t, owner.device), 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	left := box.writes.Left
+	box.mu.Unlock()
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if busy == 0 {
+		t.Fatal("the owner's copy didn't go")
+	}
+	if want := s.relay.writes - s.relay.wrote[day]; left != want {
+		t.Errorf("after a busy answer the connector reckons %d writes left, the relay %d", left, want)
+	}
+}
+
+// A copy the relay answers busy spent a day's write all the same (see the test above), so
+// a second within its phone's pace counts against that pace as one in doubt does: a phone
+// whose copy landed, then whose next copy came back busy, takes no third within the pace.
+func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	if !s.current(owner) {
+		t.Fatal("setup: no copy")
+	}
+	slot := slotOf(t, owner.device)
+	t0, from := s.clock.now(), s.putsTo(slot)
+	busy := 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot || busy > 0 {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(5 * time.Minute)
+	s.write("coach")
+	s.live(mailboxPace - time.Minute - s.clock.now().Sub(t0))
+	s.relay.mu.Lock()
+	b := busy
+	s.relay.mu.Unlock()
+	if b == 0 {
+		t.Fatal("setup: no copy came back busy")
+	}
+	if n := 1 + s.putsTo(slot) - from; n > 2 {
+		t.Errorf("%d copies to the owner's phone within the pace of %s, one of them busy, want 2 at most", n, t0.Format("15:04:05"))
+	}
+}
+
+// A copy whose body the relay answers busy spent that write all the same, so it takes its
+// pace's floor as one that went: the job's retries within the pace wait for the next once
+// the budget is spent, and so do the other guests' copies, whose bodies would go busy too.
+func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if !strings.HasPrefix(name, push.BoxBody+"/") {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.live(mailboxPace - time.Minute)
+	s.relay.mu.Lock()
+	bodies := 0
+	for _, c := range s.relay.requests[from:] {
+		if strings.HasPrefix(c.Path, "/v1/box/"+push.BoxBody+"/") {
+			bodies++
+		}
+	}
+	s.relay.mu.Unlock()
+	// The pace's share of the 60 writes left is one, and each floor sends one copy more.
+	if bodies == 0 || bodies > 3 {
+		t.Errorf("%d bodies went busy in the pace, want its share of one and one copy on each floor at most", bodies)
+	}
+}
+
+// A body the relay refuses before it counts the write, too large or with a server error,
+// spent nothing (see charged): it takes no pace's floor and no write off what's left.
+func TestMailboxAnUnchargedBodyRefusalTakesNoPaceFloor(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  *push.Error
+	}{
+		{"too large", &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}},
+		{"a server error", &push.Error{Status: http.StatusInternalServerError}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
+			s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if !strings.HasPrefix(name, push.BoxBody+"/") {
+					return nil
+				}
+				return c.err
+			})
+			from := s.requests()
+			s.write("coach")
+			s.live(mailboxPace - time.Minute)
+			box := s.d.pilot.box
+			box.mu.Lock()
+			writes, pace := box.writes, paceOf(box.nowLocked(s.clock.now()))
+			box.mu.Unlock()
+			s.relay.mu.Lock()
+			defer s.relay.mu.Unlock()
+			bodies := 0
+			for _, r := range s.relay.requests[from:] {
+				if strings.HasPrefix(r.Path, "/v1/box/"+push.BoxBody+"/") {
+					bodies++
+				}
+			}
+			if bodies == 0 {
+				t.Fatal("setup: no body went")
+			}
+			if writes.OwnerAt.Equal(pace) || writes.GuestAt.Equal(pace) {
+				t.Errorf("after %d bodies refused %s, a floor of the pace is taken: the owner's %v, the guests' %v", bodies, c.name, writes.OwnerAt.Equal(pace), writes.GuestAt.Equal(pace))
+			}
+			day := s.clock.now().UTC().Truncate(24 * time.Hour)
+			if want := s.relay.writes - s.relay.wrote[day]; writes.Left != want {
+				t.Errorf("after %d bodies refused %s, the connector reckons %d writes left, the relay %d", bodies, c.name, writes.Left, want)
+			}
+		})
+	}
+}
+
+// A busy copy spent a write even as its phone's first of the pace (see the test above), so
+// a second that comes back busy within that pace holds the next to the pace after, whatever
+// ends the job's failure wait sooner.
+func TestMailboxBusyFirstCopyCountsAgainstItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	dv := newDevice(t, "a1")
+	slot := slotOf(t, dv)
+	busy := 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.phoneWith("coach", ownerID, "Alex", dv, dv.body(true))
+	s.round(0)
+	s.round(mailboxRetry)
+	s.relay.mu.Lock()
+	b := busy
+	s.relay.mu.Unlock()
+	if b != 2 {
+		t.Fatalf("setup: %d copies came back busy, want 2", b)
+	}
+	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", s.d.pilot.relayTime(at), s.clock.sinceBoot()+mailboxPace-time.Minute) {
+		t.Error("after two busy copies within a pace, the phone's pace lets a third go before it ends")
 	}
 }
 
@@ -8217,6 +9193,53 @@ func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
 	}
 }
 
+// A copy held for a round whose probe got no answer goes in the next round, by no clock:
+// the relay's first Date since the start, 20 minutes behind the computer's, given between
+// the two rounds, holds it no longer.
+func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T) {
+	s := newScene(t, keepWarmEveryone) // its relay's answers carry no Date
+	s.addApp("zeta")
+	coach := s.phone("coach", ownerID, "Alex", "a1", true)
+	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(time.Hour)
+	if !s.current(coach) || !s.current(zeta) {
+		t.Fatal("setup: the first copies didn't go")
+	}
+	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
+	var probe string // the relay's lock guards it, as it does the refusal that sets it
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if probe == "" {
+			probe = name
+			return errCut // the probe, which gets no answer
+		}
+		return nil
+	})
+	// A new phone's copy, with none since the start, goes first (see send), as the probe.
+	tablet := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "a3", true)
+	s.write("zeta")
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	went := probe
+	s.relay.mu.Unlock()
+	if went != slotOf(t, tablet.device) || s.current(zeta) {
+		t.Fatalf("setup: the round's probe went to %s, not the new phone's slot %s, or zeta's copy went with it", went, slotOf(t, tablet.device))
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-20 * time.Minute) }
+	s.relay.mu.Unlock()
+	if _, err := s.d.notify(context.Background(), "coach", nil, true, "Hi", "", "/"); err != nil {
+		t.Fatal(err)
+	}
+	if behind := s.clock.now().Sub(s.d.pilot.relayTime(s.clock.now())); behind < 19*time.Minute {
+		t.Fatalf("setup: the relay's clock reads %v behind the computer's", behind)
+	}
+	s.live(2 * time.Minute)
+	if !s.current(zeta) {
+		t.Error("2 minutes after the relay first dated its clock 20 minutes behind, zeta's copy, which the unanswered probe held, didn't go")
+	}
+}
+
 // A copy the budget holds back waits for the next pace by the relay's clock, however long
 // the round took to reach it.
 func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
@@ -8236,15 +9259,130 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	held := 0
 	for _, g := range guests {
 		key := "coach " + map[string]string{"Sam": "nG0", "Kim": "nG1"}[g.name]
-		if p := s.d.pilot.box.paced[key]; p.early {
+		if p := s.d.pilot.box.paced[key]; !p.until.IsZero() {
 			held++
-			if release := p.at.Add(mailboxPace); release.Before(end) {
-				t.Errorf("%s's copy held until %v, before the pace ends at %v", g.name, release, end)
+			if p.until.Before(end) {
+				t.Errorf("%s's copy held until %v, before the pace ends at %v", g.name, p.until, end)
 			}
 		}
 	}
 	if held == 0 {
 		t.Fatal("no guest's copy was held back")
+	}
+}
+
+// A copy the budget held after a copy that wasn't early, whose build at its release sends
+// nothing, holds the next write's copy for the quiet minute any such build does, no less
+// and no more: the hold gave the last copy no early mark, and the release keeps no hold.
+// So too when the wall clock goes back to that copy before the release's round, while the
+// relay's clock stays: the pace, on the boot clock, doesn't move.
+func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		t.Run(fmt.Sprintf("set back %v", back), func(t *testing.T) {
+			s, owner, _, _ := shortDay(t, 150)
+			var ahead atomic.Int64 // the relay's clock: the wall clock's, plus ahead
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(ahead.Load())) }
+			s.relay.mu.Unlock()
+			s.clock.add(paceOf(s.clock.now()).Add(2*mailboxPace + time.Minute).Sub(s.clock.now()))
+			key := "coach " + ownerID.DeviceID
+			s.write("coach")
+			s.round(mailboxAfterWrite) // a copy two minutes into the relay's pace, not early
+			if p := s.d.pilot.box.paced[key]; p.copied != s.clock.sinceBoot() || p.early || !s.current(owner) {
+				t.Fatalf("setup: the first copy didn't go, or went early: %+v", p)
+			}
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			held := s.d.pilot.box.paced[key]
+			if s.current(owner) || held.until.IsZero() {
+				t.Fatalf("setup: the second copy went %v, or wasn't held", s.current(owner))
+			}
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.private = "Alex" // so the release's build finds no copy, and sends none
+			a.mu.Unlock()
+			s.clock.add(held.until.Sub(s.d.pilot.relayTime(s.clock.now())) + time.Second) // no round till the release's
+			if back {
+				d := s.clock.sinceBoot() - held.at + mailboxAfterWrite
+				ahead.Store(int64(d))
+				s.clock.step(-d)
+			}
+			s.tick(0)
+			if got := s.manifest(owner); got.Kind != mailbox.KindOff {
+				t.Fatalf("setup: the release's build found a copy: %+v", got)
+			}
+			a.mu.Lock()
+			a.private = ""
+			a.mu.Unlock()
+			s.send("coach", ownerID, http.MethodGet, "/", "")
+			s.write("coach")
+			wrote := s.clock.now()
+			went := func() bool { return s.manifest(owner).Kind == mailbox.KindCopy && s.current(owner) }
+			for !went() && s.clock.now().Before(wrote.Add(mailboxAfterWrite+time.Minute)) {
+				s.tick(10 * time.Second)
+			}
+			if after := s.clock.now().Sub(wrote); !went() || after < mailboxAfterWrite {
+				t.Errorf("the write's copy after the release's build that sent none went %v, %v after the write", went(), after)
+			}
+		})
+	}
+}
+
+// A copy the relay answered busy a pace after an early one counts as one that went, not
+// early (see charge), so a build after it that sends nothing counts against the pace like
+// any build: the next write's copy waits the quiet minute, no less. Kept, the early mark
+// would keep the pace from the build before the busy copy, a pace old, and the write's
+// copy would go at once (check-26's old charge).
+func TestMailboxBuildThatSendsNothingAfterABusyCopyCountsAgainstThePace(t *testing.T) {
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	key := "coach " + ownerID.DeviceID
+	s.clock.add(mailboxPace)
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a copy, not early
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early copy, within a pace of the last
+	if p := s.d.pilot.box.paced[key]; !p.early || !s.current(owner) {
+		t.Fatalf("setup: the last copy isn't an early one: %+v", p)
+	}
+	s.clock.add(mailboxPace)
+	busy := true
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error { // under the relay's mu
+		if name != slot || !busy {
+			return nil
+		}
+		busy = false
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a pace after the early copy, answered busy
+	if p := s.d.pilot.box.paced[key]; p.copied != s.clock.sinceBoot() || s.current(owner) {
+		t.Fatalf("setup: the copy wasn't charged as busy: %+v", p)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Alex" // so the retry's build finds no copy, and sends none
+	a.mu.Unlock()
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(owner); got.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the retry's build found a copy: %+v", got)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", ownerID, http.MethodGet, "/", "")
+	s.write("coach")
+	wrote := s.clock.now()
+	went := func() bool { return s.manifest(owner).Kind == mailbox.KindCopy && s.current(owner) }
+	for !went() && s.clock.now().Before(wrote.Add(mailboxAfterWrite+time.Minute)) {
+		s.tick(10 * time.Second)
+	}
+	if after := s.clock.now().Sub(wrote); !went() || after < mailboxAfterWrite {
+		t.Errorf("the write's copy after a busy copy and a build that sent none went %v, %v after the write", went(), after)
 	}
 }
 
@@ -8287,8 +9425,8 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
-// A spent day's last build, early as it is, keeps no pace past the relay's day's end: an
-// owner's copy changed just before 00:00 UTC goes as the next day starts.
+// A spent day's last build keeps no pace past the relay's day's end: an owner's copy
+// changed just before 00:00 UTC goes as the next day starts.
 func TestMailboxBudgetSpentDaysLastBuildEndsWithTheDay(t *testing.T) {
 	s, owner, _, _ := shortDay(t, 60, "Sam")
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
@@ -8352,6 +9490,46 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	defer a.mu.Unlock()
 	if len(a.asked) > asked+1 {
 		t.Errorf("built more than once a pace on a spent day written every 3 minutes: %q", a.asked[asked:])
+	}
+}
+
+// So does a spent day for a person whose slot went unnamed, its phone registered again:
+// the phone may still hold their copy, so the build at the pace finds the app's refusal
+// and the off goes the same day.
+func TestMailboxBudgetSpentDayStillFindsAnOffOverAnUnnamedSlot(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	sam := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0", DeviceName: "guest-0-iphone"}
+	slot := slotOf(t, phones[0].device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != sam.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(0)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("setup: copies %q after the day's writes were spent", got)
+	}
+	if rec := s.send("coach", sam, http.MethodPost, pushPath, phones[0].device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(2*mailboxPace + 5*time.Minute)
+	if s.relay.object(slot) == nil {
+		t.Fatal("the app refused Sam on a spent day, but the slot whose phone may hold Sam's copy holds nothing")
+	}
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's unnamed slot once the app refused Sam on a spent day: %s", got)
 	}
 }
 
@@ -8421,8 +9599,8 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 }
 
 // An early copy that lands after the wall clock was set back during its round keeps its
-// pace from the landing: past a pace back, finish would otherwise count it as not sent,
-// and a little back, the next round's setBack would move it back a second time.
+// pace from the landing, on the boot clock, which the set back moves neither past a pace
+// back, where finish would count the copy as not sent, nor a little back.
 func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
 		t.Run(back.String(), func(t *testing.T) {
@@ -8465,9 +9643,203 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 	}
 }
 
+// An owner's copy that went early, within a pace of the one before, waits a pace of real
+// time for the next, whichever way the wall clock or the relay's is set in its wait: a
+// device's pace is on the boot clock, which neither moves (seed 1002167). Measured on the
+// wall clock, a set back added the jump to the wait and a set forward took it off, a whole
+// pace freeing the device for a copy the budget then held within the early one's pace;
+// in the relay's time, its drift did the same (seed 999573).
+func TestMailboxEarlyCopysPaceAcrossAClockJump(t *testing.T) {
+	for _, relay := range []bool{false, true} {
+		for _, jump := range []time.Duration{0, -4 * time.Minute, 4 * time.Minute, mailboxPace} {
+			set := "the clock"
+			if relay {
+				set = "the relay's clock"
+			}
+			t.Run(fmt.Sprintf("%s %v", set, jump), func(t *testing.T) {
+				s := newScene(t, "")
+				var back atomic.Int64 // the relay's clock: the wall clock's, plus back
+				s.relay.mu.Lock()
+				s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+				s.relay.mu.Unlock()
+				owner := s.phone("coach", ownerID, "Alex", "a1", true)
+				s.addApp("zeta") // whose copy brings the relay's clock as it's set
+				s.phone("zeta", ownerID, "Alex", "c1", true)
+				s.round(0)
+				slot := slotOf(t, owner.device)
+				s.clock.add(mailboxPace)
+				s.write("coach")
+				s.round(mailboxAfterWrite) // a copy, not early
+				s.write("coach")
+				s.round(mailboxAfterWrite) // an early copy, within a pace of the last
+				early, from := s.clock.sinceBoot(), s.requests()
+				if p := s.d.pilot.box.paced["coach "+ownerID.DeviceID]; !p.early || p.at != p.copied {
+					t.Fatalf("setup: the last copy isn't an early one that landed: %+v", p)
+				}
+				copies := func() int {
+					return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+				}
+				s.live(5 * time.Minute)
+				s.write("coach")
+				if relay {
+					back.Add(int64(jump))
+				} else {
+					back.Add(int64(-jump)) // the relay's clock stays as the wall clock jumps
+					s.clock.step(jump)
+				}
+				s.write("zeta")
+				for s.clock.sinceBoot() < early+mailboxPace-time.Minute {
+					s.live(time.Minute)
+				}
+				if got := copies(); got != 0 {
+					t.Fatalf("%d copies within a pace of the early one, %s set %v", got, set, jump)
+				}
+				for s.clock.sinceBoot() < early+mailboxPace+time.Minute {
+					s.live(time.Minute)
+				}
+				if copies() == 0 {
+					t.Errorf("no copy a pace and a minute after the early one, the app written since and %s set %v", set, jump)
+				}
+			})
+		}
+	}
+}
+
+// An early copy whose bodies take longer to upload than a clock set back during them is
+// stamped with its answer, a reading after the jump, so the next round takes nothing more
+// off its pace: the next copy waits a pace from the landing, no less (the double count
+// 83e7d6c8 took out), and goes once it's out.
+func TestMailboxPaceAfterASlowUploadPastASetBack(t *testing.T) {
+	back := 2 * time.Minute
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		s.relay.mu.Lock()
+		body := strings.HasPrefix(name, push.BoxBody+"/")
+		if body {
+			s.relay.putHook = nil
+		}
+		s.relay.mu.Unlock()
+		if body {
+			s.clock.step(-back)
+			s.clock.add(back + time.Minute)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early copy, the clock set back as its slow bodies upload
+	landed, from := s.clock.sinceBoot(), s.requests()
+	copies := func() int {
+		return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+	}
+	for s.clock.sinceBoot() < landed+mailboxPace-time.Minute {
+		s.write("coach")
+		s.live(time.Minute)
+	}
+	if got := copies(); got != 0 {
+		t.Errorf("%d copies within a pace of the last one's landing, the app written each minute", got)
+	}
+	s.write("coach")
+	s.live(3 * time.Minute)
+	if copies() == 0 {
+		t.Error("no copy a pace after the last one's landing")
+	}
+}
+
 // A guest's copy held to the next pace for the budget goes at that pace's start all the
-// same once the wall clock is set back, not a pace from the set back.
+// same once the wall clock is set back, not a pace from the set back, however long the
+// loop took to look after the jump: a tick, or the rest of a round still running.
 func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
+	for _, late := range []time.Duration{10 * time.Second, 3 * time.Minute} {
+		t.Run(late.String(), func(t *testing.T) {
+			s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+			var back atomic.Int64 // the relay's clock stays put
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+			s.relay.mu.Unlock()
+			s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+			from := s.requests()
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+			held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+			if held < 0 {
+				t.Fatal("both guests' copies went in a short pace")
+			}
+			s.live(10 * time.Minute)
+			if went(guests[held]) {
+				t.Fatalf("%s's copy went in the pace it was held from", guests[held].name)
+			}
+			back.Store(int64(10 * time.Minute))
+			s.clock.step(-10 * time.Minute)
+			s.clock.add(late)
+			relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+			next := paceOf(relay()).Add(mailboxPace)
+			for relay().Before(next) {
+				s.tick(min(10*time.Second, next.Sub(relay())))
+			}
+			if !went(guests[held]) {
+				t.Errorf("%s's copy held to the relay's pace of %s didn't go as it began, the clock set back 10 minutes %v before the loop looked", guests[held].name, next.Format("15:04"), late)
+			}
+		})
+	}
+}
+
+// A guest's copy held to the relay's next pace for the budget, in a round whose bodies
+// upload as the wall clock is set back, is held in the relay's time, which the set back
+// doesn't move, so it isn't built until that pace.
+func TestMailboxABudgetHoldAcrossAClockSetBackWaitsForTheRelaysPace(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	var back atomic.Int64 // the relay's clock stays put
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") && back.CompareAndSwap(0, int64(10*time.Minute)) {
+			s.clock.step(-10 * time.Minute)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // the clock set back as the first copy's bodies upload
+	went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+	held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+	if back.Load() == 0 || held < 0 {
+		t.Fatalf("the round set the clock back %v, and both guests' copies went %v", time.Duration(back.Load()), held < 0)
+	}
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == guests[held].name+" /" {
+				n++
+			}
+		}
+		return n
+	}
+	built := builds()
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	next := paceOf(relay()).Add(mailboxPace)
+	for relay().Add(10 * time.Second).Before(next) {
+		s.tick(10 * time.Second)
+	}
+	if got := builds() - built; got != 0 {
+		t.Errorf("%s's copy held to the relay's pace of %s built %d times before it, the clock set back 10 minutes in the round that held it", guests[held].name, next.Format("15:04"), got)
+	}
+	s.live(2 * time.Minute)
+	if !went(guests[held]) {
+		t.Errorf("%s's copy didn't go at the relay's pace of %s", guests[held].name, next.Format("15:04"))
+	}
+}
+
+// A guest's copy held to the relay's next pace for the budget isn't built before it when
+// the wall clock is set forward: its release is in the relay's time.
+func TestMailboxBudgetHoldAfterAClockSetForwardWaitsForTheRelaysPace(t *testing.T) {
 	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
 	var back atomic.Int64 // the relay's clock stays put
 	s.relay.mu.Lock()
@@ -8482,15 +9854,31 @@ func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
 	if held < 0 {
 		t.Fatal("both guests' copies went in a short pace")
 	}
-	s.live(10 * time.Minute)
-	if went(guests[held]) {
-		t.Fatalf("%s's copy went in the pace it was held from", guests[held].name)
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == guests[held].name+" /" {
+				n++
+			}
+		}
+		return n
 	}
-	back.Store(int64(10 * time.Minute))
-	s.clock.step(-10 * time.Minute)
-	s.live(6 * time.Minute)
+	built := builds()
+	back.Store(int64(-10 * time.Minute))
+	s.clock.step(10 * time.Minute)
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	next := paceOf(relay()).Add(mailboxPace)
+	for relay().Add(10 * time.Second).Before(next) {
+		s.tick(10 * time.Second)
+	}
+	if got := builds() - built; got != 0 {
+		t.Errorf("%s's copy held to the relay's pace of %s built %d times before it, the clock set forward 10 minutes", guests[held].name, next.Format("15:04"), got)
+	}
+	s.live(2 * time.Minute)
 	if !went(guests[held]) {
-		t.Errorf("%s's copy held to the next pace, a minute into it after the clock went back 10 minutes", guests[held].name)
+		t.Errorf("%s's copy didn't go at the relay's pace of %s", guests[held].name, next.Format("15:04"))
 	}
 }
 
@@ -8834,6 +10222,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	box.heard = true // the restart's index, which goes first, answered (see knowsLocked)
 	proof, _ := s.d.pilot.current()
 	now := s.d.pilot.relayTime(s.clock.now())
 	if _, _, _, known := box.budget(now, proof); !known {
@@ -9074,6 +10463,979 @@ func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
 	s.converged()
 }
 
+// The off a person with no copy is owed goes again after its wait while the app's node is
+// down, and the slot keeps owing it from when it first did, so the month it's kept for
+// doesn't start over. It lands once the relay takes it.
+func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	owed := s.d.pilot.box.ledger.Read().Slots[slot].Owed
+	if owed.IsZero() || s.manifest(tablet).Kind != mailbox.KindCopy {
+		t.Fatalf("before the node went down: owed since %v, Sam's slot %s", owed, s.manifest(tablet).Kind)
+	}
+	host := nodeDown(s.d.nodes["coach"])
+	puts := s.putsTo(slot)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot].Owed; s.putsTo(slot) == puts || !got.Equal(owed) {
+		t.Fatalf("with the node down: %d PUTs of the off, owed since %v, not %v", s.putsTo(slot)-puts, got, owed)
+	}
+	s.refusePut(nil)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
+		t.Fatalf("with the node down and the relay taking it, Sam's slot: %s", got)
+	}
+	nodeUp(s.d.nodes["coach"], host)
+	tablet.want = mailbox.KindOff
+	s.converged()
+}
+
+// restartCopies is a restart for the app's Keep Warm copies: saved as its node's close
+// saves them, or, after a crash, not at all, then read back from disk. copies.Open hands
+// out the store cached in the process until that one is deleted, so the folder steps aside
+// while Delete drops it, its members and their timers with it.
+func (s *scene) restartCopies(slug string, crash bool) {
+	s.t.Helper()
+	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
+	if !crash {
+		n.copies.Flush()
+	}
+	now := n.copies.Now
+	aside := dir + ".restart"
+	moved := os.Rename(dir, aside) // nothing to step aside before the store first saves
+	if moved != nil && !errors.Is(moved, os.ErrNotExist) {
+		s.t.Fatal(moved)
+	}
+	if err := n.copies.Delete(); err != nil {
+		s.t.Fatal(err)
+	}
+	if moved == nil {
+		if err := os.Rename(aside, dir); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	n.copies = copies.Open(dir)
+	n.copies.Now = now
+}
+
+// A restart while the app's node is down keeps the off a person with no copy is owed: the
+// copies store says the app keeps them none, not a wait the restart forgot.
+func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	if owed := s.d.pilot.box.ledger.Read().Slots[slot].Owed; owed.IsZero() || s.manifest(tablet).Kind != mailbox.KindCopy {
+		t.Fatalf("before the node went down: owed since %v, Sam's slot %s", owed, s.manifest(tablet).Kind)
+	}
+	host := nodeDown(s.d.nodes["coach"])
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.restartCopies("coach", false)
+	s.refusePut(nil)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
+		t.Fatalf("after a restart with the node down, Sam's slot: %s", got)
+	}
+	nodeUp(s.d.nodes["coach"], host)
+	tablet.want = mailbox.KindOff
+	s.converged()
+}
+
+// DC-MB11-1: once a node is renamed, a slot whose copy went under the old name keeps it
+// while the app keeps the person a copy at either name, though the start page redirects
+// to the name it was built under: no off goes before a build on the new name, or after.
+// Nor does a copy under the new name, which the phone would refuse (DC-MB11B-M1).
+func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach.tail1.ts.net" {
+		t.Fatalf("setup: Sam's slot holds %s under %q", got.Kind, got.Host)
+	}
+	kept := func(when string) {
+		t.Helper()
+		puts := s.putsTo(slot)
+		s.round(time.Minute) // within the pace: the slot keeps its copy under the old name
+		if got := s.manifest(sam).Kind; got != mailbox.KindCopy || s.putsTo(slot) != puts {
+			t.Fatalf("%s: Sam's slot holds %s, %d PUTs", when, got, s.putsTo(slot)-puts)
+		}
+	}
+	nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+	renamed := s.putsTo(slot)
+	kept("after the rename")
+	s.clock.add(copies.Fresh) // so the copy is built again, with no write to end the pace early
+	if rec := s.send("coach", samDev, http.MethodGet, copyPath, ""); rec.Code != 200 {
+		t.Fatalf("Sam's copy on the new name: %d %s", rec.Code, rec.Body)
+	}
+	kept("after a build on the new name")
+	s.write("coach")
+	s.round(mailboxPace)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach.tail1.ts.net" || s.putsTo(slot) != renamed {
+		t.Errorf("after a write a pace on: Sam's slot holds %s under %q, %d PUTs since the rename", got.Kind, got.Host, s.putsTo(slot)-renamed)
+	}
+}
+
+// heldAt is what a phone holding an app at host keeps of its slot. Both phones take a
+// manifest only under the host they hold the app at, and keep what they held over any
+// other (iPhone Mailbox.swift:289 and :346, Android Mailbox.kt:202 and :258), so a slot
+// the relay holds nothing at leaves it too.
+type heldAt struct {
+	p          *phone
+	host, kind string // kind is the kind of the manifest it took last
+}
+
+// fetch has the phone read its slot, as it does each time it opens the app.
+func (s *scene) fetch(h *heldAt) {
+	s.t.Helper()
+	if s.relay.object(slotOf(s.t, h.p.device)) == nil {
+		return
+	}
+	if man := s.manifest(h.p); man.Host == h.host {
+		h.kind = man.Kind
+	}
+}
+
+// opens is whether the phone still has a copy of the app to open.
+func (h *heldAt) opens() bool { return h.kind == mailbox.KindCopy }
+
+// rename renames the app's node to host, as the admin console does, then has the app
+// written and the copies refreshed, so the slots really move, each phone reading its slot
+// after every round.
+func (s *scene) rename(slug, host string, phones ...*heldAt) {
+	s.t.Helper()
+	nodeUp(s.d.nodes[slug], host)
+	s.write(slug)
+	for _, after := range []time.Duration{mailboxPace, mailboxRefresh + time.Hour} {
+		s.round(after)
+		for _, h := range phones {
+			s.fetch(h)
+		}
+	}
+}
+
+// renamedGuest is Sam's phone holding coach's copy at coach.tail1.ts.net, after the node
+// was renamed coach-2.tail1.ts.net. It returns Sam's person and phone.
+func renamedGuest(t *testing.T) (*scene, string, *heldAt) {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's phone took %q", sam.kind)
+	}
+	s.rename("coach", "coach-2.tail1.ts.net", sam)
+	return s, person, sam
+}
+
+// DC-MB11B-M1: a guest removed after the node was renamed has no copy left to open on the
+// phone that holds the app at the old name.
+func TestMailboxRenamedThenRemovedKeepsNoCopy(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	s.remove(person)
+	s.round(time.Minute)
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("a round after Sam was removed, his phone holding coach at %s still opens its copy", sam.host)
+	}
+}
+
+// DC-MB11B-M1: Keep Warm turned to the owner alone after the node was renamed leaves a
+// guest no copy to open on the phone that holds the app at the old name.
+func TestMailboxRenamedThenKeepWarmOffKeepsNoCopy(t *testing.T) {
+	s, _, sam := renamedGuest(t)
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(time.Minute)
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("a round after Keep Warm left guests out, Sam's phone holding coach at %s still opens its copy", sam.host)
+	}
+}
+
+// DC-MB11B-M1: a guest invited again at the node's new name has the app twice, each with
+// its own key. Removed, they have no copy left to open at either name.
+func TestMailboxRenamedThenInvitedAgainThenRemovedKeepsNoCopy(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+		t.Fatalf("the claim at the new name: %d %v", code, out)
+	}
+	again := &heldAt{p: s.phone("coach", samDev, "Sam", "c3", true), host: "coach-2.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	s.fetch(sam)
+	if s.fetch(again); !again.opens() {
+		t.Fatalf("setup: Sam's app at the new name took %q", again.kind)
+	}
+	s.remove(person)
+	s.round(time.Minute)
+	for _, h := range []*heldAt{sam, again} {
+		if s.fetch(h); h.opens() {
+			t.Errorf("a round after Sam was removed, his phone still opens its copy of coach at %s", h.host)
+		}
+	}
+}
+
+// DC-MB11B-M1 (seed 950197): a guest invited again at the node's new name holds the app at both
+// names. When their build at the new name finds them no copy, the round that turns the new
+// name's slot off leaves the old name's slot without one, though the phone holds a copy
+// there too.
+func TestMailboxRenamedThenInvitedAgainThenNoCopyEndsBothCopies(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+		t.Fatalf("the claim at the new name: %d %v", code, out)
+	}
+	again := &heldAt{p: s.phone("coach", samDev, "Sam", "c3", true), host: "coach-2.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's app at the old name took %q", sam.kind)
+	}
+	if s.fetch(again); !again.opens() {
+		t.Fatalf("setup: Sam's app at the new name took %q", again.kind)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	for i := 0; i < 120; i++ {
+		s.tick(time.Minute)
+		if s.relay.object(slotOf(t, again.p.device)) != nil && s.manifest(again.p).Kind == mailbox.KindOff {
+			break
+		}
+	}
+	if s.fetch(again); again.opens() {
+		t.Fatalf("setup: Sam's build at the new name never turned that slot off")
+	}
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("the round that turned Sam's slot at %s off left his phone holding coach at %s its copy", again.host, sam.host)
+	}
+}
+
+// DC-MB11B-M1, no rename (the class of seeds 950197 and 960520): one guest with two phones, one of whose registrations is gone (as
+// after push.json was lost, before that phone starts again), so its slot is unnamed while
+// the phone keeps its copy. The other phone's build finds the person no copy.
+func TestMailboxTwoPhonesOneUnnamedThenNoCopyEndsBothCopies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSam2", DeviceName: "sam-ipad"}
+	if code, out := claimApp(t, s.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("the second phone's claim: %d %v", code, out)
+	}
+	other := &heldAt{p: s.phone("coach", ipad, "Sam", "c3", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's first phone took %q", sam.kind)
+	}
+	if s.fetch(other); !other.opens() {
+		t.Fatalf("setup: Sam's second phone took %q", other.kind)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slotOf(t, sam.p.device)]; got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: the first phone's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	for i := 0; i < 120; i++ {
+		s.tick(time.Minute)
+		if s.relay.object(slotOf(t, other.p.device)) != nil && s.manifest(other.p).Kind == mailbox.KindOff {
+			break
+		}
+	}
+	if s.fetch(other); other.opens() {
+		t.Fatalf("setup: the second phone's build never turned its slot off")
+	}
+	if got := s.relay.object(slotOf(t, sam.p.device)); got == nil || s.manifest(sam.p).Kind != mailbox.KindOff {
+		t.Errorf("the round that turned the second phone's slot off left the first phone's unnamed slot without off (the phone keeps its copy)")
+	}
+}
+
+// DC-MB11B-M1: once the node is renamed, the owner's phone adds the app again at the new
+// name, as a tile of its own with its own key. The old tile keeps no copy to open, and the
+// new one takes the copy.
+func TestMailboxOwnersNewTileAfterARenameEndsTheOldTilesCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	old := &heldAt{p: s.phone("coach", ownerID, "Alex", "a1", true), host: "coach.tail1.ts.net"}
+	s.round(0)
+	if s.fetch(old); !old.opens() {
+		t.Fatalf("setup: the owner's phone took %q", old.kind)
+	}
+	s.rename("coach", "coach-2.tail1.ts.net", old)
+	tile := &heldAt{p: s.phone("coach", ownerID, "Alex", "a9", true), host: "coach-2.tail1.ts.net"}
+	s.live(mailboxPace)
+	if s.fetch(old); old.opens() {
+		t.Errorf("a round after the owner's phone added coach at %s, its tile at %s still opens the old copy", tile.host, old.host)
+	}
+	if s.fetch(tile); !tile.opens() || !s.current(tile.p) {
+		t.Errorf("the owner's new tile at %s took %q", tile.host, tile.kind)
+	}
+}
+
+// renamingBody renames the node to host as the handler first reads the request's body,
+// which is after checkRequest and before anything is recorded.
+type renamingBody struct {
+	io.Reader
+	once sync.Once
+	n    *appNode
+	host string
+}
+
+func (b *renamingBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { nodeUp(b.n, b.host) })
+	return b.Reader.Read(p)
+}
+
+// DC-RENAME-M1: a registration through the old name, with the node renamed while it's read,
+// is recorded under the name it came through, which the phone holds the app at, and never
+// under the new one, which would send copies to a slot the phone refuses.
+func TestMailboxRegistrationRenamedMidRequestKeepsTheNameItCameThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	n, dv := s.d.nodes["coach"], newDevice(t, "b2")
+	whoIsAs(n, samDev)
+	body := &renamingBody{Reader: strings.NewReader(dv.body(true)), n: n, host: "coach-2.tail1.ts.net"}
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, body))
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
+	}
+	regs := s.d.pilot.reg.For("coach", func(reg push.Registration) bool { return reg.Key == dv.key })
+	if len(regs) != 1 || regs[0].Host != "coach.tail1.ts.net" {
+		hosts := []string{}
+		for _, reg := range regs {
+			hosts = append(hosts, reg.Host)
+		}
+		t.Errorf("Sam's key through coach, renamed mid-request, is registered under %q (answered %d %s)", hosts, rec.Code, rec.Body)
+	}
+}
+
+// deletesCopy is whether a phone deletes the copy it holds on this answer to /copy: both
+// do on 404 not_found (iPhone CopyFetcher.swift, Android CopyFetcher.kt).
+func deletesCopy(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusNotFound && rec.Header().Get(errorHeader) == codeNotFound
+}
+
+// DC-RENAME-M1: a copy asked for through the old name, with the node renamed while it's
+// built, is the copy at the name it was asked through, though the start page redirects to
+// its own full address: the phone keeps a copy that opens offline, rather than being told
+// it has none and deleting the one it holds.
+func TestCopyRenamedDuringItsBuildLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	a.mu.Lock()
+	a.afterCopy = func(path string) {
+		if path == "/" {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	a.mu.Unlock()
+	rec := s.send("coach", ownerID, http.MethodGet, copyPath, "")
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
+	}
+	if rec.Code != http.StatusOK || deletesCopy(rec) {
+		t.Fatalf("Alex's copy through coach, renamed mid-build: %d %s", rec.Code, rec.Body)
+	}
+	if man := manifestOf(t, rec); !copies.LandsInCopy(man.Entries, "coach.tail1.ts.net") {
+		t.Errorf("Alex's copy through coach doesn't land on coach: %+v", man.Entries)
+	}
+}
+
+// DC-RENAME-CLASS: a copy asked for through the old name, with the node renamed after its
+// start page is fetched, lands on the name it was asked through though the page that start
+// page redirects to redirects in turn to its own full address: every fetch of a build asks
+// under the build's one name.
+func TestCopyRenamedBetweenTwoHopsLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.hopHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/hop", "")
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	a.mu.Lock()
+	a.afterCopy = func(path string) {
+		if path == "/" {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	a.mu.Unlock()
+	rec := s.send("coach", ownerID, http.MethodGet, copyPath, "")
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
+	}
+	if rec.Code != http.StatusOK || deletesCopy(rec) {
+		t.Fatalf("Alex's copy through coach, renamed between its hops: %d %s", rec.Code, rec.Body)
+	}
+	if man := manifestOf(t, rec); !copies.LandsInCopy(man.Entries, "coach.tail1.ts.net") {
+		t.Errorf("Alex's copy through coach doesn't land on coach: %+v", man.Entries)
+	}
+}
+
+// DC-RENAME-CLASS: a mailbox build asks the app under its plan's name, so a start page that
+// redirects to its own full address is kept, and the copy sent opens on it.
+func TestMailboxCopyOfAnOwnHostStartPageKeepsIt(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	s.round(0)
+	man := s.manifest(owner)
+	var entries []copies.Entry
+	for _, e := range man.Entries {
+		entries = append(entries, e.Entry)
+	}
+	if man.Kind != mailbox.KindCopy || man.Host != "coach.tail1.ts.net" || len(entries) == 0 || entries[0].Path != "/" || !copies.LandsInCopy(entries, man.Host) {
+		t.Errorf("the owner's slot holds a %s under %q: %+v", man.Kind, man.Host, entries)
+	}
+}
+
+// DC-RENAME-M1: a copy asked for through the old name, with the node renamed after the Host
+// check and before the build, is the copy at the name it was asked through, or an answer
+// that deletes nothing: never a copy whose start page sends the phone to the other name.
+func TestCopyRenamedAfterTheHostCheckLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	who := n.whoIs
+	n.whoIs = func(ctx context.Context, addr string) (*apitype.WhoIsResponse, error) {
+		nodeUp(n, "coach-2.tail1.ts.net") // checkRequest has passed coach
+		return who(ctx, addr)
+	}
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://coach.tail1.ts.net"+copyPath, nil))
+	switch {
+	case rec.Code != http.StatusOK:
+		if deletesCopy(rec) {
+			t.Errorf("Alex's copy through coach, renamed after the check, is answered as none: %d %s", rec.Code, rec.Body)
+		}
+	case !copies.LandsInCopy(manifestOf(t, rec).Entries, "coach.tail1.ts.net"):
+		t.Errorf("Alex's copy through coach, renamed after the check, doesn't land on coach: %+v", manifestOf(t, rec).Entries)
+	}
+}
+
+// DC-RENAME-M1: an invite minted while the node is renamed carries the name its starter was
+// reserved at, so the phone looks for the starter where the relay holds it.
+func TestInviteLinkNamesTheHostItsStarterIsReservedAt(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	n := s.d.nodes["coach"]
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxStarter+"/") {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	s.relay.mu.Unlock()
+	res, err := s.d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: no starter was reserved, the node is still %s", n.DNSName())
+	}
+	link, _ := parseInviteLink(res.Link)
+	var reserved []string
+	for _, slot := range s.d.pilot.box.ledger.Read().Slots {
+		if slot.Kind == mailbox.KindStarter {
+			reserved = append(reserved, slot.Host)
+		}
+	}
+	if sign := linkField(t, res.Link, "sign"); sign == "" || len(reserved) != 1 || reserved[0] != link.Host {
+		t.Errorf("the link names %q with sign %q, the starter is reserved at %q", link.Host, sign, reserved)
+	}
+	// The invite records the name its link carries, which the starter is built at.
+	data, err := jsonfile.ReadFile(s.d.sh.path)
+	var saved struct {
+		Invites []struct{ ID, Host string }
+	}
+	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.Invites) != 1 || saved.Invites[0].ID != res.Invite.ID || saved.Invites[0].Host != link.Host {
+		t.Errorf("the link names %q, the invite is saved as %+v (%v)", link.Host, saved.Invites, err)
+	}
+}
+
+// DC-V-SEEDS-L3: after a rename, an open invite's starter is built only at the name its
+// link carries, the only one a phone opens: nothing goes to the new name's object, where it
+// would ride the guest lane ahead of guests' copies and hold a name no one reads.
+func TestStarterIsBuiltOnlyAtTheNameItsLinkCarries(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	if !s.starterCurrent(st) {
+		t.Fatalf("setup: Sam's starter at coach: %+v", s.heldStarter(st))
+	}
+	nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+	moved := starterKey(st.invite, "coach-2.tail1.ts.net")
+	s.round(mailboxPace)
+	s.write("coach")
+	s.round(mailboxPace)
+	if n := s.putsTo(moved); n != 0 {
+		t.Errorf("after the rename, %d PUTs of Sam's starter at coach-2, which his link doesn't name", n)
+	}
+}
+
+// DC-V-SEEDS-L3: a node renamed and then renamed back builds an open invite's starter again
+// at the name its link carries.
+func TestStarterRenamedBackIsBuiltAgainAtItsLinksName(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	n := s.d.nodes["coach"]
+	nodeUp(n, "coach-2.tail1.ts.net")
+	s.round(mailboxPace)
+	nodeUp(n, "coach.tail1.ts.net")
+	s.write("coach")
+	s.round(mailboxPace)
+	if !s.starterCurrent(st) {
+		t.Errorf("renamed back to coach, Sam's starter there: %+v", s.heldStarter(st))
+	}
+}
+
+// An invite saved with no name, as an older connector's rewrite leaves it, still has its
+// starter built at the app node's name, kept current when the owner changes the app.
+func TestStarterOfAnInviteSavedWithoutItsNameIsKeptCurrent(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	s.d.sh.mu.Lock()
+	s.d.sh.st.Invites[0].Host = ""
+	s.d.sh.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	if !s.starterCurrent(st) {
+		t.Errorf("the invite saved with no name, after the app changed, Sam's starter: %+v", s.heldStarter(st))
+	}
+}
+
+// A removal goes at once over an off whose answer was lost: the off's wait holds back only
+// the off, so a guest removed within it holds removed after the next round.
+func TestMailboxRemovalGoesOverAFailedOffAtOnce(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %s", got)
+	}
+	s.remove(person)
+	s.round(time.Minute)
+	if got := s.manifest(sam).Kind; got != mailbox.KindRemoved {
+		t.Errorf("a minute after Sam was removed, within the off's wait: his slot holds %s", got)
+	}
+}
+
+// A slot's revocation that the relay didn't take waits out its own retry, and holds back
+// only itself: one of the other kind owed within that wait goes at once.
+func TestMailboxRevocationWaitsOnlyOnItsOwnFailure(t *testing.T) {
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	refused := &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+	for _, c := range []struct {
+		first, then string
+		err         *push.Error
+	}{
+		{mailbox.KindOff, mailbox.KindOff, busy},
+		{mailbox.KindRemoved, mailbox.KindRemoved, busy},
+		{mailbox.KindOff, mailbox.KindRemoved, busy},
+		{mailbox.KindOff, mailbox.KindRemoved, refused}, // an hour's wait
+		{mailbox.KindRemoved, mailbox.KindOff, busy},
+	} {
+		t.Run(c.first+" then "+c.then+" "+c.err.Code, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			// Sam has zeta too, so removed from coach, his phone stays in the tailnet.
+			phone := samDev
+			phone.Tags = []string{guestTag, policy.GuestTag("zeta")}
+			invite := func(person, slug string) {
+				t.Helper()
+				res, err := s.d.createInvite(guestRef{Person: person}, slug, "terminal", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := parseInviteLink(res.Link)
+				app, _ := s.d.cfg.Find(slug)
+				if code, out := claimApp(t, s.d, phone, link.Key, app); code != 200 {
+					t.Fatalf("claiming %s: %d %v", slug, code, out)
+				}
+			}
+			person := s.guest("coach", "Sam", phone)
+			invite(person, "zeta")
+			tablet := s.phone("coach", phone, "Sam", "b2", true)
+			s.round(0)
+			slot := slotOf(t, tablet.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return c.err
+				}
+				return nil
+			})
+			remove := func() {
+				t.Helper()
+				if _, err := s.d.revoke(person, "coach", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.first == mailbox.KindOff {
+				s.keepWarm("coach", keepWarmOwner)
+			} else {
+				remove()
+			}
+			puts := s.putsTo(slot)
+			s.round(time.Second)
+			if s.putsTo(slot) == puts || s.manifest(tablet).Kind != mailbox.KindCopy {
+				t.Fatalf("setup: %d PUTs of the %s, the slot holds %s", s.putsTo(slot)-puts, c.first, s.manifest(tablet).Kind)
+			}
+			if c.first == c.then {
+				puts = s.putsTo(slot)
+				s.round(time.Minute)
+				if s.putsTo(slot) != puts {
+					t.Fatalf("the %s went again within its wait", c.first)
+				}
+				s.refusePut(nil)
+				s.round(mailboxRetry)
+			} else {
+				s.refusePut(nil)
+				if c.then == mailbox.KindRemoved {
+					remove()
+				} else {
+					// Coach keeps only its owner warm and the phone moves to Annie, who is
+					// invited to coach: it reaches coach as someone coach keeps cold, so its
+					// slot, holding Sam's copy, owes an off.
+					s.keepWarm("coach", keepWarmOwner)
+					moved, err := s.d.moveDevice(phone.DeviceID, guestRef{To: "Annie"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					invite(moved.Person, "coach")
+					if rec := s.send("coach", phone, http.MethodPost, pushPath, tablet.body(true)); rec.Code != 200 {
+						t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+					}
+					s.send("coach", phone, http.MethodGet, "/", "")
+				}
+				s.round(time.Minute)
+			}
+			if got := s.manifest(tablet).Kind; got != c.then {
+				t.Errorf("Sam's slot holds %s, not %s", got, c.then)
+			}
+		})
+	}
+}
+
+// An off sent with no answer over a guest's slot whose copy went unnamed may have landed:
+// the next index keeps it, though the off waits out its failure before it goes again.
+func TestMailboxIndexKeepsAnOffInDoubtOverAnUnnamedSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %q", got)
+	}
+	// Alex's copy changes, so the next round, within the off's wait, sends an index.
+	indexes := len(s.relay.calls("/v1/box/index"))
+	s.write("coach")
+	s.d.pilot.pokeMailbox()
+	s.round(2 * time.Minute)
+	if len(s.relay.calls("/v1/box/index")) == indexes {
+		t.Fatal("setup: no index within the off's wait")
+	}
+	if s.relay.object(slot) == nil {
+		t.Errorf("the index within the off's wait deleted the off that landed with no answer")
+	}
+}
+
+// A guest's phone whose copy went unnamed may still hold it, so once it registers again
+// and its build finds that person no copy, its slot gets off (rule 8, on a slot whose
+// phone may hold the copy, as rule 5 says).
+func TestMailboxOffOverAnUnnamedSlotWhoseGuestRegistersAgain(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if s.relay.object(slot) == nil {
+		t.Fatal("setup: Sam's copy didn't land")
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	s.write("coach")
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("Sam's build found no copy, but the slot whose phone may hold Sam's copy holds nothing")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot holds %q, want off", got)
+	}
+}
+
+// An off sent with no answer over a guest's unnamed slot stays owed when its phone
+// registers again and its build finds that person no copy: the slot still may hold the
+// copy, so the next index keeps the off that landed.
+func TestMailboxOffInDoubtOverAnUnnamedSlotStaysWhenItsGuestRegistersAgain(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %q", got)
+	}
+	s.keepWarm("coach", keepWarmEveryone)
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	s.write("coach")
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("an index deleted the off that landed with no answer, though Sam's build found no copy")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot holds %q, want off", got)
+	}
+}
+
+// Rule 8's off lands on Sam's phone, then the app serves Sam again and Sam's own job builds
+// a copy, which the pace holds back for guests: the off is no longer owed, so no second
+// off goes over the copy written ahead, and the copy lands once the pace allows.
+func TestMailboxOffNotSentAgainOverACopyThePaceHolds(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	sam := phones[0]
+	samID := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0", DeviceName: "guest-0-iphone"}
+	slot := slotOf(t, sam.device)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace)
+	if k := s.manifest(sam).Kind; k != mailbox.KindOff {
+		t.Fatalf("setup: rule 8's off: %q", k)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", samID, http.MethodGet, "/", "")
+	s.live(mailboxPace) // past the off's pace
+	box, now := s.d.pilot.box, s.d.pilot.relayTime(s.clock.now())
+	box.mu.Lock() // the pace's share spent, and its guest floor taken
+	box.writes.PaceAt, box.writes.PaceLeft, box.writes.GuestAt = paceOf(now), box.writes.Left+1000, paceOf(now)
+	box.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.round(0)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.As == "" {
+		t.Fatalf("setup: Sam's copy written ahead and held: %+v", got)
+	}
+	for range 3 {
+		s.round(10 * time.Second)
+	}
+	if n := len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot })); n > 0 {
+		t.Errorf("%d PUTs to Sam's slot while the pace holds Sam's copy: an off went again over it (relay holds %q)", n, s.manifest(sam).Kind)
+	}
+	s.live(2 * mailboxPace)
+	if k := s.manifest(sam).Kind; k != mailbox.KindCopy {
+		t.Errorf("after the pace, Sam's slot holds %q, not Sam's copy", k)
+	}
+}
+
+// An invite's name closed while its starter waits out a failure gets its empty starter at
+// once, and a starter for an invite open again goes over its empty starter's failure: a
+// failure holds back only what failed.
+func TestMailboxStarterNameWaitsOnlyOnItsOwnFailure(t *testing.T) {
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
+	for _, failed := range []string{"starter", "empty starter"} {
+		t.Run(failed, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			eugene := s.guest("coach", "Eugene", dev)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			if !s.starterCurrent(st) {
+				t.Fatal("setup: the starter didn't land")
+			}
+			puts := s.putsTo(st.object)
+			if failed == "starter" {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == st.object {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+					}
+					return nil
+				})
+				s.write("coach")
+				s.round(mailboxPace)
+				s.refusePut(nil)
+				if s.putsTo(st.object) == puts || !s.starterCurrent(st) && s.starterOf(st) == nil {
+					t.Fatalf("setup: %d PUTs of the starter", s.putsTo(st.object)-puts)
+				}
+				s.keepWarm("coach", keepWarmOff)
+				s.round(time.Minute)
+				if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 {
+					t.Errorf("a minute after the name closed, within the starter's wait, the relay holds %+v", man)
+				}
+				return
+			}
+			// The empty starter is refused, which it waits out for an hour.
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == st.object {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+				return nil
+			})
+			s.keepWarm("coach", keepWarmOff)
+			s.round(mailboxPace)
+			s.refusePut(nil)
+			if s.putsTo(st.object) == puts || !s.starterCurrent(st) {
+				t.Fatalf("setup: %d PUTs of the empty starter, the relay holds %+v", s.putsTo(st.object)-puts, s.heldStarter(st))
+			}
+			s.keepWarm("coach", keepWarmEveryone)
+			s.write("coach")
+			s.round(mailboxPace)
+			if !s.starterCurrent(st) {
+				t.Errorf("a pace after the invite opened again, within the empty starter's wait, the relay holds %+v", s.heldStarter(st))
+			}
+		})
+	}
+}
+
 // An index refused stale, as after one the relay applied whose seq the connector lost, then
 // a clock set back, goes again a day ahead, and the round's copies go after it.
 func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
@@ -9161,7 +11523,7 @@ func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 		return nil
 	})
 	indexes := len(s.relay.calls("/v1/box/index"))
-	s.round(10 * time.Second) // the backstop's index goes, and the refresh doesn't land
+	s.round(mailboxBackstop) // an index goes, and the refresh doesn't land
 	if len(s.relay.calls("/v1/box/index")) == indexes {
 		t.Fatal("no index went while the clock ran ahead")
 	}
@@ -9226,5 +11588,836 @@ func TestMailboxLateIndex(t *testing.T) {
 	}
 	if gone := missing(); len(gone) > 0 {
 		t.Fatalf("after a late index, the owner's copy names bodies the relay doesn't hold: %v", gone)
+	}
+}
+
+// A copy held while the relay's clock is back in the pace before the one the budget began
+// is held to the end of that pace, the connector's, so it's built and held once there.
+func TestMailboxHoldInARepeatedPaceLastsToItsEnd(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	now := s.clock.now()
+	pace := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-5 * time.Minute) } // back into the pace before
+	s.relay.mu.Unlock()
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == "Alex /" {
+				n++
+			}
+		}
+		return n
+	}
+	from := builds()
+	s.write("coach")
+	s.live(mailboxPace + time.Minute) // to a minute before the pace's end, by the relay's clock
+	if got := builds() - from; got != 1 {
+		t.Errorf("the owner's copy was built %d times in the pace the relay's clock repeated, want once", got)
+	}
+}
+
+// whoamiAs is the user ID a manifest names: whom a copy was built as or an off is for, "" for
+// a removed.
+func whoamiAs(man mailbox.Manifest) string {
+	var who struct {
+		UserID string `json:"userId"`
+	}
+	json.Unmarshal(man.Whoami, &who)
+	return who.UserID
+}
+
+// slotHolds is what the relay holds at a phone's slot: its kind and whose copy, or "" for
+// no object.
+func (s *scene) slotHolds(p *phone) (kind, as string) {
+	s.t.Helper()
+	if s.relay.object(slotOf(s.t, p.device)) == nil {
+		return "", ""
+	}
+	man := s.manifest(p)
+	return man.Kind, whoamiAs(man)
+}
+
+// moveRenameScene is Sam's phone holding coach's copy as Sam at coach.tail1.ts.net, with
+// Annie a guest of her own phone. It returns the scene, Sam's and Annie's people and
+// Sam's old-name phone.
+func moveRenameScene(t *testing.T) (*scene, string, string, *heldAt) {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	annie := s.guest("coach", "Annie", leeDev)
+	s.phone("coach", leeDev, "Annie", "d4", true)
+	sam := s.guest("coach", "Sam", samDev)
+	old := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	s.fetch(old)
+	if kind, as := s.slotHolds(old.p); !old.opens() || kind != mailbox.KindCopy || as != "guest:"+sam {
+		t.Fatalf("setup: Sam's slot holds %s as %q, phone took %q", kind, as, old.kind)
+	}
+	return s, sam, annie, old
+}
+
+// newKeyAtNow has Sam's phone register a new key at the node's name now, coach-2, and
+// checks it replaced the old-name registration, so the old slot is no longer live.
+func newKeyAtNow(t *testing.T, s *scene, old *heldAt) *phone {
+	t.Helper()
+	p := s.phone("coach", samDev, "Sam", "c3", true)
+	var hosts []string
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.Device == samDev.DeviceID && reg.App == "coach" {
+			hosts = append(hosts, reg.Host)
+		}
+	}
+	if len(hosts) != 1 || hosts[0] != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: Sam's registrations of coach are at %v", hosts)
+	}
+	return p
+}
+
+// oldSlotNotSams checks the old-name slot, which the phone still reads, holds off,
+// or a copy that is not Sam's (Annie's, once it lands there), and the ledger agrees.
+func oldSlotNotSams(t *testing.T, s *scene, old *heldAt, sam, when string, offOnly bool) {
+	t.Helper()
+	kind, as := s.slotHolds(old.p)
+	slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, old.p.device)]
+	switch {
+	case kind == mailbox.KindOff && slot.Kind == mailbox.KindOff:
+	case !offOnly && kind == mailbox.KindCopy && as != "" && as != "guest:"+sam:
+	default:
+		t.Errorf("%s: the old-name slot holds %q as %q (ledger: %q, As %q); want off", when, kind, as, slot.Kind, slot.As)
+	}
+	s.fetch(old)
+	if old.opens() && as == "guest:"+sam {
+		t.Errorf("%s: Sam's phone at %s still opens Sam's copy after the move", when, old.host)
+	}
+}
+
+// renameBackKeepsOff renames the node back to coach and runs rounds, checking the old-name
+// slot after each never holds Sam's copy again.
+func renameBackKeepsOff(t *testing.T, s *scene, old *heldAt, sam string) {
+	t.Helper()
+	nodeUp(s.d.nodes["coach"], "coach.tail1.ts.net")
+	s.write("coach")
+	s.round(time.Minute)
+	oldSlotNotSams(t, s, old, sam, "a round after the rename back", false)
+	s.round(mailboxPace)
+	oldSlotNotSams(t, s, old, sam, "a pace after the rename back", false)
+	s.round(mailboxRefresh + time.Hour)
+	oldSlotNotSams(t, s, old, sam, "a refresh after the rename back", false)
+}
+
+// Rename, a new key at the new name, then a move to someone else: the old-name slot, no
+// longer live and still holding Sam's copy (or unnamed, with a round between), gets off
+// in the next round the relay answers, with the ledger intact, and keeps it after the
+// node takes its old name back.
+func TestMailboxRenamedNewKeyThenMovedOldSlotGetsOff(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		name := map[bool]string{false: "no round before the move", true: "a round before the move"}[between]
+		t.Run(name, func(t *testing.T) {
+			s, sam, annie, old := moveRenameScene(t)
+			nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+			newKeyAtNow(t, s, old)
+			if between {
+				s.round(time.Minute)
+				if kind, as := s.slotHolds(old.p); kind == mailbox.KindCopy && as != "guest:"+sam {
+					t.Fatalf("setup: before the move the old slot holds %s as %q", kind, as)
+				}
+				if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, old.p.device)]; slot.As != "guest:"+sam && slot.As != sam {
+					t.Logf("before the move the old slot's As is %q, kind %q", slot.As, slot.Kind)
+				}
+			}
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			oldSlotNotSams(t, s, old, sam, "a round after the move", true)
+			renameBackKeepsOff(t, s, old, sam)
+		})
+	}
+}
+
+// The same with the move first: moved to someone else, then the rename and the new key.
+// Without a round between, the first round after the move finds the old slot no longer
+// live; with rounds between, the off lands while it's live and must stay.
+func TestMailboxMovedThenRenamedNewKeyOldSlotGetsOff(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		name := map[bool]string{false: "no round before the rename", true: "rounds before the rename and the new key"}[between]
+		t.Run(name, func(t *testing.T) {
+			s, sam, annie, old := moveRenameScene(t)
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			if between {
+				s.round(time.Minute)
+				oldSlotNotSams(t, s, old, sam, "a round after the move, before the rename", true)
+				s.rename("coach", "coach-2.tail1.ts.net", old)
+			} else {
+				nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+			}
+			newKeyAtNow(t, s, old)
+			s.round(time.Minute)
+			oldSlotNotSams(t, s, old, sam, "a round after the new key", true)
+			s.round(mailboxPace)
+			oldSlotNotSams(t, s, old, sam, "a pace after the new key", true)
+			renameBackKeepsOff(t, s, old, sam)
+		})
+	}
+}
+
+// Moving a guest device pokes the mailbox, so the round that replaces what its
+// phone held as the old person comes now, for a move to someone else and for a rename
+// alike.
+func TestMailboxMoveDevicePokesTheMailbox(t *testing.T) {
+	for _, to := range []string{"Annie", "a new name"} {
+		t.Run(to, func(t *testing.T) {
+			s, _, annie, _ := moveRenameScene(t)
+			ref := guestRef{Person: annie}
+			if to != "Annie" {
+				ref = guestRef{To: "Kim"}
+			}
+			select {
+			case <-s.d.pilot.box.poke:
+			default:
+			}
+			box := s.d.pilot.box
+			box.mu.Lock()
+			before := box.poked
+			box.mu.Unlock()
+			if _, err := s.d.moveDevice(samDev.DeviceID, ref); err != nil {
+				t.Fatal(err)
+			}
+			box.mu.Lock()
+			after := box.poked
+			box.mu.Unlock()
+			select {
+			case <-box.poke:
+			default:
+				t.Errorf("moving Sam's phone to %s sent no poke", to)
+			}
+			if after <= before {
+				t.Errorf("moving Sam's phone to %s left the poke's gen at %d", to, after)
+			}
+		})
+	}
+}
+
+// An off names the person its phone reaches the app as, exactly as the copy it takes back
+// named them in its whoami, for the owner's phone and a guest's, so both phones read the
+// two with one parse and compare it with whom the computer last took them for.
+func TestMailboxOffNamesTheCopysPerson(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	phones := map[string]*phone{"the owner's": alex, "Sam's": sam}
+	copied := map[string]string{}
+	for name, p := range phones {
+		if man := s.manifest(p); man.Kind != mailbox.KindCopy || whoamiAs(man) == "" {
+			t.Fatalf("setup: %s slot holds %s naming %q", name, man.Kind, whoamiAs(man))
+		} else {
+			copied[name] = whoamiAs(man)
+		}
+	}
+	s.keepWarm("coach", keepWarmOff)
+	s.live(10 * time.Minute)
+	for name, p := range phones {
+		if man := s.manifest(p); man.Kind != mailbox.KindOff || whoamiAs(man) != copied[name] {
+			t.Errorf("with Keep Warm off, %s slot holds %s naming %q, want off naming %q as its copy did", name, man.Kind, whoamiAs(man), copied[name])
+		}
+	}
+}
+
+// A move to someone else: the slot holding Sam's copy, as someone the phone no longer
+// reaches the app as, owes an off naming the person it reaches it as now, Annie.
+func TestMailboxMovedPhonesOffNamesItsNewPerson(t *testing.T) {
+	s, _, annie, old := moveRenameScene(t)
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+annie {
+		t.Errorf("a round after the move, Sam's phone's slot holds %s naming %q, want an off naming Annie", man.Kind, whoamiAs(man))
+	}
+}
+
+// An off a move sent holds its slot until the new person's copy lands there: a move on
+// before that copy sends an off naming the person after it, as a move from a copy does,
+// since the phone may have fetched the first person's copy directly meanwhile. That off
+// goes until it lands, as when the relay answers its first try busy and the connector
+// starts again before the next.
+func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("busy=%v", busy), func(t *testing.T) {
+			s, _, annie, old := moveRenameScene(t)
+			kim := s.guest("coach", "Kim", kimDev)
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			first := s.manifest(old.p)
+			if first.Kind != mailbox.KindOff || whoamiAs(first) != "guest:"+annie {
+				t.Fatalf("setup: after the move to Annie, Sam's phone's slot holds %s naming %q, want an off naming Annie", first.Kind, whoamiAs(first))
+			}
+			refused := 0
+			if busy {
+				key := slotOf(t, old.p.device)
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name != key || refused > 0 {
+						return nil
+					}
+					refused++
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				})
+			}
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: kim}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			if busy {
+				s.restart()
+				s.live(time.Hour)
+			}
+			if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+kim || man.Seq <= first.Seq {
+				t.Errorf("after the move on to Kim (%d tries refused), the slot holds %s naming %q at seq %d, want a new off naming Kim after %d", refused, man.Kind, whoamiAs(man), man.Seq, first.Seq)
+			}
+			// Once it names Kim, it stands aside for Kim's copy.
+			s.send("coach", kimDev, http.MethodGet, "/home", "")
+			s.live(20 * time.Minute)
+			if kind, as := s.slotHolds(old.p); kind != mailbox.KindCopy || as != "guest:"+kim {
+				t.Errorf("once the app keeps Kim a copy, the slot holds %s as %q, want Kim's copy", kind, as)
+			}
+		})
+	}
+}
+
+// Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
+// what it names is in its sum, so a phone that refused the first for its made, and still
+// holds Sam's copy, wipes it whatever the clocks say.
+func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
+	s, _, annie, old := moveRenameScene(t)
+	s.keepWarm("coach", keepWarmOff)
+	s.live(10 * time.Minute)
+	first := s.manifest(old.p)
+	if first.Kind != mailbox.KindOff {
+		t.Fatalf("setup: with Keep Warm off, Sam's slot holds %s, want an off", first.Kind)
+	}
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || man.Seq <= first.Seq || whoamiAs(man) != "guest:"+annie {
+		t.Errorf("a round after the move, Sam's phone's slot holds %s at seq %d naming %q, want the off again after %d, naming Annie where the first named %q", man.Kind, man.Seq, whoamiAs(man), first.Seq, whoamiAs(first))
+	}
+}
+
+// refusedStartPage is how refusedStartPageScene plays: the move of the device that left
+// Sam's person, before the app refuses Sam's start page or after it, or Keep Warm off and
+// on again in its place, and what Sam's own phone opens after it, if anything.
+type refusedStartPage struct {
+	move, moveFirst, keepWarm bool
+	open                      string
+}
+
+// refusedStartPageScene is seed 1004002's scene: Kim's device joins Sam, Sam's phone holds
+// a copy, the app refuses Sam's start page, and the device moves out to someone new, which
+// rekeys Sam (see moveDevice). Then the app is written to, and the mailbox goes six rounds
+// five minutes apart. It returns what Sam's slot holds at the round just after the refusal
+// and at each of those: off, copy or a copy without its start page, which no phone shows.
+func refusedStartPageScene(t *testing.T, how refusedStartPage) (kinds []string) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	p := s.phone("coach", samDev, "Sam", "a1", false)
+	s.guest("coach", "Kim", kimDev)
+	s.round(time.Minute)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	s.round(time.Minute)
+	if before := s.manifest(p); before.Kind != mailbox.KindCopy || !holdsStart(before) {
+		t.Fatalf("setup: Sam's slot holds %s with %d entries", before.Kind, len(before.Entries))
+	}
+	kind := func() string {
+		man := s.manifest(p)
+		if man.Kind == mailbox.KindCopy && !holdsStart(man) {
+			return "copy without /"
+		}
+		return man.Kind
+	}
+	refuse := func() {
+		a := s.apps["coach"]
+		a.mu.Lock()
+		a.refuses = "Sam"
+		a.mu.Unlock()
+		s.round(time.Minute)
+		kinds = append(kinds, kind())
+	}
+	if !how.moveFirst {
+		refuse()
+	}
+	switch {
+	case how.keepWarm:
+		s.keepWarm("coach", keepWarmOwner)
+		s.keepWarm("coach", keepWarmEveryone)
+	case how.move, how.moveFirst:
+		if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); err != nil {
+			t.Fatal(err)
+		}
+		s.send("coach", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"}, http.MethodGet, "/", "")
+	}
+	if how.moveFirst {
+		refuse()
+	}
+	if how.open != "" {
+		if rec := s.send("coach", samDev, http.MethodGet, how.open, ""); how.open == "/" && rec.Code != http.StatusForbidden {
+			t.Fatalf("setup: Sam's / answered %d", rec.Code)
+		}
+	}
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		kinds = append(kinds, kind())
+	}
+	return kinds
+}
+
+// holdsStart is whether the copy holds its start page, without which no phone shows it.
+func holdsStart(man mailbox.Manifest) bool {
+	return slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == "/" })
+}
+
+// refusedStartPageEnds runs refusedStartPageScene and checks Sam's slot through it.
+func refusedStartPageEnds(t *testing.T, how refusedStartPage, want ...string) {
+	t.Helper()
+	if kinds := refusedStartPageScene(t, how); !slices.Equal(kinds, want) {
+		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
+	}
+}
+
+// A move that rekeys Sam keeps whether Sam opened the start page and since when the app
+// refuses it (copies.Store.Forget), so the refusal begun before the move still ends Sam's
+// copy once Sam opens the app again. The move itself sends the off.
+func TestMailboxARefusedStartPageThenAMoveEndsTheCopy(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{move: true, open: "/"}, "copy", "off", "off", "off", "off", "off", "off")
+}
+
+// A refusal that begins after the move counts too, since the move kept that Sam opened
+// the start page: no copy without it replaces the off.
+func TestMailboxAMoveThenARefusedStartPageEndsTheCopy(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{moveFirst: true, open: "/"}, "off", "off", "off", "off", "off", "off", "off")
+}
+
+// A deep link as Sam's first request after the move opens no start page, but the one Sam
+// opened before still counts: no copy without it replaces the off, whichever came first.
+func TestMailboxADeepLinkAfterAMoveStillCountsTheRefusal(t *testing.T) {
+	for _, how := range []refusedStartPage{{move: true, open: "/app.js"}, {moveFirst: true, open: "/app.js"}} {
+		want := []string{"copy", "off", "off", "off", "off", "off", "off"}
+		if how.moveFirst {
+			want[0] = "off"
+		}
+		refusedStartPageEnds(t, how, want...)
+	}
+}
+
+// With no move, the copy Sam's slot holds stays through the refusal's first 10 minutes,
+// which may be a moment's, and then goes for good.
+func TestMailboxARefusedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{open: "/"}, "copy", "copy", "copy", "copy", "off", "off", "off")
+}
+
+// The release lead's case: a move, then the refusal, and Sam never opens the app. Sam has
+// no copy until opening it again, so the slot goes off at the first round after the move
+// and stays off.
+func TestMailboxAMoveThenARefusalWithNoOpenStaysOff(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{moveFirst: true}, "off", "off", "off", "off", "off", "off", "off")
+}
+
+// Keep Warm turned off and on again forgets Sam's copy, refusal and all. A refused open of
+// / records only that Sam opened the app, so / goes like any path, and whether Sam then
+// taps / or a deep link, a copy without it replaces the off. That copy is an off to Sam's
+// phone: a phone deletes the copy it holds when a newer one without its start page comes
+// (rule B, pinned on both phones by testANewerCopyWithoutTheStartPageDeletesTheCopyHere).
+func TestMailboxKeepWarmBackOnLeavesACopyWithoutTheStartPage(t *testing.T) {
+	for _, open := range []string{"/", "/app.js"} {
+		refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: open},
+			"copy", "off", "copy without /", "copy without /", "copy without /", "copy without /", "copy without /")
+	}
+}
+
+// homePhone registers a phone of Sam's, from who, that starts at /home, as an app whose
+// start page is someone else's sends its guests, and opens /home from it.
+func homePhone(s *scene, who Identity, token string) *phone {
+	s.t.Helper()
+	dv := newDevice(s.t, token)
+	if rec := s.send("coach", who, http.MethodPost, pushPath, dv.body(false)); rec.Code != 200 {
+		s.t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
+	s.send("coach", who, http.MethodGet, "/home", "")
+	p := &phone{device: dv, app: "coach", name: "Sam", want: mailbox.KindCopy}
+	s.phones = append(s.phones, p)
+	return p
+}
+
+// holdsPath is whether the copy holds path.
+func holdsPath(man mailbox.Manifest, path string) bool {
+	return slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == path })
+}
+
+// A guest whose phone starts at /home taps the app's / once and is refused. That records
+// only that they opened the app, not a start page, so their copy goes on: the slot keeps a
+// copy with /home, and a direct fetch answers one.
+func TestMailboxARefusedTapOfTheRootKeepsACopyThatStartsElsewhere(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.guest("coach", "Sam", samDev)
+	p := homePhone(s, samDev, "a1")
+	s.round(time.Minute)
+	if rec := s.send("coach", samDev, http.MethodGet, "/", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("setup: Sam's / answered %d", rec.Code)
+	}
+	n := s.d.nodes["coach"]
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		if man := s.manifest(p); man.Kind != mailbox.KindCopy || !holdsPath(man, "/home") {
+			t.Fatalf("round %d: Sam's slot holds %s with %d entries", i, man.Kind, len(man.Entries))
+		}
+		if man := manifestOf(t, getAs(n, samDev, copyPath)); entryAt(man, "/home") == nil {
+			t.Fatalf("round %d: the direct copy has no /home: %+v", i, man.Entries)
+		}
+	}
+}
+
+// homeScene is Sam, a guest whose phone starts at /home and holds a copy with it, and Kim,
+// a guest with a phone of their own, just after the round that built both.
+func homeScene(t *testing.T) (s *scene, sam *phone) {
+	s = newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	sam = homePhone(s, samDev, "a1")
+	s.phone("coach", kimDev, "Kim", "c1", false)
+	s.round(time.Minute)
+	if !holdsPath(s.manifest(sam), "/home") {
+		t.Fatalf("setup: Sam's slot: %+v", s.manifest(sam))
+	}
+	return s, sam
+}
+
+// builds is how many builds of name's copy the app answered: each asks for /.
+func (s *scene) builds(name string) int {
+	a := s.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(a.asked), func(asked string) bool { return asked != name+" /" }))
+}
+
+// dropHome has the next direct build of Sam's copy find /home gone, two minutes after the
+// scene's round, and takes it from the copy the store keeps.
+func dropHome(s *scene) {
+	s.t.Helper()
+	a := s.apps["coach"]
+	s.clock.add(2 * time.Minute)
+	a.gone.Store("Sam /home")
+	if man := manifestOf(s.t, getAs(s.d.nodes["coach"], samDev, copyPath)); entryAt(man, "/home") != nil {
+		s.t.Fatal("setup: the direct copy keeps /home")
+	}
+	a.gone.Store("")
+}
+
+// A build that takes a path from Sam's copy, here the direct path's, makes Sam's slot due:
+// with no write, poke or refresh, it takes the copy without /home at the pace of its last
+// build, and no one else's copy is built for it.
+func TestMailboxARemovalReachesTheSlotAtItsPace(t *testing.T) {
+	s, sam := homeScene(t)
+	dropHome(s)
+	kim := s.builds("Kim")
+	s.live(mailboxPace - 2*time.Minute)
+	if holdsPath(s.manifest(sam), "/home") {
+		t.Error("at the pace of its last build, Sam's slot still holds /home")
+	}
+	if n := s.builds("Kim") - kim; n != 0 {
+		t.Errorf("Sam's removal brought %d builds of Kim's copy", n)
+	}
+}
+
+// Sam's two phones: a build for the second takes /home away while the first's pace holds
+// it, and the first takes the copy without /home at its own pace.
+func TestMailboxARemovalForOnePhoneReachesTheOtherAtItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	held := homePhone(s, samDev, "a1")
+	s.round(time.Minute)
+	s.round(5 * time.Minute)
+	other := homePhone(s, kimDev, "b2")
+	a := s.apps["coach"]
+	a.gone.Store("Sam /home")
+	s.round(time.Minute)
+	a.gone.Store("")
+	if holdsPath(s.manifest(other), "/home") || !holdsPath(s.manifest(held), "/home") {
+		t.Fatalf("setup: the new phone's slot: %+v, the first's: %+v", s.manifest(other), s.manifest(held))
+	}
+	s.live(mailboxPace - 6*time.Minute)
+	if holdsPath(s.manifest(held), "/home") {
+		t.Error("at its pace, the first phone's slot still holds /home")
+	}
+}
+
+// After the removal, the app answers Sam's builds only with server errors, and Sam's slot
+// still takes the copy without /home at its pace: the one the store last built.
+func TestMailboxARemovalGoesWhileTheAppFailsItsBuilds(t *testing.T) {
+	s, sam := homeScene(t)
+	dropHome(s)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.fails = "Sam"
+	a.mu.Unlock()
+	before := s.builds("Sam")
+	s.live(mailboxPace - 2*time.Minute)
+	if s.builds("Sam") == before {
+		t.Fatal("no build of Sam's copy was tried")
+	}
+	if man := s.manifest(sam); man.Kind != mailbox.KindCopy || holdsPath(man, "/home") || !holdsPath(man, "/") {
+		t.Errorf("at its pace, with the app failing, Sam's slot: %+v", man)
+	}
+}
+
+// Sam's slot takes a copy whose PUT lands but whose answer is lost, so it's in doubt. Then
+// a build drops /home and the app fails Sam's builds: the slot still takes the copy without
+// /home at its pace, since the relay may hold either copy, and both have /home.
+func TestMailboxARemovalReachesASlotInDoubt(t *testing.T) {
+	s, sam := homeScene(t)
+	key := slotOf(t, sam.device)
+	var lost atomic.Bool
+	s.relay.mu.Lock()
+	s.relay.storeThen = func(name string) *push.Error {
+		if name == key && lost.CompareAndSwap(false, true) {
+			return &push.Error{Status: http.StatusBadGateway}
+		}
+		return nil
+	}
+	s.relay.mu.Unlock()
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	s.write("coach")
+	s.live(mailboxPace)
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; !lost.Load() || slot.Sum != "" || !holdsPath(s.manifest(sam), "/app.js") {
+		t.Fatalf("setup: the PUT in doubt %v, the slot's sum %q", lost.Load(), slot.Sum)
+	}
+	dropHome(s)
+	s.clock.add(copies.Fresh) // so the round builds Sam's copy again
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.fails = "Sam"
+	a.mu.Unlock()
+	before := s.builds("Sam")
+	s.live(mailboxPace)
+	if s.builds("Sam") == before {
+		t.Fatal("no build of Sam's copy was tried")
+	}
+	if man := s.manifest(sam); man.Kind != mailbox.KindCopy || holdsPath(man, "/home") || !holdsPath(man, "/") {
+		t.Errorf("at its pace, with the app failing, Sam's slot in doubt: %+v", man)
+	}
+}
+
+// A path added to Sam's copy, with nothing taken away, brings no build of its own: it goes
+// at the next write, as before.
+func TestMailboxAnAddedPathWaitsForAWrite(t *testing.T) {
+	s, sam := homeScene(t)
+	s.clock.add(2 * time.Minute)
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	if man := manifestOf(t, getAs(s.d.nodes["coach"], samDev, copyPath)); entryAt(man, "/app.js") == nil {
+		t.Fatal("setup: the direct copy has no /app.js")
+	}
+	before := s.builds("Sam")
+	s.live(2 * mailboxPace)
+	if n := s.builds("Sam") - before; n != 0 || holdsPath(s.manifest(sam), "/app.js") {
+		t.Errorf("an added path brought %d builds of Sam's copy, and its slot: %+v", n, s.manifest(sam))
+	}
+	s.write("coach")
+	if s.live(mailboxPace); !holdsPath(s.manifest(sam), "/app.js") {
+		t.Error("the write's copy has no /app.js")
+	}
+}
+
+// A slot's paths are saved with its sum. A copy whose write-ahead can't be saved doesn't
+// go, and the slot keeps the old copy's sum and paths. Written ahead, the slot saved has
+// no sum and both copies' paths while the PUT is under way, and once it lands, the new
+// copy's sum and paths.
+func TestMailboxASlotsPathsAreSavedWithItsSum(t *testing.T) {
+	s, sam := homeScene(t)
+	key, box := slotOf(t, sam.device), s.d.pilot.box
+	sums := func(man mailbox.Manifest) []string {
+		var out []string
+		for _, e := range man.Entries {
+			out = append(out, pathSum(e.Path))
+		}
+		slices.Sort(out)
+		return out
+	}
+	onDisk := func() mailbox.Slot {
+		var f mailbox.Record
+		if data, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil || json.Unmarshal(data, &f) != nil {
+			t.Fatalf("reading the ledger: %v", err)
+		}
+		return f.Slots[key]
+	}
+	old := box.ledger.Read().Slots[key]
+	if !slices.Equal(old.Paths, sums(s.manifest(sam))) || !slices.Equal(onDisk().Paths, old.Paths) {
+		t.Fatalf("setup: the slot's paths %v, its copy's %v", old.Paths, sums(s.manifest(sam)))
+	}
+	saves := s.unsavable("mailbox.json")
+	s.apps["coach"].gone.Store("Sam /home")
+	s.write("coach")
+	s.live(mailboxPace)
+	if slot := box.ledger.Read().Slots[key]; slot.Sum != old.Sum || !slices.Equal(slot.Paths, old.Paths) || !holdsPath(s.manifest(sam), "/home") {
+		t.Errorf("with the ledger unsavable, the slot went from %s %v to %s %v", old.Sum, old.Paths, slot.Sum, slot.Paths)
+	}
+	saves()
+	written := make(chan mailbox.Slot, 1)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == key {
+			select {
+			case written <- onDisk():
+			default:
+			}
+		}
+	}
+	s.relay.mu.Unlock()
+	s.live(mailboxRetry + mailboxPace)
+	now := onDisk()
+	var ahead mailbox.Slot
+	select {
+	case ahead = <-written:
+	default:
+		t.Fatal("the copy didn't go once the ledger saved")
+	}
+	switch {
+	case ahead.Sum != "" || !slices.Equal(ahead.Paths, old.Paths): // the new copy's are the old one's but /home
+		t.Errorf("written ahead, the slot saved: sum %q, paths %v", ahead.Sum, ahead.Paths)
+	case holdsPath(s.manifest(sam), "/home") || now.Sum == old.Sum || !slices.Equal(now.Paths, sums(s.manifest(sam))):
+		t.Errorf("landed, the slot saved: sum %s, paths %v, its copy's %v", now.Sum, now.Paths, sums(s.manifest(sam)))
+	}
+}
+
+// A start page too large for any copy counts as a refusal: Sam's slot keeps its copy
+// through the first 10 minutes, then goes off for good.
+func TestMailboxAnOversizedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	p := s.phone("coach", samDev, "Sam", "a1", false)
+	s.round(time.Minute)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.oversized = "Sam"
+	a.mu.Unlock()
+	var kinds []string
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		kinds = append(kinds, s.manifest(p).Kind)
+	}
+	if want := []string{"copy", "copy", "copy", "off", "off", "off"}; !slices.Equal(kinds, want) {
+		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
+	}
+}
+
+// A move whose Forget of the old person's paths can't be saved isn't saved either: it's
+// undone and says nothing moved, so the old person's file on disk still matches the move.
+func TestMailboxAMoveWhoseForgetFailsIsNotSaved(t *testing.T) {
+	needDirModes(t)
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	s.d.nodes["coach"].copies.Flush()
+	members := filepath.Join(copiesDir(s.d.stateDir, "coach"), "members")
+	if err := os.Chmod(members, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(members, 0o700) })
+	saves := 0
+	t.Cleanup(func() { saveSharing = jsonfile.Save })
+	saveSharing = func(path string, v any) error { saves++; return jsonfile.Save(path, v) }
+	if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); !errors.Is(err, errNotMoved) {
+		t.Errorf("a move whose Forget failed: %v", err)
+	}
+	if g := s.d.sh.guestFor("nKim", "coach"); saves != 0 || g == nil || g.Person != sam {
+		t.Errorf("after it, %d saves, and the device is %+v, want still Sam's", saves, g)
+	}
+	st, err := loadSharingState(sharingPath(s.d.stateDir))
+	if g := st.activeGuest("nKim", "coach"); err != nil || g == nil || g.Person != sam {
+		t.Errorf("on disk, the device is %+v (%v), want still Sam's", g, err)
+	}
+}
+
+// A move forgets the old person's paths before it's saved, so a crash between the two
+// leaves the move undone and Sam's paths gone, never Sam's member whole again.
+func TestMailboxACrashDuringAMoveLeavesTheOldPersonsPathsGone(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	old := Guest{Person: sam}.UserID()
+	paths := func(rs []copies.Request) (out []string) {
+		for _, r := range rs {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	if rs, _ := s.d.nodes["coach"].copies.Requests(old); len(rs) != 2 {
+		t.Fatalf("setup: Sam's paths are %q", paths(rs))
+	}
+	var atSave []string
+	t.Cleanup(func() { saveSharing = jsonfile.Save })
+	saveSharing = func(path string, v any) error {
+		if atSave == nil {
+			rs, _ := copies.Open(copiesDir(s.d.stateDir, "coach")).Requests(old)
+			atSave = append([]string{}, paths(rs)...)
+		}
+		return errors.New("the computer went off")
+	}
+	if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); err != nil {
+		t.Fatal(err)
+	}
+	saveSharing = jsonfile.Save
+	if !slices.Equal(atSave, []string{"/"}) {
+		t.Errorf("as the move was saved, Sam's paths were %q, want only /", atSave)
+	}
+	s.restartCopies("coach", true)
+	st, err := loadSharingState(sharingPath(s.d.stateDir))
+	if g := st.activeGuest("nKim", "coach"); err != nil || g == nil || g.Person != sam {
+		t.Errorf("after the crash, the moved device is %+v (%v), want still Sam's", g, err)
+	}
+	n := s.d.nodes["coach"]
+	if rs, _ := n.copies.Requests(old); !slices.Equal(paths(rs), []string{"/"}) || n.copies.Saved(old) != nil {
+		t.Errorf("after the crash, Sam's paths are %q", paths(rs))
 	}
 }

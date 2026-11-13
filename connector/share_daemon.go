@@ -63,14 +63,19 @@ func apiContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), apiTimeout)
 }
 
-// opContext is for an API call that may run under opMu: it ends after timeout, or as the
-// connector stops, so shutdown, which takes opMu, waits only for the call to return.
-func (d *daemon) opContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+// opContext is a context for one call: it ends after timeout, as the connector stops, or as
+// also closes (nil for none). A call under opMu uses it so that shutdown, which takes opMu,
+// waits only for the call to return. The Pilot Light's requests to the relay pass
+// pilot.ending, so on an uninstall the heartbeat loop goes on to its last request before the
+// process exits.
+func (d *daemon) opContext(timeout time.Duration, also <-chan struct{}) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	stop := d.stopping()
 	go func() {
 		select {
 		case <-stop:
+			cancel()
+		case <-also:
 			cancel()
 		case <-ctx.Done():
 		}
@@ -92,7 +97,7 @@ func (d *daemon) mintAppKey(slug string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	return newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 }
@@ -107,7 +112,7 @@ func newAppKey(ctx context.Context, api controlAPI, slug string, tags []string) 
 // only logged, and the key expires on its own after appKeyTTL. It ends with the stop, as
 // every call made under opMu does, so a shutdown doesn't wait behind it.
 func (d *daemon) dropKey(api controlAPI, slug, id string) {
-	ctx, cancel := d.opContext(15 * time.Second)
+	ctx, cancel := d.opContext(15*time.Second, nil)
 	defer cancel()
 	if err := api.DeleteKey(ctx, id); err != nil && !tsapi.IsNotFound(err) {
 		log.Printf("[%s] couldn't delete the unused auth key %s: %v", slug, id, err)
@@ -136,7 +141,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, nil)
 	if err != nil {
@@ -262,27 +267,32 @@ func validGuestName(name string) (string, error) {
 
 // shareableApp checks the app exists, is shareable, sharing is set up, and its running
 // node carries the app's tag, the only node a guest's tag reaches. publish --shareable
-// marks the app shareable before it turns the node into a tagged one, which can fail.
-func (d *daemon) shareableApp(slug string) (App, Config, *appNode, error) {
+// marks the app shareable before it turns the node into a tagged one, which can fail. It
+// returns the node's name as it checked it, the one an invite reserves and links to.
+func (d *daemon) shareableApp(slug string) (App, Config, string, error) {
 	cfg := d.config()
 	app, err := cfg.Published(slug)
 	if err != nil {
-		return App{}, cfg, nil, err
+		return App{}, cfg, "", err
 	}
 	if !app.Shareable {
-		return App{}, cfg, nil, fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
+		return App{}, cfg, "", fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
 	}
 	if cfg.Owner == "" {
-		return App{}, cfg, nil, errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
+		return App{}, cfg, "", errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
 	}
 	n := d.node(slug)
-	if n == nil || n.DNSName() == "" {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
+	var host string
+	if n != nil {
+		host = n.DNSName()
+	}
+	if host == "" {
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
 	}
 	if !n.isTagged(policy.AppTag(slug)) {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
 	}
-	return app, cfg, n, nil
+	return app, cfg, host, nil
 }
 
 // guestRef says who an invite is for: someone new called To, or someone already shared
@@ -380,7 +390,7 @@ func (d *daemon) inviteSign(inv Invite, app App, host string) string {
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
 func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
-	app, cfg, n, err := d.shareableApp(inv.App)
+	app, cfg, host, err := d.shareableApp(inv.App)
 	if err != nil {
 		return shareResult{}, err
 	}
@@ -426,8 +436,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	if inv.Expires.IsZero() {
 		inv.Expires = time.Now().Add(ttl)
 	}
-	sign := d.inviteSign(inv, app, n.DNSName())
-	inv.Signed = sign != ""
+	sign := d.inviteSign(inv, app, host)
+	inv.Signed, inv.Host = sign != "", host
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
 	// apps) instead of joining again, so that device needs this app's tag to reach the
@@ -472,7 +482,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		res.TagErrors = errs
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
-		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
+		Host: host, Name: app.Name, To: inv.To, Group: inv.Group}
 	link.Sign = sign
 	if inv.Signed {
 		d.pilot.pokeMailbox() // its starter copy
@@ -849,15 +859,31 @@ type moveResult struct {
 // retags it for that person's open invites. Its open connections end, so each comes back
 // under the new name. When it takes another person ID, the old person's Keep Warm copy of
 // each of its apps goes, holding what the device opened, to be rebuilt at their next
-// open; its phone's registrations follow (sweepPush), and the mailbox replaces what it
-// held as the old person. The old name's invites given a fresh person lose the starters
-// built as the old one, and the next round builds them again.
+// open, all but whether they opened its start page (see copies.Store.Forget), before the
+// move is saved, so a crash between leaves the move undone and the copy gone, and one it
+// can't delete undoes the move (errNotMoved); its phone's registrations follow
+// (sweepPush), and the mailbox replaces what it held as the old person. The old name's
+// invites given a fresh person lose the starters built as the old one, and the next round
+// builds them again.
 func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	d.sh.mu.Lock()
+	before := d.sh.st.clone()
 	m, err := d.sh.st.moveDevice(deviceID, ref)
 	if err != nil {
 		d.sh.mu.Unlock()
 		return moveResult{}, err
+	}
+	// Each app's store is reached by its folder, so a node that's down or being replaced
+	// doesn't keep the old copy.
+	old := Guest{Person: m.FromPerson}.UserID()
+	if m.rekeyed() {
+		for _, g := range m.Guests {
+			if err := copies.Open(copiesDir(d.stateDir, g.App)).Forget(old); err != nil {
+				d.sh.st = before
+				d.sh.mu.Unlock()
+				return moveResult{}, fmt.Errorf("%w: %s's Keep Warm paths for %s can't be deleted on this computer: %v", errNotMoved, m.FromName, g.App, err)
+			}
+		}
 	}
 	saveErr := d.sh.saveLocked()
 	d.sh.mu.Unlock()
@@ -867,15 +893,9 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		res.Errors = append(res.Errors, "moved, but saving that failed; a restart before the next successful save would undo it: "+saveErr.Error())
 	}
 	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
-	// Each app's store is reached by its folder, so a node that's down or being replaced
-	// doesn't keep the old copy.
-	old := Guest{Person: m.FromPerson}.UserID()
 	for _, g := range m.Guests {
 		if n := d.node(g.App); n != nil {
 			n.dropGuest(deviceID)
-		}
-		if m.rekeyed() {
-			copies.Open(copiesDir(d.stateDir, g.App)).Keep(func(userID string) bool { return userID != old })
 		}
 	}
 	for _, inv := range m.Rekeyed {
@@ -1006,7 +1026,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := d.opContext(2 * time.Minute)
+	ctx, cancel := d.opContext(2*time.Minute, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 	if err != nil {

@@ -94,14 +94,13 @@ func FuzzMailboxLedger(f *testing.F) {
 		}
 		now := time.Unix(w.Day*86_400, 0).UTC().Add(time.Duration(minute%1440) * time.Minute)
 		box.writes.For = proofSum("proof")
+		box.heard = true // the start's first answer dated the relay's clock (see knowsLocked)
 		budget, left, floors, known := box.budget(now, "proof")
-		if !known && box.writes.PaceAt.After(now) && !now.Before(box.writes.PaceAt.Add(-mailboxPace)) {
-			return // a relay clock back in the minutes before the next day's first pace: that pace's day (see nowLocked)
-		}
 		if !known || left != w.Left {
 			t.Fatalf("on its day, the ledger's writes weren't known: %v, %d", known, left)
 		}
-		paces := int(dayEnd(now).Sub(box.writes.PaceAt) / mailboxPace)
+		// In the pace the ledger reached, the next day's first too (see nowLocked).
+		paces := int(dayEnd(box.nowLocked(now)).Sub(box.writes.PaceAt) / mailboxPace)
 		if paces < 1 || paces > 96 {
 			t.Fatalf("%d paces to 00:00 at %s from %s", paces, now, box.writes.PaceAt)
 		}
@@ -185,12 +184,12 @@ func FuzzCheckRequest(f *testing.F) {
 				r.Header.Set(k, v)
 			}
 		}
-		status, _ := n.checkRequest(r)
+		got, status, _ := n.checkRequest(r)
 		if status != 0 {
 			return
 		}
-		if !sameHost(host, name) {
-			t.Errorf("Host %q passed for %s", host, name)
+		if !sameHost(host, name) || got != name {
+			t.Errorf("Host %q passed for %s as %q", host, name, got)
 		}
 		switch site {
 		case "cross-site", "same-site":

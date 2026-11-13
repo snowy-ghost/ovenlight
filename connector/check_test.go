@@ -249,12 +249,12 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				s.Record(t.Context(), "alex", path, "text/html")
 			}
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
+			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, host, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
 				if err != nil {
 					return nil, err
 				}
-				req.Host = testHost // as the node's replayAs asks
+				req.Host = host // as the node's replayAs asks
 				req.Header.Set("X-Forwarded-Proto", "https")
 				return client.Do(req)
 			})

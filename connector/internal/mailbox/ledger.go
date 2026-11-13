@@ -79,7 +79,9 @@ type Chunk struct {
 
 // Slot is one manifest or starter the relay may hold.
 type Slot struct {
-	App  string `json:"app"`
+	App string `json:"app"`
+	// Host is the name a manifest slot's phone registered through, which its key is for and
+	// all its manifests go under, or the one a starter was built under.
 	Host string `json:"host"`
 	// For is the phone a manifest slot is for, nil for a starter.
 	For *Recipient `json:"for,omitempty"`
@@ -91,7 +93,13 @@ type Slot struct {
 	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
 	// so an unchanged copy isn't sent again. It's empty while a PUT is in doubt.
 	Sum string `json:"sum,omitempty"`
-	Seq int64  `json:"seq"`
+	// Paths are the paths of every copy the slot may have handed its phone: the confirmed
+	// one's, and while a PUT is in doubt the one written ahead's too, kept while the relay
+	// lacks the slot. Each is the first 8 bytes of its SHA-256 in hex, sorted, set with Sum
+	// once a copy lands, so a slot whose copy keeps a path its person's copy lost is due at
+	// once.
+	Paths []string `json:"paths,omitempty"`
+	Seq   int64    `json:"seq"`
 	// Sent is when the relay last confirmed it, or when its first copy was written ahead.
 	Sent time.Time `json:"sent,omitzero"`
 	// Bodies are every body the relay may hold for the slot: those a manifest it may hold
@@ -114,6 +122,13 @@ type Slot struct {
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
 	Hold time.Time `json:"hold,omitzero"`
+}
+
+// MayHold is whether the slot's phone may hold the copy of the person in As: one the relay
+// holds or may hold there, or one that went unnamed, until its Sent is RevocationKept old,
+// when the phone has dropped it.
+func (s Slot) MayHold(now time.Time) bool {
+	return s.As != "" && (s.Kind != "" || now.Sub(s.Sent) < RevocationKept)
 }
 
 // Recipient is the phone a manifest slot is for, recorded before its first copy goes, so

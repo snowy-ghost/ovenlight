@@ -62,9 +62,9 @@ const (
 	// minutes of wall time, and the relay's push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
-	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
-	// which bypasses hold. A day after the first look at a held alert the relay forgets
-	// it, and that look comes at most every and a minute after the refusal.
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask
+	// (which bypasses hold: see askRenewal). A day after the first look at a held alert the
+	// relay forgets it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
 	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
@@ -480,7 +480,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+	now := p.now()
+	if until, code, copyOnly, revocations := p.box.held(now, p.relayTime(now), proof); !until.IsZero() {
 		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
@@ -537,8 +538,7 @@ func (p *pilot) current() (proof string, held bool) {
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
 // nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
-// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
-// the hold.
+// bypasses it too (see askRenewal).
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -660,7 +660,8 @@ const recheckEvery = 7 * 24 * time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
-// asks, so a relay fault that's fixed lifts the hold within the hour.
+// asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
+// sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
@@ -860,7 +861,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	} else {
 		body.Grant = ""
 	}
-	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
+	// The name the phone registers through, which it holds the app at, is the one its key
+	// is for.
+	reg := push.Registration{App: slug, Host: c.host, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
 		Alerts: body.Alerts, Wakes: body.Wakes, Sleep: body.Sleep && c.Role == RoleOwner, Updated: p.now()}
 	// A phone registers again each time Ovenlight starts: an unchanged registration
 	// written in the last day isn't written again, unless the last save failed.
@@ -1000,10 +1003,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		p.counts.refused(slug)
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
-	if n.DNSName() == "" {
-		// The phone shows a message only as the app whose host it names.
-		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
-	}
 	reaches, known := d.pilotReaches(d.config())
 	if !known {
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
@@ -1035,10 +1034,11 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			people = append(people, person)
 		}
 	}
-	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
+	msg := push.AppMessage{V: 1, Kind: "app", App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
 	outs := make([]push.Outgoing, 0, len(devices))
 	for _, reg := range sealable(devices) {
+		msg.Host = reg.Host // the name the phone holds the app at, which a rename since doesn't move
 		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
 			log.Printf("[%s] notifications: sealing for a device: %v", slug, err)
@@ -1306,7 +1306,7 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		ctx, cancel := d.untilStop(30 * time.Second)
+		ctx, cancel := d.opContext(30*time.Second, d.pilot.ending)
 		d.allClear(ctx)   // after the check-in, whose answer may have said the alert went
 		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
 		cancel()
@@ -1321,24 +1321,6 @@ func (d *daemon) heartbeatLoop() {
 		case <-p.poke:
 		}
 	}
-}
-
-// untilStop is a context for one of the loop's requests to the relay, which ends as the
-// connector stops or is uninstalled, so the loop goes on to its last request before the
-// process exits.
-func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	stopping, ending := d.stopping(), d.pilot.ending
-	go func() {
-		select {
-		case <-stopping:
-			cancel()
-		case <-ending:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
 }
 
 // noteAwake notes that the heartbeat loop runs now.
@@ -1442,7 +1424,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if grace > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
 	} else {
-		ctx, cancel = d.untilStop(30 * time.Second)
+		ctx, cancel = d.opContext(30*time.Second, d.pilot.ending)
 	}
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
@@ -1519,16 +1501,18 @@ type relayClock struct {
 	boot       time.Duration
 }
 
-// dated notes the relay's time an answer carried.
+// dated notes the relay's time an answer carried, and that the relay answered: one with
+// no Date leaves the computer's clock standing in.
 func (p *pilot) dated(date time.Time) {
-	now := p.now().Round(0)
-	var boot time.Duration
-	if p.wake.boot != nil {
-		boot = p.wake.boot()
+	now, boot := p.now().Round(0), p.wake.bootNow()
+	if !date.IsZero() {
+		p.mu.Lock()
+		p.clock = relayClock{date: date, wall: now, boot: boot}
+		p.mu.Unlock()
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.clock = relayClock{date: date, wall: now, boot: boot}
+	p.box.mu.Lock()
+	p.box.heard = true
+	p.box.mu.Unlock()
 }
 
 // relayNowLocked is the relay's time at now, the computer's, as the last answer put it,
@@ -1540,12 +1524,25 @@ func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
 		return now, false
 	}
 	since := now.Sub(c.wall)
-	if p.wake.boot != nil {
-		if boot := p.wake.boot(); boot > 0 && c.boot > 0 && boot >= c.boot {
-			since = boot - c.boot // the wall clock may have been set since
-		}
+	if d, ok := bootSince(p.wake.bootNow(), c.boot); ok {
+		since = d // the wall clock may have been set since
 	}
 	return c.date.Add(max(since, 0)), true
+}
+
+// bootNow is the time since boot, 0 where there's none: no release's platform (see
+// sinceBoot), so only a test's.
+func (w *wakeWatch) bootNow() time.Duration {
+	if w.boot == nil {
+		return 0
+	}
+	return w.boot()
+}
+
+// bootSince is the time from base to boot, two readings of the time since boot, and
+// whether both were read and boot isn't below base, so it can stand for the time between.
+func bootSince(boot, base time.Duration) (time.Duration, bool) {
+	return boot - base, boot > 0 && base > 0 && boot >= base
 }
 
 // relayTime is the relay's time at now (see relayNowLocked).

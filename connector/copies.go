@@ -157,13 +157,15 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 		n.serveCopyBody(w, r, c, hash)
 		return
 	}
-	man, err := n.copies.Build(r.Context(), c.userID(), n.DNSName(), n.whoami(c), n.replayAs(c))
-	if err == nil && !copies.LandsInCopy(man.Entries, n.DNSName()) {
+	man, err := n.copies.Build(r.Context(), c.userID(), c.host, n.whoami(c), n.replayAs(c))
+	if err == nil && !copies.LandsInCopy(man.Entries, c.host) {
 		err = copies.ErrNoCopy
 	}
 	switch {
 	case errors.Is(err, copies.ErrNoCopy):
 		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept", n.App().Name))
+	case errors.Is(err, copies.ErrNoStartPage):
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s is answering, but not with its start page right now", n.App().Name))
 	case errors.Is(err, copies.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now", n.App().Name))
 	case err != nil:
@@ -206,18 +208,17 @@ var copyClient = &http.Client{
 }
 
 // replayAs asks the app for a path as the caller would: with their identity headers, the
-// node's name as Host and the Accept they sent, marked with copyHeader.
+// build's host as Host and the Accept they sent, marked with copyHeader.
 func (n *appNode) replayAs(c caller) copies.Fetch {
-	return func(ctx context.Context, path, accept string) (*http.Response, error) {
+	return func(ctx context.Context, host, path, accept string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.upstream().String()+path, nil)
 		if err != nil {
 			return nil, err
 		}
-		name := n.DNSName()
-		req.Host = name
+		req.Host = host
 		applyIdentity(req.Header, c)
 		req.Header.Set(copyHeader, "1")
-		req.Header.Set("X-Forwarded-Host", name)
+		req.Header.Set("X-Forwarded-Host", host)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		if accept != "" {
 			req.Header.Set("Accept", accept)
