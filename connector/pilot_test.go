@@ -3336,7 +3336,7 @@ func TestPilotRelayLines(t *testing.T) {
 	}
 	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
 	dayEnd := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // as this computer's clock says 00:00 UTC
-	dir, id := savedConnector(t)
+	dir, code := savedConnector(t)
 	for _, c := range []struct {
 		name string
 		v    *pilotView
@@ -3361,10 +3361,10 @@ func TestPilotRelayLines(t *testing.T) {
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, " + id + ". Pilot Light starts again on its own once support adds it."}},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it."}},
 		{"closed, with the mailbox's hold", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeClosed},
 			[]string{
-				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, " + id + ". Pilot Light starts again on its own once support adds it.",
+				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it.",
 				"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named.",
 			}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -3393,35 +3393,59 @@ func TestPilotRelayLines(t *testing.T) {
 		}
 	}
 
-	// With no ID saved to read, the line says so and names no file.
+	// With no connector ID saved, or one that isn't one, the line still says what to send.
 	closed := &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)}
 	want := "Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. " +
-		"To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, which couldn't be read just now: run `ovenlight pilot-light` again to see it. " +
+		"To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt, and say this computer shows no code. " +
 		"Pilot Light starts again on its own once support adds it."
-	if got := pilotRelayLines(closed, now, t.TempDir()); !slices.Equal(got, []string{want}) {
-		t.Errorf("no ID saved: %q", got)
+	for _, saved := range []string{"", `{"connector": "c1"}`, `{"connector": "q83vEjRWeJCrze8SNFZ4kB"}`, "{"} {
+		dir := t.TempDir()
+		if saved != "" {
+			if err := os.WriteFile(pilotPath(dir), []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := pilotRelayLines(closed, now, dir); !slices.Equal(got, []string{want}) {
+			t.Errorf("saved %q: %q", saved, got)
+		}
 	}
 }
 
-// savedConnector is a state folder whose Pilot Light state is saved, and the connector ID
-// saved there.
-func savedConnector(t *testing.T) (dir, id string) {
+// A computer code is the relay's: these vectors are the relay's test's, word for word. An
+// ID base64url wouldn't write, a non-zero last bit among them, has none.
+func TestComputerCode(t *testing.T) {
+	for id, want := range map[string]string{
+		"AAAAAAAAAAAAAAAAAAAAAA": "ae2a-bc68-ccda-3440-9116",
+		"q83vEjRWeJCrze8SNFZ4kA": "2f2f-2baf-bb93-e395-b346",
+		"q83vEjRWeJCrze8SNFZ4kB": "",
+		"q83vEjRWeJCrze8SNFZ4":   "",
+		"":                       "",
+	} {
+		if got := computerCode(id); got != want {
+			t.Errorf("computerCode(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// savedConnector is a state folder whose Pilot Light state is saved, and the computer code
+// of the connector ID saved there.
+func savedConnector(t *testing.T) (dir, code string) {
 	t.Helper()
 	dir = t.TempDir()
 	p, err := openPilot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.st.Connector == "" {
-		t.Fatal("no connector ID saved")
+	if code = computerCode(p.st.Connector); code == "" {
+		t.Fatalf("no computer code for the saved ID %q", p.st.Connector)
 	}
-	return dir, p.st.Connector
+	return dir, code
 }
 
 // Doctor warns of a paused mailbox, or guests' copies paced, in status's words.
 func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
-	dir, id := savedConnector(t)
+	dir, code := savedConnector(t)
 	if checks := mailboxChecks(&pilotView{Active: true}, now, dir); checks != nil {
 		t.Fatalf("nothing held: %+v", checks)
 	}
@@ -3432,7 +3456,7 @@ func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	}
 	held := time.Date(2026, 10, 27, 15, 40, 0, 0, time.Local)
 	checks = mailboxChecks(&pilotView{Active: true, MailboxHeldUntil: &held, MailboxHeldFor: push.CodeClosed}, now, dir)
-	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, "+id+". Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
+	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, "+code+". Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
 		t.Fatalf("a closed purchase: %+v", checks)
 	}
 }

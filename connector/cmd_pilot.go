@@ -3,7 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,6 +211,9 @@ func cmdPilotLight(args []string) error {
 	for _, line := range pilotRelayLines(reply.PilotLight, now, p.state) {
 		fmt.Println(line)
 	}
+	if code := savedCode(p.state); code != "" {
+		fmt.Printf("Computer code: %s. Support asks for it to add this computer to a purchase.\n", code)
+	}
 	return nil
 }
 
@@ -316,18 +320,38 @@ const connectorLimit = "in use on the 10 computers it allows, and a computer's p
 // supportEmail is where owners write to Ovenlight's support, as the phones' Support says.
 const supportEmail = "team@snowyghost.com"
 
-// closedFix is what the owner does about a purchase support closed (push.CodeClosed):
-// support finds the purchase by the receipt's order number and names this computer by the
-// connector ID saved in stateDir, which it reads and prints so nobody opens the file that
-// also holds the purchase's proof. An ID that can't be read, or isn't one, isn't printed.
-func closedFix(stateDir string) string {
-	const ask, again = "To add this computer, write to " + supportEmail + " with the order number on your Pilot Light receipt and this computer's connector ID",
-		" Pilot Light starts again on its own once support adds it."
-	_, id, _, err := savedWatch(stateDir)
-	if b, bad := base64.RawURLEncoding.DecodeString(id); err == nil && bad == nil && len(b) == 16 {
-		return ask + ", " + id + "." + again
+// computerCode is what support names a computer by when it closes a purchase to the rest
+// (push.CodeClosed): a one-way code of its connector ID, which stays between the computer
+// and the relay, and which the relay derives the same way. "" for an ID that isn't one: a
+// connector ID has a push grant's shape.
+func computerCode(id string) string {
+	if !push.ValidGrant(id) {
+		return ""
 	}
-	return ask + ", which couldn't be read just now: run `ovenlight pilot-light` again to see it." + again
+	sum := sha256.Sum256([]byte("ovenlight computer code v1:" + id))
+	h := hex.EncodeToString(sum[:10])
+	return h[:4] + "-" + h[4:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:]
+}
+
+// savedCode is the computer code of the connector ID saved in stateDir, "" when none reads.
+func savedCode(stateDir string) string {
+	_, id, _, err := savedWatch(stateDir)
+	if err != nil {
+		return ""
+	}
+	return computerCode(id)
+}
+
+// closedFix is what the owner does about a purchase support closed (push.CodeClosed):
+// support finds the purchase by the receipt's order number and adds this computer by its
+// code.
+func closedFix(stateDir string) string {
+	const ask, again = "To add this computer, write to " + supportEmail + " with the order number on your Pilot Light receipt",
+		" Pilot Light starts again on its own once support adds it."
+	if code := savedCode(stateDir); code != "" {
+		return ask + " and this computer's code, " + code + "." + again
+	}
+	return ask + ", and say this computer shows no code." + again
 }
 
 // clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
