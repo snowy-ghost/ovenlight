@@ -5,6 +5,8 @@
 # this Air's files. Only public keys and signatures leave this script; the backup's private
 # key exists only in a temporary folder that's deleted at the end, and on paper.
 set -euo pipefail
+# Only the system's tools, never one of the same name earlier on the caller's PATH.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 touchid=~/.ssh/id_ecdsa_sk_rk_ovenlight-release
 keys=~/.ssh/ovenlight-release-keys
@@ -13,13 +15,14 @@ keys=~/.ssh/ovenlight-release-keys
 
 work=$(mktemp -d)
 job=
-trap 'rm -r "$work"; [[ -n $job ]] && cancel -x "$job" 2>/dev/null' EXIT
+trap '[[ ! -t 0 ]] || stty echo; rm -r "$work"; [[ -n $job ]] && cancel -x "$job" 2>/dev/null' EXIT
 trap 'exit 130' INT TERM HUP # zsh skips the EXIT trap on a signal otherwise
 mkdir -p "$keys"
 chmod 700 "$keys"
 
 print -P "\n%B1. The backup key.%b Choose a strong passphrase you'll remember. It isn't printed."
-ssh-keygen -q -t ed25519 -C 'ovenlight release backup key' -f "$work/backup"
+# 200 rounds of the passphrase's KDF, not ssh-keygen's 16, since the block itself is on paper.
+ssh-keygen -q -t ed25519 -a 200 -C 'ovenlight release backup key' -f "$work/backup"
 if ssh-keygen -y -P '' -f "$work/backup" >/dev/null 2>&1; then
   echo "The key has no passphrase. Run the script again and set one."; exit 1
 fi
@@ -50,23 +53,28 @@ pub=$(<"$work/backup.pub")
 print -P "\n%B2. Printing two copies%b on $(lpstat -d | sed 's/.*: //')."
 job=$(lp -n 2 -o cpi=12 -o lpi=7 -t ovenlight-backup "$work/page.txt" | awk '{print $4}')
 read -r "?Press Return once both copies are out of the printer: "
-cancel -x "$job" 2>/dev/null || true # drop the spooled copy
+# The print system's copy of the page, which it otherwise keeps after printing.
+if cancel -x "$job" 2>/dev/null; then job=; else echo "Couldn't delete the print system's copy of the page: once both copies are out, run cancel -x $job"; fi
 
 print -P "\n%B3. Check one printed copy.%b Type or scan the private key block back in,"
-echo "from -----BEGIN to -----END, then press Ctrl-D on a new line."
+echo "from -----BEGIN to -----END, then press Ctrl-D on a new line. It isn't shown as you type,"
+echo "so no copy of it stays on screen."
 while true; do
   : > "$work/typed"
   chmod 600 "$work/typed"
+  [[ ! -t 0 ]] || stty -echo
   cat > "$work/typed"
+  [[ ! -t 0 ]] || stty echo
   if diff -q <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") >/dev/null; then
     echo "Matches the key. Now its passphrase:"
     if [[ "$(ssh-keygen -y -f "$work/typed" | cut -d' ' -f1-2)" == "$(cut -d' ' -f1-2 <<< "$pub")" ]]; then
+      pbcopy < /dev/null # in case the block was pasted
       break
     fi
     echo "That passphrase didn't open it. Paste the block again to retry."
   else
-    echo "Differs from the key on these lines (yours on the right):"
-    diff <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") || true
+    echo "Differs from the key around these lines, counting -----BEGIN as line 1:"
+    { diff <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") || true; } | awk -F '[acd]' '/^[0-9]/ { sub(",", " to ", $1); print "  line " $1 }'
     echo "Fix them on paper if the print is unclear, then paste the whole block again."
   fi
 done

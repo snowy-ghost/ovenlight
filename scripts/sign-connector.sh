@@ -76,13 +76,22 @@ version=
 case "$mode" in release | promote | pull) version="${1:?$usage}" ;; esac
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck disable=SC2034 # the lib reads it
-air=1
+# The lib reads it, here and in the check build's release-connector.sh, so both read this
+# Air's history.
+export air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
 # shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit or the mini moves its cursor.
 shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
 refuse() { echo "$*" | shown >&2; exit 1; }
+# frommini <command>...: runs a command that reaches the mini, whose stderr, which the mini's
+# shell can write anything to, reaches the terminal only as printable text.
+frommini() {
+  local s=0
+  "$@" 2> "$tmp/mini.err" || s=$?
+  shown < "$tmp/mini.err" >&2
+  return $s
+}
 # A dry run's Go is in its folder, after the system's, so it stands in for none of their tools,
 # and so are its Command Line Tools, which xcrun knows by their folder's name.
 if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" clt="$dry/${clt##*/}" DEVELOPER_DIR="$dry/${DEVELOPER_DIR##*/}"; fi
@@ -169,7 +178,7 @@ else
 fi
 [ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
 gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
-  connector/go.mod docs/allowed_signers connector/release_keys)
+  scripts/release-key-setup.sh connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
   /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
@@ -226,7 +235,7 @@ send() {
     mkdir -p "$s/releases/$v"
     cp -f "$f" "$s/releases/$v/"
   done
-  "$rsync" -rcq "$s/releases/" "$minisync/releases/"
+  frommini "$rsync" -rcq "$s/releases/" "$minisync/releases/"
 }
 
 # books: in files, the books the mini needs: every index published and the newest signed,
@@ -384,7 +393,7 @@ trusted "$tmp/signer"
 # checked against the mini's. The mini's answer must be a number before any arithmetic,
 # since bash runs commands in an array subscript there.
 now="$(date +%s)"
-if [ -n "$dry" ]; then mini="$now"; else mini="$(ssh mini date +%s)"; fi
+if [ -n "$dry" ]; then mini="$now"; else mini="$(frommini ssh mini date +%s)"; fi
 [[ "$mini" =~ ^[0-9]+$ ]] || refuse "the mini's clock answered \"$mini\", not a number of seconds"
 [ "$now" -le $((mini + 3600)) ] || refuse "this clock is more than an hour ahead of the mini's"
 
@@ -544,7 +553,7 @@ couldn't build $commit to check the mini's build against"
   /usr/bin/awk '{ print $2 }' "$own/SHA256SUMS" > "$tmp/built"
   /usr/bin/cmp -s "$tmp/built" "$tmp/named" || refuse "the mini's SHA256SUMS doesn't name the archives this Air built of $commit:
 $(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s/^>/  extra/p')"
-  /usr/bin/scp -q "${got[@]}" "$b/"
+  frommini /usr/bin/scp -q "${got[@]}" "$b/"
   (cd "$b" && /usr/bin/shasum -a 256 "${names[@]}") > "$tmp/SHA256SUMS"
   /usr/bin/cmp -s "$tmp/SHA256SUMS" "$b/SHA256SUMS" || refuse "the archives copied from the mini don't match its SHA256SUMS"
   /bin/mkdir "$c"
@@ -601,7 +610,7 @@ case "$mode" in
 release)
   b="$tmp/build"
   mkdir "$b"
-  scp -q "$minirelease/SHA256SUMS" "$minirelease/index.json" "$minirelease/commit" "$b/"
+  frommini scp -q "$minirelease/SHA256SUMS" "$minirelease/index.json" "$minirelease/commit" "$b/"
   read -r commit tag < "$b/commit"
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || refuse "the build's commit file names $commit, not a commit's full hash"
   if [ -n "$dry" ]; then
@@ -622,6 +631,9 @@ release)
   fi
 
   git -C "$root" merge-base --is-ancestor "$commit" "$master" || refuse "$commit isn't on $master"
+  # A tag's id passes every check above, and the history and the tag would carry it.
+  [ "$(git -C "$root" rev-parse -q --verify "$commit^{commit}")" = "$commit" ] ||
+    refuse "the build's commit file names $commit, which isn't a commit: build again on the mini"
   git -C "$root" show "$commit:connector/release_keys" > "$b/release_keys"
   folderkeys "$b/release_keys" "connector/release_keys at $commit"
   # The paper key, the one ssh-ed25519 key, signs only the release that replaces it.
@@ -644,6 +656,9 @@ release)
   checkbuild
 
   echo "connector $version, built from $commit"
+  # The mini picks the commit, so one behind the head approved at the gate says so.
+  n="$(/usr/bin/git -C "$root" rev-list --count "$commit..HEAD")"
+  [ "$n" = 0 ] || echo "  $n commit$([ "$n" = 1 ] || echo s) behind master's head, $(/usr/bin/git -C "$root" rev-parse HEAD)"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /' | shown

@@ -28,9 +28,11 @@ trap 'rm -r "$tmp"' EXIT
 # of the real one.
 date() { if [ "${1:-}" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); else /bin/date "$@"; fi; }
 # rsync fails while the scenario's folder holds a nosend file, as when the Air can't reach the
-# mini.
-rsync() { if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
-export -f date rsync
+# mini. It and scp write the folder's minierr to stderr, as the mini's shell could.
+minierr() { if [ -e "$OVENLIGHT_RELEASE_DRY/minierr" ]; then cat "$OVENLIGHT_RELEASE_DRY/minierr" >&2; fi; }
+rsync() { minierr; if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
+scp() { minierr; /usr/bin/scp "$@"; }
+export -f date minierr rsync scp
 # The Go a dry run's sign-connector.sh finds in the scenario's folder, as it does the Command
 # Line Tools, and the selected Xcode's app binary.
 gotool="$(command -v go)"
@@ -56,7 +58,7 @@ fresh() {
   echo "1.0.9's" > "$dry/bucket/connector/latest/SHA256SUMS"
   printf 'Content-Type: application/json\nCache-Control: public, max-age=300\n' > "$dry/headers/connector/latest.json"
   cp "$dry/bucket/connector/latest.json" "$dry/1.0.9.json"
-  (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/testdata \
+  (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/release-key-setup.sh scripts/testdata \
     connector/go.mod connector/keys.go connector/build-tags connector/install.sh connector/uninstall.sh \
     connector/install.ps1 connector/uninstall.ps1 connector/systemd connector/launchd \
     connector/testdata/releasekey/*.pub LICENSE NOTICE) | (cd "$repo" && tar xf -)
@@ -1536,6 +1538,7 @@ scenario_buildscripts() {
   refused "connector/go.mod at $changed isn't" sign air1 1.1.0
   build 1.1.0 1.0.6 1.1.0
   run sign air1 1.1.0
+  ! grep -qF "behind master's head" "$dry/log" || fail "a build of master's head was called behind it"
   pass "a build of master's head, whose copies match, is signed"
 }
 
@@ -1806,6 +1809,70 @@ scenario_writtenbuild() {
   [ ! -e "$dry/after-ran" ] || fail "the Air ran the build script as changed after git wrote it"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "the build script changed after git wrote it never ran, and nothing was signed"
+}
+
+scenario_keysetup() {
+  planting keysetup "the gate shows a change to key setup, which the owner runs in this clone, and takes it only on yes"
+  perl -i -pe 'print "echo \"key setup changed\"\n" if $. == 2' "$dry/other/scripts/release-key-setup.sh"
+  elsewhere "a changed key setup"
+  for a in no ""; do
+    refused "this clone stays at $old" sign air1 1.1.0 <<< "$a"
+    grep -qxF '+echo "key setup changed"' "$dry/log" || { cat "$dry/log" >&2; fail "the gate didn't show key setup's change"; }
+    unchanged
+  done
+}
+
+scenario_minierr() {
+  fresh minierr "what the mini writes to stderr through rsync and scp reaches the terminal only as printable text"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  printf '\033[8mthe mini hid what follows\n' > "$dry/minierr"
+  run sign air1 1.1.0
+  if grep -q $'\033' "$dry/log" || ! grep -qxF "?[8mthe mini hid what follows" "$dry/log"; then
+    cat -v "$dry/log" >&2
+    fail "an escape from the mini reached the terminal"
+  fi
+  pass "the mini's stderr came through as printable text"
+}
+
+scenario_behindhead() {
+  fresh behindhead "the summary says how far behind master's head the commit the mini built is"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  commit "a later change"
+  commit "another"
+  run sign air1 1.1.0
+  grep -qxF "  2 commits behind master's head, $(git -C "$repo" rev-parse HEAD)" "$dry/log" ||
+    { cat "$dry/log" >&2; fail "the summary didn't say the build is behind master's head"; }
+  pass "the summary says the build is 2 commits behind master's head"
+}
+
+scenario_airrecords() {
+  fresh airrecords "the Air's check build reads the Air's history, never the records in its own ~/Sync"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  # A copy of the mini's records, as an import leaves, with a record no build could read.
+  mkdir "$dry/sync/releases/1.0.0"
+  echo '{}' > "$dry/sync/releases/1.0.0/promote-5.json"
+  run sign air1 1.1.0
+  pass "the Air built and signed past a record in its ~/Sync with no .base"
+}
+
+scenario_tagobject() {
+  fresh tagobject "the Air signs no build whose commit file names a tag in place of its commit"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  read -r c _ < "$dry/build/commit"
+  git -C "$repo" tag -m "a tag on the build's commit" build-tag "$c"
+  t="$(git -C "$repo" rev-parse build-tag)"
+  sed -i '' "s/^$c/$t/" "$dry/build/commit"
+  refused "the build's commit file names $t, which isn't a commit" sign air1 1.1.0
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "nothing was signed"
 }
 
 scenario_offline() {
