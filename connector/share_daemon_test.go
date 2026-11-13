@@ -1349,7 +1349,6 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 	whoIsAs(n, kimDev)
 	d.sh.st.Guests = []Guest{{DeviceID: "nKim", Person: "nKim", Name: "Kim", App: "coach"}}
 	defer func(old time.Duration) { feedbackReadTimeout = old }(feedbackReadTimeout)
-	feedbackReadTimeout = 300 * time.Millisecond
 	srv := httptest.NewTLSServer(n)
 	defer srv.Close()
 	post := func(body io.Reader) int {
@@ -1362,14 +1361,29 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
+	busy := func() bool { limiter.mu.Lock(); defer limiter.mu.Unlock(); return limiter.busy["guest:nKim"] }
+	// An upload's deadline is set as it starts, so the slot is held under the default one,
+	// which no new connection outlasts however busy the run, and the short deadline is
+	// tried on an upload of its own.
 	slow, stall := io.Pipe()
 	defer stall.Close()
 	first := make(chan int, 1)
-	go func() { first <- post(slow) }() // the body never comes
-	waitFor(t, func() bool { limiter.mu.Lock(); defer limiter.mu.Unlock(); return limiter.busy["guest:nKim"] }, "the first upload to start")
+	go func() { first <- post(slow) }()
+	waitFor(t, busy, "the first upload to start")
 	if code := post(strings.NewReader(`{"note": "hi"}`)); code != http.StatusTooManyRequests {
 		t.Errorf("second upload while one is open: %d", code)
 	}
+	io.WriteString(stall, `{"note": "held"}`)
+	stall.Close()
+	if code := <-first; code != 200 {
+		t.Errorf("the held upload: %d", code)
+	}
+	waitFor(t, func() bool { return !busy() }, "the held upload's slot to be freed")
+
+	feedbackReadTimeout = 300 * time.Millisecond
+	slow, stall = io.Pipe()
+	defer stall.Close()
+	go func() { first <- post(slow) }() // the body never comes
 	select {
 	case code := <-first:
 		if code != http.StatusBadRequest && code != 0 {
@@ -1378,6 +1392,7 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stalled upload outlived its read deadline")
 	}
+	waitFor(t, func() bool { return !busy() }, "the deadline to free the slot") // its answer goes before the handler returns
 	if code := post(strings.NewReader(`{"note": "hi"}`)); code != 200 {
 		t.Errorf("upload after the slot was freed: %d", code)
 	}
