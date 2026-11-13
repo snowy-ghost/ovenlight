@@ -1035,10 +1035,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			people = append(people, person)
 		}
 	}
-	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
-		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
-			fmt.Sprintf("%s has sent as many notifications as it may for now; try again in %s", app.Name, humanDuration(wholeMinutes(wait))), wait}
-	}
 	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
 	outs := make([]push.Outgoing, 0, len(devices))
@@ -1049,6 +1045,15 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			continue
 		}
 		outs = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed})
+	}
+	// The day counts the phones sealed for, each of which the relay counts as one message.
+	if ok, wait, day := p.limit.Allow(slug, people, len(outs), p.now()); !ok {
+		when := "for now"
+		if day {
+			when = "in a day"
+		}
+		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
+			fmt.Sprintf("%s has sent as many notifications as it may %s; try again in %s", app.Name, when, humanDuration(wholeMinutes(wait))), wait}
 	}
 	if len(outs) == 0 {
 		return notified{}, nil

@@ -1422,7 +1422,7 @@ func TestNotifyLimits(t *testing.T) {
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour}
+	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour, PerAppDay: 1000}
 	for range 2 {
 		if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
 			t.Fatal(err)
@@ -1436,6 +1436,26 @@ func TestNotifyLimits(t *testing.T) {
 	clock.add(time.Hour + time.Second)
 	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
 		t.Fatalf("an hour later: %v", err)
+	}
+}
+
+// A message counts one for each phone it reaches against the app's day, as the relay
+// counts it, and the app past its day hears that it is the day's limit.
+func TestNotifyDayCountsPhones(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	for i, token := range []string{"a1", "a2", "a3"} {
+		register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nAlex%d", i)}, newDevice(t, token).body(true))
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.limit = &push.Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour, PerAppDay: 5}
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 3 {
+		t.Fatalf("first: %+v, %v", sent, err)
+	}
+	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	var ne *notifyError
+	if !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 24*time.Hour || !strings.Contains(err.Error(), "as it may in a day; try again in 24 hours") {
+		t.Fatalf("past the day: %v", err)
 	}
 }
 
@@ -3105,7 +3125,7 @@ func TestNotifyServer(t *testing.T) {
 			t.Errorf("%s: %d %s", name, resp.StatusCode, body)
 		}
 	}
-	d.pilot.limit = &push.Limiter{PerPerson: 0, PerApp: 0, Window: time.Hour}
+	d.pilot.limit = &push.Limiter{PerPerson: 0, PerApp: 0, Window: time.Hour, PerAppDay: 1000}
 	if resp, _ := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "3600" {
 		t.Fatalf("limited: %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}

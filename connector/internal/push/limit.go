@@ -7,30 +7,39 @@ import (
 )
 
 // Limiter caps how often an app notifies: PerPerson messages to one person and PerApp in
-// all, in any Window.
+// all, in any Window, and PerAppDay phones in any Day, a phone being how Pilot Light's
+// relay counts a message.
 type Limiter struct {
 	PerPerson, PerApp int
 	Window            time.Duration
+	PerAppDay         int
 
 	mu   sync.Mutex
-	sent map[string][]time.Time // "app" and "app\x00person" -> when, oldest first
+	sent map[string][]time.Time // "app", "app\x00person" and the day's phones "\x01app" -> when, oldest first
 }
 
-// NewLimiter is the connector's: 60 messages an hour to one person, 600 an hour in all.
-func NewLimiter() *Limiter { return &Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour} }
+// Day is PerAppDay's window.
+const Day = 24 * time.Hour
 
-// Allow counts one message to each person, if none of them, and the app as a whole,
-// would pass a limit. Otherwise it counts nothing and says how long until it would.
-func (l *Limiter) Allow(app string, people []string, now time.Time) (ok bool, wait time.Duration) {
+// NewLimiter is the connector's: 60 messages an hour to one person, 600 an hour in all, and
+// 1,000 phones a day, half the 2,000 the relay allows a purchase.
+func NewLimiter() *Limiter {
+	return &Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour, PerAppDay: 1000}
+}
+
+// Allow counts one message to each person and phones to the app's day, if none of them,
+// the app as a whole, or its day would pass a limit. Otherwise it counts nothing, says how
+// long until it would, and whether the day's limit is one that refused. A message that
+// doesn't fit whole is refused whole.
+func (l *Limiter) Allow(app string, people []string, phones int, now time.Time) (ok bool, wait time.Duration, day bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sent == nil {
 		l.sent = map[string][]time.Time{}
 	}
-	since := now.Add(-l.Window)
-	keep := func(key string) []time.Time {
+	keep := func(key string, window time.Duration) []time.Time {
 		ts := l.sent[key]
-		i, _ := slices.BinarySearchFunc(ts, since, func(t, s time.Time) int { return t.Compare(s) })
+		i, _ := slices.BinarySearchFunc(ts, now.Add(-window), func(t, s time.Time) int { return t.Compare(s) })
 		ts = ts[i:]
 		if len(ts) == 0 {
 			delete(l.sent, key)
@@ -39,27 +48,29 @@ func (l *Limiter) Allow(app string, people []string, now time.Time) (ok bool, wa
 		}
 		return ts
 	}
-	full := func(ts []time.Time, room, n int) {
+	full := func(ts []time.Time, window time.Duration, room, n int) bool {
 		if len(ts)+n > room {
 			// The oldest that must age out for n more to fit.
 			i := min(len(ts)+n-room, len(ts)) - 1
 			if i >= 0 {
-				wait = max(wait, ts[i].Add(l.Window).Sub(now))
+				wait = max(wait, ts[i].Add(window).Sub(now))
 			} else {
-				wait = max(wait, l.Window)
+				wait = max(wait, window)
 			}
 		}
+		return len(ts)+n > room
 	}
-	full(keep(app), l.PerApp, len(people))
+	full(keep(app, l.Window), l.Window, l.PerApp, len(people))
 	for _, p := range people {
-		full(keep(app+"\x00"+p), l.PerPerson, 1)
+		full(keep(app+"\x00"+p, l.Window), l.Window, l.PerPerson, 1)
 	}
-	if wait > 0 {
-		return false, wait
+	if day = full(keep("\x01"+app, Day), Day, l.PerAppDay, phones); wait > 0 {
+		return false, wait, day
 	}
 	l.sent[app] = append(l.sent[app], slices.Repeat([]time.Time{now}, len(people))...)
 	for _, p := range people {
 		l.sent[app+"\x00"+p] = append(l.sent[app+"\x00"+p], now)
 	}
-	return true, 0
+	l.sent["\x01"+app] = append(l.sent["\x01"+app], slices.Repeat([]time.Time{now}, phones)...)
+	return true, 0, false
 }
