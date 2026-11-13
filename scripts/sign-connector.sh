@@ -177,7 +177,7 @@ if [ "$here" != "$there" ]; then
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
   for f in "${gated[@]}"; do
     if /usr/bin/git -C "$root" cat-file -e "$here:$f" 2> /dev/null && ! /usr/bin/git -C "$root" cat-file -e "$there:$f" 2> /dev/null; then
-      refuse "$f is gone from $there, so whatever this clone would run in its place shows in no diff: read the new head and update this clone by hand"
+      refuse "$f is gone from $there, and whatever this clone would run in its place shows in no diff, so this clone stays at $here. A listed file leaves master in two pushes (a commit taking it off this script's list, which a signing run shows and takes, then the one deleting it): tell the lead"
     fi
   done
   paths "$there" "put it right on master"
