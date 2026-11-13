@@ -53,10 +53,15 @@ func cmdAuth(args []string) error {
 // whatever the file's mode, and the connector would mint keys and manage devices on a
 // tailnet it chose.
 func loadCredentials(configPath string) (tsapi.Credentials, error) {
-	if err := configFolderPrivate(configPath); err != nil {
+	missing, err := configFolderPrivate(configPath)
+	if err != nil {
 		return tsapi.Credentials{}, err
 	}
-	return tsapi.LoadCredentials(credentialsPath(configPath))
+	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+	if missing && !errors.Is(err, tsapi.ErrNoCredentials) {
+		return tsapi.Credentials{}, madeAfterCheck(configPath)
+	}
+	return creds, err
 }
 
 func cmdAuthSet(args []string) error {
@@ -70,7 +75,7 @@ func cmdAuthSet(args []string) error {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
 	}
 	// Before the secret is asked for, since no reader would take what it saved there.
-	if err := configFolderPrivate(p.config); err != nil {
+	if _, err := configFolderPrivate(p.config); err != nil {
 		return err
 	}
 
