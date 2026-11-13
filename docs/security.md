@@ -621,15 +621,19 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
   in a tailnet shared with other admins, any of them could collect the proof, along with
   the push address, grant and sleep alert settings the phone sends with it. The relay
-  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day.  Each
   phone a message reaches counts once, across all of the owner's apps and computers, a
   sleep alert's all-clear included. So that no one app takes the whole day, each
   connector holds each of its apps to 1,000 phones in any 24 hours
   ([app-contract.md](app-contract.md#notifications)), counted in memory, so a restart
-  starts the count again. The relay asks the store about a purchase that counts once a
-  week, and again after the store notifies it of a change. So a refund ends Pilot Light
-  within about an hour of the store's notice while a connector is in use, and within a
-  week if no notice comes.
+  starts the count again. Each connector names itself to the relay by a random ID, and
+  anyone holding it and the proof can act as that computer at the relay, so the ID stays
+  between the two: no output, log or agent tool result shows it. When support closes a
+  purchase to the computers its owner names, it names each by its computer code, a
+  one-way hash of the ID that `ovenlight pilot-light` prints. The relay asks the store
+  about a purchase that counts once a week, and again after the store notifies it of a
+  change. So a refund ends Pilot Light within about an hour of the store's notice while a
+  connector is in use, and within a week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
