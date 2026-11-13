@@ -232,13 +232,13 @@ The credential is checked against the API, and refused if its tailnet has none o
 running connector's shareable apps (with none shareable, none of its apps), then stored
 in `credentials.json` beside the app list, readable only by you
 ([On the computer](#on-the-computer)). The connector refuses to use one anyone else can
-read. `auth status` shows its type, a fingerprint, the tailnet and the API URL, never the
-secret. `auth status --check` also tries it against the API. `auth remove` deletes it.
-`auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored credential
-the connector can't use, such as an OAuth client from an earlier connector or a file
-anyone else can read, is refused wherever it's read, and `status`, `auth status` and
-`doctor` say why (`sharing.credentialError` in `status --json`) until you store a token
-or remove it.
+read or write. `auth status` shows its type, a fingerprint, the tailnet and the API URL,
+never the secret. `auth status --check` also tries it against the API. `auth remove`
+deletes it. `auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored
+credential the connector can't use, such as an OAuth client from an earlier connector or
+a file anyone else can read or write, is refused wherever it's read, and `status`,
+`auth status` and `doctor` say why (`sharing.credentialError` in `status --json`) until
+you store a token or remove it.
 
 With an API access token whose user is the owner, a new app that isn't shareable logs in
 as you with a single-use, 10-minute key instead of the browser (the first app on a fresh
@@ -872,8 +872,8 @@ administrators, can't read them:
   state folder the connector makes itself grants only you, and each file it saves
   atomically (the app list, the credential, the guest records) gets its own. Windows
   ignores Unix modes, so the check before using the credential reads its access list
-  instead, and refuses one that grants reading to anyone but you, SYSTEM or the
-  Administrators group, the counterparts of root. The state folder also carries a
+  instead, and refuses one that grants reading or writing to anyone but you, SYSTEM or
+  the Administrators group, the counterparts of root. The state folder also carries a
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
