@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,33 +62,9 @@ func TestWriteStarterSaysWhyAParentIsRefused(t *testing.T) {
 	if err := writeStarter(filepath.Join(parent, "list"), starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil || err.Error() != want {
 		t.Errorf("no access list: err = %v, want %s", err, want)
 	}
-	// OWNER RIGHTS takes the place of what the owner is otherwise always allowed, so this
-	// leaves them listing and changing the access list (to restore it below), not reading it.
 	parent = t.TempDir()
-	setDACL := func(sddl string) {
-		t.Helper()
-		sd, err := windows.SecurityDescriptorFromString(sddl)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dacl, _, err := sd.DACL()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := windows.SetNamedSecurityInfo(parent, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	me, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	setDACL("D:P(A;;0x140081;;;OW)")
-	t.Cleanup(func() { setDACL("D:P(A;OICI;FA;;;" + me.User.Sid.String() + ")") })
-	if jsonfile.CheckParentOf(parent, -1) == nil {
-		t.Skip("this account reads the access list anyway")
-	}
-	err = writeStarter(filepath.Join(parent, "list"), starterApp{Name: "List", Slug: "list", Port: 20001})
+	ownerCantRead(t, parent)
+	err := writeStarter(filepath.Join(parent, "list"), starterApp{Name: "List", Slug: "list", Port: 20001})
 	if !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "could change") {
 		t.Errorf("unreadable access list: err = %v, want access denied alone", err)
 	}
