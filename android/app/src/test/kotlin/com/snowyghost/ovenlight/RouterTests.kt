@@ -269,4 +269,23 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
     }
+
+    /**
+     * Android only: a link that opens nothing (a release build's open by name, an open naming
+     * no app) leaves a tapped notification waiting to open its app at its page.
+     */
+    @Test
+    fun testALinkThatOpensNothingKeepsANotificationsPage() {
+        var ready = false
+        val opened = mutableListOf<Pair<String, String>>()
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url }, opensByName = false)
+        router.openNotification("chores.example.ts.net", "/today")
+        router.handle(URI("ovenlight://open?app=Chores"))
+        router.handle(URI("ovenlight://open?page=1"))
+        ready = true
+        router.appsChanged(listOf(app))
+        assertEquals(app.id, router.openApp.value?.id)
+        assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
+    }
 }
