@@ -1203,11 +1203,15 @@ class KeepWarmTests {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val opening = async { session.open(app.name) }
-        testScheduler.runCurrent()
-        // An hour on, when a new copy is due.
-        KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
-        assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
+        // The store's lock keeps the open reading the copy while the fetch is tried.
+        val opening = holdingTheLock(shared, app.dataStoreID) {
+            val opening = async { session.open(app.name) }
+            testScheduler.runCurrent()
+            // An hour on, when a new copy is due.
+            KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
+            assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
+            opening
+        }
         assertNotNull(opening.await())
         assertTrue(session.isOpen)
         session.close()
@@ -1237,12 +1241,15 @@ class KeepWarmTests {
         saveCopy(recipeBox, shared, app.dataStoreID)
         val dropped = KeepWarmSession(app, { null }, this)
         val replacement = KeepWarmSession(app, { null }, this)
-        val opening = async { dropped.open(app.name) }
-        testScheduler.runCurrent()
-        dropped.close()
+        // The store's lock keeps the first open reading the copy until its view is dropped.
+        val opening = holdingTheLock(shared, app.dataStoreID) {
+            val opening = async { dropped.open(app.name) }
+            testScheduler.runCurrent()
+            dropped.close()
+            opening
+        }
         assertNotNull(replacement.open(app.name))
-        // As the dropped view's page does with an open that ends after it went.
-        if (opening.await() != null) dropped.close()
+        assertNull("the dropped view's open came to something", opening.await())
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
@@ -1273,10 +1280,15 @@ class KeepWarmTests {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val opening = async { session.open(app.name) }
-        testScheduler.runCurrent()
-        // As Mailbox's revoke does: the page closes, then the wait.
-        session.close()
+        // The store's lock keeps the open reading the copy until the revocation has come.
+        val opening = holdingTheLock(shared, app.dataStoreID) {
+            val opening = async { session.open(app.name) }
+            testScheduler.runCurrent()
+            // As Mailbox's revoke does: the page closes, then the wait.
+            session.close()
+            assertTrue("the open under way stopped counting as showing", KeepWarmSession.isShowing(app.dataStoreID))
+            opening
+        }
         KeepWarmSession.untilClosed(app.dataStoreID)
         assertEquals("the revocation's fetch", true, KeepWarmSession.fetch(app.dataStoreID, this) { true })
         assertNull(opening.await())
