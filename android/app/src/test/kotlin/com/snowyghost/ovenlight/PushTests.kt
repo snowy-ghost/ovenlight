@@ -21,7 +21,9 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -1716,12 +1718,12 @@ class PushTests {
     }
 
     /** A registration whose clock is [clock]'s. */
-    private fun pinning(clock: PinClock, preferences: KeyValueStore = MemoryStore()) = PushRegistration(
+    private fun pinning(clock: PinClock, preferences: KeyValueStore = MemoryStore(), forgetPage: (String) -> Unit = {}, io: CoroutineDispatcher = Dispatchers.IO) = PushRegistration(
         keys, preferences, NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         ),
-        CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now },
+        CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now }, io = io, forgetPage = forgetPage,
     )
 
     /** Reads [status] every [every] seconds for [seconds], as a ready node polls, and returns what the last one trusted. */
@@ -1996,6 +1998,116 @@ class PushTests {
         assertEquals("made anew once each time", listOf(chores.host, chores.host), clock.wiped)
     }
 
+    /** Two apps whose nodes are made anew in one read, while a tap's guard reads the node during the first one's wipe: each host is renewed once, and the tap opens its app's start page. */
+    @Test
+    fun testTwoRenewalsRacingATapRenewEachHostOnce() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
+        val apps = listOf(chores, notes)
+        keys.key(chores.host, owner = true, create = true)
+        val sealed = sealedTap(notes.host)
+        push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
+        val renewed = pinStatus("chores" to "n2", "notes" to "m2")
+        val (entered, gate) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        val poll = launch {
+            push.followNodes(renewed, apps) { app, rekey ->
+                if (!entered.isCompleted) {
+                    entered.complete(Unit)
+                    gate.await()
+                }
+                clock.wipe(app, rekey)
+            }
+        }
+        entered.await()
+        push.openTap(tapOf(sealed), { it in push.followNodes(renewed, apps, clock.wipe) }) { _, path -> clock.opened += path }
+        gate.complete(Unit)
+        poll.join()
+        assertEquals("renewing as the guard read", listOf<String?>(null), clock.opened)
+        assertEquals("each host renewed once", listOf(chores.host, notes.host), clock.wiped.sorted())
+    }
+
+    /** Android only: a read takes its hosts once back from the IO thread, so one that set out before another read's renewal began leaves that host alone. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAReadBackFromTheIOThreadLeavesARenewalUnderWayAlone() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock, io = StandardTestDispatcher(testScheduler))
+        keys.key(chores.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        val renewed = pinStatus("chores" to "n2")
+        val gate = CompletableDeferred<Unit>()
+        val reads = List(2) {
+            launch {
+                push.followNodes(renewed, listOf(chores)) { app, rekey ->
+                    gate.await()
+                    clock.wipe(app, rekey)
+                }
+            }
+        }
+        runCurrent()
+        gate.complete(Unit)
+        reads.joinAll()
+        assertEquals("renewed once", listOf(chores.host), clock.wiped)
+    }
+
+    /** Android only: the tap's message opens again on the IO thread, so a renewal that starts meanwhile still sends the tap to its app's start page. */
+    @Test
+    fun testATapOpensItsStartPageWhenARenewalStartsAsItsMessageOpens() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val sealed = sealedTap(chores.host)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        val (entered, gate) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+        var opens = 0
+        val poll = launch(start = CoroutineStart.LAZY) {
+            push.followNodes(pinStatus("chores" to "n2"), listOf(chores)) { app, rekey ->
+                entered.complete(Unit)
+                gate.await()
+                clock.wipe(app, rekey)
+            }
+        }
+        push.openTap({
+            if (++opens == 2) {
+                poll.start()
+                entered.await()
+            }
+            tapOf(sealed)()
+        }, { true }) { _, path -> clock.opened += path }
+        gate.complete(Unit)
+        poll.join()
+        assertEquals("renewing as its message opened", listOf<String?>(null), clock.opened)
+        assertEquals(listOf(chores.host), clock.wiped)
+    }
+
+    /** A tapped page waiting to open, for the unlock or behind Send feedback, opens at its app's start page once its key is renewed or goes: it was trusted under the key that's gone. */
+    @Test
+    fun testATappedPageWaitingToOpenGoesWithItsKey() = runTest {
+        val clock = PinClock()
+        var locked = true
+        val pages = mutableListOf<String>()
+        val router = Router(isLocked = { locked }, apps = { listOf(chores) }, openPage = { _, url -> pages += url }, now = { 0L })
+        val push = pinning(clock, forgetPage = router::forgetPage)
+        keys.key(chores.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        router.openNotification(chores.host, "/today")
+        locked = false
+        router.appsChanged(listOf(chores))
+        assertEquals("kept, it opens at its page", listOf("https://chores.example.ts.net/today"), pages)
+        locked = true
+        router.openNotification(chores.host, "/today")
+        push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe)
+        locked = false
+        router.appsChanged(listOf(chores))
+        assertEquals(chores.id, router.openApp.value?.id)
+        assertEquals("renewed, at its start page after the unlock", 1, pages.size)
+        val held = router.notification(chores.host, "/today")
+        push.reads(pinStatus(), listOf(chores), clock, seconds = 2 * 3_600)
+        held()
+        assertEquals("dropped, at its start page once Send feedback lets it go", 1, pages.size)
+        assertEquals(listOf(chores.host, chores.host), clock.wiped)
+    }
+
     /** A renewal cut short, as when its poll is cancelled during its wipe, leaves the old pin saved, so the next read renews again. */
     @Test
     fun testARenewalCutShortComesAgain() = runTest {
@@ -2065,7 +2177,10 @@ class PushTests {
         assertEquals("the later tap opens, the overtaken one doesn't", listOf(null, "/today", "start"), clock.opened)
     }
 
-    /** A read of an app's node reaches the pins, through the status each poll hands NodeManager: the host of each app the node serves is pinned. */
+    /**
+     * A read of an app's node reaches the pins, through the status each poll hands NodeManager: the host of each app the node serves is pinned.
+     * The test sets [NodeManager.onStatus] as AppModel does, since AppModel builds the Go core, so AppModel's own wiring stays untested here.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testAPollReachesTheNodePins() = runTest {

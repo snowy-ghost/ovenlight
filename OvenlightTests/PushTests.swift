@@ -2758,6 +2758,58 @@ extension PushGrantTests {
         XCTAssertEqual(clock.wiped, [chores.host, chores.host], "made anew once each time")
     }
 
+    /// Two apps whose nodes are made anew in one read, while a tap's guard reads the node
+    /// during the first one's wipe: each host is renewed once, and the tap opens its app's
+    /// start page.
+    func testTwoRenewalsRacingATapRenewEachHostOnce() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.ts.net/")!, discovered: true)
+        let apps = [chores, notes]
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        let sealed = try sealedTap(notes.host)
+        await follow(registration, try pinStatus(("chores", "n1"), ("notes", "m1")), apps, clock)
+        let renewed = try pinStatus(("chores", "n2"), ("notes", "m2"))
+        let poll = Task { await registration.followNodes(renewed, apps: apps, now: clock.now) { app, rekey in
+            if clock.wiped.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
+            await clock.wipe(app, rekey)
+        } }
+        try await Task.sleep(for: .milliseconds(100))
+        await registration.open(host: notes.host, path: "/today", sealed: sealed, trusts: { await self.follow(registration, renewed, apps, clock).contains($0) },
+                                opening: { clock.opened.append($1) })
+        _ = await poll.value
+        XCTAssertEqual(clock.opened, [nil], "renewing as the guard read")
+        XCTAssertEqual(clock.wiped.sorted(), [chores.host, notes.host], "each host renewed once")
+    }
+
+    /// A tapped page waiting to open, for the unlock or behind a sheet, opens at its app's
+    /// start page once its key is renewed or goes: it was trusted under the key that's gone.
+    func testATappedPageWaitingToOpenGoesWithItsKey() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        var locked = true, pages: [String] = []
+        let router = Router(isLocked: { locked }, apps: { [chores] }, openPage: { pages.append($1.absoluteString) })
+        registration.router = router
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        router.openNotification(host: chores.host, path: "/today")
+        locked = false
+        router.appsChanged([chores])
+        XCTAssertEqual(pages, ["https://chores.example.ts.net/today"], "kept, it opens at its page")
+        locked = true
+        router.openNotification(host: chores.host, path: "/today")
+        await follow(registration, try pinStatus(("chores", "n2")), [chores], clock)
+        locked = false
+        router.appsChanged([chores])
+        XCTAssertEqual(router.openApp?.id, chores.id)
+        XCTAssertEqual(pages.count, 1, "renewed, at its start page after the unlock")
+        let sheet = UUID()
+        router.hold(sheet, true)
+        router.openNotification(host: chores.host, path: "/today")
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 2 * 3_600)
+        router.hold(sheet, false)
+        XCTAssertEqual(pages.count, 1, "dropped, at its start page once the sheet closes")
+        XCTAssertEqual(clock.wiped, [chores.host, chores.host])
+    }
+
     /// A renewal cut short, as when iOS ends Ovenlight during its wipe, leaves the old pin
     /// saved, so the next read, in a new process, renews again.
     func testARenewalCutShortComesAgain() async throws {

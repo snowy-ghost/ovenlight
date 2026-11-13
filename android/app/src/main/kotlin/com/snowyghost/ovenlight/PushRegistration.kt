@@ -68,6 +68,8 @@ class PushRegistration(
     private val relay: String = PilotLightRelay.PRODUCTION,
     /** A session straight to the relay (PilotLightRelay.session). None reaches it by default, so a test never does. */
     private val relaySession: Send = { null },
+    /** Leaves a tapped notification for the host, not open yet, at its app's start page (Router.forgetPage). */
+    private val forgetPage: (host: String) -> Unit = {},
 ) {
     /**
      * What each connector took since Ovenlight last came to the front. Each launch and return
@@ -724,8 +726,9 @@ class PushRegistration(
         val host = Discovery.normalizedHost(app.host)
         if (withContext(io) { keys.has(host) }) {
             wipe { withContext(io) { if (dropping || keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
-            // Sealed to the old key, they'd open nothing.
+            // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
             notices.removeShown(host)
+            forgetPage(host)
             if (dropping && host in notifying) notifying = notifying - host
         }
         // The key the removed device registered is gone, and the new one is owed its removal.
@@ -743,7 +746,7 @@ class PushRegistration(
     /** Each absent host's reads in a row ([NodePins]), this process's own. */
     private val absentRuns = mutableMapOf<String, NodePins.Run>()
 
-    /** Hosts whose renewal or drop is under way ([followNodes]): no read judges them, and no tap opens their page, until it ends. */
+    /** Hosts whose renewal or drop is under way or waits its turn ([followNodes]): no read judges them, and no tap opens their page, until it ends. */
     private val following = mutableSetOf<String>()
 
     /** The latest tap's count ([openTap]). */
@@ -755,22 +758,30 @@ class PushRegistration(
      * hold goes, each through [wipe]. The hosts a tap may open the page of.
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
-        val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet() - following
+        val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
         val keyed = withContext(io) { hosts.filter(keys::has).toSet() }
         val saved = nodePins
         val pins = NodePins(saved.toMutableMap(), absentRuns)
-        val (seen, verdicts) = pins.read(status, hosts, keyed, now().toEpochMilli())
+        // Past the hop, with each host given a verdict taken at once, so no other read renews a host this one will.
+        val (seen, verdicts) = pins.read(status, hosts - following, keyed, now().toEpochMilli())
         if (pins.pins != saved) nodePins = pins.pins
-        for ((host, verdict) in verdicts) {
-            val app = apps.firstOrNull { Discovery.normalizedHost(it.host) == host } ?: continue
-            following += host
-            try {
-                renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
-            } finally {
-                following -= host
+        val waiting = verdicts.keys.toMutableSet()
+        following += waiting
+        try {
+            for ((host, verdict) in verdicts) {
+                waiting -= host
+                val app = apps.first { Discovery.normalizedHost(it.host) == host }
+                try {
+                    renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
+                } finally {
+                    following -= host
+                }
+                // Only now, so a renewal cut short (a poll cancelled, say) comes again.
+                nodePins = if (verdict is NodePins.Verdict.Renew) nodePins + (host to NodePins.Pin(verdict.id)) else nodePins - host
             }
-            // Only now, so a renewal cut short (a poll cancelled, say) comes again.
-            nodePins = if (verdict is NodePins.Verdict.Renew) nodePins + (host to NodePins.Pin(verdict.id)) else nodePins - host
+        } finally {
+            // Those a cancellation kept from their turn.
+            following -= waiting
         }
         // Listed under the node pinned, with no hold running, and kept as it was.
         return seen.filter { pins.pins[it]?.id != null && pins.pins[it]?.absentSince == null && it !in verdicts && it !in following }.toSet()
@@ -785,7 +796,7 @@ class PushRegistration(
     suspend fun openTap(target: suspend () -> Pair<String, String?>?, trusts: suspend (String) -> Boolean, opening: (host: String, path: String?) -> Unit) {
         val tap = ++latestTap
         val (host, path) = target() ?: return
-        val trusted = trusts(Discovery.normalizedHost(host)) && Discovery.normalizedHost(host) !in following && target() == host to path
+        val trusted = trusts(Discovery.normalizedHost(host)) && target() == host to path && Discovery.normalizedHost(host) !in following
         if (tap == latestTap) opening(host, path.takeIf { trusted })
     }
 

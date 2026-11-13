@@ -36,7 +36,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// each app's menu say so.
     @Published private(set) var denied = false
 
-    private weak var router: Router?
+    /// Where taps open apps (`start(router:)`).
+    weak var router: Router?
     /// A tap that launched Ovenlight, before the root view is up to open it.
     private var pendingTap: Tap?
 
@@ -70,7 +71,7 @@ final class PushRegistration: NSObject, ObservableObject {
     func open(host: String, path: String?, sealed: String, trusts: (String) async -> Bool, opening: (String, String?) -> Void) async {
         latestTap += 1
         let tap = latestTap, host = PushKeys.normalized(host)
-        let trusted = await trusts(host) && !following.contains(host)
+        let trusted = await trusts(host)
             && PushRendering.target(of: ["s": sealed], keys: PushKeys.all() ?? []).map { PushKeys.normalized($0.host) == host && $0.path == path } == true
         if tap == latestTap { opening(host, trusted ? path : nil) }
     }
@@ -106,8 +107,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Each absent host's reads in a row (`NodePins`), this process's own.
     private var absentRuns: [String: (since: Date, last: Date)] = [:]
-    /// Hosts whose renewal or drop is under way (`followNodes`): no read judges them, and no
-    /// tap opens their page, until it ends.
+    /// Hosts whose renewal or drop is under way or waits its turn (`followNodes`): no read
+    /// judges them, and no tap opens their page, until it ends.
     private var following: Set<String> = []
     /// The latest tap's count (`open(host:path:sealed:trusts:opening:)`).
     private var latestTap = 0
@@ -257,8 +258,9 @@ final class PushRegistration: NSObject, ObservableObject {
         await wipe {
             if dropping || PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
         }
-        // Sealed to the old key, they'd open nothing.
+        // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
         removeShown(of: host)
+        router?.forgetPage(of: host)
         if dropping { remember(notifies: notifies.subtracting([host])) }
         syncRelay()
     }
@@ -275,11 +277,12 @@ final class PushRegistration: NSObject, ObservableObject {
         let (seen, verdicts) = read.read(status, hosts: hosts, keyed: hosts.filter { keys.contains(PushKeys.account($0)) }, now: now)
         absentRuns = read.runs
         if read.pins != saved { pins = read.pins }
+        // Each host given a verdict, at once, so no other read renews a host this one will.
+        following.formUnion(verdicts.keys)
         for (host, verdict) in verdicts {
+            defer { following.remove(host) }
             guard let app = apps.first(where: { PushKeys.normalized($0.host) == host }) else { continue }
-            following.insert(host)
             await renewKey(of: app, dropping: verdict == .drop) { await wipe(app, $0) }
-            following.remove(host)
             // Only now, so a renewal cut short (iOS ending Ovenlight, say) comes again.
             if case .renew(let id) = verdict { pins[host] = NodePins.Pin(id: id) } else { pins[host] = nil }
         }
