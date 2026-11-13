@@ -71,10 +71,17 @@ class AndroidNotices(private val context: Context) : Notices {
         runCatching { manager.notify(id, 0, notification) }
     }
 
+    override fun removeShown(thread: String) {
+        manager.activeNotifications.filter { it.notification.group == thread }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
     companion object {
         /** A tapped notification's intent, which carries its sealed message (MainActivity). */
         const val OPEN_NOTIFICATION = "com.snowyghost.ovenlight.OPEN_NOTIFICATION"
         const val SEALED = "s"
+
+        /** A tap's sealed message, null when [intent]'s extras don't unparcel, as another app's can be made not to. */
+        fun sealed(intent: Intent): String? = runCatching { intent.getStringExtra(SEALED) }.getOrNull()
     }
 }
 

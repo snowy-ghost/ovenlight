@@ -391,6 +391,11 @@ final class GuestManager: ObservableObject {
             let apps = (registry?.apps ?? []).filter { $0.membershipID == id }.map(\.host)
             return apps + (store[id]?.pendingClaims.map(\.invite.host) ?? [])
         }
+        // A node renamed in Tailscale leaves under its old name and stays under its app's tag.
+        node.guestSlugs = { [weak self] in
+            let apps = (self?.registry?.apps ?? []).filter { $0.membershipID == id }
+            return Dictionary(apps.compactMap { app in app.slug.map { (Discovery.normalizedHost(app.host), $0) } }) { first, _ in first }
+        }
         node.onNotInvited = { [weak self] hosts in
             guard let self, let membership = store[id], let apps = registry?.apps else { return }
             for app in GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts) {

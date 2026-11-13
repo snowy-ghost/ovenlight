@@ -64,8 +64,13 @@ data class DiscoveredApp(val host: String, val manifest: OvenlightManifest) {
 
 /** The tag a connector puts on its app nodes. */
 object OvenlightTag {
+    private const val APP_PREFIX = "tag:ovenlight-app-"
+
     /** A connector's shareable app nodes carry `tag:ovenlight-app-<slug>`; only a tailnet admin can apply it. */
-    fun isApp(tag: String): Boolean = tag.startsWith("tag:ovenlight-app-")
+    fun isApp(tag: String): Boolean = tag.startsWith(APP_PREFIX)
+
+    /** The tag of the node of the app [slug], which its guests' access grant points at. */
+    fun app(slug: String): String = APP_PREFIX + slug
 }
 
 /**

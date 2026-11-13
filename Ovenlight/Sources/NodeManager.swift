@@ -163,9 +163,12 @@ struct TailnetStatus: Decodable, Equatable {
         var userID: Int64
         /// ACL tags; a tagged node belongs to the tailnet, not to a user.
         var tags: [String]
+        /// Tailscale's stable node ID, which a node made anew under the same name doesn't keep.
+        var id: String
 
         enum CodingKeys: String, CodingKey {
             case hostName = "HostName", dnsName = "DNSName", os = "OS", online = "Online", userID = "UserID", tags = "Tags"
+            case id = "ID"
         }
 
         init(from decoder: Decoder) throws {
@@ -176,6 +179,7 @@ struct TailnetStatus: Decodable, Equatable {
             online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
             userID = try c.decodeIfPresent(Int64.self, forKey: .userID) ?? 0
             tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+            id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         }
     }
 
@@ -283,6 +287,8 @@ final class MembershipNode: ObservableObject {
 
     /// For a guest: the app hosts to probe, its apps and the invites being claimed.
     var guestHosts: () -> [String] = { [] }
+    /// For a guest: the slug of each of its apps that has one, by normalized host (see `PeerAbsence`).
+    var guestSlugs: () -> [String: String] = { [:] }
     /// For a guest: hosts whose connector said "not invited" in a probe.
     var onNotInvited: (Set<String>) -> Void = { _ in }
     /// For a guest: the names the app hosts that answered give their apps now.
@@ -305,6 +311,8 @@ final class MembershipNode: ObservableObject {
     var onAnswers: () -> Void = {}
     /// Runs after every look, with the hosts that answered it.
     var onLooked: (Set<String>) -> Void = { _ in }
+    /// Runs with each status read, before any look the read leads to (see `NodePins`).
+    var onStatus: (TailnetStatus) async -> Void = { _ in }
 
     /// What the node's web views go through (see `FrontProxy`): to the node, or to an
     /// app's Keep Warm copy.
@@ -725,6 +733,7 @@ final class MembershipNode: ObservableObject {
                 }
                 send(status.event)
                 await checkStale(status)
+                await onStatus(status)
                 if isOwner {
                     watchOwnerLogin(status)
                 } else {
@@ -782,7 +791,7 @@ final class MembershipNode: ObservableObject {
             absence = PeerAbsence()
             return
         }
-        let gone = absence.record(absent)
+        let gone = absence.record(absent, slugs: guestSlugs(), in: status)
         if !gone.isEmpty { onPeersGone(gone) }
     }
 
@@ -951,6 +960,12 @@ final class MembershipNode: ObservableObject {
     func pretend(polled status: TailnetStatus) async {
         self.status = status
         await checkStale(status)
+    }
+
+    /// For tests: a poll that read `status`, as far as `PeerAbsence` goes.
+    func pretend(peersPolled status: TailnetStatus) {
+        self.status = status
+        watchPeers(status)
     }
 
     /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
@@ -1229,6 +1244,74 @@ struct PeerAbsence {
         polls = Dictionary(uniqueKeysWithValues: absent.map { ($0, (polls[$0] ?? 0) + 1) })
         return Set(polls.filter { $0.value >= Self.pollsToEnd }.keys)
     }
+
+    /// Records one poll as `record(_:)` does, taking as present each host whose app's tag
+    /// (`slugs` gives each host's app) a peer in `status` carries. Renaming an app's node in
+    /// Tailscale keeps its tag, which the guest's access grant points at, while removing the
+    /// guest from the app retags their device, which takes every node with that tag out of its
+    /// peers. A host with no slug goes by its name.
+    mutating func record(_ absent: Set<String>, slugs: [String: String], in status: TailnetStatus) -> Set<String> {
+        let tags = Set(status.peers.flatMap(\.tags))
+        return record(absent.filter { host in slugs[host].map { !tags.contains(OvenlightTag.app($0)) } ?? true })
+    }
+}
+
+/// The app node each push key was made for, by the Tailscale stable node ID its host was
+/// listed under, from a loaded read of the node the app goes through. Every listed host is
+/// pinned, keyed or not, so a key made later holds to the node listed before it. A keyed host
+/// listed under another ID is a node made anew, and the old one's saved state (a stolen
+/// computer's, say) may still hold the key's grant, so the key is made anew (`renew`). A keyed
+/// host missing from every loaded read for `hold` loses its key at the next one (`drop`), and a
+/// false drop heals as a fresh key: listed again, the host is pinned at first sight and its next
+/// registration makes the key. A host with a verdict keeps its pin until the caller has acted
+/// on it. Pins are saved.
+struct NodePins {
+    enum Verdict: Equatable { case renew(String), drop }
+    struct Pin: Codable, Equatable {
+        var id: String?
+        var absentSince: Date?
+    }
+    static let hold: TimeInterval = 3600
+    var pins: [String: Pin]
+
+    /// The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap),
+    /// each map poll's first is whole, and Online says the node is in its poll.
+    static func isLoaded(_ status: TailnetStatus) -> Bool {
+        status.backendState == "Running" && status.selfNode?.online == true
+    }
+
+    /// One read of the node the apps at `hosts` go through: those of them on its tailnet, and
+    /// what each of the `keyed` ones needs.
+    mutating func read(_ status: TailnetStatus, hosts: Set<String>, keyed: Set<String>, now: Date) -> (seen: Set<String>, verdicts: [String: Verdict]) {
+        guard Self.isLoaded(status), let suffix = status.tailnet?.magicDNSSuffix else { return ([], [:]) }
+        let listed = Dictionary(status.peers.map { (Discovery.normalizedHost($0.dnsName), $0.id) }) { _, last in last }
+        let seen = hosts.filter { $0.hasSuffix("." + suffix) }
+        var verdicts: [String: Verdict] = [:]
+        for host in seen {
+            if let id = listed[host] {
+                // No ID tells nothing of which node it is.
+                if id.isEmpty { continue }
+                if keyed.contains(host), let pinned = pins[host]?.id, pinned != id { verdicts[host] = .renew(id) } else { pins[host] = Pin(id: id) }
+                continue
+            }
+            guard keyed.contains(host) else { continue }
+            let since = pins[host]?.absentSince ?? now
+            pins[host, default: Pin()].absentSince = since
+            if now.timeIntervalSince(since) >= Self.hold { verdicts[host] = .drop }
+        }
+        return (seen, verdicts)
+    }
+
+    /// The first loaded read from now on, nil if none comes within `limit`, as a node a cold
+    /// launch starts takes a few seconds to load.
+    static func loadedRead(limit: Duration = .seconds(15), _ read: () async -> TailnetStatus?) async -> TailnetStatus? {
+        let end = ContinuousClock.now + limit
+        repeat {
+            if let status = await read(), isLoaded(status) { return status }
+            try? await Task.sleep(for: .milliseconds(500))
+        } while ContinuousClock.now < end
+        return nil
+    }
 }
 
 /// A ready node out of its map poll whose computers stopped answering, which only a restart
@@ -1353,6 +1436,7 @@ final class NodeManager: ObservableObject {
                 Task { await PilotLightStore.shared.computersAnswered(apps: apps) }
             }
         }
+        node.onStatus = { [weak self, weak node] in if let self, let node { await self.followNodes(of: node, $0) } }
         node.onLooked = { [weak node] answered in
             guard let node else { return }
             // Apps whose computer didn't answer may have a newer copy in the mailbox.
@@ -1701,6 +1785,29 @@ final class NodeManager: ObservableObject {
     /// A session for `app`'s copy through `node`, none for the app open or opening: its page brings its own.
     private func copySession(for app: WebApp, through node: MembershipNode) -> @MainActor () -> URLSession? {
         { [weak self] in self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession() }
+    }
+
+    /// Holds the push key of each app `node` serves to the app node it was made for, at a read
+    /// of its `status` (`NodePins`). The hosts a tapped notification may open the page of.
+    @discardableResult
+    func followNodes(of node: MembershipNode, _ status: TailnetStatus) async -> Set<String> {
+        let apps = appsForCopies().filter { !$0.isStarter && self.node(for: $0) === node }
+        return await PushRegistration.shared.followNodes(status, apps: apps) { app, rekey in
+            // The key is the host's: every app's copy at the host goes.
+            let host = Discovery.normalizedHost(app.host)
+            let sharing = self.appsForCopies().filter { !$0.isStarter && Discovery.normalizedHost($0.host) == host }
+            await KeepWarmSession.wipe(sharing, in: Mailbox.shared, close: { _ = GuestManager.shared.closePages(of: $0) },
+                                       makeSession: self.copySession(for:), rekey: rekey)
+        }
+    }
+
+    /// Whether a loaded read of the node of `host`'s app, made from now on, keeps the host's
+    /// key (`followNodes`): a tapped notification's page opens only then.
+    func trusts(tapOf host: String) async -> Bool {
+        guard let app = appsForCopies().first(where: { !$0.isStarter && Discovery.normalizedHost($0.host) == host }),
+              let status = await NodePins.loadedRead({ await self.node(for: app)?.currentStatus() }),
+              let node = node(for: app) else { return false }
+        return await followNodes(of: node, status).contains(host)
     }
 
     /// Registers this iPhone for the notifications of each app whose computer answered the

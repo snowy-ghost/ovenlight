@@ -155,7 +155,7 @@ class AppModel(context: Context) {
     private val relaySession = PilotLightRelay.session(relay)
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
-        log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession,
+        log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession, forgetPage = router::forgetPage,
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
@@ -363,9 +363,21 @@ class AppModel(context: Context) {
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
     fun openNotification(sealed: String) {
         scope.launch {
-            val (host, path) = withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } ?: return@launch
-            afterFeedback { router.openNotification(host, path) }
+            push.openTap({ withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }, ::trusts) { host, path ->
+                afterFeedback(router.notification(host, path))
+            }
         }
+    }
+
+    /** Holds each app's push key to the app node it was made for, at a read of [node] ([NodePins]). The hosts a tapped notification may open the page of. */
+    private suspend fun followNodes(node: MembershipNode, status: TailnetStatus): Set<String> =
+        push.followNodes(status, registry.apps.filter { !it.isStarter && nodes.node(it) === node }, mailbox::wipe)
+
+    /** Whether a loaded read of the node of [host]'s app, made from now on, keeps the host's key ([followNodes]): a tapped notification's page opens only then. */
+    private suspend fun trusts(host: String): Boolean {
+        val app = registry.apps.firstOrNull { !it.isStarter && Discovery.normalizedHost(it.host) == host } ?: return false
+        val status = NodePins.loadedRead(SystemClock::elapsedRealtime) { nodes.node(app)?.readStatus() } ?: return false
+        return host in followNodes(nodes.node(app) ?: return false, status)
     }
 
     /**
@@ -408,6 +420,7 @@ class AppModel(context: Context) {
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { router.openOrOpening }
         nodes.onAnswered = { push.registerAll() }
+        nodes.onStatus = { node, status -> followNodes(node, status) }
         nodes.onLooked = { node, answered ->
             mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered)
             // A claim waiting for its computer goes on once the computer answers.
@@ -646,8 +659,11 @@ class Router(
      */
     private var pending: ((WebApp) -> Boolean)? = null
 
-    /** The page a tapped notification names, for the app [pending] waits for. */
-    private var pendingPage: String? = null
+    /** The page a tapped notification names, by host, for the app [pending] waits for. */
+    private var pendingPage: Pair<String, String>? = null
+
+    /** A tapped notification's app and page while Send feedback holds it back ([notification]). */
+    private var heldPage: Pair<String, String?>? = null
 
     /** When [pending] could first open, with Ovenlight unlocked: it waits [LINK_WAIT_MILLIS] from then. */
     private var waitingSince: Long? = null
@@ -809,9 +825,22 @@ class Router(
         }
         val app = apps.firstOrNull(wanted) ?: return
         pending = null
-        pendingPage?.let { page(it, app) }?.let { openPage(app, it) }
+        pendingPage?.let { page(it.second, app) }?.let { openPage(app, it) }
         pendingPage = null
         open(app)
+    }
+
+    /** [openNotification], to run now or once Send feedback lets it ([heldLink]), with the page as it is then. */
+    fun notification(host: String, path: String?): () -> Unit {
+        heldPage = Discovery.normalizedHost(host) to path
+        return { heldPage?.let { (host, path) -> heldPage = null; openNotification(host, path) } }
+    }
+
+    /** The key of [host] was renewed or went: a tapped notification for it, not open yet, opens at its app's start page. */
+    fun forgetPage(host: String) {
+        val host = Discovery.normalizedHost(host)
+        if (heldPage?.first == host) heldPage = host to null
+        if (pendingPage?.first == host) pendingPage = null
     }
 
     /** A tapped notification: its app, at the page it names, once Ovenlight is unlocked. */
@@ -820,7 +849,7 @@ class Router(
         val apps = this.apps()
         if (apps.none { Discovery.normalizedHost(it.host) == host }) return
         pending = { Discovery.normalizedHost(it.host) == host }
-        pendingPage = path
+        pendingPage = path?.let { host to it }
         waitingSince = null
         appsChanged(apps)
     }

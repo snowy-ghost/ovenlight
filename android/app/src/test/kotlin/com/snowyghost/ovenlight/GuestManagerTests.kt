@@ -1298,6 +1298,54 @@ class GuestManagerTests {
         assertEquals(JoinPhase.Joined(app.id), s.guests.phase(echoInvite))
     }
 
+    /**
+     * The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the new
+     * name, so the app stays with its data while House Guide's computer is among the peers, through
+     * a poll whose list misses the node too. Once the guest is removed from it, the retag takes the
+     * node out of the peers, and the app goes after the poll count.
+     */
+    @Test
+    fun testPeersGoneKeepsAnAppAPeerCarriesTheTagOf() = runTest {
+        val forgotten = mutableListOf<String>()
+        val s = setup(forgetPush = { forgotten += it.host })
+        var echoAnswers = true
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$echoPeer", suffix = "taildef456.ts.net")
+        s.clients.respond = { request ->
+            when {
+                request.url.host == echoInvite.host && !echoAnswers -> null
+                request.url.encodedPath == Claim.path || request.url.encodedPath == "/__ovenlight/whoami" -> answer(200, "{}")
+                else -> null
+            }
+        }
+        s.guests.accept(guideInvite)
+        s.guests.accept(echoInvite)
+        val echo = s.registry.apps.single { it.host == echoInvite.host }
+        assertEquals("echo-board", echo.slug)
+
+        // Its old name no longer resolves, and its node is a peer under the new one.
+        echoAnswers = false
+        val renamedPeer = """"k2":{"HostName":"echo-board-1","DNSName":"echo-board-1.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1,""" +
+            """"Tags":["tag:ovenlight-app-echo-board"]}"""
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$renamedPeer", suffix = "taildef456.ts.net")
+        advanceTimeBy((PeerAbsence.pollsToEnd + 3) * 10_000L)
+        assertEquals("a peer carries Echo Board's tag", echo.dataStoreID, s.registry.apps.singleOrNull { it.id == echo.id }?.dataStoreID)
+        assertEquals(emptyList<String>(), forgotten)
+        assertNull(s.guests.notice.value)
+
+        s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
+        advanceTimeBy(10_000)
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$renamedPeer", suffix = "taildef456.ts.net")
+        advanceTimeBy(10_000)
+        assertTrue("a poll that misses its node takes nothing", s.registry.apps.any { it.id == echo.id })
+
+        s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
+        advanceTimeBy((PeerAbsence.pollsToEnd - 3) * 10_000L)
+        assertTrue("its tag missing for less than the poll count", s.registry.apps.any { it.id == echo.id })
+        advanceTimeBy(6 * 10_000L)
+        assertEquals("the retag took it out of the peers", listOf(guideInvite.host), s.registry.apps.map { it.host })
+        assertEquals(listOf(echoInvite.host), forgotten)
+    }
+
     /** A shared app's tile follows the name its connector gives it now, unless the guest renamed it. */
     @Test
     fun testASharedAppTakesItsNewName() = runTest {

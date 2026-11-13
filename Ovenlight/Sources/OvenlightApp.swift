@@ -125,11 +125,15 @@ final class Router: ObservableObject {
     static let linkWait: Duration = .seconds(60)
     /// A tapped notification's app (by host) and page, waiting as `pendingName` does.
     private var pendingPage: (host: String, path: String?)?
+    /// A tapped notification's app (by host) and page while a sheet holds it (`held`).
+    private var heldPage: (host: String, path: String?)?
     private let isLocked: @MainActor () -> Bool
     /// The apps listed now, read as a link or notification goes: one held behind a sheet
     /// can't open an app removed meanwhile.
     private let apps: @MainActor () -> [WebApp]
     private let now: () -> ContinuousClock.Instant
+    /// Opens a page of the app's, as a notification's tap asks (`openNotification`).
+    private let openPage: @MainActor (WebApp, URL) -> Void
     /// True from the moment a cover or sheet shows until its `onDismiss`, which comes after
     /// the dismissal animation; `openApp` and `sheet` are already nil by then.
     private var appOnScreen = false
@@ -144,10 +148,12 @@ final class Router: ObservableObject {
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
     init(isLocked: @escaping @MainActor () -> Bool = { false }, apps: @escaping @MainActor () -> [WebApp] = { [] },
-         now: @escaping () -> ContinuousClock.Instant = { .now }) {
+         now: @escaping () -> ContinuousClock.Instant = { .now },
+         openPage: @escaping @MainActor (WebApp, URL) -> Void = { WebViewPool.shared.open($0, at: $1) }) {
         self.isLocked = isLocked
         self.apps = apps
         self.now = now
+        self.openPage = openPage
     }
 
     /// Opens an app, closing any sheet first. Its page starts loading meanwhile: the app's
@@ -331,7 +337,12 @@ final class Router: ObservableObject {
     /// nothing, then or if the app comes back.
     func openNotification(host: String, path: String?) {
         guard holds.isEmpty else {
-            held = { [weak self] in self?.openNotification(host: host, path: path) }
+            heldPage = (Discovery.normalizedHost(host), path)
+            held = { [weak self] in
+                guard let self, let page = heldPage else { return }
+                heldPage = nil
+                openNotification(host: page.host, path: page.path)
+            }
             return
         }
         let host = Discovery.normalizedHost(host)
@@ -342,13 +353,21 @@ final class Router: ObservableObject {
         appsChanged(apps)
     }
 
+    /// The key of `host` was renewed or went: a tapped notification for it, not open yet,
+    /// opens at its app's start page.
+    func forgetPage(of host: String) {
+        let host = Discovery.normalizedHost(host)
+        if heldPage?.host == host { heldPage?.path = nil }
+        if pendingPage?.host == host { pendingPage?.path = nil }
+    }
+
     /// Also called on unlock, for an app a link or notification asked for while locked.
     /// True when it opens an app other than the one open.
     @discardableResult
     func appsChanged(_ apps: [WebApp]) -> Bool {
         if !isLocked(), let page = pendingPage, let app = apps.first(where: { Discovery.normalizedHost($0.host) == page.host }) {
             pendingPage = nil
-            if let url = Self.page(page.path, of: app) { WebViewPool.shared.open(app, at: url) }
+            if let url = Self.page(page.path, of: app) { openPage(app, url) }
             defer { open(app) }
             return openApp?.id != app.id
         }

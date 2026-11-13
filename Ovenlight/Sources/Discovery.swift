@@ -62,9 +62,14 @@ struct DiscoveredApp: Equatable {
 
 /// The tag a connector puts on its app nodes.
 enum OvenlightTag {
+    private static let appPrefix = "tag:ovenlight-app-"
+
     /// A connector's shareable app nodes carry `tag:ovenlight-app-<slug>`; only a tailnet
     /// admin can apply it.
-    static func isApp(_ tag: String) -> Bool { tag.hasPrefix("tag:ovenlight-app-") }
+    static func isApp(_ tag: String) -> Bool { tag.hasPrefix(appPrefix) }
+
+    /// The tag of the node of the app `slug`, which its guests' access grant points at.
+    static func app(_ slug: String) -> String { appPrefix + slug }
 }
 
 enum Discovery {

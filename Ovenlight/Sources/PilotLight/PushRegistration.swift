@@ -36,14 +36,16 @@ final class PushRegistration: NSObject, ObservableObject {
     /// each app's menu say so.
     @Published private(set) var denied = false
 
-    private weak var router: Router?
+    /// Where taps open apps (`start(router:)`).
+    weak var router: Router?
     /// A tap that launched Ovenlight, before the root view is up to open it.
     private var pendingTap: Tap?
 
     /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
     /// trial's reminder.
     enum Tap: Equatable {
-        case app(host: String, path: String?)
+        /// `sealed`: the message, opened again once its node is read (`open(host:path:sealed:trusts:opening:)`).
+        case app(host: String, path: String?, sealed: String)
         case pilotLight
     }
 
@@ -51,14 +53,27 @@ final class PushRegistration: NSObject, ObservableObject {
     /// one opens only what an app's key opens, as every other push.
     nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
         if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
-        return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
+        return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path, sealed: userInfo["s"] as? String ?? "") }
     }
 
     func open(_ tap: Tap, with router: Router) {
         switch tap {
-        case .app(let host, let path): router.openNotification(host: host, path: path)
+        case .app(let host, let path, let sealed):
+            Task { await open(host: host, path: path, sealed: sealed, trusts: { await NodeManager.shared.trusts(tapOf: $0) }, opening: router.openNotification) }
         case .pilotLight: router.openPilotLight()
         }
+    }
+
+    /// A tapped app notification opens at the page it names only once a loaded read made
+    /// after the tap keeps its host's key (`trusts`), with no renewal of the host under way,
+    /// and its `sealed` message still opens, with the keys of that moment, to the same page.
+    /// Else at its start page, and not at all once a later tap came.
+    func open(host: String, path: String?, sealed: String, trusts: (String) async -> Bool, opening: (String, String?) -> Void) async {
+        latestTap += 1
+        let tap = latestTap, host = PushKeys.normalized(host)
+        let trusted = await trusts(host)
+            && PushRendering.target(of: ["s": sealed], keys: PushKeys.all() ?? []).map { PushKeys.normalized($0.host) == host && $0.path == path } == true
+        if tap == latestTap { opening(host, trusted ? path : nil) }
     }
 
     /// Debug builds come from Xcode, whose tokens are for APNs' sandbox.
@@ -70,6 +85,7 @@ final class PushRegistration: NSObject, ObservableObject {
     static let offKey = "pilotLight.off"
     static let notifiesKey = "pilotLight.notifies"
     static let registeredKey = "pilotLight.registered"
+    static let pinsKey = "pilotLight.nodePins"
     static let pendingKey = "pilotLight.pendingOff"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
@@ -89,6 +105,11 @@ final class PushRegistration: NSObject, ObservableObject {
     private var removing: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
+    /// Hosts whose renewal or drop is under way or waits its turn (`followNodes`): no read
+    /// judges them, and no tap opens their page, until it ends.
+    private var following: Set<String> = []
+    /// The latest tap's count (`open(host:path:sealed:trusts:opening:)`).
+    private var latestTap = 0
     /// Where the binding's mark is kept (`binding`).
     private let directory: URL
 
@@ -227,13 +248,49 @@ final class PushRegistration: NSObject, ObservableObject {
     /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
     /// and the next registration makes one (`due`), as does a saved key that won't open.
     /// Nothing for a host with no key saved here.
-    func renewKey(of app: WebApp, wipe: (_ rekey: () -> Void) async -> Void) async {
+    /// `dropping`: the key goes with no new one, and the host's copies are no longer asked for,
+    /// until its computer answers again (`NodePins`).
+    func renewKey(of app: WebApp, dropping: Bool = false, wipe: (_ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
         guard PushKeys.saved(host: host) else { return }
         await wipe {
-            if PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
+            if dropping || PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
         }
+        // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
+        removeShown(of: host)
+        router?.forgetPage(of: host)
+        if dropping { remember(notifies: notifies.subtracting([host])) }
         syncRelay()
+    }
+
+    /// A read of the node `apps` go through, against the node each of their keys was made for
+    /// (`NodePins`): a key made for another node is made anew, and one whose node has been
+    /// gone the hold goes, each through `wipe`. The hosts a tap may open the page of.
+    func followNodes(_ status: TailnetStatus, apps: [WebApp], now: Date = .now,
+                     wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async -> Set<String> {
+        guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
+        let hosts = Set(apps.map { PushKeys.normalized($0.host) }).subtracting(following)
+        let saved = pins
+        var read = NodePins(pins: saved)
+        let (seen, verdicts) = read.read(status, hosts: hosts, keyed: hosts.filter { keys.contains(PushKeys.account($0)) }, now: now)
+        if read.pins != saved { pins = read.pins }
+        // Each host given a verdict, at once, so no other read renews a host this one will.
+        following.formUnion(verdicts.keys)
+        for (host, verdict) in verdicts {
+            defer { following.remove(host) }
+            guard let app = apps.first(where: { PushKeys.normalized($0.host) == host }) else { continue }
+            await renewKey(of: app, dropping: verdict == .drop) { await wipe(app, $0) }
+            // Only now, so a renewal cut short (iOS ending Ovenlight, say) comes again.
+            if case .renew(let id) = verdict { pins[host] = NodePins.Pin(id: id) } else { pins[host] = nil }
+        }
+        // Listed under the node pinned, with no hold running, and kept as it was.
+        return seen.filter { read.pins[$0]?.id != nil && read.pins[$0]?.absentSince == nil && verdicts[$0] == nil && !following.contains($0) }
+    }
+
+    /// The app node each host's key was made for (`NodePins`), saved.
+    private var pins: [String: NodePins.Pin] {
+        get { defaults.data(forKey: Self.pinsKey).flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) } ?? [:] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pinsKey) }
     }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
@@ -329,6 +386,15 @@ final class PushRegistration: NSObject, ObservableObject {
         remember(notifies: notifies.intersection(hosts))
     }
 
+    /// Takes `host`'s notifications out of Notification Center.
+    private func removeShown(of host: String) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
+            center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
+        }
+    }
+
     /// `telling`: its connector has this iPhone's registration, which goes through the
     /// membership's node, or the owner's for nil.
     private func forget(host: String, telling: Bool, through membershipID: String?, now: Bool = true) {
@@ -337,11 +403,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
-        Task {
-            let center = UNUserNotificationCenter.current()
-            let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
-            center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
-        }
+        removeShown(of: host)
         // Nothing more goes to its connector, and the relay's next set leaves it out.
         remember(notifies: notifies.subtracting([host]))
         let took = registered.contains(host)

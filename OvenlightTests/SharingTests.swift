@@ -1086,9 +1086,10 @@ final class GuestCleanupTests: XCTestCase {
         return m
     }
 
-    private func app(_ host: String, in membershipID: String?) -> WebApp {
+    private func app(_ host: String, in membershipID: String?, slug: String? = nil) -> WebApp {
         var app = WebApp(name: host, startURL: URL(string: "https://\(host)/")!)
         app.membershipID = membershipID
+        app.slug = slug
         return app
     }
 
@@ -2150,9 +2151,11 @@ final class GuestCleanupTests: XCTestCase {
                        "the owner's computer's own name still renames it")
     }
 
-    /// A guest node's status, as the node reports it, with these peers online or not.
-    private func status(_ backend: String = "Running", peers: [String: Bool]) throws -> TailnetStatus {
-        let list = peers.map { #""\#($0.key)":{"DNSName":"\#($0.key).","Online":\#($0.value)}"# }.joined(separator: ",")
+    /// A guest node's status, as the node reports it, with these peers online or not, and the tag each carries.
+    private func status(_ backend: String = "Running", peers: [String: Bool], tags: [String: String] = [:]) throws -> TailnetStatus {
+        let list = peers.map { host, online in
+            #""\#(host)":{"DNSName":"\#(host).","Online":\#(online),"Tags":[\#(tags[host].map { "\"\($0)\"" } ?? "")]}"#
+        }.joined(separator: ",")
         return try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"\#(backend)","Peer":{\#(list)}}"#.utf8)))
     }
 
@@ -2172,6 +2175,112 @@ final class GuestCleanupTests: XCTestCase {
         for _ in 1..<PeerAbsence.pollsToEnd { _ = absence.record([notes]) }
         _ = absence.record([])
         XCTAssertEqual(absence.record([notes]), [], "back in the list starts over")
+    }
+
+    /// Echo Board's computer under the name Tailscale gives it after the owner renamed it.
+    private let renamed = "echo-board-1.taildef456.ts.net"
+
+    /// One poll of a guest node holding `apps`, as its peers-gone path runs it: the hosts of the
+    /// apps it takes away.
+    private func poll(_ absence: inout PeerAbsence, _ apps: [WebApp], in membership: Membership, status: TailnetStatus) -> [String] {
+        let hosts = Set(apps.map { Discovery.normalizedHost($0.host) })
+        guard let absent = GuestProbe.absentHosts(hosts, in: status) else { return [] }
+        let slugs = Dictionary(uniqueKeysWithValues: apps.compactMap { app in app.slug.map { (Discovery.normalizedHost(app.host), $0) } })
+        let gone = absence.record(absent, slugs: slugs, in: status)
+        return GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: gone).map(\.host)
+    }
+
+    /// The apps the poll count of polls with this status takes away.
+    private func peersGone(_ apps: [WebApp], in membership: Membership, status: TailnetStatus) -> [String] {
+        var absence = PeerAbsence()
+        var gone: [String] = []
+        for _ in 0..<PeerAbsence.pollsToEnd { gone = poll(&absence, apps, in: membership, status: status) }
+        return gone
+    }
+
+    /// The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the
+    /// new name, and the guest's access grant points at the tag, so the app stays.
+    func testARenamedAppNodeKeepsItsApp() throws {
+        let apps = [app(echo, in: "a", slug: "echo-board"), app(notes, in: "a", slug: "notes")]
+        let now = try status(peers: [renamed: true, notes: true],
+                             tags: [renamed: "tag:ovenlight-app-echo-board", notes: "tag:ovenlight-app-notes"])
+        XCTAssertEqual(GuestProbe.absentHosts([echo, notes], in: now), [echo], "its old name left the peers")
+        XCTAssertEqual(peersGone(apps, in: membership("a"), status: now), [])
+    }
+
+    /// Removed from Echo Board while keeping Notes, the guest's device is retagged, which takes
+    /// Echo Board's node out of its peers under any name: the app goes.
+    func testAGuestRemovedFromAnAppDropsIt() throws {
+        let apps = [app(echo, in: "a", slug: "echo-board"), app(notes, in: "a", slug: "notes")]
+        let retagged = try status(peers: [notes: true], tags: [notes: "tag:ovenlight-app-notes"])
+        XCTAssertEqual(peersGone(apps, in: membership("a"), status: retagged), [echo])
+    }
+
+    /// An unpublished app's node is deleted, so no peer carries its tag. Another app's tag that
+    /// only begins with it doesn't count.
+    func testAnUnpublishedAppDrops() throws {
+        let apps = [app(echo, in: "a", slug: "echo-board"), app(notes, in: "a", slug: "notes")]
+        let other = "echo-board-2.taildef456.ts.net"
+        let unpublished = try status(peers: [notes: true, other: true],
+                                     tags: [notes: "tag:ovenlight-app-notes", other: "tag:ovenlight-app-echo-board-2"])
+        XCTAssertEqual(peersGone(apps, in: membership("a"), status: unpublished), [echo])
+    }
+
+    /// A kept app waits out the poll count like any other: one list that misses its renamed
+    /// node, as a reshare's new login or a moment's partial list, takes nothing. Its tag gone
+    /// for good, as after the guest's removal, it goes after the poll count.
+    func testAKeptAppSurvivesAPollThatMissesItsNode() throws {
+        let apps = [app(echo, in: "a", slug: "echo-board"), app(notes, in: "a", slug: "notes")]
+        let kept = try status(peers: [renamed: true, notes: true],
+                              tags: [renamed: "tag:ovenlight-app-echo-board", notes: "tag:ovenlight-app-notes"])
+        let missed = try status(peers: [notes: true], tags: [notes: "tag:ovenlight-app-notes"])
+        var absence = PeerAbsence()
+        for _ in 0...PeerAbsence.pollsToEnd { XCTAssertEqual(poll(&absence, apps, in: membership("a"), status: kept), []) }
+        XCTAssertEqual(poll(&absence, apps, in: membership("a"), status: missed), [], "one poll without its node")
+        for _ in 2..<PeerAbsence.pollsToEnd { XCTAssertEqual(poll(&absence, apps, in: membership("a"), status: missed), []) }
+        XCTAssertEqual(poll(&absence, apps, in: membership("a"), status: missed), [echo], "missing for the poll count")
+    }
+
+    /// An app saved with no slug has no tag to look for: its host decides, as before.
+    func testAnAppWithNoSlugGoesByItsHost() throws {
+        let apps = [app(echo, in: "a"), app(notes, in: "a", slug: "notes")]
+        let now = try status(peers: [renamed: true, notes: true],
+                             tags: [renamed: "tag:ovenlight-app-echo-board", notes: "tag:ovenlight-app-notes"])
+        XCTAssertEqual(peersGone(apps, in: membership("a"), status: now), [echo])
+    }
+
+    /// A guest's node checks the tags of its membership's apps: a host whose app's tag a peer
+    /// carries counts as present, and one whose tag no peer carries goes after the poll count.
+    @MainActor
+    func testPeersGoneKeepsAnAppAPeerCarriesTheTagOf() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "notes",
+                                invite: UUID().uuidString, host: notes, name: "Notes", to: "Sam")
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let coach = "coach.taildef456.ts.net"
+        let kept = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
+        let dropped = try XCTUnwrap(registry.addShared(name: "Coach", host: coach, slug: "coach", membershipID: membershipID, sharedBy: "Riley"))
+        let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
+        XCTAssertEqual(node.guestSlugs(), [echo: "echo-board", coach: "coach"], "its apps', not the invite waiting")
+
+        let now = try status(peers: [notes: true, renamed: true], tags: [notes: "tag:ovenlight-app-notes", renamed: "tag:ovenlight-app-echo-board"])
+        var gone: [Set<String>] = []
+        node.onPeersGone = { gone.append($0) }
+        let nowhere = URLSessionConfiguration.ephemeral
+        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
+        node.pretend(readyWith: URLSession(configuration: nowhere))
+        for _ in 0..<PeerAbsence.pollsToEnd - 1 { node.pretend(peersPolled: now) }
+        XCTAssertEqual(gone, [], "less than the poll count")
+        node.pretend(peersPolled: now)
+        XCTAssertEqual(gone, [[coach]], "only the app whose tag no peer carries")
+        await registry.remove(kept.id)
+        await registry.remove(dropped.id)
+        await guests.cancel(invite)
+        await NodeManager.shared.removeGuest(membershipID)
     }
 
     /// A phone that joined under another name doesn't reach the new invite's host, so it
