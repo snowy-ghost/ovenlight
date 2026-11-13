@@ -145,32 +145,49 @@ the Air, with the release key behind Touch ID:
 scripts/sign-connector.sh 1.2.0
 ```
 
+First it fetches origin's master. When master is ahead of the Air's clone, it shows the
+diff in what runs or is trusted there (the signing script, the three build scripts,
+`connector/go.mod`, `docs/allowed_signers` and `connector/release_keys`) and how much the
+rest of the tree changes, and only once you type yes does it move the clone there and run
+the new copy. It refuses a clone with uncommitted changes or a head off master. It also
+refuses when one of those files is gone or isn't a regular file, since no diff would show
+what runs in its place. Signing a pull (`--pull`, below) goes on with the clone's own
+scripts when GitHub can't be reached. It runs only the system's tools, Go from
+`/usr/local/go` and the Command Line Tools' git, clang and ld, all of which only root can
+change, and it checks Apple's signature on git, clang and ld. Install the Go version
+`connector/go.mod` names: the script doesn't check it, and at any other the build fetches
+that release into the module cache, which isn't root's. What it prints from a commit or
+the mini comes through as printable text, and no attributes file in a commit changes what
+git writes or shows.
+
 It copies the build's `SHA256SUMS`, index and archives from
 `~/src/ovenlight/build/release` on the mini, clones the commit and builds it itself with
-that commit's `scripts/release-connector.sh --unsigned`. It signs only when each archive
-is that build plus signatures: the macOS binary with a valid Developer ID signature from
-team A84T8TANK8, the hardened runtime and no entitlements, and each Windows binary and
-PowerShell script with a well-formed signature and nothing else beyond the build. Both
-Macs need the same Xcode, or the macOS binary won't match. It can't tell whether a
-Windows signature is valid: Smart App Control shows that in the trial before, and a bad
-one stops the file running, never runs other code. It refuses a file left unsigned, a
-`SHA256SUMS` that doesn't name exactly the archives it built, a `.tar.gz` that isn't
-gzip, and a commit that isn't the one the last promoted release was built from or one
-after it, as its own history records. If that record names a commit its clone doesn't
-have, fetch origin, and if that doesn't help, delete the history and `--import`. It
-prints what it signs: the index's fields, the commit, the fingerprints of its
-`release_keys`, the commit the last release was built from and how many commits since,
-what changed since then in what a release is built from (`connector`, `LICENSE`, `NOTICE`
-and the three build scripts), and `SHA256SUMS`. It refuses a commit whose
-`connector/release_keys` isn't the two keys in `~/.ssh/ovenlight-release-keys/` plus the
-key signing it, when that folder doesn't hold it. It signs `SHA256SUMS`, checks that
-signature with `docs/allowed_signers` at that commit, as owners will, and signs a canary
-index, `canary.json`, which only `ovenlight update now --index` takes. It keeps both in
-its history, `~/.ssh/ovenlight-release-keys/history/`, the only record it reads, and
-sends a copy with `rsync` to the release's folder in the mini's
-`~/Sync/ovenlight/releases/`. Nothing on the Air writes to its own `~/Sync`, where a link
-an agent syncs would write into the Air's files. `--key <file>` signs with another key,
-such as the paper backup.
+that commit's `scripts/release-connector.sh --unsigned`, whose build scripts and
+`connector/go.mod` must be the copies at the clone's head, the ones you read. It signs
+only when each archive is that build plus signatures: the macOS binary with a valid
+Developer ID signature from team A84T8TANK8, the hardened runtime and no entitlements,
+and each Windows binary and PowerShell script with a well-formed signature and nothing
+else beyond the build. Both Macs build with their Command Line Tools, whatever Xcode is
+selected, and need the same linker and SDK, or the macOS binary won't match: it then
+names the Mac to update. It can't tell whether a Windows signature is valid: Smart App
+Control shows that in the trial before, and a bad one stops the file running, never runs
+other code. It refuses a file left unsigned, a `SHA256SUMS` that doesn't name exactly the
+archives it built, a `.tar.gz` that isn't gzip, and a commit that isn't the one the last
+promoted release was built from or one after it, as its own history records. If that
+record names a commit its clone doesn't have, fetch origin, and if that doesn't help,
+delete the history and `--import`. It prints what it signs: the index's fields, the
+commit, the fingerprints of its `release_keys`, the commit the last release was built
+from and how many commits since, what changed since then in what a release is built from
+(`connector`, `LICENSE`, `NOTICE` and the three build scripts), and `SHA256SUMS`. It
+refuses a commit whose `connector/release_keys` isn't the two keys in
+`~/.ssh/ovenlight-release-keys/` plus the key signing it, when that folder doesn't hold
+it. It signs `SHA256SUMS`, checks that signature with `docs/allowed_signers` at that
+commit, as owners will, and signs a canary index, `canary.json`, which only
+`ovenlight update now --index` takes. It keeps both in its history,
+`~/.ssh/ovenlight-release-keys/history/`, the only record it reads, and sends a copy with
+`rsync` to the release's folder in the mini's `~/Sync/ovenlight/releases/`. Nothing on
+the Air writes to its own `~/Sync`, where a link an agent syncs would write into the
+Air's files. `--key <file>` signs with another key, such as the paper backup.
 
 Back on the mini, tag the release on the commit it was built from, which
 `build/release/commit` names. Tag only once it's signed: a pushed `connector-v*` tag can't
