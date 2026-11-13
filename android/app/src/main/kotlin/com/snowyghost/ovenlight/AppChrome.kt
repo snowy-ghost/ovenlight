@@ -327,6 +327,9 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
     var lastTouch: Long? = null
         private set
 
+    /** The person touched the page under [AppPage.TOUCH_WINDOW_MILLIS] ago ([lastTouch]). */
+    fun touched(): Boolean = lastTouch?.let { SystemClock.elapsedRealtime() - it < AppPage.TOUCH_WINDOW_MILLIS } == true
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!OvenlightCovers.up) lastTouch = SystemClock.elapsedRealtime()
         return super.dispatchTouchEvent(event)

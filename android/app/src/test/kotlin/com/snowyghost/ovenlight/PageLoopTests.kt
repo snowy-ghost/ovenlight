@@ -222,6 +222,7 @@ class PageLoopTests {
         go("tel:+15555550100", tapped = true)
         assertEquals("with the menu gone, the dialer opens", 1, opened())
         edges.inFront()
+        touch()
         go("https://example.com/", tapped = true)
         assertEquals(1, opened())
         edges.inFront()
@@ -356,6 +357,50 @@ class PageLoopTests {
     }
 
     /**
+     * A trip to another site opens at once only on a tap within the person's touch, as a
+     * sign-in's tap that the app's own address redirects outside does. With no touch, or past
+     * its window, a page's move by itself, its redirect, its script's click or its POST asks
+     * first, naming the address, since a site in the tab can send the person on to another app
+     * unasked.
+     */
+    @Test
+    fun testATripOpensUnaskedOnlyOnATouchedTap() {
+        touch()
+        pass(773)
+        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
+        assertEquals("a sign-in's tap, then its redirect", 1, opened())
+        pass(10_000)
+        edges.inFront()
+
+        val untouched = listOf<Pair<String, () -> Unit>>(
+            "a move by itself" to { go("https://example.com/by-itself") },
+            "a redirect" to { edges.shouldOverrideUrlLoading(Trip("https://example.com/redirect", redirect = true)) },
+            "a script's click" to { go("https://example.com/click", tapped = true) },
+            "a POST" to { edges.pageStarted("https://example.com/post") },
+        )
+        for ((name, trip) in untouched) {
+            trip()
+            askedFirst("$name with no touch")
+        }
+        touch()
+        go("https://example.com/timer")
+        askedFirst("a script's timer after a touch")
+        touch()
+        pass(10_000)
+        go("https://example.com/click", tapped = true)
+        askedFirst("a script's click past the touch")
+    }
+
+    /** The trip asked first, naming its address, and opened nothing; the question then goes. */
+    private fun askedFirst(message: String) {
+        assertEquals(message, 0, opened())
+        val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
+        assertEquals(message, NavigationPolicy.target(asked.url), asked.message)
+        edges.dismiss(asked)
+        pass(2_000)
+    }
+
+    /**
      * The dialogs the person stopped stay stopped as the page comes back from a Custom Tab it
      * opened: only opening the app from the launcher turns them back on, through
      * [AppPage.reopened] (on a device, testOnlyAReopenFromTheLauncherTurnsStoppedDialogsBackOn).
@@ -363,13 +408,15 @@ class PageLoopTests {
     @Test
     fun testStoppedDialogsComeBackOnlyFromTheLauncher() {
         repeat(3) {
-            go("https://example.com/?$it")
+            touch()
+            go("https://example.com/?$it", tapped = true)
             assertEquals(1, opened())
             pass(5_000)
             edges.inFront()
             pass(15)
         }
-        go("https://example.com/?3")
+        touch()
+        go("https://example.com/?3", tapped = true)
         val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
         // Stopped as its tab opens, as "Open" does with the way out ticked.
         edges.quietDialogs()
@@ -385,25 +432,29 @@ class PageLoopTests {
     }
 
     /**
-     * The page's own trips to another site count in the run too, one at a time: a sign-in's
-     * redirect opens its tab as ever, but a page that sends the person off again as each tab
-     * closes is asked about from the fourth, with the way out, which stops its trips as well.
+     * The page's trips to another site count in the run too, one at a time: a sign-in's tap and
+     * redirect opens its tab as ever, but a page that sends the person off again on their first
+     * touch as each tab closes is asked about from the fourth, with the way out, which stops its
+     * trips as well.
      */
     @Test
     fun testTripsToAnotherSiteInARowOfferTheWayOut() {
-        go("https://accounts.example.com/sign-in")
+        touch()
+        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
         assertEquals("a sign-in's redirect opens", 1, opened())
-        go("https://example.com/?1")
+        go("https://example.com/?1", tapped = true)
         assertEquals("one at a time", 0, opened())
         repeat(2) {
             pass(5_000)
             edges.inFront()
             pass(15)
-            go("https://example.com/?again")
+            touch()
+            go("https://example.com/?again", tapped = true)
             assertEquals(1, opened())
         }
         edges.inFront()
-        go("https://example.com/?3")
+        touch()
+        go("https://example.com/?3", tapped = true)
         assertEquals("the fourth in a row asks first", 0, opened())
         val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
         assertTrue(asked.offersQuiet)
@@ -420,7 +471,8 @@ class PageLoopTests {
         assertNull(edges.dialog.value)
         edges.allowDialogsAgain()
         pass(2_000)
-        go("https://example.com/?6")
+        touch()
+        go("https://example.com/?6", tapped = true)
         assertEquals("a reload or a reopen lifts it", 1, opened())
     }
 
@@ -431,7 +483,8 @@ class PageLoopTests {
      */
     @Test
     fun testATripWebViewNamesTwiceOpensOnce() {
-        go("https://accounts.example.com/sign-in")
+        touch()
+        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
         edges.pageStarted("https://accounts.example.com/sign-in")
         edges.pageFinished("https://accounts.example.com/sign-in")
         assertEquals("a sign-in's redirect opens once", 1, opened())
@@ -470,16 +523,18 @@ class PageLoopTests {
 
     /**
      * A tapped link to another site counts in the run as the page's own trips do: a script that
-     * clicks one as each tab closes is asked about from the fourth, and once the person stops
+     * clicks one on the person's touch as each tab closes is asked about from the fourth, and once the person stops
      * the page, no site opens, nor an intent: link's page.
      */
     @Test
     fun testSiteLinksCountWithThePagesDialogs() {
         repeat(3) {
+            touch()
             go("https://example.com/", tapped = true)
             assertEquals(1, opened())
             edges.inFront()
         }
+        touch()
         go("https://example.com/", tapped = true)
         assertEquals("the fourth in a row asks first", 0, opened())
         val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
@@ -495,6 +550,7 @@ class PageLoopTests {
     @Test
     fun testOtherAppsAndSitesOpenInTasksOfTheirOwn() {
         for (link in listOf("tel:+15555550100", "https://example.com/")) {
+            touch()
             go(link, tapped = true)
             val started = shadowOf(activity).nextStartedActivity
             assertTrue(link, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
@@ -509,6 +565,7 @@ class PageLoopTests {
         go("intent://192.168.1.1/apply.cgi#Intent;scheme=http;end", tapped = true)
         assertEquals(0, opened())
         assertNull("nothing to ask about", edges.dialog.value)
+        touch()
         go("intent://example.com/#Intent;scheme=https;package=com.android.chrome;end", tapped = true)
         val started = shadowOf(activity).nextStartedActivity
         assertEquals("https://example.com/", started.dataString)
@@ -528,25 +585,15 @@ class PageLoopTests {
     private fun startedPackage(): String? = shadowOf(activity).nextStartedActivity.`package`
 
     /**
-     * A link for Claude goes to Claude's app only on a tap with the person's touch: a page's trip
-     * by itself, or a script's click with no touch, takes the tab. Claude's is an explicit,
-     * browsable intent in a task of its own.
+     * A link for Claude goes to Claude's app on a tap with the person's touch, as an explicit,
+     * browsable intent in a task of its own. Without one it asks first, as any trip does
+     * (testATripOpensUnaskedOnlyOnATouchedTap), and its Open hands to Claude only as the trip
+     * would (testOpenSiteHandsToClaudeOnlyAsItsTripWould).
      */
     @Test
     fun testOnlyATouchedTapHandsToClaude() {
-        go(composer)
-        assertNull("by itself: the tab", startedPackage())
-        edges.inFront()
-        pass(2_000)
         go(composer, tapped = true)
-        assertNull("a script's click with no touch: the tab", startedPackage())
-        edges.inFront()
-        pass(2_000)
-        touch()
-        go(composer)
-        assertNull("a script's timer after a touch: the tab", startedPackage())
-        edges.inFront()
-        pass(2_000)
+        askedFirst("a script's click with no touch")
         touch()
         go(composer, tapped = true)
         val started = shadowOf(activity).nextStartedActivity
@@ -556,34 +603,31 @@ class PageLoopTests {
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
-    /** A redirect carries no gesture even after a tap: Claude's app within the person's touch, the tab with none. */
+    /** A redirect carries no gesture even after a tap: Claude's app within the person's touch, the question with none. */
     @Test
     fun testARedirectHandsToClaudeOnlyAfterATouch() {
         edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
-        assertNull("no touch: the tab", startedPackage())
-        edges.inFront()
-        pass(2_000)
+        askedFirst("no touch")
         touch()
         edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
         assertEquals("com.anthropic.claude", startedPackage())
     }
 
-    /** A touch just before the phone slept is hours old once it wakes, though uptime stood still: the page's tap then takes the tab. */
+    /** A touch just before the phone slept is hours old once it wakes, though uptime stood still: the page's tap then asks first. */
     @Test
     fun testATouchBeforeThePhoneSleptHandsNothingToClaude() {
         touch()
         ShadowSystemClock.simulateDeepSleep(Duration.ofHours(3))
         go(connectorAdd, tapped = true)
-        assertNull(startedPackage())
+        askedFirst("a touch from before the sleep")
     }
 
-    /** A box page's form POST, whose redirect reaches PageEdges only as the page starts: Claude's app within the touch that sent it, the tab with none. */
+    /** A box page's form POST, whose redirect reaches PageEdges only as the page starts: Claude's app within the touch that sent it, the question with none. */
     @Test
     fun testAPostsRedirectHandsToClaudeOnlyAfterATouch() {
         edges.pageStarted(connectorAdd)
-        assertNull("no touch: the tab", startedPackage())
-        edges.inFront()
-        pass(5_000)
+        askedFirst("no touch")
+        pass(3_000)
         touch()
         pass(2_000)
         edges.pageStarted(connectorAdd)
@@ -595,6 +639,7 @@ class PageLoopTests {
     fun testOpenSiteHandsToClaudeOnlyAsItsTripWould() {
         composeRule.setContent { Cover() }
         repeat(3) {
+            touch()
             go("https://example.com/?$it", tapped = true)
             assertEquals(1, opened())
             edges.inFront()
@@ -627,7 +672,7 @@ class PageLoopTests {
         assertNull(view.lastTouch)
         cover(false)
         go(composer, tapped = true)
-        assertNull(startedPackage())
+        askedFirst("a touch under Ovenlight's own")
     }
 
     /** Without Claude's app, or with one that turns Ovenlight away, the link opens in the tab as any site's does. */
@@ -799,6 +844,7 @@ class PageLoopTests {
             pass(2_000)
         }
         confirmed()
+        touch()
         go("https://example.com/", tapped = true)
         assertEquals("a link to another site opens", 1, opened())
         edges.inFront()

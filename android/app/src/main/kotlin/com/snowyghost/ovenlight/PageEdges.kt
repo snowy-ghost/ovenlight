@@ -161,7 +161,7 @@ class PageEdges(
             override fun dropped() = answer.dropped()
         }
 
-        /** "Open in another app?" for a trip to another site the page took by itself, past a few in a row ([trip]), [tapped] as the trip was. */
+        /** "Open in another app?" for a trip to another site with no tap in the person's touch, or past a few in a row ([trip]), [tapped] as the trip was. */
         class OpenSite(val url: URI, val tapped: Boolean) : FromPage(NavigationPolicy.target(url), offersQuiet = true) {
             override fun dropped() = Unit
         }
@@ -240,7 +240,7 @@ class PageEdges(
             is NavigationPolicy.Decision.OpenExternally -> {
                 // WebView may name a redirect stopped here to the page's callbacks too ([skipped]).
                 stopped = decision.url to SystemClock.elapsedRealtime()
-                // A redirect carries no gesture even after a tap, so its trip counts on the touch alone ([handsToClaude]).
+                // A redirect carries no gesture even after a tap, so its trip counts on the touch alone ([trip]).
                 openExternally(decision.url, tapped = request.hasGesture() || request.isRedirect)
                 true
             }
@@ -313,7 +313,7 @@ class PageEdges(
         val last = stopped
         if (decision is NavigationPolicy.Decision.OpenExternally && (last == null || last.first != decision.url || now - last.second > RETURN_MILLIS)) {
             stopped = decision.url to now
-            // No gesture to read, as for a redirect: the person's touch decides ([handsToClaude]).
+            // No gesture to read, as for a redirect: the person's touch decides ([trip]).
             trip(decision.url, tapped = true)
         }
     }
@@ -401,17 +401,19 @@ class PageEdges(
     private var onTrip = false
 
     /**
-     * A trip to another site, tapped or not, such as a sign-in's redirect or a POST ([skipped]):
-     * one at a time, none while a dialog shows or the last trip's tab is open. Each counts in
-     * the run with the page's dialogs, since a script can click a link once it has a tap, so a
-     * page that sends the person off again as each tab closes is asked about, with the way out,
-     * rather than opening a tab each time.
+     * A trip to another site, such as a sign-in's redirect or a POST ([skipped]): one at a time,
+     * none while a dialog shows or the last trip's tab is open. It opens at once only when
+     * [tapped] within the person's touch on the page ([PageWebView.touched]), the rule Claude's
+     * links follow ([handsToClaude]); otherwise it asks first, naming the address, since a site
+     * in the tab can send the person on to another app unasked. Each counts in the run with the page's dialogs,
+     * since a script can click a link on each touch, so a page that sends the person off again as
+     * each tab closes is asked about from the fourth, with the way out.
      */
     private fun trip(url: URI, tapped: Boolean) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
         // Off screen, locked or away nothing opens, nor what's too long to hand on, as openExternally logs.
         if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url, tapped)
-        if (nextInRun()) return show(Dialog.OpenSite(url, tapped))
+        if (nextInRun() || !(tapped && (view as? PageWebView)?.touched() == true)) return show(Dialog.OpenSite(url, tapped))
         onTrip = openSite(url, tapped)
     }
 

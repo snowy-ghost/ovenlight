@@ -1161,8 +1161,7 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        val touched = view.lastTouch?.let { SystemClock.elapsedRealtime() - it < TOUCH_WINDOW_MILLIS } == true
-        if (!touched && !isActing(view)) return
+        if (!view.touched() && !isActing(view)) return
         mutableRefusedWrites.value += 1
     }
 
@@ -1542,7 +1541,7 @@ class AppPage(
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds
 
-        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]), or a link for Claude goes to Claude's app ([handsToClaude]). */
+        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]), or a tapped trip to another site opens unasked (PageEdges.trip), Claude's app included ([handsToClaude]). */
         internal const val TOUCH_WINDOW_MILLIS = 10_000L
 
         /**
