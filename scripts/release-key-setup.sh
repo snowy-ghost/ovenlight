@@ -14,11 +14,12 @@ keys=~/.ssh/ovenlight-release-keys
 [[ -e $keys/backup.pub ]] && { echo "$keys/backup.pub already exists; stopping so nothing is replaced"; exit 1; }
 
 work=$(mktemp -d)
-job= step3= onscreen=
+job= step3= onscreen= printed=
 # A failing command ends a trap under -e, so the private key's folder goes first and nothing
 # after it can fail. The clipboard is emptied once step 3 has asked for the block, in case it
-# was pasted, and the screen is cleared while it shows the block.
-trap 'rm -r "$work" || true; [[ ! -t 0 ]] || stty echo || true; [[ -z $onscreen ]] || clear || true; [[ -z $step3 ]] || pbcopy < /dev/null 2> /dev/null || true; [[ -z $job ]] || cancel -x "$job" 2> /dev/null || true' EXIT
+# was pasted, the screen is cleared while it shows the block, and pages printed by a run that
+# files nothing are named as useless.
+trap 'rm -r "$work" || true; [[ ! -t 0 ]] || stty echo || true; [[ -z $onscreen ]] || { clear; print "Stopped. The screen was cleared, since it showed the key block."; } || true; [[ -z $printed ]] || print "Nothing was filed, so the pages this run printed hold a key no release will trust: shred them before running this again." || true; [[ -z $step3 ]] || pbcopy < /dev/null 2> /dev/null || true; [[ -z $job ]] || cancel -x "$job" 2> /dev/null || true' EXIT
 trap 'exit 130' INT TERM HUP # zsh skips the EXIT trap on a signal otherwise
 mkdir -p "$keys"
 chmod 700 "$keys"
@@ -55,6 +56,7 @@ pub=$(<"$work/backup.pub")
 
 print -P "\n%B2. Printing two copies%b on $(lpstat -d | sed 's/.*: //')."
 job=$(lp -n 2 -o cpi=12 -o lpi=7 -t ovenlight-backup "$work/page.txt" | awk '{print $4}')
+printed=1
 read -r "?Press Return once both copies are out of the printer: "
 # The print system's copy of the page, which it otherwise keeps after printing.
 if cancel -x "$job" 2>/dev/null; then job=; else echo "Couldn't delete the print system's copy of the page: once both copies are out, run cancel -x $job"; fi
@@ -70,7 +72,7 @@ want=("${(@f)$(cat "$work/backup")}")
 chmod 600 "$work/typed"
 onscreen=1 i=1
 while ((i <= $#want)); do
-  read -r "line?$i/$#want: " || { print "\nStopped before the end of the block."; exit 1; }
+  read -r "line?$i/$#want: " || [[ -n $line ]] || { print "\nStopped before the end of the block."; exit 1; }
   line=${line//[[:space:]]/}
   if [[ $line == "${want[i]//[[:space:]]/}" ]]; then
     print -r -- "$want[i]" >> "$work/typed"
@@ -128,6 +130,7 @@ done
 cp "$work/backup.pub" "$keys/backup.pub"
 cp "$touchid.pub" "$keys/touchid.pub"
 cp "$work/index.json.release-1.sig" "$work/index.json.release-2.sig" "$keys/"
+printed=
 
 print -P "\n%BDone.%b Public keys and test signatures in $keys. docs/development.md says which go into the repo."
 echo "The temporary folder with the backup's private key is deleted now."
