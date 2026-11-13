@@ -447,6 +447,7 @@ class JoinViewsTests {
         val launcher = LauncherState(
             apps = listOf(echo),
             memberships = listOf(Membership(invite, id = "m1").copy(pendingClaims = listOf(PendingClaim(doctored, java.time.Instant.now())))),
+            preflight = { state.preflight(it) }, // the screen's question, as the launcher passes it
         )
         state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })
         composeRule.setContent {
