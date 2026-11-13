@@ -126,6 +126,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	// The check reads the owner and the access list, which the label leaves alone, so it
 	// comes first and a refused folder is never labeled.
 	if err := readyStateFolder(stateDir); err != nil {
+		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
 		return err
 	}
 	if err := labelStateDir(stateDir); err != nil {
@@ -435,16 +436,15 @@ func (d *daemon) reload() error {
 }
 
 // reloadLogged is the start's reload, and SIGHUP's, which log what fails. A release on
-// trial that is refused its config folder serves nothing, so it rolls back at once, with
-// the folder's sentence as the reason, rather than at the trial's end blaming the apps.
+// trial refused its config folder rolls back (see rollBackRefused).
 func (d *daemon) reloadLogged(what string) {
 	err := d.reload()
 	if err == nil {
 		return
 	}
 	log.Printf("%s: %v", what, err)
-	if t := d.trial; t != nil && t.running() && errors.As(err, new(configFolderError)) && t.rollback(err, d) {
-		t.exit("rolled back to " + t.rec.From)
+	if errors.As(err, new(configFolderError)) && d.trial.rollBackRefused(err, d) {
+		d.trial.exit("rolled back to " + d.trial.rec.From)
 	}
 }
 
