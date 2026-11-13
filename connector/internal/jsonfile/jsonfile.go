@@ -4,10 +4,14 @@ package jsonfile
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// ErrNotFolder is OpenFolderOf's refusal of a link or a file where a folder should be.
+var ErrNotFolder = errors.New("not a folder")
 
 // syncFile flushes a file or folder to disk: F_FULLFSYNC on macOS.
 var syncFile = (*os.File).Sync

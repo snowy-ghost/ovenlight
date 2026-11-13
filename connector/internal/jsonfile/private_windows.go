@@ -241,6 +241,21 @@ const fileDeleteChild = 0x40
 // CheckParentOf is CheckFolderOf on Windows, whose sticky bit and root have no twin.
 func CheckParentOf(dir string, uid int) error { return CheckFolderOf(dir, uid) }
 
+// OpenFolderOf refuses dir as CheckFolderOf does, and a link, junction or file there with
+// ErrNotFolder, then opens it. It judges the name, not what it opens: on Windows another
+// account can't swap a name in a parent CheckParentOf passed, which it can't write into.
+func OpenFolderOf(dir string, uid int) (*os.File, error) {
+	if info, err := os.Lstat(dir); err != nil {
+		return nil, err
+	} else if !info.IsDir() { // Go reports a junction as irregular, not a folder
+		return nil, ErrNotFolder
+	}
+	if err := CheckFolderOf(dir, uid); err != nil {
+		return nil, err
+	}
+	return os.Open(dir)
+}
+
 // CheckFolderOf refuses a folder the current user doesn't own, or that anyone but them,
 // SYSTEM and the Administrators group can write into, now or in what it will hold. Windows
 // has no uid, so it takes none.
