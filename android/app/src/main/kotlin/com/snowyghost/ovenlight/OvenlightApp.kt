@@ -584,6 +584,8 @@ class Router(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     /** A sheet with work in it, which only a link's own hold lets go of. */
     private val holdsScreen: () -> Boolean = { false },
+    /** `ovenlight://open?app=<name>` opens an app: debug builds only (see [handle]). */
+    private val opensByName: Boolean = InviteLink.isDebugBuild,
 ) {
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
@@ -755,8 +757,9 @@ class Router(
     }
 
     /**
-     * A link, whichever way it arrived: an invite, `ovenlight://open?app=<name>`, or a home screen
-     * shortcut's `ovenlight://open?id=<app ID>` (Android only, since names can change).
+     * A link, whichever way it arrived: an invite, a home screen shortcut's
+     * `ovenlight://open?id=<app ID>` (Android only, since names can change), or in a debug build
+     * `ovenlight://open?app=<name>`. Any app can send these links, and a name is easy to guess.
      */
     fun handle(url: URI) {
         if (InviteLink.isInvite(url)) {
@@ -768,7 +771,7 @@ class Router(
         val items = url.rawQuery?.split('&')?.map { it.split('=', limit = 2) } ?: return
         fun item(key: String) = items.firstOrNull { removingPercentEncoding(it[0]) == key }?.getOrNull(1)?.let(::removingPercentEncoding)
         val id = item("id")
-        val name = item("app")
+        val name = item("app")?.takeIf { opensByName }
         pendingPage = null
         waitingSince = null
         pending = when {
