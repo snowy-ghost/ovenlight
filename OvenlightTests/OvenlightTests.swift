@@ -1639,11 +1639,11 @@ final class PageLoadPathsTests: XCTestCase {
     private static let loads = try! NSRegularExpression(
         pattern: #"\b\w*[vV]iews?(\[[^\]]*\])?\??\.(load|loadHTMLString|loadFileURL|loadData|loadSimulatedRequest|reload|reloadFromOrigin|goBack|goForward|go)\("#)
 
-    /// The loads in `start`, each line as written.
+    /// The loads in `start`, and in `loadPage`, which only `start` calls, each line as written.
     private static let allowed: Set<String> = [
-        "case .page(let url): return webView.load(URLRequest(url: url))",
+        "let navigation = webView.load(request)",
         "case .request(let request): return webView.load(request)",
-        "case .again: return webView.reload()",
+        "return webView.reload()",
         "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())",
     ]
 
