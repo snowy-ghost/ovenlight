@@ -56,7 +56,7 @@ fresh() {
   echo "1.0.9's" > "$dry/bucket/connector/latest/SHA256SUMS"
   printf 'Content-Type: application/json\nCache-Control: public, max-age=300\n' > "$dry/headers/connector/latest.json"
   cp "$dry/bucket/connector/latest.json" "$dry/1.0.9.json"
-  (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/testdata \
+  (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/release-key-setup.sh scripts/testdata \
     connector/go.mod connector/keys.go connector/build-tags connector/install.sh connector/uninstall.sh \
     connector/install.ps1 connector/uninstall.ps1 connector/systemd connector/launchd \
     connector/testdata/releasekey/*.pub LICENSE NOTICE) | (cd "$repo" && tar xf -)
@@ -1806,6 +1806,17 @@ scenario_writtenbuild() {
   [ ! -e "$dry/after-ran" ] || fail "the Air ran the build script as changed after git wrote it"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "the build script changed after git wrote it never ran, and nothing was signed"
+}
+
+scenario_keysetup() {
+  planting keysetup "the gate shows a change to key setup, which the owner runs in this clone, and takes it only on yes"
+  perl -i -pe 'print "echo \"key setup changed\"\n" if $. == 2' "$dry/other/scripts/release-key-setup.sh"
+  elsewhere "a changed key setup"
+  for a in no ""; do
+    refused "this clone stays at $old" sign air1 1.1.0 <<< "$a"
+    grep -qxF '+echo "key setup changed"' "$dry/log" || { cat "$dry/log" >&2; fail "the gate didn't show key setup's change"; }
+    unchanged
+  done
 }
 
 scenario_offline() {

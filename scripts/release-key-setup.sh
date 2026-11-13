@@ -5,6 +5,8 @@
 # this Air's files. Only public keys and signatures leave this script; the backup's private
 # key exists only in a temporary folder that's deleted at the end, and on paper.
 set -euo pipefail
+# Only the system's tools, never one of the same name earlier on the caller's PATH.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 touchid=~/.ssh/id_ecdsa_sk_rk_ovenlight-release
 keys=~/.ssh/ovenlight-release-keys

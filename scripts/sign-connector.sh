@@ -169,7 +169,7 @@ else
 fi
 [ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
 gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
-  connector/go.mod docs/allowed_signers connector/release_keys)
+  scripts/release-key-setup.sh connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
   /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
     refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
