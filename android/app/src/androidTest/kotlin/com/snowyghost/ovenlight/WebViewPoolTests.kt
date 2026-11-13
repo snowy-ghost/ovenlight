@@ -40,6 +40,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.URI
 import java.time.Instant
@@ -63,6 +65,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -610,6 +614,33 @@ class WebViewPoolTests {
         assertEquals("the lock's stop reached the page script", "ended", evaluate(page.view, "window.track.readyState"))
     }
 
+    /**
+     * A page the pool drops for a new view (its route changed, its renderer went) stops its
+     * microphone as it goes, as the lock does: destroying its view ends the recording.
+     */
+    @Test
+    fun testReplacingAPageStopsItsCapture() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val app = recipes()
+        val page = open(app) { live() }
+        var activity: Context? = null
+        composeRule.setContent {
+            activity = LocalContext.current
+            AndroidView({ page.view }, Modifier.fillMaxSize())
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain {
+            page.attach(activity!!)
+            pool.onScreen = app.id
+        }
+        // The owner's own app: the microphone without Ovenlight's question.
+        evaluate(page.view, "navigator.mediaDevices.getUserMedia({ audio: true }).then(s => { window.track = s.getAudioTracks()[0]; }, e => { window.failed = e.name; }); 'asked'")
+        waitFor("the microphone") { evaluate(page.view, "window.track ? window.track.readyState : String(window.failed)") == "live" }
+        waitFor("Ovenlight recording") { CaptureMonitor.capturing(context, camera = false) }
+        onMain { pool.replace(page) }
+        waitFor("the dropped page's recording to end", 3_000) { !CaptureMonitor.capturing(context, camera = false) }
+    }
+
     /** As the first page, a 204 leaves nothing on screen, so the app's start page comes. */
     @Test
     fun testAShareTheAppAnswersWithNoContentAsTheFirstPageLeavesTheAppsStart() {
@@ -1005,6 +1036,96 @@ class WebViewPoolTests {
             useProxy("http://${TailnetCore.proxyAddress}")
             server.close()
         }
+    }
+
+    /**
+     * A plain view with a page's downloads on it, its page and files from a test server that
+     * plays the proxy for the view and for the downloads' refetch, at localhost, which the debug
+     * build lets through in plain HTTP, since a page's answers here can't be a redirect. /r
+     * redirects to another origin (10.0.2.2, the same server through the proxy), /hop to /r, and
+     * /same to the app's own /export.csv. [test] gets the view, the host and path of each request
+     * the server took and of each the refetch sent, and the files that came.
+     */
+    private fun redirectedDownloads(test: (view: WebView, asked: List<String>, refetched: List<String>, files: () -> List<File>) -> Unit) {
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val asked = CopyOnWriteArrayList<String>()
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    val target = URI(reader.readLine().orEmpty().split(" ")[1])
+                    generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
+                    asked += "${target.host}${target.path}"
+                    val (head, body) = when (target.path) {
+                        "/r" -> "302 Found\r\nLocation: http://10.0.2.2:$port/export.csv" to ""
+                        "/hop" -> "302 Found\r\nLocation: /r" to ""
+                        "/same" -> "302 Found\r\nLocation: /export.csv" to ""
+                        "/export.csv" -> "200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=export.csv" to "a,b"
+                        else -> "200 OK\r\nContent-Type: text/html" to "<h1>Notes</h1>"
+                    }
+                    socket.getOutputStream().write("HTTP/1.1 $head\r\nCache-Control: no-store\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+                }
+            }
+        }
+        useProxy("http://127.0.0.1:$port")
+        val id = UUID.randomUUID()
+        val refetched = CopyOnWriteArrayList<String>()
+        val refetch = PageDownloads.client(
+            OkHttpClient.Builder().proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+                .addInterceptor { chain -> chain.request().url.let { refetched += "${it.host}${it.encodedPath}" }; chain.proceed(chain.request()) },
+            CookieJar.NO_COOKIES,
+        )
+        val view = onMain {
+            WebView(context).apply {
+                WebViewSetup.configure(this)
+                webViewClient = TestWebViewClient()
+                setDownloadListener(
+                    PageDownloads(id, URI("http://localhost:$port/"), File(temp.root, "downloads"), scope, mayStart = { true }, client = { refetch }, freeBytes = { Long.MAX_VALUE / 2 }),
+                )
+                loadUrl("http://localhost:$port/")
+            }
+        }
+        try {
+            waitFor("the page") { evaluate(view, "document.body ? document.body.innerText : ''") == "Notes" }
+            test(view, asked, refetched) { DownloadShelf.waiting.value[id].orEmpty().map { it.file } }
+        } finally {
+            onMain { view.destroy() }
+            DownloadShelf.drop(id)
+            useProxy("http://${TailnetCore.proxyAddress}")
+            server.close()
+        }
+    }
+
+    /** A script's click on an `<a download>` for [path]. */
+    private fun clickDownload(view: WebView, path: String) =
+        evaluate(view, "{ const a = document.createElement('a'); a.href = '$path'; a.download = ''; document.body.append(a); a.click() }; 1")
+
+    /**
+     * A download the app's server redirects to another origin, at once or after a hop on its
+     * own, makes no file. Unlike WebKit, WebView follows the redirect itself, asking the other
+     * server as a page's own load would, and names where it ended, which PageDownloads refuses
+     * as another site's, so its refetch never asks there.
+     */
+    @Test
+    fun testADownloadRedirectedOffTheAppsOriginStops() = redirectedDownloads { view, asked, refetched, files ->
+        for ((count, path) in listOf("/r", "/hop").withIndex()) {
+            clickDownload(view, path)
+            waitFor("$path: the download") { asked.count { it == "localhost/r" } == count + 1 }
+            waitFor("$path: WebView following the redirect") { asked.count { it == "10.0.2.2/export.csv" } == count + 1 }
+            Thread.sleep(2_000)
+            assertTrue("$path: another origin's file came as the app's", files().isEmpty())
+            assertTrue("$path: the refetch followed it: $refetched", refetched.none { it.startsWith("10.0.2.2") })
+        }
+    }
+
+    /** A download the app's server redirects on its own origin comes: WebView names where it ended, the app's own file, which the refetch takes. */
+    @Test
+    fun testADownloadRedirectedOnTheAppsOriginComes() = redirectedDownloads { view, _, refetched, files ->
+        clickDownload(view, "/same")
+        waitFor("the redirected file") { files().map { it.name } == listOf("export.csv") }
+        assertEquals("a,b", files().single().readText())
+        assertEquals(listOf("localhost/export.csv"), refetched)
     }
 
     private fun useProxy(address: String) {

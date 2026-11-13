@@ -546,6 +546,28 @@ class PageLoopTests {
         assertNull("nor asks", edges.dialog.value)
     }
 
+    /** A script's click on a FaceTime link asks first, as any other app's does: only a call goes to the dialer unasked. */
+    @Test
+    fun testAFaceTimeLinkAsksFirst() {
+        for (link in listOf("facetime-audio:someone@example.com", "facetime:someone@example.com")) {
+            go(link, tapped = true)
+            assertEquals("$link opened with no ask", 0, opened())
+            val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
+            assertEquals("\u201C$link\u201D", asked.message)
+            edges.dismiss(asked)
+            pass(2_000)
+        }
+    }
+
+    /** A navigation with no address is refused, as one past every check that follows would be. */
+    @Test
+    fun testANavigationWithNoAddressIsRefused() {
+        touch()
+        assertTrue("stopped", go("", tapped = true))
+        assertEquals(0, opened())
+        assertNull("nothing to ask about", edges.dialog.value)
+    }
+
     /** Other apps and the page's tabs open in tasks of their own, so Recents never brings one back under Ovenlight's card past the unlock. */
     @Test
     fun testOtherAppsAndSitesOpenInTasksOfTheirOwn() {
