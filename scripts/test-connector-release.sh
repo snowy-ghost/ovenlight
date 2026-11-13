@@ -1861,6 +1861,20 @@ scenario_airrecords() {
   pass "the Air built and signed past a record in its ~/Sync with no .base"
 }
 
+scenario_tagobject() {
+  fresh tagobject "the Air signs no build whose commit file names a tag in place of its commit"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  read -r c _ < "$dry/build/commit"
+  git -C "$repo" tag -m "a tag on the build's commit" build-tag "$c"
+  t="$(git -C "$repo" rev-parse build-tag)"
+  sed -i '' "s/^$c/$t/" "$dry/build/commit"
+  refused "the build's commit file names $t, which isn't a commit" sign air1 1.1.0
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "nothing was signed"
+}
+
 scenario_offline() {
   fresh offline "with origin out of reach, a pull goes on with the clone as it is, and nothing else does"
   keyfolder air1 paper1

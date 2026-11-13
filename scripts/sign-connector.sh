@@ -631,6 +631,9 @@ release)
   fi
 
   git -C "$root" merge-base --is-ancestor "$commit" "$master" || refuse "$commit isn't on $master"
+  # A tag's id passes every check above, and the history and the tag would carry it.
+  [ "$(git -C "$root" rev-parse -q --verify "$commit^{commit}")" = "$commit" ] ||
+    refuse "the build's commit file names $commit, which isn't a commit: build again on the mini"
   git -C "$root" show "$commit:connector/release_keys" > "$b/release_keys"
   folderkeys "$b/release_keys" "connector/release_keys at $commit"
   # The paper key, the one ssh-ed25519 key, signs only the release that replaces it.
