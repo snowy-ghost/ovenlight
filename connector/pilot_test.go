@@ -1261,7 +1261,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 		t.Errorf("pilot-light says %q", pilotLine(&v, d.pilot.now()))
 	}
 	again, _ := openPilot(d.stateDir)
-	if again.st.Until == nil || !again.st.Until.Equal(day(30)) {
+	if again.st.Until == nil || !again.st.Until.Equal(mailbox.RelayDate(day(30))) {
 		t.Fatalf("until not saved: %+v", again.st)
 	}
 
@@ -1293,7 +1293,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	relay.mu.Unlock()
 	put("play:old")
 	d.notify(t.Context(), "coach", nil, true, "Again", "", "")
-	if d.pilot.st.Proof != "play:new" || !d.pilot.st.Until.Equal(day(20)) {
+	if d.pilot.st.Proof != "play:new" || !d.pilot.st.Until.Equal(mailbox.RelayDate(day(20))) {
 		t.Fatalf("after the relay's answer: %q until %v", d.pilot.st.Proof, d.pilot.st.Until)
 	}
 	if sends := relay.calls("/v1/send"); len(sends) == 0 {
@@ -3354,7 +3354,7 @@ func TestPilotRelayLines(t *testing.T) {
 		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Your copies and guests' stop updating until 00:00 UTC (3:40 PM), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -3474,6 +3474,66 @@ func TestNotifyDoesntWaitForTheNodesName(t *testing.T) {
 	}
 }
 
+// A purchase's until is the relay's: with the computer's clock two days behind, the
+// connector asks about the purchase once the relay's clock passes it, and hourly after,
+// not two days later. The view carries it as the relay said, which the phones compare
+// with their own clocks, and how far ahead the relay's clock is.
+func TestRenewalAskedByTheRelaysClock(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	ahead := 48 * time.Hour
+	until := clock.now().Add(ahead + 24*time.Hour) // asked about within recheckEvery, so only for its until
+	relay.mu.Lock()
+	relay.date, relay.until["play:a"] = func() time.Time { return clock.now().Add(ahead) }, until
+	relay.mu.Unlock()
+	asks := func() (n int) {
+		for _, c := range relay.calls("/v1/send") {
+			if len(c.Body["messages"].([]any)) == 0 {
+				n++
+			}
+		}
+		return n
+	}
+	d.pilot.setProof("play:a")
+	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	d.pilot.askRenewal(context.Background())
+	v := d.pilotView()
+	if asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
+		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
+	}
+	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on until "+day) {
+		t.Errorf("%q, want it on until %s, on this computer's clock", pilotLine(&v, clock.now()), day)
+	}
+	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
+	d.pilot.askRenewal(context.Background())
+	clock.add(time.Hour)
+	d.pilot.askRenewal(context.Background())
+	if asks() != 2 {
+		t.Errorf("past the relay's until, two days before the computer's clock reaches it: asks %d, want 2", asks())
+	}
+}
+
+// pilot-light.json keeps the purchase's until as it did while it was a time.Time: the
+// golden is what c2158dba's code wrote for the same state.
+func TestPilotStateSavesUntilAsTimeDid(t *testing.T) {
+	u := mailbox.RelayDate(time.Date(2026, 12, 12, 9, 30, 0, 250000000, time.FixedZone("", -5*60*60)))
+	for _, c := range []struct {
+		st     pilotState
+		golden string
+	}{
+		{pilotState{Proof: "play:a", Until: &u, Connector: "c", Sign: "s"}, `{"proof":"play:a","until":"2026-12-12T09:30:00.25-05:00","connector":"c","sign":"s","alertTo":null}`},
+		{pilotState{Proof: "play:a", Connector: "c", Sign: "s"}, `{"proof":"play:a","connector":"c","sign":"s","alertTo":null}`},
+	} {
+		if data, err := json.Marshal(c.st); err != nil || string(data) != c.golden {
+			t.Errorf("saved as %s, %v, want %s", data, err, c.golden)
+		}
+		var back pilotState
+		if err := json.Unmarshal([]byte(c.golden), &back); err != nil || (back.Until == nil) != (c.st.Until == nil) || back.Until != nil && !back.Until.Equal(*c.st.Until) {
+			t.Errorf("read back as %+v, %v", back, err)
+		}
+	}
+}
+
 // Only the relay says a purchase lapsed: past its until it stays on, and the connector
 // asks the relay, which asks the store.
 func TestRenewalAskedOnceUntilPasses(t *testing.T) {
@@ -3582,7 +3642,8 @@ func TestAQuietComputerAsksAboutItsPurchaseWeekly(t *testing.T) {
 	relay.mu.Lock()
 	relay.until[proof] = until
 	relay.mu.Unlock()
-	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &until }); err != nil { // as a restart finds it
+	relayUntil := mailbox.RelayDate(until)
+	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &relayUntil }); err != nil { // as a restart finds it
 		t.Fatal(err)
 	}
 	asks := func() int { return len(relay.calls("/v1/send")) }
