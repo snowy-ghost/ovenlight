@@ -172,6 +172,9 @@ func TestSwapInChecksTheStateFolder(t *testing.T) {
 	if readFile(t, installed) != "old" || exists(prevBinary(installed)) || exists(filepath.Join(d.stateDir, updateTrialFile)) {
 		t.Error("something was swapped or left behind")
 	}
+	if info, err := os.Stat(d.stateDir); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o777) {
+		t.Errorf("the folder is %v (%v), want it left as it was", info.Mode(), err)
+	}
 	select {
 	case <-d.exits:
 		t.Error("an exit")

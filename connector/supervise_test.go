@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -704,7 +705,7 @@ func TestResolveRun(t *testing.T) {
 
 func TestAppLogMovesToDotOneAndTails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "coach.log")
-	f := &restartingFile{path: path, max: 100}
+	f := &restartingFile{path: path, max: 100, alone: true} // judged at each open, as an app's log is
 	if err := f.open(0); err != nil {
 		t.Fatal(err)
 	}
@@ -1171,6 +1172,40 @@ func TestLinksPlantedAsTheLogAndRecord(t *testing.T) {
 		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
 			t.Errorf("%s: %v (%v), want a regular file", p, info, err)
 		}
+	}
+}
+
+// A hard link planted as an app's log, here to a file of the owner's as one left from
+// when the folder let others write would be, gets none of the app's output and isn't
+// emptied, at the start or at a move to .1 that can't rename it: the supervisor says it
+// can't keep the output, and the app runs.
+func TestHardLinkPlantedAsTheLog(t *testing.T) {
+	var logs lockedBuffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s, dir := testSupervisors(t, quick)
+	kept := filepath.Join(t.TempDir(), "kept")
+	writeFile(t, kept, "the owner's")
+	planted := filepath.Join(s.logDir, "coach.log")
+	if err := os.Link(kept, planted); err != nil {
+		t.Fatal(err)
+	}
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}})
+	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
+	if got := readFile(t, kept); got != "the owner's" {
+		t.Errorf("written through the planted link: %q", got)
+	}
+	want := "[coach] can't keep the app's output: " + planted + " has another owner or another name, which could pass what is written there to another account"
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
+	}
+	f := &restartingFile{path: planted, max: maxAppLog, alone: true}
+	if err := f.open(os.O_TRUNC); err == nil {
+		f.Close()
+		t.Error("opened the planted link to start it over")
+	}
+	if got := readFile(t, kept); got != "the owner's" {
+		t.Errorf("emptied through the planted link: %q", got)
 	}
 }
 

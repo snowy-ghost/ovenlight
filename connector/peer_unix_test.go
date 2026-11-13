@@ -48,6 +48,7 @@ func TestDaemonMakesItsFolderPrivate(t *testing.T) {
 			{0o750, 0o700},
 			{0o711, 0o700},
 			{0o700, 0o700},
+			{0o755 | fs.ModeSticky, 0o700 | fs.ModeSticky},
 			{0o775 | fs.ModeSetgid, 0o700 | fs.ModeSetgid}, // where the group is private
 			{0o770, 0o700},
 			{0o777, 0},

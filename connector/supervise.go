@@ -478,7 +478,7 @@ func (s *supervisors) start(app App) *supervisor {
 	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
 		p.logf("can't keep the app's output: %v", err)
 	} else {
-		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog, flag: noFollow}
+		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog, alone: true}
 		if err := f.open(0); err != nil {
 			p.logf("can't keep the app's output: %v", err)
 		} else {
