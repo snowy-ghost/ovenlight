@@ -588,11 +588,35 @@ open_settings() {
   tap_text Settings
   await_text 10 "Require screen lock" || fail "no Settings: $(screen_text | tr '\n' '|')"
 }
-# Sets the lock to Immediately in Settings, and goes back to the launcher.
+# Whether the menu item labelled $1 is checked. The item is a checkable element that holds its
+# label as a child. The dump is read whole, so the pipe never closes on its writer.
+checked() {
+  a exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -c '
+import sys, xml.etree.ElementTree as E
+s = sys.stdin.read()
+for node in E.fromstring(s[s.find("<hierarchy"):s.rfind("</hierarchy>") + 12]).iter("node"):
+    if node.get("checkable") == "true" and any(c.get("text") == sys.argv[1] for c in node):
+        sys.exit(0 if node.get("checked") == "true" else 1)
+sys.exit(1)
+' "$1"
+}
+# Waits up to 10 seconds for the delay menu to close.
+delay_menu_closed() {
+  for i in $(seq 1 10); do screen_text | grep -xF Cancel >/dev/null || return 0; sleep 1; done
+  return 1
+}
+# Sets the lock to Immediately in Settings, and goes back to the launcher. The row reads its
+# choice only as its state description, which uiautomator's dump leaves out, so the menu,
+# opened again, shows the choice checked.
 lock_immediately() {
   open_settings
-  tap_text "Require screen lock" && sleep 1 && tap_text Immediately
-  await_text 10 Immediately || fail "the delay didn't change"
+  tap_text "Require screen lock" || fail "no Require screen lock: $(screen_text | tr '\n' '|')"
+  await_text 10 Immediately Cancel || fail "the delay menu didn't open: $(screen_text | tr '\n' '|')"
+  tap_text Immediately
+  delay_menu_closed || fail "the delay menu didn't close"
+  tap_text "Require screen lock" && await_text 10 Immediately Cancel && checked Immediately || fail "the delay didn't change"
+  tap_text Cancel
+  delay_menu_closed || fail "Cancel didn't close the delay menu"
   a shell input keyevent KEYCODE_BACK; sleep 2
 }
 # Back to Ovenlight from elsewhere through its icon, or through Recents ($1), tapping the card in the middle.
