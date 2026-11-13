@@ -408,14 +408,14 @@ Only that person's copies come in or open. Each `off` names, as a copy's `whoami
 the person the computer takes the phone for. One naming anyone else, or anyone at all
 while the phone has no person yet, wipes the copy held whatever its `made`, without
 setting a person. One naming the phone's person is refused if it was made before that
-copy. A `whoami` naming someone else closes any page showing the copy held, deletes it and
-fetches the new person's at once. A mailbox copy for anyone else is refused and deletes
-the copy held, since without the computer's clock a copy made before a move can't be told
-from one made after a move back. Its `seq` isn't spent, so it comes in if the phone's
-person later agrees. Within one person, a copy fetched directly replaces the one held, and
-a mailbox copy replaces it only under a higher `seq` and when it wasn't made before it.
-The person ID is kept outside the copies, so a relaunch, a 404 or an `off` leaves it, and
-it goes only with the app.
+copy. A `whoami` naming someone else closes any page showing the copy held, deletes it
+and fetches the new person's at once. A mailbox copy for anyone else is refused and
+deletes the copy held, since without the computer's clock a copy made before a move can't
+be told from one made after a move back. Its `seq` isn't spent, so it comes in if the
+phone's person later agrees. Within one person, a copy fetched directly replaces the one
+held, and a mailbox copy replaces it only under a higher `seq` and when it wasn't made
+before it. The person ID is kept outside the copies, so a relaunch, a 404 or an `off`
+leaves it, and it goes only with the app.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
