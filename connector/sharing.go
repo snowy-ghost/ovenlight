@@ -255,10 +255,13 @@ func openSharing(stateDir string) (*sharing, error) {
 	return sh, nil
 }
 
+// saveSharing is jsonfile.Save, which tests replace to fail a write.
+var saveSharing = jsonfile.Save
+
 // saveLocked writes the state atomically, readable only by the owner: the guests first,
 // whose records are what a group invite's places are counted from.
 func (sh *sharing) saveLocked() error {
-	err := jsonfile.Save(sh.path, sh.st)
+	err := saveSharing(sh.path, sh.st)
 	if err == nil {
 		f := groupsFile{Groups: append([]Invite{}, sh.st.Groups...)}
 		for _, inv := range sh.st.Invites {
@@ -266,7 +269,7 @@ func (sh *sharing) saveLocked() error {
 				f.Signed = append(f.Signed, inv.ID)
 			}
 		}
-		err = jsonfile.Save(groupsPath(sh.path), f)
+		err = saveSharing(groupsPath(sh.path), f)
 	}
 	if err == nil {
 		sh.opened = false

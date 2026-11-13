@@ -859,7 +859,8 @@ type moveResult struct {
 // retags it for that person's open invites. Its open connections end, so each comes back
 // under the new name. When it takes another person ID, the old person's Keep Warm copy of
 // each of its apps goes, holding what the device opened, to be rebuilt at their next
-// open, all but whether they opened its start page (see copies.Store.Forget); its phone's
+// open, all but whether they opened its start page (see copies.Store.Forget), before the
+// move is saved, so a crash between leaves the move undone and the copy gone; its phone's
 // registrations follow (sweepPush), and the mailbox replaces what it held as the old
 // person. The old name's invites given a fresh person lose the starters built as the old
 // one, and the next round builds them again.
@@ -870,6 +871,14 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		d.sh.mu.Unlock()
 		return moveResult{}, err
 	}
+	// Each app's store is reached by its folder, so a node that's down or being replaced
+	// doesn't keep the old copy.
+	old := Guest{Person: m.FromPerson}.UserID()
+	if m.rekeyed() {
+		for _, g := range m.Guests {
+			copies.Open(copiesDir(d.stateDir, g.App)).Forget(old)
+		}
+	}
 	saveErr := d.sh.saveLocked()
 	d.sh.mu.Unlock()
 	g := m.Guests[0]
@@ -878,15 +887,9 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		res.Errors = append(res.Errors, "moved, but saving that failed; a restart before the next successful save would undo it: "+saveErr.Error())
 	}
 	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
-	// Each app's store is reached by its folder, so a node that's down or being replaced
-	// doesn't keep the old copy.
-	old := Guest{Person: m.FromPerson}.UserID()
 	for _, g := range m.Guests {
 		if n := d.node(g.App); n != nil {
 			n.dropGuest(deviceID)
-		}
-		if m.rekeyed() {
-			copies.Open(copiesDir(d.stateDir, g.App)).Forget(old)
 		}
 	}
 	for _, inv := range m.Rekeyed {

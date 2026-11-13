@@ -12324,3 +12324,51 @@ func TestMailboxAnOversizedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
 		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
 	}
 }
+
+// A move forgets the old person's paths before it's saved, so a crash between the two
+// leaves the move undone and Sam's paths gone, never Sam's member whole again.
+func TestMailboxACrashDuringAMoveLeavesTheOldPersonsPathsGone(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	old := Guest{Person: sam}.UserID()
+	paths := func(rs []copies.Request) (out []string) {
+		for _, r := range rs {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	if rs, _ := s.d.nodes["coach"].copies.Requests(old); len(rs) != 2 {
+		t.Fatalf("setup: Sam's paths are %q", paths(rs))
+	}
+	var atSave []string
+	t.Cleanup(func() { saveSharing = jsonfile.Save })
+	saveSharing = func(path string, v any) error {
+		if atSave == nil {
+			rs, _ := copies.Open(copiesDir(s.d.stateDir, "coach")).Requests(old)
+			atSave = append([]string{}, paths(rs)...)
+		}
+		return errors.New("the computer went off")
+	}
+	if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); err != nil {
+		t.Fatal(err)
+	}
+	saveSharing = jsonfile.Save
+	if !slices.Equal(atSave, []string{"/"}) {
+		t.Errorf("as the move was saved, Sam's paths were %q, want only /", atSave)
+	}
+	s.restartCopies("coach", true)
+	st, err := loadSharingState(sharingPath(s.d.stateDir))
+	if g := st.activeGuest("nKim", "coach"); err != nil || g == nil || g.Person != sam {
+		t.Errorf("after the crash, the moved device is %+v (%v), want still Sam's", g, err)
+	}
+	n := s.d.nodes["coach"]
+	if rs, _ := n.copies.Requests(old); !slices.Equal(paths(rs), []string{"/"}) || n.copies.Saved(old) != nil {
+		t.Errorf("after the crash, Sam's paths are %q", paths(rs))
+	}
+}

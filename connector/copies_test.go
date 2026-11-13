@@ -513,6 +513,23 @@ func TestCopyOfAStartPageRedirectingOutOfIt(t *testing.T) {
 	}
 }
 
+// A start page the app refuses, with no last answer to stand in for it, gives no copy while
+// the refusal may be a moment's, and the direct path says the app answered, not that it's
+// down.
+func TestCopyOfAStartPageRefusedWithNoLastAnswer(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	getAs(n, ownerID, "/")
+	a.mu.Lock()
+	a.refuses = ownerID.Name
+	a.mu.Unlock()
+	rec := getAs(n, ownerID, copyPath)
+	if want := "Interview Coach is answering, but not with its start page right now"; rec.Code != http.StatusServiceUnavailable ||
+		rec.Header().Get(errorHeader) != codeUnavailable || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("refused: %d %s, want 503 %q", rec.Code, rec.Body, want)
+	}
+}
+
 func TestCopyWhileTheAppIsDown(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, _ := serveCopyApp(t, d)

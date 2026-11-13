@@ -70,6 +70,11 @@ var ErrUnavailable = errors.New("the app isn't answering")
 // error: the app is down or hung for everyone, not failing one member.
 var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
+// ErrNoStartPage is the ErrUnavailable of a build the app answered, but not with the start
+// page the member opened, and that has no last answer for it: the app refused it within
+// refusalGrace, or failed it while answering other paths.
+var ErrNoStartPage = fmt.Errorf("%w: no answer to keep for the start page", ErrUnavailable)
+
 // ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
 // page the app refused or answered with something a copy can't keep, or who was deleted,
 // even while it waited: the member has no copy, and their last one goes.
@@ -638,10 +643,10 @@ type result struct {
 // last answer as if it had failed, which it reports as refused, as do the paths gone with
 // it, since the refusal may be a moment's. A build with nothing new and something
 // failed, or without the start page the member opened, not even its last answer, is
-// ErrUnavailable, or ErrNoAnswer when no request got a response, so the member's last
-// copy stays: no phone shows a copy without its start page, so one would leave the
-// phone the copy it holds. It also returns the paths the app answered, and the ones no
-// longer worth asking.
+// ErrUnavailable, or ErrNoAnswer when no request got a response, or ErrNoStartPage when
+// the app answered but not with the start page, so the member's last copy stays: no
+// phone shows a copy without its start page, so one would leave the phone the copy it
+// holds. It also returns the paths the app answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
@@ -757,9 +762,13 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			}
 		}
 	}
-	if len(answered) == 0 && missed || start >= 0 && requests[start].Opened && results[start].entry == nil {
-		if !heard.Load() {
+	noStart := start >= 0 && requests[start].Opened && results[start].entry == nil
+	if len(answered) == 0 && missed || noStart {
+		switch {
+		case !heard.Load():
 			return nil, nil, nil, refused, ErrNoAnswer
+		case noStart && (refused || len(answered) > 0):
+			return nil, nil, nil, refused, ErrNoStartPage
 		}
 		return nil, nil, nil, refused, ErrUnavailable
 	}
@@ -1007,9 +1016,11 @@ func (s *Store) Keep(keep func(userID string) bool) {
 
 // Forget deletes the member's copy and paths, as Keep does, but keeps whether they opened
 // the start page and since when the app refuses it, which decide whether the copy their
-// phones hold goes (see replay) and tell nothing of what any one device opened. They have
-// no copy until they open the app again. The member's file is replaced in one write, so a
-// crash leaves the old one or the new one, and a build under way keeps nothing.
+// phones hold goes (see replay). That record may be the moved device's alone (all of the
+// member's was, when it was their only device), so it tells their other devices at most
+// that one of theirs opened the start page, and when. They have no copy until they open
+// the app again. The member's file is replaced in one write, so a crash leaves the old
+// one or the new one, and a build under way keeps nothing.
 func (s *Store) Forget(userID string) {
 	s.mu.Lock()
 	s.loadLocked()
@@ -1039,7 +1050,9 @@ func (s *Store) Forget(userID string) {
 
 // forgotten is a member Forget left only their start page's record, who hasn't opened the
 // app since: Keep keeps them, as it doesn't a member who hasn't opened the app lately,
-// until the record ages out (see trim).
+// until the record ages out (see trim). So is a member whose only record is a 2xx GET of /
+// that no app page sent (Ovenlight's own, or a script's through the proxy), harmlessly,
+// since they have no copy.
 func (m *member) forgotten() bool {
 	return m.LastOpened.IsZero() && len(m.Requests) == 1 && m.Requests[0].Path == "/" && m.Requests[0].Opened
 }
