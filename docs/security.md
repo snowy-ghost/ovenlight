@@ -621,7 +621,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
   in a tailnet shared with other admins, any of them could collect the proof, along with
   the push address, grant and sleep alert settings the phone sends with it. The relay
-  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day.  Each
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
   phone a message reaches counts once, across all of the owner's apps and computers, a
   sleep alert's all-clear included. So that no one app takes the whole day, each
   connector holds each of its apps to 1,000 phones in any 24 hours
@@ -891,6 +891,12 @@ start serves nothing, so `status` lists the apps as `not running`, and one refus
 reload keeps the list it last loaded. `publish` and `unpublish` still save into the
 folder where they can, then print the refusal. Once the folder is yours alone, publish
 again or restart the connector so it loads the list. The folders above it aren't checked.
+A folder that wasn't there when the connector checked it, but holds the list or your API
+credential by the time it reads them, is refused too
+(`appeared after the connector checked it`): another account that can write into the
+folder above could move a folder of its own in at that moment. A folder the connector
+makes for a first `publish` is there before the list loads, so a first run isn't
+affected.
 
 Your API credential sits in that folder too, so nothing reads it from a refused folder,
 and `auth set` refuses before it asks for the secret. While the folder is refused,
