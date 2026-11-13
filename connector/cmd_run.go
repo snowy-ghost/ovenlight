@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -311,10 +310,8 @@ func portHeldCheck(app App, status *controlReply, stateDir string, quote func(st
 	})
 	if beside {
 		return besideCopyCheck(app, *l, quote)
-	} else if l != nil && l.pid == 0 {
-		what, where = "another user's process", l.addr // Linux names no pid it can't look into
 	} else if l != nil {
-		what, where = fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid), l.addr
+		what, where = l.who(quote), l.addr
 	} else if len(all) == 0 && group == 0 && accepts("127.0.0.1", app.Port) {
 		// lsof can't see it, such as a process of another user: only the connector's copy
 		// can be ours.
@@ -346,15 +343,14 @@ func portHeldCheck(app App, status *controlReply, stateDir string, quote func(st
 // localhost: both copies run, sharing the app's data, and a browser on the computer
 // reaches that one.
 func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
-	what := fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
 	fix := "If it's the person's own copy, ask them to stop it (Ctrl-C in its terminal), since two copies share the data file; " +
 		"if it's a copy you started, stop it by that pid (never pkill by name)."
-	if l.pid == 0 { // Linux names no pid it can't look into
-		what, fix = "another user's process", "It isn't this user's to stop: ask the person who runs it to, since two copies share the data file."
+	if l.pid == 0 {
+		fix = "It isn't this user's to stop: ask the person who runs it to, since two copies share the data file."
 	}
 	return &Check{ID: "port-beside-copy", App: app.Slug, Status: statusWarn, Actor: actorAgent,
 		Message: fmt.Sprintf("%s also listens on %s beside the connector's copy of %s; a browser on this computer reaches it at localhost:%d",
-			what, l.addr, app.Name, app.Port),
+			l.who(quote), l.addr, app.Name, app.Port),
 		Fix: fix}
 }
 
@@ -369,14 +365,13 @@ func portChoiceCheck(app App, quote func(string) string) *Check {
 	_, others := appListeners(all)
 	if i := slices.IndexFunc(others, func(l listener) bool { return !l.loopback() && !airPlay(l) }); i >= 0 {
 		l := others[i]
-		what := fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
 		fix := "If it's an older copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal); if it's another program, move this app. "
-		if l.pid == 0 { // Linux names no pid it can't look into
-			what, fix = "another user's process", "It isn't this user's to stop: ask the person who runs it to, or move this app. "
+		if l.pid == 0 {
+			fix = "It isn't this user's to stop: ask the person who runs it to, or move this app. "
 		}
 		return &Check{ID: "port-choice", App: app.Slug, Status: statusFail, Actor: actorAgent, Fix: fix + otherPortFix(app),
 			Message: fmt.Sprintf("%s listens on %s too, which anyone on your network can reach without going through Ovenlight: if it's an older copy of %s, they can forge the identity headers (Ovenlight-User-Id, Ovenlight-Role) to it and reach the app's data",
-				what, l.addr, app.Name)}
+				l.who(quote), l.addr, app.Name)}
 	}
 	if app.Port != 5000 && app.Port != 7000 && !slices.ContainsFunc(others, airPlay) {
 		return nil

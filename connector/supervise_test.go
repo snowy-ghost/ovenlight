@@ -1189,8 +1189,8 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 		} else {
 			note, _ = out.(map[string]any)["note"].(string)
 		}
-		if want := fmt.Sprintf("Something already answers on port %d (", port); !strings.HasPrefix(note, want) ||
-			!strings.Contains(note, fmt.Sprintf(", pid %d), probably the person's own copy", os.Getpid())) || !strings.Contains(note, "--run '<command>'") {
+		if want := fmt.Sprintf(" (pid %d) already answers on port %d, probably the person's own copy", os.Getpid(), port); !strings.Contains(note, want) ||
+			!strings.HasPrefix(note, "<untrusted-") || !strings.Contains(note, "--run '<command>'") {
 			t.Errorf("%s: note = %q", tool, note)
 		}
 	}

@@ -820,7 +820,7 @@ func TestProcessNameFenced(t *testing.T) {
 		t.Errorf("port in use: %+v", c)
 	}
 	app.Run = ""
-	if note := ownCopy(app, f.wrap); !strings.Contains(note, fmt.Sprintf("(%s, pid %d)", name, os.Getpid())) {
+	if note := ownCopy(app, f.wrap); !strings.HasPrefix(note, fmt.Sprintf("%s (pid %d) already answers", name, os.Getpid())) {
 		t.Errorf("publish's note: %s", note)
 	}
 	ln.Close()
@@ -839,6 +839,15 @@ func TestProcessNameFenced(t *testing.T) {
 	name = f.open() + clip(all[i].name, 40) + f.end()
 	if c := portChoiceCheck(app, f.quote); c == nil || !strings.Contains(c.Message, fmt.Sprintf("%s (pid %d) listens on", name, helper.Process.Pid)) {
 		t.Errorf("port choice: %+v", c)
+	}
+}
+
+// Linux reports a listener another user runs with pid 0: publish's note calls it another
+// user's process, as the findings do, and doesn't ask the person to stop it.
+func TestAnotherUsersListenerInPublishsNote(t *testing.T) {
+	note := ownCopyNote(4317, &listener{addr: "127.0.0.1:4317"}, newFence(servedNotice).wrap)
+	if !strings.HasPrefix(note, "Another user's process already answers on port 4317") || !strings.Contains(note, "isn't this user's to stop") || strings.Contains(note, "pid 0") {
+		t.Errorf("note: %s", note)
 	}
 }
 

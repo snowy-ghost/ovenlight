@@ -261,14 +261,26 @@ func ownCopy(app App, quote func(string) string) string {
 		return ""
 	}
 	all, _ := listeners(app.Port)
-	what := ""
-	if l, _ := heldBy(all, func(int) bool { return false }); l != nil {
-		what = fmt.Sprintf(" (%s, pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
-	} else if len(all) > 0 {
+	l, _ := heldBy(all, func(int) bool { return false })
+	if l == nil && len(all) > 0 {
 		return ""
 	}
-	return fmt.Sprintf("Something already answers on port %d%s, probably the person's own copy: they stop it (Ctrl-C in its terminal) before running this, "+
-		"since the connector runs its own on the same port.", app.Port, what)
+	return ownCopyNote(app.Port, l, quote)
+}
+
+// ownCopyNote is ownCopy's note for l, what listens on port, or nil when lsof names
+// nothing there.
+func ownCopyNote(port int, l *listener, quote func(string) string) string {
+	if l != nil && l.pid == 0 {
+		return fmt.Sprintf("Another user's process already answers on port %d: it isn't this user's to stop, so the person asks whoever runs it to before running this, "+
+			"or the app moves to a port of its own, since the connector runs its own copy on the same port.", port)
+	}
+	what := "Something"
+	if l != nil {
+		what = l.who(quote)
+	}
+	return fmt.Sprintf("%s already answers on port %d, probably the person's own copy: they stop it (Ctrl-C in its terminal) before running this, "+
+		"since the connector runs its own on the same port.", what, port)
 }
 
 // personFixes makes the person's the findings this server, which runs no commands, can't

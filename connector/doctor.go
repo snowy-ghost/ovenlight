@@ -134,6 +134,15 @@ func (l listener) loopback() bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// who names the listener's process for a message: its name, quoted with quote, and pid,
+// or "another user's process" for pid 0, as Linux reports a process it can't look into.
+func (l listener) who(quote func(string) string) string {
+	if l.pid == 0 {
+		return "another user's process"
+	}
+	return fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
+}
+
 // parseListeners reads `lsof -F pcn` output: a listener for each process and address.
 func parseListeners(lsofOutput string) []listener {
 	var found []listener
