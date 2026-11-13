@@ -91,10 +91,10 @@ func appLogFolder(dir string) error {
 	if err == nil {
 		err = jsonfile.CheckUnreadable(dir)
 	}
-	if fix := accessListFix(err, dir, "-RN"); fix != "" {
-		err = fmt.Errorf("%w%s", err, fix)
+	if err != nil {
+		return refused(err, "", dir, "-RN")
 	}
-	return err
+	return nil
 }
 
 func appLogPath(stateDir, slug string) string {

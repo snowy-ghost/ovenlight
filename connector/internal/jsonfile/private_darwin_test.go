@@ -11,8 +11,9 @@ import (
 )
 
 // addEntry puts entry first in path's access list, as Finder's Sharing & Permissions
-// adds one, and removes the list when the test ends, since a deny entry can keep the owner
-// from removing the folder.
+// adds one, and removes the list when the test ends, even one that fails, since an entry
+// denying the owner can keep Go's own cleanup from removing the folder. Deny entries name
+// nobody where the test allows, so what they leave Go can remove.
 func addEntry(t *testing.T, path, entry string) {
 	t.Helper()
 	if out, err := exec.Command("/bin/chmod", "+a", entry, path).CombinedOutput(); err != nil {
@@ -42,7 +43,7 @@ func TestFolderChecksReadAccessLists(t *testing.T) {
 		{[]string{"everyone allow chown"}, 0},
 		{[]string{me.Username + " allow add_file,delete_child"}, 0},
 		{[]string{"everyone allow list,search,readattr,readextattr,readsecurity"}, -1},
-		{[]string{"everyone deny add_file,delete,delete_child"}, -1},
+		{[]string{"nobody deny add_file,delete,delete_child"}, -1},
 	} {
 		for _, sticky := range []bool{false, true} {
 			dir := t.TempDir()
@@ -99,11 +100,74 @@ func TestCheckPrivateReadsAccessLists(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal for entry 0", p, err)
 		}
 	}
-	for _, entry := range []string{"everyone allow search", "everyone deny read"} {
+	for _, entry := range []string{"everyone allow search", "nobody deny read"} {
 		dir := t.TempDir()
 		addEntry(t, dir, entry)
 		if err := CheckUnreadable(dir); err != nil {
 			t.Errorf("%s: %v", entry, err)
 		}
+	}
+}
+
+// A list the owner can't read, which an entry denying them readsecurity hides, is refused
+// by every check, on the open folder and by path, for a folder and a file: no one can
+// tell who else has access. A folder under a parent that denies searching isn't refused
+// for its list, since it's the lookup that fails.
+func TestHiddenListsAreRefused(t *testing.T) {
+	dir := t.TempDir()
+	addEntry(t, dir, "everyone deny readsecurity")
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	if err := Save(file, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, file, "everyone deny readsecurity")
+	for name, check := range map[string]func() error{
+		"CheckFolderOf":   func() error { return CheckFolderOf(dir, os.Getuid()) },
+		"CheckParentOf":   func() error { return CheckParentOf(dir, os.Getuid()) },
+		"CheckUnreadable": func() error { return CheckUnreadable(dir) },
+		"CheckPrivate":    func() error { return CheckPrivate(file) },
+		"OpenFolderOf": func() error {
+			f, err := OpenFolderOf(dir, os.Getuid())
+			if err == nil {
+				f.Close()
+			}
+			return err
+		},
+	} {
+		path := dir
+		if name == "CheckPrivate" {
+			path = file
+		}
+		err := check()
+		if listErr := (*AccessListError)(nil); !errors.As(err, &listErr) || !listErr.Hidden || !errors.Is(err, ErrNotPrivate) ||
+			err.Error() != path+" hides its access list, so the connector can't read who else has access to it" {
+			t.Errorf("%s: %v, want a refusal for a hidden list", name, err)
+		}
+	}
+	parent := t.TempDir()
+	inner := filepath.Join(parent, "inner")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, parent, "everyone deny search")
+	err := CheckFolderOf(inner, os.Getuid())
+	exec.Command("/bin/chmod", "-N", parent).Run() // at once, since Go alone can't remove what it holds
+	if !errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrNotPrivate) {
+		t.Errorf("under a parent that denies searching: %v, want the lookup's error", err)
+	}
+}
+
+// A link in a folder whose access list lets others write into it is one another account
+// could replace, as in a folder others can write into by its mode. The uid passed stands
+// in for another account's, so the test's own link counts as theirs.
+func TestCheckParentOfReadsTheListAboveALink(t *testing.T) {
+	above := t.TempDir()
+	link := filepath.Join(above, "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, above, "everyone allow add_file,delete_child")
+	if err := CheckParentOf(link, os.Getuid()+1); err == nil || err.Error() != link+" is a link another account could point somewhere else" {
+		t.Errorf("%v, want the link refused", err)
 	}
 }

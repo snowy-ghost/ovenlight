@@ -218,3 +218,32 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 		t.Errorf("%v, want %s", err, want)
 	}
 }
+
+// A folder or credential file whose list the connector is refused reading is refused in
+// two sentences: what it can't tell, and the command that clears the list, which the
+// owner can run, after which each check passes.
+func TestHiddenListsNameTheirFix(t *testing.T) {
+	d, _ := testDaemon(t)
+	creds, configDir := credentialsPath(d.configPath), filepath.Dir(d.configPath)
+	state := t.TempDir()
+	hidden := func(path string) string {
+		return path + ` hides its access list, so the connector can't read who else has access to it. chmod -N "` + path + `" removes the list`
+	}
+	for _, c := range []struct {
+		path  string
+		check func() error
+	}{
+		{configDir, func() error { _, err := configFolderPrivate(d.configPath); return err }},
+		{state, func() error { return stateFolderPrivate(state) }},
+		{creds, func() error { _, err := loadCredentials(d.configPath); return err }},
+	} {
+		addEntry(t, c.path, "everyone deny readsecurity")
+		if err := c.check(); err == nil || err.Error() != hidden(c.path) {
+			t.Errorf("%v, want %s", err, hidden(c.path))
+		}
+		runAdvice(t, "-N", c.path)
+		if err := c.check(); err != nil {
+			t.Errorf("after the advice: %v", err)
+		}
+	}
+}

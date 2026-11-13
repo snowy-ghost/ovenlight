@@ -28,7 +28,7 @@ func LabeledPrivate(string) bool { return true }
 func CheckPrivate(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return err
+		return hiddenOr(path, err)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("%s is readable by other users (mode %v)", path, info.Mode().Perm())
@@ -38,12 +38,19 @@ func CheckPrivate(path string) error {
 
 // CheckUnreadable refuses, on macOS, a file or folder whose access list lets other
 // accounts read it, or the files a folder will hold, which take its inheritable entries
-// whatever their modes. It judges no mode, and elsewhere refuses nothing.
-func CheckUnreadable(path string) error {
-	if i := listEntry(path, nil, true); i >= 0 {
-		return &AccessListError{Path: path, Entry: i, verb: "read"}
+// whatever their modes, or one whose list it is refused reading. It judges no mode, and
+// elsewhere refuses nothing.
+func CheckUnreadable(path string) error { return listRefusal(path, nil, true) }
+
+// hiddenOr is the refusal of path for a list it hides, which on macOS refuses the owner
+// a stat too, if that's what err, a stat's failure, is from, and otherwise err.
+func hiddenOr(path string, err error) error {
+	if errors.Is(err, os.ErrPermission) {
+		if hidden := listRefusal(path, nil, false); hidden != nil {
+			return hidden
+		}
 	}
-	return nil
+	return err
 }
 
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into, by its
@@ -54,14 +61,14 @@ func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, fal
 
 // CheckParentOf refuses a folder where another account could rename what uid makes in it:
 // as CheckFolderOf, but root may own it, and its mode may let others write into it with
-// the sticky bit set, as in /tmp, where only an entry's owner can rename it. On the path of an absolute
-// dir, it also refuses a link in a folder others can write into unless uid or root owns the
-// link, as in a sticky folder, where only the link's owner can replace it. Linux's
-// fs.protected_symlinks, where it's on, stops uid following such a link there, and macOS has
-// no such guard. It doesn't catch a link or folder of uid's inside a folder others can write
-// into without the sticky bit, or inside another account's folder, where that account could
-// replace it: refusing those would refuse honest layouts, such as a volume mounted to ignore
-// ownership.
+// the sticky bit set, as in /tmp, where only an entry's owner can rename it. On the path
+// of an absolute dir, it also refuses a link in a folder others can write into, by its
+// mode or its access list, unless uid or root owns the link, as in a sticky folder, where
+// only the link's owner can replace it. Linux's fs.protected_symlinks, where it's on,
+// stops uid following such a link there, and macOS has no such guard. It doesn't catch a
+// link or folder of uid's inside a folder others can write into without the sticky bit,
+// or inside another account's folder, where that account could replace it: refusing those
+// would refuse honest layouts, such as a volume mounted to ignore ownership.
 func CheckParentOf(dir string, uid int) error {
 	for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
 		info, err := os.Lstat(p)
@@ -69,7 +76,8 @@ func CheckParentOf(dir string, uid int) error {
 			continue
 		}
 		up, err := os.Stat(filepath.Dir(p))
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid && st.Uid != 0 && (err != nil || up.Mode().Perm()&0o022 != 0) {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid && st.Uid != 0 &&
+			(err != nil || up.Mode().Perm()&0o022 != 0 || listRefusal(filepath.Dir(p), nil, false) != nil) {
 			return notPrivate(fmt.Sprintf("%s is a link another account could point somewhere else", p))
 		}
 	}
@@ -101,7 +109,7 @@ func OpenFolderOf(dir string, uid int) (*os.File, error) {
 func checkFolder(dir string, uid int, parent bool) error {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return err
+		return hiddenOr(dir, err)
 	}
 	return checkFolderInfo(dir, nil, info, uid, parent)
 }
@@ -116,16 +124,16 @@ func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent b
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
 		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
-	if i := listEntry(dir, f, false); i >= 0 {
-		return &AccessListError{Path: dir, Entry: i, verb: "write into"}
+	if err := listRefusal(dir, f, false); err != nil {
+		return err
 	}
 	if parent && info.Mode()&os.ModeSticky != 0 {
 		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
 		return notPrivate(fmt.Sprintf("%s is a folder other users can write into (mode %v)", dir, perm))
-	} else if perm&0o020 != 0 && namedWriters(dir, f) {
-		return &AccessListError{Path: dir, Entry: -1, verb: "write into"}
+	} else if perm&0o020 != 0 {
+		return namedWriters(dir, f)
 	}
 	return nil
 }

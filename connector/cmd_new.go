@@ -261,7 +261,7 @@ func starterFolderRefused(err error, dir string) error {
 	if !errors.Is(err, jsonfile.ErrNotPrivate) {
 		return err
 	}
-	return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir%s", err, accessListFix(err, dir, "-N"))
+	return refused(err, ", so they could change the app's code: choose another name, or another folder with --dir", dir, "-N")
 }
 
 // makeStarterParent makes the starter's parent folder and any missing above it, after
@@ -284,7 +284,7 @@ func makeStarterParent(parent string) error {
 		missing, parent = append(missing, parent), up
 	}
 	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); errors.Is(err, jsonfile.ErrNotPrivate) {
-		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir%s", err, accessListFix(err, parent, ""))
+		return refused(err, ", so they could change the app's code: choose another folder with --dir", parent, "")
 	} else if err != nil {
 		return err
 	}

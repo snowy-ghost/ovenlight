@@ -24,15 +24,20 @@ func (e notPrivate) Error() string      { return string(e) }
 func (notPrivate) Is(target error) bool { return target == ErrNotPrivate }
 
 // AccessListError is a check's refusal of Path for what its access list lets other
-// accounts do, which its mode bits don't show. On macOS, Entry is the number ls -le gives
-// the first entry it refused for, and on Linux -1.
+// accounts do, which its mode bits don't show, or for a list the connector is refused
+// reading (Hidden), which could let them do anything. Entry is the number ls -le gives the
+// first entry it refused for, on macOS, and otherwise -1.
 type AccessListError struct {
-	Path  string
-	Entry int
-	verb  string
+	Path   string
+	Entry  int
+	Hidden bool
+	verb   string
 }
 
 func (e *AccessListError) Error() string {
+	if e.Hidden {
+		return e.Path + " hides its access list, so the connector can't read who else has access to it"
+	}
 	return e.Path + " has an access list that lets other accounts " + e.verb + " it"
 }
 

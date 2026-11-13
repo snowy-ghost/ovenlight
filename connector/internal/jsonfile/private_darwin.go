@@ -29,33 +29,57 @@ const (
 	filesecMagic  = 0x012cc16d // KAUTH_FILESEC_MAGIC
 )
 
-// listEntry is the number ls -le gives the first allow entry in path's access list, or
-// f's when f isn't nil, that grants anyone, whatever its inherit flags, a right in
-// writeRights, or with read in readRights, or -1. It doesn't map an entry back to the owner, which no call short of
-// the directory service does, so an entry naming them counts too. A list it can't read
-// counts as none, leaving the mode bits to decide.
-func listEntry(path string, f *os.File, read bool) int {
-	attrs := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_EXTENDED_SECURITY}
+// listRefusal is the AccessListError for path's access list, or f's when f isn't nil, or
+// nil. It refuses for the first allow entry that grants anyone, whatever its inherit flags,
+// a right in writeRights, or with read in readRights. It doesn't map an entry back to the
+// owner, which no call short of the directory service does, so an entry naming them
+// counts too. It refuses a list the connector is refused reading, as an entry denying
+// the owner readsecurity hides it. Any other failure counts as no list, leaving the mode
+// bits to decide, and so does a refused path that can't be looked up either, which a
+// parent that denies searching causes.
+func listRefusal(path string, f *os.File, read bool) error {
 	buf := make([]byte, 4096) // a list holds 128 entries at most: 3116 bytes with its header
-	get := func(call, arg uintptr) (errno syscall.Errno) {
-		_, _, errno = unix.Syscall6(call, arg, uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), unix.FSOPT_PACK_INVAL_ATTRS, 0)
+	errno := getattrlist(path, f, unix.ATTR_CMN_EXTENDED_SECURITY, buf)
+	if (errno == syscall.EACCES || errno == syscall.EPERM) && (f != nil || getattrlist(path, nil, unix.ATTR_CMN_OBJTYPE, buf) == 0) {
+		return &AccessListError{Path: path, Entry: -1, Hidden: true}
+	} else if errno != 0 {
+		return nil
+	}
+	rights, verb := uint32(writeRights), "write into"
+	if read {
+		rights, verb = readRights, "read"
+	}
+	if i := firstEntry(buf, rights); i >= 0 {
+		return &AccessListError{Path: path, Entry: i, verb: verb}
+	}
+	return nil
+}
+
+// getattrlist reads the common attributes in want, and which it returned, into buf: of
+// f when f isn't nil, else of path.
+func getattrlist(path string, f *os.File, want uint32, buf []byte) (errno syscall.Errno) {
+	attrs := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: unix.ATTR_CMN_RETURNED_ATTRS | want}
+	if f != nil {
+		conn, err := f.SyscallConn()
+		if err == nil {
+			err = conn.Control(func(fd uintptr) {
+				_, _, errno = unix.Syscall6(unix.SYS_FGETATTRLIST, fd, uintptr(unsafe.Pointer(&attrs)),
+					uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), unix.FSOPT_PACK_INVAL_ATTRS, 0)
+			})
+		}
+		if err != nil {
+			return syscall.EINVAL
+		}
 		return errno
 	}
-	errno := syscall.EINVAL
-	if f != nil {
-		if conn, err := f.SyscallConn(); err == nil {
-			conn.Control(func(fd uintptr) { errno = get(unix.SYS_FGETATTRLIST, fd) })
-		}
-	} else if p, err := unix.BytePtrFromString(path); err == nil {
-		errno = get(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(p)))
+	p, err := unix.BytePtrFromString(path)
+	if err != nil {
+		return syscall.EINVAL
 	}
-	if errno != 0 {
-		return -1
-	}
-	if read {
-		return firstEntry(buf, readRights)
-	}
-	return firstEntry(buf, writeRights)
+	// Each pointer is converted in the call's arguments, which keeps what it points to alive.
+	_, _, errno = unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&attrs)),
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), unix.FSOPT_PACK_INVAL_ATTRS, 0)
+	return errno
 }
 
 // firstEntry reads getattrlist's answer in buf: its length, the attributes returned, then

@@ -128,10 +128,10 @@ func configFolderPrivate(configPath string) (missing bool, err error) {
 	dir := filepath.Dir(configPath)
 	err = jsonfile.CheckFolderOf(dir, os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, configFolderError{fmt.Errorf("%w%s%s", err, configFolderAdvice, accessListFix(err, dir, "-RN"))}
+		return false, configFolderError{refused(err, configFolderAdvice, dir, "-RN")}
 	} else if err == nil {
 		if err := jsonfile.CheckUnreadable(dir); err != nil {
-			return false, configFolderError{fmt.Errorf("%w, so another account could read your API credential: make the folder yours alone, or choose another with --config%s", err, accessListFix(err, dir, "-RN"))}
+			return false, configFolderError{refused(err, ", so another account could read your API credential: make the folder yours alone, or choose another with --config", dir, "-RN")}
 		}
 	}
 	afterConfigCheck()
@@ -178,19 +178,25 @@ func (e configFolderError) Unwrap() error { return e.error }
 
 const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
 
-// accessListFix ends err, a refusal for what an access list lets other accounts do (see
-// jsonfile.AccessListError), with the command that shows the list and the one that
-// removes what err refused from dir. chmod's flags are -RN for dir's list and every one in
-// it, since files made there keep what they inherited, -N for dir's alone, or "" for the
-// one entry err names. Linux takes chmod g-w alone, since the group bits mask every named
-// entry and the tools that show a list aren't always installed.
-// It's "" for any other err.
-func accessListFix(err error, dir, flags string) string {
+// refused ends err, a folder check's refusal, with advice, which starts ", so", and for
+// an access list (see jsonfile.AccessListError) the command that shows the list and the
+// one that removes what err refused from dir. chmod's flags are -RN for dir's list and
+// every one in it, since files made there keep what they inherited, -N for dir's alone, or
+// "" for the one entry err names. Linux takes chmod g-w alone, since the group bits mask
+// every named entry and the tools that show a list aren't always installed. A list the
+// connector is refused reading takes no advice, since what it lets others do is unknown,
+// only, on macOS, the command that removes it, which its owner can run.
+func refused(err error, advice, dir, flags string) error {
 	var e *jsonfile.AccessListError
-	if !errors.As(err, &e) {
-		return ""
-	} else if runtime.GOOS == "linux" { // only a named entry the group bits let write
-		return fmt.Sprintf(". chmod g-w %s takes write from every named entry", shellQuote(e.Path))
+	switch {
+	case !errors.As(err, &e):
+		return fmt.Errorf("%w%s", err, advice)
+	case e.Hidden && runtime.GOOS == "darwin":
+		return fmt.Errorf("%w. chmod -N %s removes the list", err, shellQuote(e.Path))
+	case e.Hidden:
+		return err
+	case runtime.GOOS == "linux": // only a named entry the group bits let write
+		return fmt.Errorf("%w%s. chmod g-w %s takes write from every named entry", err, advice, shellQuote(e.Path))
 	}
 	fix := fmt.Sprintf("chmod %s %s removes the folder's list", flags, shellQuote(dir))
 	switch flags {
@@ -199,7 +205,7 @@ func accessListFix(err error, dir, flags string) string {
 	case "":
 		fix = fmt.Sprintf("chmod '-a#' %d %s removes entry %d", e.Entry, shellQuote(dir), e.Entry)
 	}
-	return fmt.Sprintf(". ls -led %s shows the list, and %s", shellQuote(e.Path), fix)
+	return fmt.Errorf("%w%s. ls -led %s shows the list, and %s", err, advice, shellQuote(e.Path), fix)
 }
 
 // appCommand is an app's command and the directory it runs in, as the commands file

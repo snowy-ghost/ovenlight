@@ -932,10 +932,10 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // in its files would take an inheritable entry whatever their modes.
 func stateFolderPrivate(stateDir string) error {
 	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
-		return stateFolderError{fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state%s", err, accessListFix(err, stateDir, "-RN"))}
+		return stateFolderError{refused(err, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state", stateDir, "-RN")}
 	}
 	if err := jsonfile.CheckUnreadable(stateDir); err != nil {
-		return stateFolderError{fmt.Errorf("%w, so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state%s", err, accessListFix(err, stateDir, "-RN"))}
+		return stateFolderError{refused(err, ", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state", stateDir, "-RN")}
 	}
 	return nil
 }

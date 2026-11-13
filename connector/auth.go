@@ -62,8 +62,8 @@ func loadCredentials(configPath string) (tsapi.Credentials, error) {
 	if missing && !errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Credentials{}, madeAfterCheck(configPath)
 	}
-	if fix := accessListFix(err, filepath.Dir(configPath), "-RN"); fix != "" {
-		err = fmt.Errorf("%w%s", err, fix) // the folder's list too, which a new credential would take
+	if errors.As(err, new(*jsonfile.AccessListError)) {
+		err = refused(err, "", filepath.Dir(configPath), "-RN") // the folder's list too, which a new credential would take
 	}
 	return creds, err
 }
