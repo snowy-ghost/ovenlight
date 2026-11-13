@@ -310,7 +310,7 @@ class OpenPageTests {
             val draft = onMain { FeedbackDraft(screenshot = null, pageURL = null).apply { note.setTextAndPlaceCursorAtEnd("The list stops scrolling.") } }
             onMain {
                 page.feedback.value = draft
-                model.openNotification(sealed)
+                model.openNotification(sealed, null)
             }
             Thread.sleep(2_000)
             assertEquals("the app with the note stays open", app.id, onMain { model.router.openApp.value?.id })

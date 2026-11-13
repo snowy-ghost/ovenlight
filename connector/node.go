@@ -196,7 +196,7 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 	n.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	n.proxy = &httputil.ReverseProxy{
 		Rewrite:        n.rewrite,
-		ModifyResponse: n.recordForCopy,
+		ModifyResponse: n.answer,
 		FlushInterval:  -1, // stream: server-sent events and long polls must not buffer
 		Transport: &http.Transport{
 			DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,

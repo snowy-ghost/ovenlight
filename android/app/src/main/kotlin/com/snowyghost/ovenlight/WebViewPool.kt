@@ -53,6 +53,12 @@ class WebViewPool(
     /** Set once at launch: an app that gives up on its computer asks the mailbox for a copy. */
     var mailbox: MailboxRefresh? = null
 
+    /** A tapped page's app node answered that it's another (AppModel.otherNode). */
+    var otherNode: (WebApp) -> Unit = {}
+
+    /** Waits out a change of the app's node under way (PushRegistration.afterNodeChange), before a page's first load. */
+    var afterNodeChange: suspend (WebApp) -> Unit = {}
+
     /** The app on screen, unlocked; its page may download, capture and answer dialogs. */
     var onScreen: UUID? = null
         set(value) {

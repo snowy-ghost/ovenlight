@@ -167,6 +167,7 @@ testPushKeysStayOnThisDevice  # iPhone only: Keychain accessibility. Android kee
 testATextFileTooLongToReadWholeIsUnread  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
 testATextFileTooLongToReadWholeIsTooLongToSend  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
 testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so PushSeen's record in the app's preferences never leaves the phone
+testANewWindowDuringATapLeavesItsOtherNodeCounted # iPhone only: WebKit's response callback carries no request, so the node the load named is kept from its action, while Android reads each answer's own request (testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing)
 EOF
 }
 

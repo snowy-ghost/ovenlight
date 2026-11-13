@@ -558,6 +558,8 @@ enum ConnectorError: String {
     case unknownCaller = "unknown_caller"
     case rateLimited = "rate_limited"
     case tooLarge = "too_large"
+    /// A request named another app node than the one that answered (`WebCoordinator.nodeHeader`).
+    case otherNode = "other_node"
     case unavailable
 
     static let header = "Ovenlight-Error"

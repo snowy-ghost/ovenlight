@@ -12,6 +12,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -57,7 +58,10 @@ class AppPage(
     private val copyBefore: ShownCopy? = null,
 ) {
     /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
-    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
+    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?, val tap: PinnedTap? = null)
+
+    /** A tapped notification's page (its address without the fragment) and the app node it may load from alone (see [open]). */
+    data class PinnedTap(val page: String, val node: String)
 
     /** The app as the pool last handed this page out, so a rename since then reaches the copy's own words (see [WebViewPool.page]). */
     var app = app
@@ -237,6 +241,12 @@ class AppPage(
      * a page lost to a failed load picks up (see [failed]).
      */
     private var firstPage: String? = null
+
+    /**
+     * The page a tapped notification opens, which loads only from the app node its message was
+     * posted for, and never from the cache, until a live load of it has finished (see [load]).
+     */
+    private var pinnedTap: PinnedTap? = null
 
     /** The address of the latest live page a GET loaded, where a page lost to a failed load goes back to (see [failed]). */
     private var livePage: String? = null
@@ -533,6 +543,8 @@ class AppPage(
 
     /** Waits for the node, then probes this app's host until it answers or time runs out. */
     private suspend fun runGate() {
+        // Nothing loads from a new app node while the old one's data is kept.
+        pool.afterNodeChange(app)
         // A refused route has no way in; a shared app's always has its owner's node.
         if (node == null) {
             if (app.isShared) pool.guests.collectOrphans()
@@ -541,6 +553,7 @@ class AppPage(
         // The page before this one showed its copy, and this one goes on from there.
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
+            pinnedTap = copyBefore.tap
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
                 // A page on screen came on before its copy opened, when appeared() had nothing to
                 // do, so it runs now. Off screen, only a copy that looks by itself looks, as in
@@ -736,17 +749,36 @@ class AppPage(
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
             reload && firstPage == null && current != null && !onShare -> view.reload()
-            else -> view.loadUrl(firstPage ?: app.startURL.toString())
+            else -> load(firstPage ?: app.startURL.toString())
         }
     }
 
     /**
-     * Opens a page of the app, as a notification's tap asks: at once over a live page, or as the
-     * first load when none has loaded. Over a copy, the copy shows the page when it holds it,
-     * and the live app picks up there, unless the person moves on from there.
+     * Loads [url], the tapped page from its app node alone ([pinnedTap]): `Ovenlight-Node` names
+     * the node, whose connector refuses a request for another (409 `other_node`), and the cache is
+     * skipped, where a page from another node could wait.
      */
-    fun open(url: String) {
+    private fun load(url: String) {
+        val tap = pinnedTap?.takeIf { it.page == withoutFragment(url) } ?: return view.loadUrl(url)
+        view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        view.loadUrl(url, mapOf(NODE_HEADER to tap.node))
+    }
+
+    /** The tapped page loaded, or went: loads go as ever. */
+    private fun endTap() {
+        if (pinnedTap == null) return
+        pinnedTap = null
+        view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+    }
+
+    /**
+     * Opens a page of the app, as a notification's tap asks, from the app node [node] alone: at once
+     * over a live page, or as the first load when none has loaded. Over a copy, the copy shows the
+     * page when it holds it, and the live app picks up there, unless the person moves on from there.
+     */
+    fun open(url: String, node: String) {
         firstPage = url
+        pinnedTap = PinnedTap(withoutFragment(url), node)
         if (!loaded.value) return
         if (copyMade.value == null) return loadStart()
         val keepWarm = keepWarm ?: return
@@ -776,11 +808,11 @@ class AppPage(
         clearingLate = false
         val document = withoutFragment(url)
         val current = view.url
-        if (current == null || withoutFragment(current) != document) return view.loadUrl(url)
+        if (current == null || withoutFragment(current) != document) return load(url)
         if (current != document) dropFragment()
         if (destroyed) return
         if (keepFragment && url != document) fragmentAfterLoad = url
-        view.loadUrl(document)
+        load(document)
     }
 
     /** Takes the fragment off the address on screen, without a navigation. */
@@ -1354,6 +1386,9 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            // Only the tapped page skips the cache ([load]): any other goes as ever, the tap still
+            // pinned or not, Back and history.back() included, which shouldOverrideUrlLoading never sees.
+            if (url?.let(::withoutFragment) != pinnedTap?.page) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
             if (shareStarted && !shareCommitted) shareLanding = true
             shareCommitted = shareStarted
             val empty = url?.let(::withoutFragment) == clearingPage
@@ -1441,6 +1476,8 @@ class AppPage(
                     if (returnTo != null) mutableBackLive.value += 1
                     returnTo = null
                     firstPage = null
+                    // Its redirects included.
+                    if (item?.originalUrl?.let(::withoutFragment) == pinnedTap?.page) endTap()
                     keepWarm?.refreshIfDue()
                 } else if (copyLanding == null) {
                     copyLanding = url
@@ -1467,6 +1504,17 @@ class AppPage(
             // The copy's own 404 and 503 are its answers, not the computer's.
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
+            // The tapped page's node is another: nothing of it loads, and the host's node changed. Its
+            // reload too, which WebView sends with the tap's header after the tap ended. Only for a load
+            // that named a node: an app's own answer carries one through an older connector.
+            val namedNode = request.requestHeaders?.keys?.any { it.equals(NODE_HEADER, ignoreCase = true) } == true
+            if (namedNode && response.statusCode == 409 && header?.trim() == ConnectorError.OtherNode.code) {
+                navigationFailed = true
+                view.stopLoading()
+                endTap()
+                firstPage = null
+                return pool.otherNode(app)
+            }
             val down = AppLoadGate.appIsDown(response.statusCode, header)
             if (down) shareLoadFailed()
             if (!loaded.value && down) {
@@ -1496,7 +1544,7 @@ class AppPage(
             failShare()
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
-            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
+            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo, pinnedTap) }
             // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
             pool.rendererEnds.ended(app.id, seen = edges.visible)
             if (isDownloading && !shown) {
@@ -1513,6 +1561,9 @@ class AppPage(
 
     companion object {
         private const val MAX_FAILED_LOADS = 2
+
+        /** Names the app node a request is only for, by its stable ID (connector's nodeHeader). */
+        const val NODE_HEADER = "Ovenlight-Node"
 
         /** Can't Reach's words for [app], which on a node Tailnet Lock keeps out say how to let it in. */
         fun cantReachDetail(app: WebApp, node: MembershipNode?) = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)

@@ -264,6 +264,19 @@ enum PushRendering {
         return nil
     }
 
+    /// Where the app saves the app node each host is pinned to (`NodePins`), which the
+    /// extension reads to say on each notification it opens which node it came for.
+    static let pinsGroup = "group.com.snowyghost.ovenlight"
+    static let pinsKey = "pilotLight.nodePins"
+    static var pinStore: UserDefaults { UserDefaults(suiteName: pinsGroup) ?? .standard }
+
+    /// The stable ID of the app node `host` is pinned to in `store`. Only the ID is read, so
+    /// the extension needs nothing else of the pins.
+    static func pinnedNode(of host: String, in store: UserDefaults) -> String? {
+        guard let data = store.data(forKey: pinsKey), let pins = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (pins[PushKeys.normalized(host)] as? [String: Any])?["id"] as? String
+    }
+
     /// Where a tap on a notification opens: the app and page its sealed message names, once
     /// that app's own key opens it. A host or path the relay could add in the clear counts
     /// for nothing, so a relay can't choose what a tap opens.
@@ -308,9 +321,11 @@ enum PushRendering {
     /// delivered when it can't be (no key yet, before the first unlock, or a message from
     /// a newer connector). That one comes quietly and opens nothing: anyone holding this
     /// iPhone's token, a subscriber it once took notifications from among them, could send
-    /// it. The sealed form stays with a message that opens, for a tap to open again.
+    /// it. The sealed form stays with a message that opens, for a tap to open again, and with
+    /// an app's message the app node its host was pinned to as its key opened it (`node`), the
+    /// only one its tap opens a page from.
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
-                        now: Date) -> UNNotificationContent {
+                        now: Date, node: (String) -> String? = { _ in nil }) -> UNNotificationContent {
         guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys) else {
             return unopened(delivered)
         }
@@ -336,6 +351,7 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if let key { content.userInfo["key"] = key }
+        if message.kind == "app", let host = message.host, let pinned = node(host) { content.userInfo["n"] = pinned }
         // An app this iPhone muted, whose connector sent before it heard or sends anyway: iOS
         // lets the extension hold back no notification, so it comes with no banner or sound.
         let muted = message.kind == "app" && keys.contains { $0.muted && $0.account == message.host.map(PushKeys.account) }

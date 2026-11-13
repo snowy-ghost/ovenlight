@@ -65,6 +65,11 @@ const (
 	whoamiPath   = "/__ovenlight/whoami"
 )
 
+// nodeHeader names the app node, by its stable ID, that a phone's request is only for: a
+// notification's tap, whose path only the node its push key was made for may serve. Like
+// every Ovenlight-* header it stops here.
+const nodeHeader = "Ovenlight-Node"
+
 // identify asks the tailnet who is calling and decides their role for this app.
 func (n *appNode) identify(r *http.Request) (caller, bool) {
 	c, ok := n.whois(r)
@@ -199,6 +204,19 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		textError(rec, http.StatusForbidden, codeOwnerOnly, "This app is private to its owner.")
 		return
 	}
+	// Until the node has read its own ID it can't tell another's, and answers as an app still
+	// starting: a 409 would have the phone wipe the app's data for nothing.
+	if node, ok := r.Header[nodeHeader]; ok {
+		self := n.deviceID()
+		switch {
+		case len(node) != 1 || node[0] == "" || self != "" && node[0] != self:
+			textError(rec, http.StatusConflict, codeOtherNode, "This request is for another app node.")
+			return
+		case self == "":
+			textError(rec, http.StatusServiceUnavailable, codeUnavailable, "This app's computer is still starting.")
+			return
+		}
+	}
 
 	switch r.URL.Path {
 	case feedbackPath:
@@ -244,6 +262,17 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.share = r.Header.Get(shareHeader) != ""
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+	stripOwnAnswerHeaders(rec.Header()) // the app's trailers, copied in after the body
+}
+
+// answer is the proxy's ModifyResponse, for every final answer the app makes, a WebSocket
+// upgrade's included: the phone gets none of the connector's own names from the app, and
+// recordForCopy notes it. Its trailers go unannounced here and are stripped after
+// ServeHTTP, a 1xx before it in statusRecorder.WriteHeader.
+func (n *appNode) answer(resp *http.Response) error {
+	stripOwnAnswerHeaders(resp.Header)
+	stripOwnAnswerHeaders(resp.Trailer)
+	return n.recordForCopy(resp)
 }
 
 // inOwnNamespace reports whether an app that routes on the raw path or the cleaned one,
@@ -303,8 +332,12 @@ type statusRecorder struct {
 	status int
 }
 
-// WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first.
+// WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first,
+// which carries none of the connector's own names from the app.
 func (s *statusRecorder) WriteHeader(code int) {
+	if code < 200 {
+		stripOwnAnswerHeaders(s.Header())
+	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}

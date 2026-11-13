@@ -3594,7 +3594,7 @@ final class RouterTests: XCTestCase {
         let router = Router(apps: { listed })
         let feedback = UUID()
         router.hold(feedback, true)
-        router.openNotification(host: notes.host, path: nil)
+        router.openNotification(host: notes.host, path: nil, node: nil)
         listed = []
         router.hold(feedback, false)
         XCTAssertNil(router.openApp)

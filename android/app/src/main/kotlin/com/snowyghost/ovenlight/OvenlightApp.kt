@@ -129,7 +129,7 @@ class AppModel(context: Context) {
     // No page before WebView is ready: the update screen holds every one back.
     val router = Router(
         isLocked = { lock.holdsLinks }, apps = { registry.apps }, webViewReady = { WebViewSetup.state.value == WebViewSetup.State.Ready }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
-        openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
+        openPage = { app, url, node -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url, node) },
         holdsScreen = { composer.value?.holdsLinks == true || openFeedback?.value?.holdsLinks == true },
     )
     val nodes = NodeManager(
@@ -156,8 +156,9 @@ class AppModel(context: Context) {
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
         log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession, forgetPage = router::forgetPage,
+        closePages = { guests.closePages(appsAt(it)) },
     )
-    private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim) { record ->
+    private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim, node = push::pinnedNode) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
     }
 
@@ -166,12 +167,12 @@ class AppModel(context: Context) {
     private val ledger = MailboxLedger(File(pilotLightFiles, "mailbox.json"))
     private val box = Mailbox(relay, relaySession, CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
 
+    private val webData = WebProfiles(context, discard = pool::discard, mailbox = box, forgetPush = { push.forget(it, registry.apps) })
     val registry: AppRegistry = AppRegistry(
-        ovenlight, session = nodes::fetch,
-        webData = WebProfiles(context, discard = pool::discard, mailbox = box, forgetPush = { push.forget(it, registry.apps) }),
+        ovenlight, session = nodes::fetch, webData = webData,
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
-    val guests = GuestManager(
+    val guests: GuestManager = GuestManager(
         nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = { app -> push.renew(app) { rekey -> mailbox.wipe(app, rekey) } },
         owesRemoval = push::owes, deviceRemoved = push::deviceRemoved,
     ).also { pool.guests = it }
@@ -360,24 +361,44 @@ class AppModel(context: Context) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
 
-    /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
-    fun openNotification(sealed: String) {
+    /**
+     * A tapped notification: the app its sealed message names, at its page from the app node [node]
+     * it was posted for, once a key opens it, and as a link waits for Send feedback.
+     */
+    fun openNotification(sealed: String, node: String?) {
         scope.launch {
-            push.openTap({ withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }, ::trusts) { host, path ->
-                afterFeedback(router.notification(host, path))
+            push.openTap({ withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }, node) { host, path, pinned ->
+                afterFeedback(router.notification(host, path, pinned))
             }
         }
     }
 
-    /** Holds each app's push key to the app node it was made for, at a read of [node] ([NodePins]). The hosts a tapped notification may open the page of. */
+    /** Holds each app's host to the app node it was pinned to, at a read of [node] ([NodePins]). */
     private suspend fun followNodes(node: MembershipNode, status: TailnetStatus): Set<String> =
-        push.followNodes(status, registry.apps.filter { !it.isStarter && nodes.node(it) === node }, mailbox::wipe)
+        push.followNodes(status, registry.apps.filter { !it.isStarter && nodes.node(it) === node }, ::wipeForNode)
 
-    /** Whether a loaded read of the node of [host]'s app, made from now on, keeps the host's key ([followNodes]): a tapped notification's page opens only then. */
-    private suspend fun trusts(host: String): Boolean {
-        val app = registry.apps.firstOrNull { !it.isStarter && Discovery.normalizedHost(it.host) == host } ?: return false
-        val status = NodePins.loadedRead(SystemClock::elapsedRealtime) { nodes.node(app)?.readStatus() } ?: return false
-        return host in followNodes(nodes.node(app) ?: return false, status)
+    /**
+     * What the phone kept from [app]'s host's old app node goes (PushRegistration.nodeChanged): every
+     * page at the host closes, each app's store loses what the old node's pages could replay
+     * ([WebProfiles.clearReplayed]) and its copy, which comes back from the new node at the next
+     * look, with the key made anew in between ([rekey]).
+     */
+    private suspend fun wipeForNode(app: WebApp, rekey: suspend () -> Unit) {
+        val sharing = appsAt(setOf(Discovery.normalizedHost(app.host)))
+        guests.closePages(sharing)
+        for (each in sharing) webData.clearReplayed(each.dataStoreID)
+        mailbox.wipe(app, rekey)
+    }
+
+    /** Every app at [hosts], each with pages of its own. */
+    private fun appsAt(hosts: Set<String>): List<WebApp> = registry.apps.filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }
+
+    /** A tapped page's node answered that it's another (AppPage): the host's node changed, and the app opens at its start page. */
+    private fun otherNode(app: WebApp) {
+        scope.launch {
+            push.nodeChanged(app, null, ::wipeForNode)
+            router.openNotification(app.host, null, null)
+        }
     }
 
     /**
@@ -421,6 +442,8 @@ class AppModel(context: Context) {
         nodes.openApp = { router.openOrOpening }
         nodes.onAnswered = { push.registerAll() }
         nodes.onStatus = { node, status -> followNodes(node, status) }
+        pool.otherNode = ::otherNode
+        pool.afterNodeChange = { push.afterNodeChange(it.host) }
         nodes.onLooked = { node, answered ->
             mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered)
             // A claim waiting for its computer goes on once the computer answers.
@@ -592,8 +615,8 @@ class Router(
     private val webViewReady: () -> Boolean = { true },
     /** Makes the app's page, so it loads while a screen closes before it opens. */
     private val prepare: (WebApp) -> Unit = {},
-    /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
-    private val openPage: (WebApp, String) -> Unit = { _, _ -> },
+    /** Opens a page of the app's, as a notification's tap asks, from the app node it names (see [openNotification]). */
+    private val openPage: (WebApp, String, node: String) -> Unit = { _, _, _ -> },
     private val now: () -> Long = SystemClock::elapsedRealtime,
     /** A sheet with work in it, which only a link's own hold lets go of. */
     private val holdsScreen: () -> Boolean = { false },
@@ -659,11 +682,14 @@ class Router(
      */
     private var pending: ((WebApp) -> Boolean)? = null
 
-    /** The page a tapped notification names, by host, for the app [pending] waits for. */
-    private var pendingPage: Pair<String, String>? = null
+    /** The page a tapped notification names, by host and the app node it's from, for the app [pending] waits for. */
+    private var pendingPage: TappedPage? = null
 
     /** A tapped notification's app and page while Send feedback holds it back ([notification]). */
-    private var heldPage: Pair<String, String?>? = null
+    private var heldPage: TappedPage? = null
+
+    /** A tapped notification's host, the page it names and the app node it's from ([AppPage.open]). */
+    private data class TappedPage(val host: String, val path: String?, val node: String?)
 
     /** When [pending] could first open, with Ovenlight unlocked: it waits [LINK_WAIT_MILLIS] from then. */
     private var waitingSince: Long? = null
@@ -825,31 +851,31 @@ class Router(
         }
         val app = apps.firstOrNull(wanted) ?: return
         pending = null
-        pendingPage?.let { page(it.second, app) }?.let { openPage(app, it) }
+        pendingPage?.let { tapped -> page(tapped.path, app)?.let { url -> tapped.node?.let { openPage(app, url, it) } } }
         pendingPage = null
         open(app)
     }
 
     /** [openNotification], to run now or once Send feedback lets it ([heldLink]), with the page as it is then. */
-    fun notification(host: String, path: String?): () -> Unit {
-        heldPage = Discovery.normalizedHost(host) to path
-        return { heldPage?.let { (host, path) -> heldPage = null; openNotification(host, path) } }
+    fun notification(host: String, path: String?, node: String?): () -> Unit {
+        heldPage = TappedPage(Discovery.normalizedHost(host), path, node)
+        return { heldPage?.let { heldPage = null; openNotification(it.host, it.path, it.node) } }
     }
 
     /** The key of [host] was renewed or went: a tapped notification for it, not open yet, opens at its app's start page. */
     fun forgetPage(host: String) {
         val host = Discovery.normalizedHost(host)
-        if (heldPage?.first == host) heldPage = host to null
-        if (pendingPage?.first == host) pendingPage = null
+        if (heldPage?.host == host) heldPage = TappedPage(host, null, null)
+        if (pendingPage?.host == host) pendingPage = null
     }
 
-    /** A tapped notification: its app, at the page it names, once Ovenlight is unlocked. */
-    fun openNotification(host: String, path: String?) {
+    /** A tapped notification: its app, at the page it names from the app node [node], once Ovenlight is unlocked. */
+    fun openNotification(host: String, path: String?, node: String?) {
         val host = Discovery.normalizedHost(host)
         val apps = this.apps()
         if (apps.none { Discovery.normalizedHost(it.host) == host }) return
         pending = { Discovery.normalizedHost(it.host) == host }
-        pendingPage = path?.let { host to it }
+        pendingPage = if (path != null && node != null) TappedPage(host, path, node) else null
         waitingSince = null
         appsChanged(apps)
     }

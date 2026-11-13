@@ -31,6 +31,8 @@ class WebProfiles(
     private val mailbox: Mailbox,
     /** The app's push key and its registration go (see [PushRegistration.forget]). */
     private val forgetPush: suspend (WebApp) -> Unit,
+    /** Whether WebView has started ([WebViewSetup.ready]). */
+    private val ready: suspend () -> Boolean = WebViewSetup::ready,
 ) : AppRegistry.WebData {
     override fun discard(app: UUID) = discard.invoke(app)
 
@@ -50,6 +52,22 @@ class WebProfiles(
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
         suspendCancellableCoroutine { done -> WebStorageCompat.deleteBrowsingData(profile.webStorage) { if (done.isActive) done.resume(Unit) } }
+    }
+
+    /**
+     * What a page of the app could load again without asking its app node: the HTTP cache. The
+     * page's own data stays (cookies, localStorage, IndexedDB), and so does a service worker a 1.0.x
+     * page registered, as only deleting the profile's data removes one. No 1.1.0 page can register
+     * one: [NoServiceWorkers] refuses every worker's requests in every profile. As the host's app node changes
+     * (AppModel.wipeForNode). With WebView not started, at its start ([ProfileCacheClears]).
+     */
+    suspend fun clearReplayed(store: UUID) {
+        val name = profileName(store)
+        if (!ready()) return ProfileCacheClears.enqueue(context, name)
+        withContext(Dispatchers.Main) {
+            // The profile store answers on the main thread alone.
+            if (ProfileStore.getInstance().getProfile(name) != null) ProfileCacheClears.clear(context, name)
+        }
     }
 
     override suspend fun delete(store: UUID) {
@@ -75,8 +93,6 @@ class WebProfiles(
         if (!ready()) return emptyList()
         return ProfileStore.getInstance().allProfileNames.mapNotNull { name -> runCatching { UUID.fromString(name) }.getOrNull() }
     }
-
-    private suspend fun ready(): Boolean = WebViewSetup.ready()
 
     companion object {
         fun profileName(store: UUID): String = store.toString()
