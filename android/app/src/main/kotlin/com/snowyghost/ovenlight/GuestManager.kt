@@ -412,16 +412,16 @@ class GuestManager(
         val registered = node.registeredWith == invite.key
         store.update(membershipID) { it.copy(joined = true).registered(inviteID, registered) }
 
-        // One stopped while the status was read never shows Claiming.
+        val apps = registry.apps.filter { it.membershipID == membershipID }.map { it.host }
+        val status = node.readStatus()
+        val through = Claim.through(invite, apps, status)
+        if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
+        // One stopped while the status was read never shows Claiming, and sends no claim.
         if (pendingInvite(inviteID, membershipID) == null) {
             setPhase(key, null)
             return
         }
         setPhase(key, JoinPhase.Claiming)
-        val apps = registry.apps.filter { it.membershipID == membershipID }.map { it.host }
-        val status = node.readStatus()
-        val through = Claim.through(invite, apps, status)
-        if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID, status)
         val pending = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }

@@ -39,6 +39,7 @@ class FakeNode(val id: String, private val clients: FakeClients, val authKey: St
     }
     override fun statusJSON(): String {
         clients.statusReads += 1
+        clients.onStatus()
         return clients.status[id] ?: clients.anyStatus ?: error("no status")
     }
     override fun loginInteractive() {
@@ -86,6 +87,9 @@ class FakeClients : TailnetClients {
 
     /** Runs inside each node's start, as the core's blocking call would. */
     var onStart: () -> Unit = {}
+
+    /** Runs inside each status read, as the core's blocking call would. */
+    var onStatus: () -> Unit = {}
     var loginRequests = 0
     var statusReads = 0
 

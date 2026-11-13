@@ -258,6 +258,24 @@ class GuestManagerTests {
         assertNull(s.guests.phase(echoInvite))
     }
 
+    /** Stop Joining while the claim's status read is out sends no claim, so a one-use invite the person declined isn't used. */
+    @Test
+    fun testStopJoiningDuringTheStatusReadSendsNoClaim() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.clients.onStatus = {
+            // The first read once the node has joined is the claim's.
+            s.guests.membershipID(echoInvite)?.takeIf { s.nodes.memberships[it]?.joined == true }?.let { id ->
+                s.nodes.memberships.update(id) { it.copy(pendingClaims = emptyList()) } // as Stop Joining lands
+            }
+        }
+        s.guests.accept(echoInvite)
+        assertEquals("no claim", 0, s.clients.requests.count { it.url.toString() == claimURL })
+        assertTrue(s.registry.apps.isEmpty())
+        assertNull(s.guests.phase(echoInvite))
+    }
+
     /**
      * Android only: a starter app's owner is only its link's word, and a share being left is
      * going, so neither lends a name the join screen warns about; an app joined does, under its
