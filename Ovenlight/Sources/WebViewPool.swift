@@ -2184,7 +2184,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 guard let self else { return }
                 // Decided as it goes ahead: the ask's Open earns no touch of its own (it never
                 // reaches `TouchWatcher`), so the page's touch must still be fresh by then.
-                guard NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: lastTouch, now: .now, onTop: isOnTop)
+                guard NavigationPolicy.handsToClaude(url: url, appHost: app.host, tapped: tapped, lastTouch: lastTouch, now: .now, onTop: isOnTop)
                 else { return showSafariView(for: url) }
                 // Claude's own app, where it's installed. Without it iOS answers false, and the
                 // Safari view opens as for any site, counted once with the page's dialogs.

@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import LocalAuthentication
+import Network
 import SafariServices
 import SwiftUI
 import WebKit
@@ -117,7 +118,7 @@ final class NavigationPolicyTests: XCTestCase {
 
     /// Claude's Add custom connector for a box's MCP address, escaped as the bridge escapes it
     /// (encodeURIComponent, site/connect.js 67).
-    private static func connectorAdd(_ box: String = "https://box.example.ts.net/mcp/123456",
+    private static func connectorAdd(_ box: String = "https://claude-y.tail1234.ts.net/mcp/123456",
                                      base: String = "https://claude.ai/customize/connectors",
                                      query: String = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=") -> String {
         base + "?" + query + box.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "-_.!~*'()").union(.alphanumerics))!
@@ -197,17 +198,51 @@ final class NavigationPolicyTests: XCTestCase {
         "https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456%0A",
     ]
 
+    /// The app the page is of: a node on the tailnet of `tailnetApp`'s connectors.
+    private static let tailnetApp = "app-x.tail1234.ts.net"
+
     func testOnlyOurConnectorAddOpensInClaude() {
         // connector/box_signin.go line 44, as written.
         XCTAssertEqual(NavigationPolicy.boxConnectorURLPattern, #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#)
         XCTAssertEqual(Self.boxConnectorURLs.count, 40)
         for (box, takes) in Self.boxConnectorURLs {
-            XCTAssertEqual(NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!), takes, box.debugDescription)
+            // Each address with an app on its own tailnet.
+            let tailnet = (URL(string: box)?.host ?? "").split(separator: ".").suffix(3).joined(separator: ".")
+            XCTAssertEqual(NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!, appHost: "app-x." + tailnet), takes,
+                           box.debugDescription)
         }
         let phoneOnly = Self.phoneOnlyConnectorURLs.map { Self.connectorAdd("", query: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + $0) }
         for text in Self.notConnectorAdd + phoneOnly {
-            XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
+            for appHost in [Self.tailnetApp, "app-x.example.ts.net", "evil.com"] {
+                XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!, appHost: appHost), text)
+            }
         }
+    }
+
+    /// A connector add opens Claude's app only for a node on the tailnet of the page's own app,
+    /// whose host is under ts.net: where a box's Claude node sits beside its app.
+    func testAConnectorAddOpensInClaudeOnlyOnTheAppsTailnet() {
+        func opens(_ box: String, from appHost: String = Self.tailnetApp) -> Bool {
+            NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!, appHost: appHost)
+        }
+        XCTAssertTrue(opens("https://claude-y.tail1234.ts.net/mcp/123456"))
+        XCTAssertTrue(opens("https://CLAUDE-Y.Tail1234.TS.NET/mcp"))
+        XCTAssertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from: "app-x.tail1234.ts.net."))
+        XCTAssertTrue(opens("https://claude-y.tail1234.ts.net/mcp", from: "APP-X.TAIL1234.TS.NET"))
+        XCTAssertTrue(opens("https://a.claude-y.tail1234.ts.net/mcp"), "a deeper name on the same tailnet")
+        XCTAssertFalse(opens("https://evil.tail9999.ts.net/mcp"), "another tailnet, a Funnel name")
+        XCTAssertFalse(opens("https://evil-tail1234.ts.net/mcp"))
+        XCTAssertFalse(opens("https://eviltail1234.ts.net/mcp"))
+        XCTAssertFalse(opens("https://tail1234.ts.net/mcp"), "the tailnet's own name, no node")
+        for appHost in ["100.101.102.103", "localhost", "192.168.1.20", "app-x.example.com", "ts.net", "x.ts.net", "", "app-x.tail1234.ts.net.evil.com"] {
+            XCTAssertFalse(opens("https://claude-y.tail1234.ts.net/mcp", from: appHost), appHost)
+        }
+        XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: "https://claude.ai/new?q=x")!, appHost: "100.101.102.103"),
+                      "the composer, whatever the app's host")
+        let now = Date.now
+        XCTAssertFalse(NavigationPolicy.handsToClaude(url: URL(string: Self.connectorAdd("https://evil.tail9999.ts.net/mcp"))!,
+                                                      appHost: Self.tailnetApp, tapped: true, lastTouch: now - 1, now: now, onTop: true),
+                       "a fresh touched tap on top, to another tailnet")
     }
 
     /// A link goes to Claude's own app only on the person's tap within 10 seconds of their touch
@@ -215,7 +250,7 @@ final class NavigationPolicyTests: XCTestCase {
     func testOnlyAFreshTouchOnTopHandsToClaude() {
         let now = Date.now, link = URL(string: Self.connectorAdd())!
         func hands(_ url: URL = link, tapped: Bool = true, touched: TimeInterval, onTop: Bool = true) -> Bool {
-            NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: now - touched, now: now, onTop: onTop)
+            NavigationPolicy.handsToClaude(url: url, appHost: Self.tailnetApp, tapped: tapped, lastTouch: now - touched, now: now, onTop: onTop)
         }
         XCTAssertTrue(hands(touched: 9.9))
         XCTAssertFalse(hands(touched: 10))
@@ -227,10 +262,10 @@ final class NavigationPolicyTests: XCTestCase {
 
     func testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
         for text in ["https://claude.ai/new?q=x", "https://claude.ai/new", Self.connectorAdd()] {
-            XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+            XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: text)!, appHost: Self.tailnetApp), text)
         }
         for text in Self.notComposer + Self.notConnectorAdd {
-            XCTAssertFalse(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+            XCTAssertFalse(NavigationPolicy.opensInClaude(URL(string: text)!, appHost: Self.tailnetApp), text)
         }
     }
 
@@ -553,14 +588,15 @@ final class PageOverSheetsTests: XCTestCase {
     }
 
     /// A page's web view on the top controller of Ovenlight's own window, unlocked.
-    private func pageOnTop() throws -> (coordinator: WebCoordinator, top: UIViewController, overlay: OverlayPresenter) {
+    private func pageOnTop(at start: String = "https://notes.tail1234.ts.net/",
+                           _ configuration: WKWebViewConfiguration = .init()) throws -> (coordinator: WebCoordinator, top: UIViewController, overlay: OverlayPresenter) {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         overlay.update(isLocked: false, isActive: true)
         var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
         while let presented = top.presentedViewController { top = presented }
-        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let app = WebApp(name: "Notes", startURL: URL(string: start)!, discovered: true)
         let coordinator = WebCoordinator(app: app, node: nil)
-        let webView = WKWebView(frame: top.view.bounds)
+        let webView = WKWebView(frame: top.view.bounds, configuration: configuration)
         top.view.addSubview(webView)
         coordinator.webView = webView
         addTeardownBlock { @MainActor in
@@ -708,7 +744,7 @@ final class PageOverSheetsTests: XCTestCase {
     func testOnlyATouchedTapHandsToClaude() async throws {
         let (coordinator, top, _) = try pageOnTop()
         let webView = try XCTUnwrap(coordinator.webView)
-        let link = URL(string: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp")!
+        let link = URL(string: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.tail1234.ts.net%2Fmcp")!
         let site = URL(string: "https://example.com/")!
         var asked: [URL] = [], answers: [@MainActor (Bool) -> Void] = []
         let saved = WebCoordinator.openInApp
@@ -760,6 +796,164 @@ final class PageOverSheetsTests: XCTestCase {
         try XCTUnwrap(answers.dropFirst().first)(true)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(top.presentedViewController, "Claude's app opened, and a Safari view too")
+    }
+
+    /// A box's Connect Claude is a form POST that its app node answers with a 303 to Claude's
+    /// add-connector page. Through WebKit's own navigation, a connector on another node of the
+    /// app's tailnet hands to Claude's app, and one on another tailnet opens in the Safari view.
+    func testABoxsConnectRedirectHandsToClaudeOnlyOnItsOwnTailnet() async throws {
+        let saved = WebCoordinator.openInApp, savedClear = SafariData.clearData
+        var asked: [URL] = []
+        WebCoordinator.openInApp = { url, _ in asked.append(url) }
+        SafariData.clearData = { $0() }
+        defer { WebCoordinator.openInApp = saved; SafariData.clearData = savedClear }
+        for tailnet in ["tail1234", "tail9999"] {
+            asked = []
+            let connector = "https://claude-y.\(tailnet).ts.net/mcp/123456"
+            let add = URL(string: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="
+                          + connector.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!
+            let node = try await BoxNode(host: "app-x.tail1234.ts.net", connect: add)
+            defer { node.stop() }
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.websiteDataStore.proxyConfigurations = [node.proxy]
+            let (coordinator, top, _) = try pageOnTop(at: "https://app-x.tail1234.ts.net/", configuration)
+            let webView = try XCTUnwrap(coordinator.webView)
+            let delegate = TrustingDelegate(coordinator, host: "app-x.tail1234.ts.net", certificate: node.certificate)
+            webView.navigationDelegate = delegate
+            webView.load(URLRequest(url: URL(string: "https://app-x.tail1234.ts.net/")!))
+            for _ in 0..<200 where webView.isLoading || webView.url?.path != "/" { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(webView.url?.host, "app-x.tail1234.ts.net", "the box's page didn't load")
+            coordinator.lastTouch = .now
+            webView.evaluateJavaScript("document.forms[0].submit()", completionHandler: nil)
+            if tailnet == "tail1234" {
+                for _ in 0..<200 where asked.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertEqual(asked, [add], "a connector on the app's own tailnet: Claude's app")
+                XCTAssertEqual(node.posts, 1)
+            } else {
+                for _ in 0..<200 where !(top.presentedViewController is SFSafariViewController) { try await Task.sleep(for: .milliseconds(50)) }
+                let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "a connector on another tailnet: the Safari view")
+                XCTAssertEqual(asked, [], "Claude's app asked for another tailnet's connector")
+                XCTAssertEqual(node.posts, 1)
+                await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+            }
+            webView.navigationDelegate = nil
+        }
+    }
+}
+
+/// An app node's own navigation delegate, its coordinator, with the node's test certificate
+/// trusted for its host, as a real node's is by the system.
+@MainActor
+private final class TrustingDelegate: NSObject, WKNavigationDelegate {
+    private let coordinator: WebCoordinator
+    private let host: String
+    private let certificate: Data
+
+    init(_ coordinator: WebCoordinator, host: String, certificate: Data) {
+        (self.coordinator, self.host, self.certificate) = (coordinator, host, certificate)
+    }
+
+    override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || coordinator.responds(to: selector) }
+    override func forwardingTarget(for selector: Selector!) -> Any? { coordinator.responds(to: selector) ? coordinator : nil }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let credential = KeepWarmTrust.credential(for: challenge, appHost: host, certificate: certificate)
+        completionHandler(credential == nil ? .performDefaultHandling : .useCredential, credential)
+    }
+}
+
+/// A box's app node behind an HTTP CONNECT proxy: every name asked for reaches one HTTPS
+/// server on loopback with a certificate for `host`. Its `/` is a Connect Claude form, and a
+/// POST to `/connect` is answered with a 303 to `connect`.
+final class BoxNode: @unchecked Sendable {
+    let certificate: Data
+    private let queue = DispatchQueue(label: "box-node")
+    private let server: NWListener
+    private let relay: NWListener
+    private var _posts = 0
+    var posts: Int { queue.sync { _posts } }
+    var proxy: ProxyConfiguration { ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: relay.port!)) }
+
+    init(host: String, connect: URL) async throws {
+        let (identity, certificate) = try CopyCertificate.identity(for: host)
+        self.certificate = certificate
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, try XCTUnwrap(sec_identity_create(identity)))
+        sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
+        let secure = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        secure.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        server = try NWListener(using: secure)
+        let plain = NWParameters.tcp
+        plain.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        relay = try NWListener(using: plain)
+        server.newConnectionHandler = { [weak self] connection in Task { await self?.answer(connection, connect: connect) } }
+        relay.newConnectionHandler = { [weak self] connection in Task { await self?.pass(connection) } }
+        try await server.start(on: queue) {}
+        try await relay.start(on: queue) {}
+    }
+
+    func stop() {
+        server.cancel()
+        relay.cancel()
+    }
+
+    /// Reads up to the blank line ending a head, and returns the head and what came after it.
+    private static func head(from connection: NWConnection) async throws -> (String, Data) {
+        var buffer = Data()
+        while buffer.range(of: Data("\r\n\r\n".utf8)) == nil {
+            buffer += try await connection.receive(atMost: 64 * 1024)
+        }
+        let end = buffer.range(of: Data("\r\n\r\n".utf8))!
+        return (String(decoding: buffer[..<end.lowerBound], as: UTF8.self), Data(buffer[end.upperBound...]))
+    }
+
+    private func answer(_ connection: NWConnection, connect: URL) async {
+        defer { connection.cancel() }
+        do {
+            try await connection.start(on: queue, timeout: 5)
+            let (head, rest) = try await Self.head(from: connection)
+            let lines = head.components(separatedBy: "\r\n")
+            let length = lines.lazy.compactMap { line -> Int? in
+                let parts = line.split(separator: ":", maxSplits: 1)
+                return parts.count == 2 && parts[0].lowercased() == "content-length" ? Int(parts[1].trimmingCharacters(in: .whitespaces)) : nil
+            }.first ?? 0
+            if rest.count < length { _ = try await connection.receive(exactly: length - rest.count) }
+            let answer: String
+            if lines[0].hasPrefix("POST /connect ") {
+                queue.sync { _posts += 1 }
+                answer = "HTTP/1.1 303 See Other\r\nLocation: \(connect.absoluteString)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            } else {
+                let body = #"<form method="post" action="/connect"><button>Connect Claude</button></form>"#
+                answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            }
+            try await connection.send(Data(answer.utf8))
+        } catch {}
+    }
+
+    /// Answers a CONNECT, whatever name it asks for, and passes its bytes to and from the server.
+    private func pass(_ client: NWConnection) async {
+        let upstream = NWConnection(host: .ipv4(.loopback), port: server.port!, using: .tcp)
+        defer { client.cancel(); upstream.cancel() }
+        do {
+            try await client.start(on: queue, timeout: 5)
+            let (_, rest) = try await Self.head(from: client)
+            try await upstream.start(on: queue, timeout: 5)
+            try await client.send(Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8))
+            if !rest.isEmpty { try await upstream.send(rest) }
+            await withTaskGroup(of: Void.self) { group in
+                for (from, to) in [(client, upstream), (upstream, client)] {
+                    group.addTask {
+                        while let data = try? await from.receive(atMost: 64 * 1024) {
+                            guard (try? await to.send(data)) != nil else { break }
+                        }
+                        from.cancel()
+                        to.cancel()
+                    }
+                }
+            }
+        } catch {}
     }
 }
 
