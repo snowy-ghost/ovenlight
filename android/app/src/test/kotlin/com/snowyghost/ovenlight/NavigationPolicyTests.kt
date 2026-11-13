@@ -176,19 +176,19 @@ class NavigationPolicyTests {
     }
 
     /**
-     * A link for Claude goes to Claude's app only on a tapped navigation (a redirect, or a POST's,
-     * carries no gesture and counts on the touch alone), the person's own touch on the page under
+     * A link for Claude goes to Claude's app only on the person's navigation (a redirect, or a POST's,
+     * carries no gesture and counts as the request that started its chain did), the person's own tap on the page under
      * 10 s old, and the page on top (PageEdges.mayRaise). Anything else takes the tab, with its asks.
      */
     @Test
     fun testOnlyAFreshTouchOnTopHandsToClaude() {
         val touch = 50_000L
-        assertTrue("a tap on Add to Claude", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 300))
-        assertTrue("a box page's form POST, then its redirect", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 9_999))
-        assertFalse("a script's click with no touch", handsToClaude(tapped = true, onTop = true, lastTouch = null, now = touch))
-        assertFalse("a script's timer after a touch", handsToClaude(tapped = false, onTop = true, lastTouch = touch, now = touch + 300))
-        assertFalse("a touch gone stale", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 10_000))
-        assertFalse("not in front, or under Ovenlight's own", handsToClaude(tapped = true, onTop = false, lastTouch = touch, now = touch + 300))
+        assertTrue("a tap on Add to Claude", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 300))
+        assertTrue("a box page's form POST, then its redirect", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 9_999))
+        assertFalse("a script's click with no touch", handsToClaude(tapped = true, onTop = true, lastTap = null, now = touch))
+        assertFalse("a script's timer after a touch", handsToClaude(tapped = false, onTop = true, lastTap = touch, now = touch + 300))
+        assertFalse("a touch gone stale", handsToClaude(tapped = true, onTop = true, lastTap = touch, now = touch + 10_000))
+        assertFalse("not in front, or under Ovenlight's own", handsToClaude(tapped = true, onTop = false, lastTap = touch, now = touch + 300))
     }
 
     @Test

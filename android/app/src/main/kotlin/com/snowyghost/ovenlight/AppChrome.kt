@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
@@ -314,13 +315,32 @@ class ChromeGestures(
  * An app's web view, which also says when it overscrolls the top of its page (see
  * [ChromeGestures]): WebView reports that only through this override. It notes when the
  * person last touched the page, which tells their changes from the page's own (see
- * AppPage.refused).
+ * AppPage.refused), and when they last tapped it or pressed a key on it, which tells their
+ * trips from the page's own (see PageEdges.trip).
  */
 class PageWebView @JvmOverloads constructor(context: Context, attributes: AttributeSet? = null) : WebView(context, attributes) {
     var onOverscrollTop: (() -> Unit)? = null
 
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** Where the touch going on went down, or null once it has moved past the slop, had a second finger, or began under one of Ovenlight's own surfaces. */
+    private var down: Pair<Float, Float>? = null
+
     /**
-     * [SystemClock.elapsedRealtime] at the person's last touch on the page, if any: none while one of
+     * [SystemClock.elapsedRealtime] at the person's last tap or key on the page, if any: a touch
+     * that came up within the touch slop of where it went down (a scroll or fling never does), or
+     * Enter, Space or the center button reaching it. None while one of Ovenlight's own surfaces is
+     * over it ([OvenlightCovers]). Read off the main thread too (PageEdges.mainFrameRequested).
+     */
+    @Volatile
+    var lastTap: Long? = null
+        private set
+
+    /** The person tapped the page or pressed a key on it under [AppPage.TOUCH_WINDOW_MILLIS] ago ([lastTap]). */
+    fun tapped(): Boolean = lastTap?.let { SystemClock.elapsedRealtime() - it < AppPage.TOUCH_WINDOW_MILLIS } == true
+
+    /**
+     * [SystemClock.elapsedRealtime] at the person's last touch on the page, a scroll included, if any: none while one of
      * Ovenlight's own surfaces is over it ([OvenlightCovers]). Elapsed time runs on while the phone
      * sleeps, so a touch before it slept is old once it wakes; compare it only with that clock.
      */
@@ -331,13 +351,39 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
     fun touched(): Boolean = lastTouch?.let { SystemClock.elapsedRealtime() - it < AppPage.TOUCH_WINDOW_MILLIS } == true
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!OvenlightCovers.up) lastTouch = SystemClock.elapsedRealtime()
+        if (OvenlightCovers.up) {
+            down = null
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            lastTouch = now
+            val start = down
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> down = event.x to event.y
+                MotionEvent.ACTION_MOVE -> if (start != null && !withinSlop(start, event)) down = null
+                MotionEvent.ACTION_UP -> if (start != null && withinSlop(start, event)) lastTap = now
+                else -> down = null
+            }
+        }
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun withinSlop(start: Pair<Float, Float>, event: MotionEvent): Boolean =
+        abs(event.x - start.first) <= touchSlop && abs(event.y - start.second) <= touchSlop
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // On its down too, since Chromium follows a link on Enter's down, before its up arrives.
+        if (!OvenlightCovers.up && event.keyCode in ACTIVATING_KEYS && event.repeatCount == 0) lastTap = SystemClock.elapsedRealtime()
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
         if (clampedY && scrollY <= 0) onOverscrollTop?.invoke()
+    }
+
+    private companion object {
+        /** The keys that follow a focused link or press a focused button. */
+        val ACTIVATING_KEYS = setOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER)
     }
 }
 

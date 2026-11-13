@@ -9,7 +9,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityManager
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -100,17 +102,26 @@ class PageLoopTests {
 
     private fun pass(millis: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
 
-    /** The page's main frame going to [to], by a tap or by itself, or as a redirect. */
-    private class Trip(private val to: String, private val tapped: Boolean = false, private val redirect: Boolean = false) : WebResourceRequest {
+    /** The page's main frame going to [to], by a tap or by itself, or as a redirect; a [method] other than GET reaches only [PageEdges.mainFrameRequested]. */
+    private class Trip(private val to: String, private val tapped: Boolean = false, private val redirect: Boolean = false, private val method: String = "GET") : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(to)
         override fun isForMainFrame() = true
         override fun isRedirect() = redirect
         override fun hasGesture() = tapped
-        override fun getMethod() = "GET"
+        override fun getMethod() = method
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
 
     private fun go(to: String, tapped: Boolean = false) = edges.shouldOverrideUrlLoading(Trip(to, tapped))
+
+    /** A tapped link to the app's own sign-in, which its server redirects to [to]. */
+    private fun signIn(to: String) {
+        go("https://recipes.e2e.ts.net/sign-in", tapped = true)
+        edges.shouldOverrideUrlLoading(Trip(to, redirect = true))
+    }
+
+    /** A form's POST to [to] going out, as WebView names it only to shouldInterceptRequest, with Chromium's gesture when [tapped]. */
+    private fun post(to: String, tapped: Boolean) = edges.mainFrameRequested(Trip(to, tapped, method = "POST"))
 
     /** The app's own page asking for the camera. */
     private class AskForCamera : PermissionRequest() {
@@ -367,7 +378,7 @@ class PageLoopTests {
     fun testATripOpensUnaskedOnlyOnATouchedTap() {
         touch()
         pass(773)
-        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
+        signIn("https://accounts.example.com/sign-in")
         assertEquals("a sign-in's tap, then its redirect", 1, opened())
         pass(10_000)
         edges.inFront()
@@ -389,6 +400,106 @@ class PageLoopTests {
         pass(10_000)
         go("https://example.com/click", tapped = true)
         askedFirst("a script's click past the touch")
+    }
+
+    /**
+     * A redirect out of the app is the person's only when the request that started its chain
+     * was: a tapped link to the app's own sign-in opens on its first hop out, but a script's move
+     * to the app's own address that redirects out asks after a scroll, as its move straight
+     * there would, and so does a reload's once the tapped page has committed.
+     */
+    @Test
+    fun testARedirectOutIsThePersonsOnlyWhenItsChainStartedWithATap() {
+        scroll()
+        go("https://recipes.e2e.ts.net/out")
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a scroll, then a script's own-path move that redirects out")
+        touch()
+        signIn("https://accounts.example.com/sign-in")
+        assertEquals("a tapped link whose first hop redirects out", 1, opened())
+        edges.inFront()
+        pass(2_000)
+        touch()
+        go("https://recipes.e2e.ts.net/a", tapped = true)
+        go("https://recipes.e2e.ts.net/out")
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a script's own move after a tapped one starts a chain of its own")
+        touch()
+        go("https://recipes.e2e.ts.net/a", tapped = true)
+        edges.pageStarted("https://recipes.e2e.ts.net/a")
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a reload's redirect once the tapped page has committed")
+    }
+
+    /**
+     * A form's POST, which WebView names only to shouldInterceptRequest, gets its answer out of
+     * the app unasked only when Chromium gave it the gesture and the page was tapped within the
+     * window: after a scroll it asks, as does a script's POST after a tap, which carries no gesture.
+     */
+    @Test
+    fun testAPostsAnswerIsThePersonsOnlyAfterATap() {
+        scroll()
+        post("https://recipes.e2e.ts.net/send", tapped = true)
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a POST after a scroll")
+        touch()
+        post("https://recipes.e2e.ts.net/send", tapped = true)
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        assertEquals("a tapped POST", 1, opened())
+        edges.inFront()
+        pass(2_000)
+        touch()
+        post("https://recipes.e2e.ts.net/send", tapped = false)
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a script's POST after a tap")
+        touch()
+        post("https://other.example/send", tapped = true)
+        edges.pageStarted("https://other.example/send")
+        assertEquals("a tapped POST straight to another site", 1, opened())
+    }
+
+    /** A fling comes up far from where it went down, so it's no tap: a gestured link after one asks. */
+    @Test
+    fun testAFlingIsNoTap() {
+        scroll(millis = 60)
+        assertNotNull("still a touch", view.lastTouch)
+        go("https://example.com/", tapped = true)
+        askedFirst("a gestured link after a fling")
+    }
+
+    /** Enter on a focused link is the person's as a tap is, and so are Space and the center button. */
+    @Test
+    fun testAKeyOnALinkCountsAsATap() {
+        for (key in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER)) {
+            pass(10_000)
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            go("https://example.com/$key", tapped = true)
+            assertEquals("key $key", 1, opened())
+            edges.inFront()
+        }
+        pass(10_000)
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
+        go("https://example.com/a", tapped = true)
+        askedFirst("another key")
+    }
+
+    /**
+     * With an accessibility service on, whose clicks reach the page with no touch, a link with
+     * Chromium's gesture opens with no tap, but a POST's answer still takes one.
+     */
+    @Test
+    fun testAnAccessibilityServiceStandsInForTheTapOnLinksOnly() {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        go("https://example.com/", tapped = true)
+        assertEquals("a gestured link", 1, opened())
+        edges.inFront()
+        pass(2_000)
+        go("https://example.com/by-itself")
+        askedFirst("still not a move by itself")
+        post("https://recipes.e2e.ts.net/send", tapped = true)
+        edges.shouldOverrideUrlLoading(Trip("https://other.example/", redirect = true))
+        askedFirst("a POST's answer")
     }
 
     /** The trip asked first, naming its address, and opened nothing; the question then goes. */
@@ -440,7 +551,7 @@ class PageLoopTests {
     @Test
     fun testTripsToAnotherSiteInARowOfferTheWayOut() {
         touch()
-        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
+        signIn("https://accounts.example.com/sign-in")
         assertEquals("a sign-in's redirect opens", 1, opened())
         go("https://example.com/?1", tapped = true)
         assertEquals("one at a time", 0, opened())
@@ -484,7 +595,7 @@ class PageLoopTests {
     @Test
     fun testATripWebViewNamesTwiceOpensOnce() {
         touch()
-        edges.shouldOverrideUrlLoading(Trip("https://accounts.example.com/sign-in", redirect = true))
+        signIn("https://accounts.example.com/sign-in")
         edges.pageStarted("https://accounts.example.com/sign-in")
         edges.pageFinished("https://accounts.example.com/sign-in")
         assertEquals("a sign-in's redirect opens once", 1, opened())
@@ -594,10 +705,19 @@ class PageLoopTests {
         assertNull("in Ovenlight's tab, not the app the link named", started.`package`)
     }
 
-    /** The person's touch on the page, as WebView takes it. */
+    /** The person's tap on the page, as WebView takes it. */
     private fun touch() {
         val now = SystemClock.uptimeMillis()
         view.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 1f, 1f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(now, now + 80, MotionEvent.ACTION_UP, 1f, 1f, 0))
+    }
+
+    /** The person's scroll, or a fling's quicker one, down the page: it comes up far from where it went down. */
+    private fun scroll(millis: Long = 300) {
+        val now = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 100f, 800f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(now, now + millis / 2, MotionEvent.ACTION_MOVE, 100f, 500f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(now, now + millis, MotionEvent.ACTION_UP, 100f, 200f, 0))
     }
 
     private val composer = "https://claude.ai/new?q=hi"
@@ -634,7 +754,7 @@ class PageLoopTests {
         edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
         askedFirst("no touch")
         touch()
-        edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
+        signIn(connectorAdd)
         assertEquals("com.anthropic.claude", startedPackage())
     }
 
@@ -650,10 +770,12 @@ class PageLoopTests {
     /** A box page's form POST, whose redirect reaches PageEdges only as the page starts: Claude's app within the touch that sent it, the question with none. */
     @Test
     fun testAPostsRedirectHandsToClaudeOnlyAfterATouch() {
+        post("https://recipes.e2e.ts.net/connect", tapped = true)
         edges.pageStarted(connectorAdd)
         askedFirst("no touch")
         pass(3_000)
         touch()
+        post("https://recipes.e2e.ts.net/connect", tapped = true)
         pass(2_000)
         edges.pageStarted(connectorAdd)
         assertEquals("com.anthropic.claude", startedPackage())
@@ -670,11 +792,13 @@ class PageLoopTests {
         val arrivals = listOf<(String) -> Unit>({ edges.pageStarted(it) }, { edges.shouldOverrideUrlLoading(Trip(it, redirect = true)) })
         for ((index, arrive) in arrivals.withIndex()) {
             touch()
+            post("https://recipes.e2e.ts.net/connect", tapped = true)
             arrive(connectorAdd("e2e"))
             assertEquals("$index: the app's own tailnet", "com.anthropic.claude", startedPackage())
             edges.inFront()
             pass(2_000)
             touch()
+            post("https://recipes.e2e.ts.net/connect", tapped = true)
             arrive(connectorAdd("tail9999"))
             val started = shadowOf(activity).nextStartedActivity
             assertNull("$index: another tailnet takes the tab", started.`package`)
@@ -721,6 +845,7 @@ class PageLoopTests {
         cover(true)
         touch()
         assertNull(view.lastTouch)
+        assertNull(view.lastTap)
         cover(false)
         go(composer, tapped = true)
         askedFirst("a touch under Ovenlight's own")
