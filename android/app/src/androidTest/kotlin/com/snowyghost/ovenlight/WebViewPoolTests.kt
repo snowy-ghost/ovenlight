@@ -1045,10 +1045,10 @@ class WebViewPoolTests {
 
     /**
      * A plain HTTP server on loopback, for WebView's own part through the proxy as above: each
-     * path's status line's end and headers, else an uncached 200, and each GET's path with the
-     * node it named.
+     * path's status line's end and headers, else an uncached 200, with its body if it has one
+     * (JavaScript for a .js path, else HTML), and each GET's path with the node it named.
      */
-    private class NodeServer(private val heads: Map<String, String>) : AutoCloseable {
+    private class NodeServer(private val heads: Map<String, String>, private val bodies: Map<String, String> = emptyMap()) : AutoCloseable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val asked = CopyOnWriteArrayList<Pair<String, String?>>()
         val port get() = socket.localPort
@@ -1062,7 +1062,9 @@ class WebViewPoolTests {
                         val lines = generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
                         asked += path to lines.firstOrNull { it.startsWith("${AppPage.NODE_HEADER}:", ignoreCase = true) }?.substringAfter(':')?.trim()
                         val head = heads[path] ?: "200 OK\r\nCache-Control: no-store"
-                        client.getOutputStream().write("HTTP/1.1 $head\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        val body = bodies[path].orEmpty().toByteArray()
+                        val type = if (path.endsWith(".js")) "text/javascript" else "text/html"
+                        client.getOutputStream().write("HTTP/1.1 $head\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
                     }
                 }
             }
@@ -1381,6 +1383,52 @@ class WebViewPoolTests {
                 )
                 waitFor("the read") { evaluate(view, "typeof window.kept") == "string" }
                 assertEquals("cookies, localStorage and IndexedDB stay", "a=1 1 1", evaluate(view, "window.kept"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
+     * Apps get no service worker (NoServiceWorkers): a page that reaches the real
+     * navigator.serviceWorker past page.js, through a frame's first, empty document, can't
+     * register one, since its profile's worker client refuses the script before it leaves the
+     * phone. Through a test server, in the app's store, with the app view's settings and page.js.
+     */
+    @Test
+    fun testAWorkerAPageReachesPastThePageScriptIsRefused() {
+        val app = recipes()
+        val page = """
+            <!doctype html><meta charset="utf-8"><title>page</title><body>
+            <script>
+            const early = document.body.appendChild(Object.assign(document.createElement("iframe"), { src: "/frame" }));
+            window.hidden = !("serviceWorker" in navigator);
+            let container = null;
+            try {
+              container = Object.getOwnPropertyDescriptor(early.contentWindow.Navigator.prototype, "serviceWorker").get.call(navigator);
+            } catch (e) {
+              window.why = String(e);
+            }
+            window.reached = !!container && typeof container.register === "function";
+            if (window.reached) container.register("/sw.js").then(() => { window.outcome = "registered" }, e => { window.outcome = "refused: " + e.message });
+            </script>
+        """.trimIndent()
+        NodeServer(emptyMap(), mapOf("/" to page, "/sw.js" to "self.oninstall = () => self.skipWaiting()")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView(WebProfiles.profileName(app.dataStoreID))
+            try {
+                onMain {
+                    WebViewSetup.configure(view)
+                    WebViewCompat.addDocumentStartJavaScript(view, PageBridge.script(context), setOf("*"))
+                }
+                load(view, finished, server.url("/"))
+                assertEquals("page.js hid it", "true", evaluate(view, "String(window.hidden)"))
+                assertEquals("the page reached it anyway: ${evaluate(view, "String(window.why)")}", "true", evaluate(view, "String(window.reached)"))
+                waitFor("the registration's end") { evaluate(view, "typeof window.outcome") == "string" }
+                val outcome = evaluate(view, "window.outcome").orEmpty()
+                assertTrue("not refused by the worker client: $outcome", outcome.startsWith("refused") && "403" in outcome)
+                assertEquals("the worker's script left the phone", 0, server.gets("/sw.js"))
             } finally {
                 onMain { view.destroy() }
                 useProxy("http://${TailnetCore.proxyAddress}")
