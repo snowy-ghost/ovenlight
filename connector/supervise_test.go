@@ -159,9 +159,24 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals) // the apps get this process's environment
 	s, dir := testSupervisors(t, timings)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: port, Run: shellQuote(exe) + " " + serveCommand, Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "two restarts")
+	for restarts := 1; restarts <= 2; restarts++ {
+		// Each copy ends once it ran as long as stableAfter and the supervisor saw it serve:
+		// it connected, and watchServing, which returns only then or once the copy exits,
+		// has returned. However slow lsof is, the copy serves until then.
+		waitFor(t, func() bool {
+			st, _ := procStatus(s, "coach")
+			_, err := os.Stat(filepath.Join(signals, "dialed"))
+			return err == nil && st.Running && time.Since(st.StartedAt) >= timings.stableAfter && !goroutineIn("(*supervisor).watchServing(")
+		}, "the supervisor to see the copy serve")
+		if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= restarts }, "a restart")
+	}
 	if out := appLog(s, "coach"); strings.Contains(out, "in 40ms") || !strings.Contains(out, "in 20ms") {
 		t.Errorf("serving: log:\n%s", out)
 	}
@@ -373,9 +388,34 @@ func TestLoginShell(t *testing.T) {
 	}
 }
 
-// serveCommand runs the test binary as an app that listens on $PORT for 300 ms, then
-// exits 1.
+// serveCommand runs the test binary as an app that listens on $PORT, see serve.
 const serveCommand = "__serve"
+
+// serve listens on $PORT, writes $OVENLIGHT_TEST_SERVE/dialed once something connects,
+// and exits 1 once $OVENLIGHT_TEST_SERVE/exit appears, which it removes with dialed.
+func serve() {
+	dialed, exit := filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "dialed"), filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "exit")
+	if ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
+		go func() {
+			if conn, err := ln.Accept(); err == nil {
+				conn.Close()
+				os.WriteFile(dialed, nil, 0o600)
+			}
+		}()
+		for _, err := os.Stat(exit); err != nil; _, err = os.Stat(exit) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		os.Remove(exit)
+		os.Remove(dialed)
+	}
+	os.Exit(1)
+}
+
+// goroutineIn reports whether a goroutine is running fn.
+func goroutineIn(fn string) bool {
+	buf := make([]byte, 1<<20)
+	return strings.Contains(string(buf[:runtime.Stack(buf, true)]), fn)
+}
 
 // TestMain lets loginEnv's login shell run the test binary as it runs the connector, apps
 // run it as serveCommand, and the swap's tests run it as a release.
@@ -386,10 +426,7 @@ func TestMain(m *testing.M) {
 	}
 	runAsRelease()
 	if len(os.Args) > 1 && os.Args[1] == serveCommand {
-		if _, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
-			time.Sleep(300 * time.Millisecond) // long enough for watchServing's lsof to see it
-		}
-		os.Exit(1)
+		serve()
 	}
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
