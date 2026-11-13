@@ -1295,7 +1295,8 @@ struct NodePins {
                 continue
             }
             guard keyed.contains(host) else { continue }
-            let since = pins[host]?.absentSince ?? now
+            // A clock set back starts the hold again from its time, so it never runs past an hour.
+            let since = min(pins[host]?.absentSince ?? now, now)
             pins[host, default: Pin()].absentSince = since
             if now.timeIntervalSince(since) >= Self.hold { verdicts[host] = .drop }
         }

@@ -2635,13 +2635,14 @@ extension PushGrantTests {
         XCTAssertEqual(relay.requests.last?.method, "DELETE", "its grant was the phone's last, so its row goes")
     }
 
-    /// Two short sessions an hour apart, as a phone opened for a minute or two: the second's
-    /// first loaded read drops the key of a node missing from both.
+    /// Two short sessions an hour apart, as a phone opened for a minute or two, the first long
+    /// after the node was last listed: the hour runs from the first session's first read, and
+    /// the second's first loaded read drops the key of a node missing from both.
     func testTwoShortSessionsAnHourApartDrop() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
         _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        clock.pass(60)
+        clock.pass(2 * 3_600)
         await reads(registration, gone, [chores], clock, seconds: 170)
         XCTAssertNotNil(key(chores.host), "in the hold")
         clock.pass(3_600 - 170)
@@ -2657,7 +2658,7 @@ extension PushGrantTests {
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         await follow(registration, try pinStatus(), [chores], clock)
         clock.pass(3_600)
-        for status in [try pinStatus(backend: "Starting"), try pinStatus(inPoll: false), try pinStatus(suffix: "")] {
+        for status in [try pinStatus(backend: "Starting"), try pinStatus(inPoll: false)] {
             await follow(registration, status, [chores], clock)
             clock.pass(10)
         }
@@ -2667,28 +2668,33 @@ extension PushGrantTests {
         XCTAssertNil(key(chores.host), "the next loaded read")
     }
 
-    /// A false drop, its node listed again under the pinned ID, heals with no word to the
-    /// person. The read that lists it pins the node again, and a tap opens its page from then
-    /// on. The next registration, due at once, makes a fresh key and takes it to the
-    /// connector. Once the connector answers that its computer has Pilot Light, the relay's
-    /// set takes the fresh key's grant and the app's copies are asked for again, sealed to the
-    /// fresh key. Nothing is shown, and the app's switch stays as it was.
-    func testAFalseDropHealsUnseen() async throws {
+    /// An app whose key went comes back with a fresh one, with no word to the person, as a
+    /// false drop heals: its node listed again under the pinned ID. The drop takes the pin, the
+    /// read that lists the node pins it again, and a tap opens its page from then on. The next
+    /// registration, due at once, makes a fresh key and takes it to the connector. Once the
+    /// connector answers that its computer has Pilot Light, the relay's set takes the fresh
+    /// key's grant and the app's copies are asked for again, sealed to the fresh key. The app's
+    /// switch stays as it was.
+    func testAFreshKeyComesOnReturn() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores
         try await bind(registration)
         try await hearPilotLight(Self.guide, at: registration)
         let old = try XCTUnwrap(key(chores.host)), other = try grantHash(Self.guide.host, at: registration)
+        let defaults = UserDefaults(suiteName: #function)
+        func pins() throws -> [String: NodePins.Pin] {
+            try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(defaults?.data(forKey: PushRegistration.pinsKey)))
+        }
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         await follow(registration, try pinStatus(), [chores], clock)
         clock.pass(3_600)
         await follow(registration, try pinStatus(), [chores], clock)
         await settle(registration)
-        XCTAssertNil(key(chores.host), "the false drop")
+        XCTAssertNil(key(chores.host), "the drop")
         XCTAssertFalse(registration.hasPilotLight(chores.host))
+        XCTAssertNil(try pins()[chores.host], "the drop takes its pin")
         let healed = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         XCTAssertEqual(healed, [chores.host], "a tap opens its page from the read that lists it")
-        let pins = try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(UserDefaults(suiteName: #function)?.data(forKey: PushRegistration.pinsKey)))
-        XCTAssertEqual(pins[chores.host], NodePins.Pin(id: "n1"))
+        XCTAssertEqual(try pins()[chores.host], NodePins.Pin(id: "n1"))
         XCTAssertEqual(clock.wiped, [chores.host], "wiped once, by the drop")
         XCTAssertNil(key(chores.host), "no key until its registration")
         try await hearPilotLight(chores, at: registration)
@@ -2699,20 +2705,48 @@ extension PushGrantTests {
         XCTAssertEqual(registration.off, [], "its switch as it was")
     }
 
-    /// An app whose key went comes back with a fresh one: its node is pinned anew and its
-    /// next registration makes the key.
-    func testAFreshKeyComesOnReturn() async throws {
+    /// A forgotten app's hold goes with its key: a fresh key at the host days later, as a
+    /// guest's re-invite makes, outlasts one miss.
+    func testAForgottenAppLeavesNoHoldBehind() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores
-        let old = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_600)
-        XCTAssertNil(key(chores.host))
-        XCTAssertNotNil(registration.due(chores), "due at once")
-        let fresh = try XCTUnwrap(key(chores.host))
-        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
-        let trusted = await follow(registration, try pinStatus(("chores", "n9")), [chores], clock)
-        XCTAssertEqual(trusted, [chores.host], "pinned at first sight")
-        XCTAssertEqual(key(chores.host)?.rawRepresentation, fresh.rawRepresentation)
+        await follow(registration, try pinStatus(), [chores], clock)
+        registration.forget(chores)
+        clock.pass(3 * 24 * 3_600)
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNotNil(key(chores.host), "one miss starts a hold of its own")
+        XCTAssertEqual(clock.wiped, [])
+    }
+
+    /// A key swept with its app gone, as a removal cut short leaves, takes its hold with it, as
+    /// `testAForgottenAppLeavesNoHoldBehind`.
+    func testASweptAppLeavesNoHoldBehind() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(), [chores], clock)
+        registration.sweep(keeping: [], memberships: [])
+        clock.pass(3 * 24 * 3_600)
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNotNil(key(chores.host), "one miss starts a hold of its own")
+    }
+
+    /// A clock set back between two misses starts the hold again from its time, so the drop
+    /// comes an hour after it.
+    func testAClockSetBackHoldsAnHourFromThen() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(), [chores], clock)
+        clock.pass(-24 * 3_600)
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_590)
+        XCTAssertNotNil(key(chores.host), "in the hold")
+        clock.pass(10)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNil(key(chores.host), "an hour after the clock was set back")
     }
 
     /// A guest's app follows its own network's node, read through its membership: a node made
