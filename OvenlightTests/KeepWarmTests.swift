@@ -2364,7 +2364,8 @@ final class CoordinatorLoadTests: XCTestCase {
         free = DownloadPolicy.freeSpaceFloor - 1
         let stopped = await within(5) { !coordinator.isDownloading }
         XCTAssertTrue(stopped, "the download ran on under the floor")
-        XCTAssertEqual(folders(), beforeEndless, "its file stayed")
+        let gone = await within { folders() == beforeEndless }
+        XCTAssertTrue(gone, "its file stayed")
     }
 
     /// A download that ends with the phone's free space under the floor, between the checks

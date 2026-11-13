@@ -2035,7 +2035,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The share sheet saves the file to Files or sends it on. An empty one isn't worth a
     /// sheet (an `<a download>` the server answered with nothing), and none shows once the
     /// person stopped the page's dialogs. One that ended under the floor, between the checks
-    /// at each megabyte, goes as a stopped one does.
+    /// at each megabyte, goes as one stopped at the floor does (`cancel(_:)`).
     func downloadDidFinish(_ download: WKDownload) {
         guard let finished = downloads.removeValue(forKey: ObjectIdentifier(download)), let file = finished.file else { return }
         let room = DownloadPolicy.leavesRoom()
