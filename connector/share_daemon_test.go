@@ -175,6 +175,20 @@ func TestShareClaimRevoke(t *testing.T) {
 	}
 }
 
+// Outside the sync, which first checks the credential reaches this tailnet, a device the
+// API doesn't find isn't reported deleted: another tailnet's credential answers that way.
+func TestRevokeDoesntReportANotFoundDeviceDeleted(t *testing.T) {
+	d, _ := testDaemon(t)
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	rr, err := d.revoke("sam", "", false) // nSam isn't in the fake's device list
+	if err != nil || len(rr.Removed) != 1 || len(rr.Deleted) != 0 || len(rr.Errors) != 1 ||
+		!strings.Contains(rr.Errors[0], "device nSam isn't in the tailnet your Tailscale API credential reaches") {
+		t.Fatalf("revoke: %+v %v", rr, err)
+	}
+}
+
 // A review invite is for an app store's review, which may come weeks later and on
 // several devices: a reusable guest key, valid for reviewInviteTTL, that admits up to
 // reviewInviteDevices devices of the reviewer, and marked so the owner sees it.
@@ -251,6 +265,11 @@ func TestReviewInvite(t *testing.T) {
 	}
 
 	// Revoking works as for anyone.
+	f.Mu.Lock()
+	for _, dev := range devices[:reviewInviteDevices] {
+		f.Devices = append(f.Devices, tsapi.Device{NodeID: dev.DeviceID, Tags: []string{guestTag}})
+	}
+	f.Mu.Unlock()
 	if rr, err := d.revoke("App Review", "", false); err != nil || len(rr.Removed) != reviewInviteDevices || len(rr.Deleted) != reviewInviteDevices {
 		t.Fatalf("revoke: %+v %v", rr, err)
 	}

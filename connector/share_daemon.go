@@ -480,7 +480,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		inv.Expires.Format(time.RFC3339), inv.Review, inv.Group, inv.RequestedBy)
 	res := shareResult{Invite: inv, AppName: app.Name, Owner: cfg.OwnerLabel}
 	if len(inv.Devices) > 0 {
-		_, retagged, errs := d.retag(ctx, api, inv.Devices)
+		_, retagged, errs := d.retag(ctx, api, inv.Devices, false)
 		for _, dev := range retagged {
 			res.Devices = append(res.Devices, cmp.Or(names[dev], dev))
 		}
@@ -526,7 +526,7 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 				inv.KeyID = ""
 			}
 			// Devices given this app's tag for the invite lose it again.
-			d.retag(ctx, api, reach)
+			d.retag(ctx, api, reach, false)
 		}
 	}
 	log.Printf("invite %s for %q canceled", id, inv.To)
@@ -683,7 +683,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 				d.deleteInviteKey(ctx, api, invCopy, false)
 			}
 			if retagNeeded {
-				d.retag(ctx, api, []string{caller.DeviceID})
+				d.retag(ctx, api, []string{caller.DeviceID}, false)
 			}
 		})
 	}
@@ -843,7 +843,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 		}
 	}
 	var errs []string
-	res.Deleted, res.Retagged, errs = d.retag(ctx, api, devices)
+	res.Deleted, res.Retagged, errs = d.retag(ctx, api, devices, false)
 	for _, e := range errs {
 		res.Errors = append(res.Errors, "blocked here, but "+e)
 	}
@@ -920,7 +920,7 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	_, _, errs := d.retag(ctx, api, []string{deviceID})
+	_, _, errs := d.retag(ctx, api, []string{deviceID}, false)
 	for _, e := range errs {
 		log.Printf("moving guest device %s: %s", deviceID, e)
 		res.Errors = append(res.Errors, "moved, but "+e)
@@ -931,22 +931,24 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 // retag gives each guest device exactly the tags its records call for, or deletes it
 // when they call for none. The tags are worked out under tagMu right before they are
 // written, so a slower caller can never leave a device with tags from an older state.
-func (d *daemon) retag(ctx context.Context, api controlAPI, devices []string) (deleted, retagged, errs []string) {
+// fromSync is as for deleteInviteKey.
+func (d *daemon) retag(ctx context.Context, api controlAPI, devices []string, fromSync bool) (deleted, retagged, errs []string) {
 	d.tagMu.Lock()
 	defer d.tagMu.Unlock()
 	d.sh.mu.Lock()
 	changes := d.sh.st.changesFor(devices)
 	d.sh.mu.Unlock()
-	return applyDeviceChanges(ctx, api, changes)
+	return applyDeviceChanges(ctx, api, changes, fromSync)
 }
 
-// applyDeviceChanges retags guest devices, or deletes the ones that hold no app. A
-// device already gone counts as done.
-func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange) (deleted, retagged, errs []string) {
+// applyDeviceChanges retags guest devices, or deletes the ones that hold no app. A device
+// the API doesn't find counts as done only for the sync, as an invite's key does (see
+// deleteInviteKey).
+func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange, fromSync bool) (deleted, retagged, errs []string) {
 	for _, c := range changes {
 		if c.delete() {
-			if err := api.DeleteDevice(ctx, c.DeviceID); err != nil && !tsapi.IsNotFound(err) {
-				errs = append(errs, fmt.Sprintf("deleting device %s from the tailnet failed (retried every few minutes): %v", c.DeviceID, withAuthHint(err)))
+			if err := api.DeleteDevice(ctx, c.DeviceID); err != nil && !(fromSync && tsapi.IsNotFound(err)) {
+				errs = append(errs, deviceFailure(c.DeviceID, "deleting device "+c.DeviceID+" from the tailnet", err))
 				continue
 			}
 			deleted = append(deleted, c.DeviceID)
@@ -954,8 +956,8 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 			continue
 		}
 		if err := api.SetDeviceTags(ctx, c.DeviceID, c.Tags); err != nil {
-			if !tsapi.IsNotFound(err) {
-				errs = append(errs, fmt.Sprintf("tagging device %s %s failed (retried every few minutes): %v", c.DeviceID, strings.Join(c.Tags, ", "), withAuthHint(err)))
+			if !(fromSync && tsapi.IsNotFound(err)) {
+				errs = append(errs, deviceFailure(c.DeviceID, fmt.Sprintf("tagging device %s %s", c.DeviceID, strings.Join(c.Tags, ", ")), err))
 			}
 			continue
 		}
@@ -963,6 +965,15 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 		log.Printf("guest device %s now tagged %s", c.DeviceID, strings.Join(c.Tags, ", "))
 	}
 	return deleted, retagged, errs
+}
+
+// deviceFailure words a failed change to a guest device. One the API doesn't find may be
+// gone already, or the credential may be another tailnet's.
+func deviceFailure(id, change string, err error) string {
+	if tsapi.IsNotFound(err) {
+		return fmt.Sprintf("device %s isn't in the tailnet your Tailscale API credential reaches: it's gone already, or the credential is for another tailnet. Look for it in the Tailscale admin console (Machines): if it's there, run `ovenlight auth set` with a credential for this tailnet, and the guest sync makes the change within a few minutes", id)
+	}
+	return fmt.Sprintf("%s failed (retried every few minutes): %v", change, withAuthHint(err))
 }
 
 // retireUnpublished ends sharing for the apps the loaded config doesn't list (see
@@ -1277,7 +1288,7 @@ func (d *daemon) syncOnce() string {
 	d.sh.mu.Lock()
 	d.sh.pushMissed = missed
 	d.sh.mu.Unlock()
-	_, _, errs := d.retag(ctx, api, res.Devices)
+	_, _, errs := d.retag(ctx, api, res.Devices, true)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)
 	}
