@@ -439,7 +439,8 @@ object NavigationPolicy {
     }
 
     /**
-     * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
+     * [tapped]: the navigation carries a user gesture, which a script's click can carry too. Other apps (mailto, tel...) open
+     * only then, and only from the main frame.
      * [controlHosts]: Tailscale's pages and every control server this phone registers with (NodeManager.controlHosts).
      * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which opens nothing else:
      * no other site or app opens, whose view would load whatever the page put in the address.

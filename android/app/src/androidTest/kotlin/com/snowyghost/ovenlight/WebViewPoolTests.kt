@@ -1,5 +1,7 @@
 package com.snowyghost.ovenlight
 
+import android.Manifest
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -89,6 +92,7 @@ class WebViewPoolTests {
     private val clients = FakeClients()
     private lateinit var nodes: NodeManager
     private lateinit var pool: WebViewPool
+    private val locked = MutableStateFlow(false)
 
     @Before
     fun setUp() {
@@ -103,7 +107,7 @@ class WebViewPoolTests {
                 clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
                 scope, Dispatchers.IO, System::currentTimeMillis, {},
             )
-            pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
+            pool = WebViewPool(context, nodes, scope, isLocked = locked)
             // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
             pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
         }
@@ -556,6 +560,54 @@ class WebViewPoolTests {
         Thread.sleep(1_000)
         assertNull(pool.shareFailure.value)
         assertEquals("sent again", 1, shares.get())
+    }
+
+    /**
+     * A navigation that leaves the page's document in place (a route change, a 204, an
+     * attachment) never reaches onPageStarted, so the page keeps its microphone's grant and stop,
+     * and the lock still ends the recording.
+     */
+    @Test
+    fun testTheLockEndsTheMicrophoneAfterNavigationsThatNeverCommit() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val app = recipes()
+        val asked = ConcurrentHashMap.newKeySet<String>()
+        val page = open(app) { request ->
+            asked += request.url.path.orEmpty()
+            when (request.url.path) {
+                "/204" -> noContent()
+                "/file" -> WebResourceResponse("text/csv", "utf-8", 200, "OK", mapOf("Content-Disposition" to "attachment; filename=a.csv", "Cache-Control" to "no-store"), "a,b\n".byteInputStream())
+                else -> live()
+            }
+        }
+        var activity: Context? = null
+        composeRule.setContent {
+            activity = LocalContext.current
+            AndroidView({ page.view }, Modifier.fillMaxSize())
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain {
+            page.attach(activity!!)
+            pool.onScreen = app.id
+            pool.stopCaptureWhenLocked()
+        }
+        // The owner's own app: the microphone without Ovenlight's question.
+        evaluate(page.view, "window.loadedAt = String(Math.random()); navigator.mediaDevices.getUserMedia({ audio: true }).then(s => { window.track = s.getAudioTracks()[0]; }, e => { window.failed = e.name; }); 'asked'")
+        waitFor("the microphone") { evaluate(page.view, "window.track ? window.track.readyState : String(window.failed)") == "live" }
+        waitFor("Ovenlight recording") { CaptureMonitor.capturing(context, camera = false) }
+        val loaded = evaluate(page.view, "window.loadedAt")
+        evaluate(page.view, "history.pushState({}, '', '/route'); 'moved'")
+        evaluate(page.view, "location.href = '/204'; 'went'")
+        waitFor("the 204") { "/204" in asked }
+        evaluate(page.view, "location.href = '/file'; 'went'")
+        waitFor("the attachment") { "/file" in asked }
+        Thread.sleep(1_000)
+        assertEquals("the same document", loaded, evaluate(page.view, "window.loadedAt"))
+        assertEquals("its microphone runs on", "live", evaluate(page.view, "window.track.readyState"))
+        onMain { locked.value = true }
+        Thread.sleep(3_000)
+        assertFalse("Ovenlight still records 3 seconds after the lock", CaptureMonitor.capturing(context, camera = false))
+        assertEquals("the lock's stop reached the page script", "ended", evaluate(page.view, "window.track.readyState"))
     }
 
     /** As the first page, a 204 leaves nothing on screen, so the app's start page comes. */
