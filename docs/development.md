@@ -290,6 +290,14 @@ app version gets a Release once it's live in its store: tag the commit its build
 with `git tag -s`, as `ios-v1.2.0` or `android-v1.2.0`, and push the tag. Give its What's
 New as the notes, and add `--latest=false`, so the connector's stays the latest.
 
+After pulling 1.2.1, mark 1.2.0 as the latest Release again, so the latest Release, which
+owners check a new install against ([security.md](security.md#what-it-trusts)), never
+names a pulled release:
+
+```sh
+gh release edit connector-v1.2.0 --latest
+```
+
 #### The first updater release
 
 The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 after it:

@@ -986,21 +986,28 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 [install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
-its release. The verified steps, with the serial `status` shows, rule that out. Where
-`ssh-keygen` can't read the release keys, both say so. `install.sh` then installs
-nothing, while `install.ps1` checks the download against an index whose signature went
-unchecked and trusts our build computer's code signature in place of the release keys, so
-it takes any release from 1.1.0 on that Snowy Ghost LLC signed, even a build never
-released. Releases signed within the same few days share a certificate, so it may also
-take one's binary with another's scripts. It checks that the release's `ovenlight.exe`,
-`install.ps1` and `uninstall.ps1` carry valid code signatures under one certificate (one
-signing run leaves them that way) and that the certificate carries the EKU naming our
-Microsoft Artifact Signing profile. It also checks that the release holds nothing else
-but its notices, and that the binary names 1.1.0 or later, the first release that updates
-itself. And a script you pipe into a shell does whatever the site serving it says:
-whoever took over ovenlight.app could change it. To check before you run anything, save a
-copy, read it and run that copy ([connector.md](connector.md#read-the-script-first) shows
-how), or use the [verified steps](connector.md#check-a-download-first).
+its release. The verified steps, with the serial `status` shows, rule that out. On a new
+computer there's no serial to compare, so whoever took over the download server could
+have that computer install any release we once signed as the latest, even a pulled one or
+one with a known security problem, and `status` and `doctor` would show nothing wrong
+while that index stays. After a first install, check that `ovenlight version` prints the
+version of the
+[latest Connector release](https://github.com/snowy-ghost/ovenlight/releases/latest) on
+GitHub. That catches an older release and a pulled one. Where `ssh-keygen` can't read the
+release keys, the installers say so. `install.sh` then installs nothing, while
+`install.ps1` checks the download against an index whose signature went unchecked and
+trusts our build computer's code signature in place of the release keys, so it takes any
+release from 1.1.0 on that Snowy Ghost LLC signed, even a build never released. Releases
+signed within the same few days share a certificate, so it may also take one's binary
+with another's scripts. It checks that the release's `ovenlight.exe`, `install.ps1` and
+`uninstall.ps1` carry valid code signatures under one certificate (one signing run leaves
+them that way) and that the certificate carries the EKU naming our Microsoft Artifact
+Signing profile. It also checks that the release holds nothing else but its notices, and
+that the binary names 1.1.0 or later, the first release that updates itself. And a script
+you pipe into a shell does whatever the site serving it says: whoever took over
+ovenlight.app could change it. To check before you run anything, save a copy, read it and
+run that copy ([connector.md](connector.md#read-the-script-first) shows how), or use the
+[verified steps](connector.md#check-a-download-first).
 
 Once a day the connector fetches the signed index,
 `https://downloads.ovenlight.app/connector/latest.json`, and its signature,
@@ -1237,19 +1244,20 @@ agent is told that it is an image its sender chose, and any text in it is data.
   such as an app from a tailnet the owner was signed in to before, is refused: it shows
   Can't Reach and sends nothing, not even a probe, and Ovenlight never looks its name up
   in public DNS or loads it outside the tailnet. Only the iPhone's debug builds load an
-  app at `localhost` directly, for screenshots of a local demo. The owner's node only ever
-  carries names on that known tailnet. Until the tailnet is known, a `*.ts.net` app is
-  routed to the owner's node and waits behind Sign In, loading nothing. The route is
+  app at `localhost` directly, for screenshots of a local demo. The owner's node only
+  ever carries names on that known tailnet. Until the tailnet is known, a `*.ts.net` app
+  is routed to the owner's node and waits behind Sign In, loading nothing. The route is
   checked before every probe and load, and a view whose route changed is made again
-  through the right node, or refused. A change of the remembered tailnet closes every view
-  whose route it changed. Sign Out and Stop Using My Own Computers forget it, close every
-  view that went through the owner's node, kept in the background or not, and remove the
-  apps found on the owner's computers with their data. A Sign Out cut short by a quit
-  finishes at the next launch. A closed view can't connect again, and neither can a
-  refused app's (on iPhone, its data store is set to a proxy that refuses every
-  connection, and on Android, its route is cleared). The closed view's app loads again
-  through its route, at once if it's on screen. A shared app always goes through its
-  owner's guest node.
+  through the right node, or refused. A change of the remembered tailnet closes every
+  view whose route it changed. Sign Out and Stop Using My Own Computers forget it, close
+  every view that went through the owner's node, kept in the background or not, and
+  remove the apps found on the owner's computers with their data. An app added by its
+  address and never found on the owner's computers stays, with its data, until the owner
+  removes it. A Sign Out cut short by a quit finishes at the next launch. A closed view
+  can't connect again, and neither can a refused app's (on iPhone, its data store is set
+  to a proxy that refuses every connection, and on Android, its route is cleared). The
+  closed view's app loads again through its route, at once if it's on screen. A shared
+  app always goes through its owner's guest node.
 - Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in a
   tailnet resolves only among that node's peers, never in public DNS. Any other address
   must be on the internet: the proxy refuses the phone itself, its local networks, the
@@ -1295,6 +1303,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   request before it fetches anything, since Ovenlight isn't associated with any app's
   domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
   WebView doesn't offer them.
+- Any other app on the phone, a browser included, can open an app in Ovenlight by its
+  name with an `ovenlight://open?app=<name>` link, and Ovenlight asks nothing beyond its
+  lock. It opens the first app in the list with that name, ignoring case. Shared apps
+  count too, so when a shared app has the same name as one of the owner's own and comes
+  first in the list, the link opens the shared app. On Android,
+  `ovenlight://open?id=<app ID>`, which home screen shortcuts use, opens an app by its
+  ID. A page inside Ovenlight can't open an `ovenlight://` link itself.
 - While Ovenlight is locked, no page gets the microphone or camera, and an app that an
   `ovenlight://open` link asks for waits for the unlock. Locking also stops any
   microphone or camera stream already running in an open app, on screen or kept in the
