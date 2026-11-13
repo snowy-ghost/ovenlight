@@ -172,14 +172,15 @@ const configFolderAdvice = ", so another program could change the commands the c
 // jsonfile.AccessListError), with the command that shows the list and the one that
 // removes what err refused from dir. chmod's flags are -RN for dir's list and every one in
 // it, since files made there keep what they inherited, -N for dir's alone, or "" for the
-// one entry err names. Linux takes chmod g-w, since the group bits mask a named entry.
+// one entry err names. Linux takes chmod g-w alone, since the group bits mask every named
+// entry and the tools that show a list aren't always installed.
 // It's "" for any other err.
 func accessListFix(err error, dir, flags string) string {
 	var e *jsonfile.AccessListError
 	if !errors.As(err, &e) {
 		return ""
 	} else if runtime.GOOS == "linux" { // only a named entry the group bits let write
-		return fmt.Sprintf(". getfacl %s shows the list, and chmod g-w %s takes write from its named entries", shellQuote(e.Path), shellQuote(e.Path))
+		return fmt.Sprintf(". chmod g-w %s takes write from every named entry", shellQuote(e.Path))
 	}
 	fix := fmt.Sprintf("chmod %s %s removes the folder's list", flags, shellQuote(dir))
 	switch flags {
