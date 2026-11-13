@@ -50,6 +50,8 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
 	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	// A node a test starts never reaches Tailscale's control server, and d.dev stays a release's.
+	t.Setenv("TS_CONTROL_URL", "http://127.0.0.1:9")
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -1740,7 +1742,6 @@ func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
 // publish is there for the check, so a first run loads as before.
 func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	d, f := testDaemon(t)
-	d.dev.ControlURL = "http://127.0.0.1:9" // the last load starts a real node, which never reaches Tailscale's control server
 	parent := t.TempDir()
 	d.configPath = filepath.Join(parent, "later", "config.json")
 	want := filepath.Dir(d.configPath) + " appeared after the connector checked it" + configFolderAdvice
