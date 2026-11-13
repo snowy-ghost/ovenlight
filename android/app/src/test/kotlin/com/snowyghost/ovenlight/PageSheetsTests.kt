@@ -154,7 +154,7 @@ class PageSheetsTests {
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
         composeRule.tap(window(), "Allow", obscured = true)
         assertEquals("a tap through an overlay doesn't allow", emptyList<Boolean>(), answers)
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.saidWhyTheTapWasDropped()
         composeRule.tap(window(), "Allow", obscured = false)
         assertEquals(listOf(true), answers)
         prompt = PageCapture.Prompt(MediaCaptureType.Microphone, null, DialogAnswer(false) { answers += it })
@@ -163,9 +163,13 @@ class PageSheetsTests {
         assertEquals(listOf(true, false), answers)
     }
 
-    /** Android only: below 12, another app's window over the question's words but away from Allow drops the tap too, since it could hide what Allow allows. */
+    /**
+     * Android only: below 12, another app's window over the question's words but away from Allow
+     * drops the tap too, since it could hide what Allow allows. Why shows in the question's own
+     * window, with no toast, whose window would itself be over the screen and drop the retry.
+     */
     @Test
-    @Config(sdk = [30])
+    @Config(sdk = [29, 30])
     fun testAllowDropsATapWithAnOverlayElsewhereOnAndroid11() {
         val answers = mutableListOf<Boolean>()
         val window = showPrompt { PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }) }
@@ -173,9 +177,12 @@ class PageSheetsTests {
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
         composeRule.tap(window(), "Allow", obscured = true, overlay = MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
         assertEquals("a tap with an overlay elsewhere doesn't allow", emptyList<Boolean>(), answers)
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.saidWhyTheTapWasDropped()
+        composeRule.tap(window(), "Allow", obscured = true, overlay = MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertEquals("nor a second while it's still there", emptyList<Boolean>(), answers)
         composeRule.tap(window(), "Allow", obscured = false)
-        assertEquals(listOf(true), answers)
+        assertEquals("the retry with nothing on top, at once", listOf(true), answers)
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 
     /** A tap outside the capture question, where a double tap's second can land, leaves it up and unanswered. */
@@ -258,6 +265,12 @@ internal fun ComposeTestRule.focus(window: View, focused: Boolean) {
  * overlay when [obscured], or with one elsewhere on the screen when [overlay] is
  * FLAG_WINDOW_IS_PARTIALLY_OBSCURED.
  */
+/** A guarded button dropped a tap and says why in its own window, with no toast ([OverlayGuard.Reason]). */
+internal fun ComposeTestRule.saidWhyTheTapWasDropped() {
+    onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap)).assertExists()
+    assertEquals("no toast", 0, ShadowToast.shownToastCount())
+}
+
 internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean, overlay: Int = MotionEvent.FLAG_WINDOW_IS_OBSCURED) {
     val at = onNodeWithText(label).fetchSemanticsNode().boundsInWindow.center
     val start = SystemClock.uptimeMillis()

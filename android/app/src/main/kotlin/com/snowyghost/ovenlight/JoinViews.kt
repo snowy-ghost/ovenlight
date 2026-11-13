@@ -386,7 +386,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val phase = state.phases[JoinKey(invite)]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
     // Any app can send the link, so while the question asks, an overlay can't tap Join.
     if (phase == null || phase is JoinPhase.NameTaken) GuardedFromOverlays()
-    val guard = rememberOverlayGuard()
+    val guard = rememberOverlayGuard(invite)
     val preflight = state.preflight(invite)
     // The invited app once it's on this phone, joined now or before. Its icon can't be fetched
     // until joining gives this phone access to its computer; adding the app fetches it, so the
@@ -440,6 +440,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val imeVisible = WindowInsets.isImeVisible
     val actions: @Composable () -> Unit = {
         Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            guard.Reason()
             @Composable
             fun primary(label: String, enabled: Boolean = true, joins: Boolean = false, action: () -> Unit) = Button(
                 // Below Android 12 the guard can't hide overlays, so a tap through one doesn't join.

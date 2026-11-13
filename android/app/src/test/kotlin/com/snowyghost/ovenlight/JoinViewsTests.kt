@@ -53,7 +53,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowToast
 
 /**
  * The join screen in each state it has, in light, dark and at twice the text size, with every
@@ -294,7 +293,7 @@ class JoinViewsTests {
         val root = (composeRule.onNodeWithText("Join").fetchSemanticsNode().root as ViewRootForTest).view.rootView
         composeRule.tap(root, "Join", obscured = true)
         assertEquals("a tap through an overlay doesn't join", emptyList<InviteLink>(), accepted)
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.saidWhyTheTapWasDropped()
         composeRule.tap(root, "Join", obscured = false)
         assertEquals(listOf(group), accepted)
 

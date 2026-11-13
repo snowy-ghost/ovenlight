@@ -22,7 +22,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -73,7 +72,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -1116,6 +1114,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
         )
     }
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
+    val guard = rememberOverlayGuard(dialog)
+    val quietAndWhy: @Composable () -> Unit = {
+        quiet()
+        guard.Reason()
+    }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(
             onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
@@ -1149,10 +1152,10 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
+                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quietAndWhy)
             },
             confirmButton = {
-                GoAheadButton(dialog, stringResource(R.string.open)) {
+                GoAheadButton(dialog, stringResource(R.string.open), guard) {
                     if (stopMore) edges.quietDialogs()
                     edges.open(dialog)
                 }
@@ -1168,11 +1171,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
                 DialogText(
                     dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.message, it) }
                         ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.message),
-                    quiet,
+                    quietAndWhy,
                 )
             },
             confirmButton = {
-                GoAheadButton(dialog, stringResource(R.string.open)) {
+                GoAheadButton(dialog, stringResource(R.string.open), guard) {
                     if (stopMore) edges.quietDialogs()
                     edges.open(dialog)
                 }
@@ -1223,9 +1226,9 @@ internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTap: Long?, now:
  * focus back.
  */
 @Composable
-internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
+internal fun GoAheadButton(prompt: Any, label: String, guard: OverlayGuard, onClick: () -> Unit) {
     val counts = rememberGoAhead(prompt)
-    UnobscuredButton(label) { if (counts()) onClick() }
+    UnobscuredButton(label, guard) { if (counts()) onClick() }
 }
 
 /** Whether a go-ahead for [prompt] counts as it's tapped ([goAheadCounts]), the wait starting as [prompt] shows or its window takes focus. */
@@ -1238,23 +1241,31 @@ internal fun rememberGoAhead(prompt: Any): () -> Boolean {
 
 /**
  * A prompt's go-ahead, which below Android 12, where its window takes taps through another
- * app's overlay (see [GuardedFromOverlays]), drops such a tap and says why, as Android's own
- * permission prompts did, and a tap while another app's window covers any part of the screen
- * ([OVERLAID]), which could hide the words above the button. Everything else on the screen
- * still takes taps under a screen dimmer.
+ * app's overlay (see [GuardedFromOverlays]), drops such a tap, as Android's own permission
+ * prompts did, and a tap while another app's window covers any part of the screen
+ * ([OVERLAID]), which could hide the words above the button. [guard]'s [OverlayGuard.Reason],
+ * in the same window, says why. Everything else on the screen still takes taps under a screen
+ * dimmer.
  */
 @Composable
-internal fun UnobscuredButton(label: String, onClick: () -> Unit) {
-    val guard = rememberOverlayGuard()
+internal fun UnobscuredButton(label: String, guard: OverlayGuard, onClick: () -> Unit) {
     TextButton(onClick = guard.tap(onClick), modifier = guard.modifier) { Text(label) }
 }
 
 /** A touch through another app's window, or with one over another part of the screen. */
 private const val OVERLAID = MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
 
-/** What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, and its click through [tap]. */
-internal class OverlayGuard(private val context: Context) {
+/**
+ * What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, its
+ * click through [tap], and its [Reason] in the same window. The reason is in no window of its
+ * own, which would itself be over the screen and drop the person's next tap.
+ */
+internal class OverlayGuard {
     private var obscured = false
+
+    /** A tap was dropped, and no tap has gone through since. */
+    var dropped by mutableStateOf(false)
+        private set
 
     val modifier = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -1268,17 +1279,28 @@ internal class OverlayGuard(private val context: Context) {
     }
 
     fun tap(onClick: () -> Unit): () -> Unit = {
-        if (obscured) Toast.makeText(context, R.string.page_obscured_tap, Toast.LENGTH_LONG).show() else onClick()
+        dropped = obscured
+        if (!obscured) onClick()
         // A press with no touch, from TalkBack say, counts.
         obscured = false
     }
+
+    /** Why the last tap was dropped, while it stands, read out as it shows. */
+    @Composable
+    fun Reason(modifier: Modifier = Modifier) {
+        if (!dropped) return
+        Text(
+            stringResource(R.string.page_obscured_tap),
+            modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
+/** A guard for one question, [key], so a reason never carries over to the next. */
 @Composable
-internal fun rememberOverlayGuard(): OverlayGuard {
-    val context = LocalContext.current
-    return remember { OverlayGuard(context) }
-}
+internal fun rememberOverlayGuard(key: Any?): OverlayGuard = remember(key) { OverlayGuard() }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */
 @Composable
