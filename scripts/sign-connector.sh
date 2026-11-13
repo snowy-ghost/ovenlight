@@ -118,6 +118,32 @@ $(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '
 $(/bin/cat "$tmp/same")"
 }
 
+# written <clone> <commit> <what to do>: refuses a clone whose files aren't the blobs of the
+# commit it's at, or that isn't clean, so whatever wrote them, nothing runs here but what was
+# shown. Each file's raw bytes, through no filter, hash to its blob's id, the id every check
+# here already trusts, in one git for the whole tree.
+written() {
+  local e m o f
+  /usr/bin/git -C "$1" ls-tree -r -z "$2" > "$tmp/tree"
+  : > "$tmp/want"
+  : > "$tmp/files"
+  while IFS= read -r -d '' e; do
+    m="${e%% *}" o="${e%%$'\t'*}" f="${e#*$'\t'}"
+    o="${o##* }"
+    case "$m" in
+    100644 | 100755) [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && printf '%s\n' "$o" >> "$tmp/want" && printf '%s\n' "$f" >> "$tmp/files" ;;
+    120000) [ -L "$1/$f" ] && [ "$(/usr/bin/readlink "$1/$f")" = "$(/usr/bin/git -C "$1" cat-file blob "$o")" ] ;;
+    *) false ;;
+    esac || refuse "$f in $1 isn't what $2 holds there: $3"
+  done < "$tmp/tree"
+  /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || refuse "couldn't read the files in $1: $3"
+  if ! /usr/bin/cmp -s "$tmp/want" "$tmp/got"; then
+    f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* /, ""); print }')"
+    refuse "${f%%$'\n'*} in $1 isn't what $2 holds there: $3"
+  fi
+  [ -z "$(/usr/bin/git -C "$1" status --porcelain --untracked-files=no)" ] || refuse "$1 has changes git didn't make from $2: $3"
+}
+
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
 # question, and it runs the scripts already here.
@@ -158,6 +184,7 @@ if [ "$here" != "$there" ]; then
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
   /usr/bin/git -C "$root" merge -q --ff-only "$there"
+  written "$root" "$there" "this clone is at $there now, so put it right by hand"
   # git writes each changed file anew, so this shell's open script is still the old one.
   exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
 fi
@@ -488,6 +515,7 @@ checkbuild() {
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
+  written "$s" "$commit" "find what changed it on this Air, then sign again"
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
     refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"

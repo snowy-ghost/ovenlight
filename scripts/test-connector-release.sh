@@ -1697,6 +1697,38 @@ scenario_longs() {
   pass "the Air built and signed nothing of the release commit"
 }
 
+# changing <file>: a hook that changes the file after git writes it, as anything on the Air
+# could, so its run leaves a mark.
+changing() {
+  cat << EOF
+#!/bin/sh
+perl -i -pe 'print "touch \\"\\\$OVENLIGHT_RELEASE_DRY/after-ran\\"\\n" if \$. == 2' $1
+EOF
+}
+
+scenario_writtengate() {
+  planting writtengate "the Air runs no script but the bytes of the head it took, whatever changes it after git writes it"
+  echo >> "$dry/other/LICENSE"
+  elsewhere "a change the Air's clone takes"
+  changing scripts/sign-connector.sh > "$repo/.git/hooks/post-merge"
+  chmod +x "$repo/.git/hooks/post-merge"
+  refused "scripts/sign-connector.sh in $repo isn't what" sign air1 1.1.0 <<< yes
+  [ ! -e "$dry/after-ran" ] || fail "the Air ran the script as changed after git wrote it"
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "the script changed after git wrote it never ran, and nothing was signed"
+}
+
+scenario_writtenbuild() {
+  planting writtenbuild "the Air builds nothing but the bytes of the release commit, whatever changes them after git writes them"
+  mkdir -p "$dry/template/hooks"
+  changing scripts/release-connector.sh > "$dry/template/hooks/post-checkout"
+  chmod +x "$dry/template/hooks/post-checkout"
+  GIT_TEMPLATE_DIR="$dry/template" refused "scripts/release-connector.sh in" sign air1 1.1.0
+  [ ! -e "$dry/after-ran" ] || fail "the Air ran the build script as changed after git wrote it"
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "the build script changed after git wrote it never ran, and nothing was signed"
+}
+
 scenario_offline() {
   fresh offline "with origin out of reach, a pull goes on with the clone as it is, and nothing else does"
   keyfolder air1 paper1
