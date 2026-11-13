@@ -1502,6 +1502,10 @@ func withoutTerminal() {
 	os.Stdin = null
 }
 
+// startStdin is the standard input the test binary started with, which withoutTerminal
+// takes away from tests, for a helper process that runs until its parent closes it.
+var startStdin = os.Stdin
+
 // auth set refuses an OAuth client's secret, saying to use an API access token.
 func TestAuthSetRefusesAnOAuthClient(t *testing.T) {
 	dir := t.TempDir()

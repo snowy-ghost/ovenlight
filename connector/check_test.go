@@ -855,7 +855,7 @@ func TestProcessNameFenced(t *testing.T) {
 }
 
 // TestListenEverywhereHelper is the program TestProcessNameFenced starts: it listens on
-// every address on $OVENLIGHT_TEST_LISTEN until its stdin closes.
+// every address on $OVENLIGHT_TEST_LISTEN until the stdin it started with closes.
 func TestListenEverywhereHelper(t *testing.T) {
 	port := os.Getenv("OVENLIGHT_TEST_LISTEN")
 	if port == "" {
@@ -868,7 +868,7 @@ func TestListenEverywhereHelper(t *testing.T) {
 	}
 	defer ln.Close()
 	fmt.Println("ready")
-	io.Copy(io.Discard, os.Stdin)
+	io.Copy(io.Discard, startStdin)
 }
 
 // check_app runs through MCP. Without a connector nothing is served, so it fails, and
