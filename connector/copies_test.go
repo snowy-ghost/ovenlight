@@ -470,6 +470,66 @@ func TestGuestCopies(t *testing.T) {
 	}
 }
 
+// A copy request carries what docs/app-contract.md lists, the identity headers, the Accept
+// the person sent and Ovenlight-Copy, besides the forwarded host and scheme and what the
+// HTTP client adds itself. It carries none of the person's user agent, Accept-Language,
+// cookies or address, and nothing else their phone sent.
+func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	phone := map[string]string{
+		"User-Agent":      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) SamsPhone",
+		"Accept-Language": "fr-CA,fr;q=0.9",
+		"Cookie":          "session=sams-cookie",
+		"X-Forwarded-For": "198.51.100.23",
+		"X-Real-IP":       "198.51.100.23",
+		"Referer":         "https://coach.tail1.ts.net/sams-referer",
+		"Sec-Ch-Ua":       `"SamsBrowser";v="26"`,
+		"Accept":          "text/html",
+		"Sec-Fetch-Site":  "same-origin",
+	}
+	whoIsAs(n, samDev)
+	for _, p := range []string{"/", "/app.js", "/api/recipes"} {
+		req := httptest.NewRequest("GET", "https://coach.tail1.ts.net"+p, nil)
+		req.RemoteAddr = "100.101.102.103:41641"
+		for k, v := range phone {
+			req.Header.Set(k, v)
+		}
+		n.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	manifestOf(t, getAs(n, samDev, copyPath))
+
+	allowed := map[string]bool{"Ovenlight-Role": true, "Ovenlight-User": true, "Ovenlight-User-Id": true, "Accept": true, copyHeader: true,
+		"X-Forwarded-Host": true, "X-Forwarded-Proto": true, "User-Agent": true, "Accept-Encoding": true}
+	theirs := []string{phone["User-Agent"], phone["Accept-Language"], "sams-cookie", "198.51.100.23", "100.101.102.103", "sams-referer", "SamsBrowser", samDev.DeviceID, samDev.DeviceName}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.copied) != 3 {
+		t.Fatalf("%d copy requests", len(a.copied))
+	}
+	for _, h := range a.copied {
+		for name, values := range h {
+			if !allowed[name] {
+				t.Errorf("a copy request carries %s: %q", name, values)
+			}
+			for _, v := range values {
+				for _, s := range theirs {
+					if strings.Contains(v, s) {
+						t.Errorf("a copy request's %s carries the phone's %q", name, s)
+					}
+				}
+			}
+		}
+		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" {
+			t.Errorf("copy request headers: %v", h)
+		}
+	}
+}
+
 // A start page that redirects to a page no copy can keep, as / to a no-store /home, leaves
 // only a dead end: there's no copy until the page can be kept.
 func TestCopyOfAStartPageRedirectingOutOfIt(t *testing.T) {
