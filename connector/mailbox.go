@@ -365,6 +365,44 @@ func (t *boxTarget) sum() string {
 	return hex.EncodeToString(h[:])
 }
 
+// paths is Slot.Paths for a copy, nil for anything else.
+func (t *boxTarget) paths() []string {
+	if t.man.Kind != mailbox.KindCopy {
+		return nil
+	}
+	sums := make([]string, 0, len(t.man.Entries))
+	for _, e := range t.man.Entries {
+		sums = append(sums, pathSum(e.Path))
+	}
+	slices.Sort(sums)
+	return sums
+}
+
+// pathSum is how Slot.Paths names a path: the first 8 bytes of its SHA-256, in hex.
+func pathSum(path string) string {
+	h := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(h[:8])
+}
+
+// removalDue is whether the slot's confirmed copy keeps a path its person's copy as last
+// built has lost: a build took it away, for another phone or the direct path, so the slot
+// takes the copy at its pace rather than at the next write, poke or refresh. A slot saved
+// without its paths is due once (see settle). A path whose sum another shares looks
+// kept, which delays its removal to the refresh at most: offs never come this way.
+func removalDue(slot mailbox.Slot, saved *copies.Manifest) bool {
+	if saved == nil || slot.Kind != mailbox.KindCopy || slot.Sum == "" || len(slot.Unsent) > 0 {
+		return false
+	}
+	if slot.Paths == nil {
+		return true
+	}
+	kept := map[string]bool{}
+	for _, e := range saved.Entries {
+		kept[pathSum(e.Path)] = true
+	}
+	return slices.ContainsFunc(slot.Paths, func(p string) bool { return !kept[p] })
+}
+
 func (t *boxTarget) revocation() bool {
 	return t.man.Kind == mailbox.KindRemoved || t.man.Kind == mailbox.KindOff
 }
@@ -872,9 +910,10 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 // consider has the job build this round if it has a reason to and isn't waiting out a
 // failure: its last try didn't finish, or one of its slots that may take a copy now (see
 // mayCopy) holds no confirmed copy as its person, or wasn't built for since the app was
-// written to or the mailbox poked. A slot the pace held back keeps its reason for when it
-// may. A copy 12 hours old goes again too, but brings no round of its own: the backstop's
-// comes within 6 hours.
+// written to or the mailbox poked, or keeps a path its person's copy lost (see
+// removalDue). A slot the pace held back keeps its reason for when it may. A copy 12
+// hours old goes again too, but brings no round of its own: the backstop's comes within
+// 6 hours.
 func (r *boxRound) consider(j *job) {
 	box := r.d.pilot.box
 	app := j.n.App().Slug
@@ -895,6 +934,10 @@ func (r *boxRound) consider(j *job) {
 	box.mu.Lock()
 	since := max(box.wrote[app].gen, box.poked)
 	box.mu.Unlock()
+	var saved *copies.Manifest
+	if j.inv == nil {
+		saved = j.n.copies.Saved(j.userID)
+	}
 	for _, key := range j.slots() {
 		if !box.mayCopy(j.paced(key), app, relayNow, r.boot) {
 			continue
@@ -904,7 +947,10 @@ func (r *boxRound) consider(j *job) {
 		if len(j.to) == 1 || built.at < j.built {
 			j.built = built.at
 		}
-		reason = reason || since > built.gen || slot.Kind != j.kind() || slot.As != j.as || slot.Sum == ""
+		if removalDue(slot, saved) {
+			j.due = append(j.due, key)
+		}
+		reason = reason || since > built.gen || slot.Kind != j.kind() || slot.As != j.as || slot.Sum == "" || len(j.due) > 0
 		j.refresh = j.refresh || r.now.Sub(slot.Sent) >= mailboxRefresh
 	}
 	if len(j.to) > 0 && (reason || j.refresh) {
@@ -1051,6 +1097,7 @@ type job struct {
 	// refresh is a job whose only reason is a copy 12 hours old.
 	refresh bool
 	to      []string // the slots that may take a copy now
+	due     []string // of those, the ones removalDue holds for
 	man     *copies.Manifest
 	owner   *copies.Manifest // a starter's: the owner's copy, which it holds only what matches of
 	err     error
@@ -1168,6 +1215,13 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			r.undone = true
 		case j.man == nil && !errors.Is(j.err, copies.ErrNoCopy):
 			r.fare(j, jobFailed)
+			// A removal doesn't wait for the app: the slots it's due at take the copy as last
+			// built, whose bodies the store keeps while it names them.
+			saved := j.n.copies.Saved(j.userID)
+			if !j.spent && saved != nil && copies.LandsInCopy(saved.Entries, j.host) &&
+				(errors.Is(j.err, copies.ErrUnavailable) || errors.Is(j.err, copies.ErrNoAnswer)) {
+				objs = append(objs, r.copyTargets(app, j, saved, j.due)...)
+			}
 		case j.inv != nil:
 			if t := r.starter(j); t != nil {
 				objs = append(objs, t)
@@ -1178,12 +1232,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.man == nil: // no copy, above
 		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
-			for _, key := range j.to {
-				reg := j.reg(key)
-				objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
-					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(reg.key, plain) }})
-			}
+			objs = append(objs, r.copyTargets(app, j, j.man, j.to)...)
 		}
 	}
 	objs = slices.DeleteFunc(objs, func(t *boxTarget) bool {
@@ -1316,7 +1365,7 @@ func (r *boxRound) writeAhead() {
 	err := box.ledger.Commit(func(f *mailbox.Record) {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
-			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
+			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum, slot.Paths = t.app, t.man.Host, t.man.Kind, t.as, "", nil
 			slot.For, slot.Hold = t.to, t.expires
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq, t.added, t.unsent = slot.Seq, nil, nil
@@ -1815,7 +1864,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
@@ -2142,7 +2191,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 			case w == wantGone && !r.unindexed:
 				delete(f.Slots, key)
 			case w == wantUnnamed && !r.unindexed:
-				slot.Kind, slot.Sum, slot.Bodies, slot.Unsent, slot.Wake = "", "", nil, nil, nil
+				slot.Kind, slot.Sum, slot.Paths, slot.Bodies, slot.Unsent, slot.Wake = "", "", nil, nil, nil, nil
 				f.Slots[key] = slot
 			}
 		}
@@ -2154,7 +2203,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 		}
 		for key := range lost {
 			if slot, ok := f.Slots[key]; ok {
-				slot.Sum = ""
+				slot.Sum, slot.Paths = "", nil
 				f.Slots[key] = slot
 			}
 		}
@@ -2162,8 +2211,15 @@ func (r *boxRound) settle(lost map[string]bool) {
 			delete(f.Bodies, h) // every slot naming it is lost: it was missing
 		}
 		for _, t := range r.targets {
-			if t.landed {
+			slot, ok := f.Slots[t.key]
+			switch {
+			case t.landed:
 				f.Slots[t.key] = r.rec.Slots[t.key]
+			case ok && slot.Paths == nil && t.man.Kind == mailbox.KindCopy && slot.Sum == t.sum():
+				// Built, and the relay holds it already: a slot saved without its paths notes
+				// them, so it's due only once (see removalDue).
+				slot.Paths = t.paths()
+				f.Slots[t.key] = slot
 			}
 		}
 		for key, slot := range f.Slots {
@@ -2448,6 +2504,17 @@ func (r *boxRound) entries(man *copies.Manifest, store *copies.Store, userID str
 		out = append(out, mailbox.Entry{Entry: e, Chunk: chunk.Name, Key: chunk.Key})
 	}
 	return out
+}
+
+// copyTargets are the job's person's copy man for the slots keys.
+func (r *boxRound) copyTargets(app string, j *job, man *copies.Manifest, keys []string) (objs []*boxTarget) {
+	for _, key := range keys {
+		reg := j.reg(key)
+		objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
+			man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: man.Made, Whoami: man.Whoami, Entries: r.entries(man, j.n.copies, j.userID)},
+			seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(reg.key, plain) }})
+	}
+	return objs
 }
 
 // starter is a built starter copy: the start page, where it redirects, and the owner's

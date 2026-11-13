@@ -12053,15 +12053,15 @@ func TestMailboxKeepWarmBackOnLeavesACopyWithoutTheStartPage(t *testing.T) {
 	}
 }
 
-// homePhone registers a phone of Sam's that starts at /home, as an app whose start page is
-// someone else's sends its guests, and opens /home from it.
-func homePhone(s *scene, token string) *phone {
+// homePhone registers a phone of Sam's, from who, that starts at /home, as an app whose
+// start page is someone else's sends its guests, and opens /home from it.
+func homePhone(s *scene, who Identity, token string) *phone {
 	s.t.Helper()
 	dv := newDevice(s.t, token)
-	if rec := s.send("coach", samDev, http.MethodPost, pushPath, dv.body(false)); rec.Code != 200 {
+	if rec := s.send("coach", who, http.MethodPost, pushPath, dv.body(false)); rec.Code != 200 {
 		s.t.Fatalf("registering: %d %s", rec.Code, rec.Body)
 	}
-	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.send("coach", who, http.MethodGet, "/home", "")
 	p := &phone{device: dv, app: "coach", name: "Sam", want: mailbox.KindCopy}
 	s.phones = append(s.phones, p)
 	return p
@@ -12082,7 +12082,7 @@ func TestMailboxARefusedTapOfTheRootKeepsACopyThatStartsElsewhere(t *testing.T) 
 	a.refuses = "Sam"
 	a.mu.Unlock()
 	s.guest("coach", "Sam", samDev)
-	p := homePhone(s, "a1")
+	p := homePhone(s, samDev, "a1")
 	s.round(time.Minute)
 	if rec := s.send("coach", samDev, http.MethodGet, "/", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("setup: Sam's / answered %d", rec.Code)
@@ -12099,5 +12099,204 @@ func TestMailboxARefusedTapOfTheRootKeepsACopyThatStartsElsewhere(t *testing.T) 
 		if man := manifestOf(t, getAs(n, samDev, copyPath)); entryAt(man, "/home") == nil {
 			t.Fatalf("round %d: the direct copy has no /home: %+v", i, man.Entries)
 		}
+	}
+}
+
+// homeScene is Sam, a guest whose phone starts at /home and holds a copy with it, and Kim,
+// a guest with a phone of their own, just after the round that built both.
+func homeScene(t *testing.T) (s *scene, sam *phone) {
+	s = newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	sam = homePhone(s, samDev, "a1")
+	s.phone("coach", kimDev, "Kim", "c1", false)
+	s.round(time.Minute)
+	if !holdsPath(s.manifest(sam), "/home") {
+		t.Fatalf("setup: Sam's slot: %+v", s.manifest(sam))
+	}
+	return s, sam
+}
+
+// builds is how many builds of name's copy the app answered: each asks for /.
+func (s *scene) builds(name string) int {
+	a := s.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(a.asked), func(asked string) bool { return asked != name+" /" }))
+}
+
+// dropHome has the next direct build of Sam's copy find /home gone, two minutes after the
+// scene's round, and takes it from the copy the store keeps.
+func dropHome(s *scene) {
+	s.t.Helper()
+	a := s.apps["coach"]
+	s.clock.add(2 * time.Minute)
+	a.gone.Store("Sam /home")
+	if man := manifestOf(s.t, getAs(s.d.nodes["coach"], samDev, copyPath)); entryAt(man, "/home") != nil {
+		s.t.Fatal("setup: the direct copy keeps /home")
+	}
+	a.gone.Store("")
+}
+
+// A build that takes a path from Sam's copy, here the direct path's, makes Sam's slot due:
+// with no write, poke or refresh, it takes the copy without /home at the pace of its last
+// build, and no one else's copy is built for it.
+func TestMailboxARemovalReachesTheSlotAtItsPace(t *testing.T) {
+	s, sam := homeScene(t)
+	dropHome(s)
+	kim := s.builds("Kim")
+	s.live(mailboxPace - 2*time.Minute)
+	if holdsPath(s.manifest(sam), "/home") {
+		t.Error("at the pace of its last build, Sam's slot still holds /home")
+	}
+	if n := s.builds("Kim") - kim; n != 0 {
+		t.Errorf("Sam's removal brought %d builds of Kim's copy", n)
+	}
+}
+
+// Sam's two phones: a build for the second takes /home away while the first's pace holds
+// it, and the first takes the copy without /home at its own pace.
+func TestMailboxARemovalForOnePhoneReachesTheOtherAtItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	held := homePhone(s, samDev, "a1")
+	s.round(time.Minute)
+	s.round(5 * time.Minute)
+	other := homePhone(s, kimDev, "b2")
+	a := s.apps["coach"]
+	a.gone.Store("Sam /home")
+	s.round(time.Minute)
+	a.gone.Store("")
+	if holdsPath(s.manifest(other), "/home") || !holdsPath(s.manifest(held), "/home") {
+		t.Fatalf("setup: the new phone's slot: %+v, the first's: %+v", s.manifest(other), s.manifest(held))
+	}
+	s.live(mailboxPace - 6*time.Minute)
+	if holdsPath(s.manifest(held), "/home") {
+		t.Error("at its pace, the first phone's slot still holds /home")
+	}
+}
+
+// After the removal, the app answers Sam's builds only with server errors, and Sam's slot
+// still takes the copy without /home at its pace: the one the store last built.
+func TestMailboxARemovalGoesWhileTheAppFailsItsBuilds(t *testing.T) {
+	s, sam := homeScene(t)
+	dropHome(s)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.fails = "Sam"
+	a.mu.Unlock()
+	before := s.builds("Sam")
+	s.live(mailboxPace - 2*time.Minute)
+	if s.builds("Sam") == before {
+		t.Fatal("no build of Sam's copy was tried")
+	}
+	if man := s.manifest(sam); man.Kind != mailbox.KindCopy || holdsPath(man, "/home") || !holdsPath(man, "/") {
+		t.Errorf("at its pace, with the app failing, Sam's slot: %+v", man)
+	}
+}
+
+// A slot saved without its paths is due once, at its pace: the build sends nothing, since
+// the copy is the same, and notes the paths, so the paces after bring no build.
+func TestMailboxASlotSavedWithoutItsPathsIsDueOnce(t *testing.T) {
+	s, sam := homeScene(t)
+	key, box := slotOf(t, sam.device), s.d.pilot.box
+	box.ledger.Edit(func(f *mailbox.Record) {
+		slot := f.Slots[key]
+		slot.Paths = nil
+		f.Slots[key] = slot
+	})
+	seq, before := s.manifest(sam).Seq, s.builds("Sam")
+	s.live(mailboxPace)
+	if n := s.builds("Sam") - before; n != 1 || box.ledger.Read().Slots[key].Paths == nil {
+		t.Errorf("in its pace, %d builds of Sam's copy, and the slot's paths: %v", n, box.ledger.Read().Slots[key].Paths)
+	}
+	s.live(3 * mailboxPace)
+	if n := s.builds("Sam") - before; n != 1 || s.manifest(sam).Seq != seq {
+		t.Errorf("four paces with nothing changed brought %d builds of Sam's copy, and its slot went from seq %d to %d", n, seq, s.manifest(sam).Seq)
+	}
+}
+
+// A path added to Sam's copy, with nothing taken away, brings no build of its own: it goes
+// at the next write, as before.
+func TestMailboxAnAddedPathWaitsForAWrite(t *testing.T) {
+	s, sam := homeScene(t)
+	s.clock.add(2 * time.Minute)
+	s.send("coach", samDev, http.MethodGet, "/app.js", "")
+	if man := manifestOf(t, getAs(s.d.nodes["coach"], samDev, copyPath)); entryAt(man, "/app.js") == nil {
+		t.Fatal("setup: the direct copy has no /app.js")
+	}
+	before := s.builds("Sam")
+	s.live(2 * mailboxPace)
+	if n := s.builds("Sam") - before; n != 0 || holdsPath(s.manifest(sam), "/app.js") {
+		t.Errorf("an added path brought %d builds of Sam's copy, and its slot: %+v", n, s.manifest(sam))
+	}
+	s.write("coach")
+	if s.live(mailboxPace); !holdsPath(s.manifest(sam), "/app.js") {
+		t.Error("the write's copy has no /app.js")
+	}
+}
+
+// A slot's paths are saved with its sum and cleared with it. A copy whose write-ahead
+// can't be saved doesn't go, and the slot keeps the old copy's sum and paths. Written
+// ahead, the slot saved has neither while the PUT is under way, and once it lands, both
+// are the new copy's.
+func TestMailboxASlotsPathsAreSavedWithItsSum(t *testing.T) {
+	s, sam := homeScene(t)
+	key, box := slotOf(t, sam.device), s.d.pilot.box
+	sums := func(man mailbox.Manifest) []string {
+		var out []string
+		for _, e := range man.Entries {
+			out = append(out, pathSum(e.Path))
+		}
+		slices.Sort(out)
+		return out
+	}
+	onDisk := func() mailbox.Slot {
+		var f mailbox.Record
+		if data, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil || json.Unmarshal(data, &f) != nil {
+			t.Fatalf("reading the ledger: %v", err)
+		}
+		return f.Slots[key]
+	}
+	old := box.ledger.Read().Slots[key]
+	if !slices.Equal(old.Paths, sums(s.manifest(sam))) || !slices.Equal(onDisk().Paths, old.Paths) {
+		t.Fatalf("setup: the slot's paths %v, its copy's %v", old.Paths, sums(s.manifest(sam)))
+	}
+	saves := s.unsavable("mailbox.json")
+	s.apps["coach"].gone.Store("Sam /home")
+	s.write("coach")
+	s.live(mailboxPace)
+	if slot := box.ledger.Read().Slots[key]; slot.Sum != old.Sum || !slices.Equal(slot.Paths, old.Paths) || !holdsPath(s.manifest(sam), "/home") {
+		t.Errorf("with the ledger unsavable, the slot went from %s %v to %s %v", old.Sum, old.Paths, slot.Sum, slot.Paths)
+	}
+	saves()
+	written := make(chan mailbox.Slot, 1)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == key {
+			select {
+			case written <- onDisk():
+			default:
+			}
+		}
+	}
+	s.relay.mu.Unlock()
+	s.live(mailboxRetry + mailboxPace)
+	now := onDisk()
+	var ahead mailbox.Slot
+	select {
+	case ahead = <-written:
+	default:
+		t.Fatal("the copy didn't go once the ledger saved")
+	}
+	switch {
+	case ahead.Sum != "" || ahead.Paths != nil:
+		t.Errorf("written ahead, the slot saved: sum %q, paths %v", ahead.Sum, ahead.Paths)
+	case holdsPath(s.manifest(sam), "/home") || now.Sum == old.Sum || !slices.Equal(now.Paths, sums(s.manifest(sam))):
+		t.Errorf("landed, the slot saved: sum %s, paths %v, its copy's %v", now.Sum, now.Paths, sums(s.manifest(sam)))
 	}
 }
