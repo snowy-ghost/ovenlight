@@ -190,7 +190,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         shared = memberships.map { membership ->
             // As the launcher's banner says it: a stopped invite shows why.
             val joining = membership.pendingClaims.map { it.invite }.distinctBy { it.invite }.map { invite ->
-                invite.name to phases[invite.invite]?.stopReason(invite.owner, invite.name)
+                invite.name to phases[JoinKey(invite.invite, membership)]?.stopReason(invite.owner, invite.name)
             }
             SharedOwner(membership.id, membership.ownerName, apps.filter { it.membershipID == membership.id }.map { it.name }, joining)
         },

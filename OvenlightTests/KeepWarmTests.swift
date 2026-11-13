@@ -371,6 +371,28 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertEqual(store.copy(for: id)?.manifest.made, AdminAPI.parseDate(later), "a copy for its person is taken")
         XCTAssertNil(store.person(of: id), "the record stays empty until a whoami says")
     }
+
+    /// A copy whose whoami's `userId` is empty names no one, as whoami reads no one: the first
+    /// copy into a store leaves it no one's, read again too, so the next copy names its person
+    /// and another person's is refused after it. Taken for a person, `""` would spend the
+    /// record's create-only write on no one: the next copy couldn't name Sam, and Annie's would
+    /// come in over his.
+    func testACopyWithAnEmptyUserIdNamesNoOne() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        for answer in recipeBox {
+            let body = Data(answer.body.utf8)
+            try store.writeBody(body, hash: sha(body), in: id)
+        }
+        try store.commit(manifest: try manifest(recipeBox, person: ""), fetched: .now, for: id)
+        XCTAssertNil(store.person(of: id))
+        let relaunched = try XCTUnwrap(CopyStore(root: store.root).readStamp(for: id))
+        XCTAssertNil(relaunched.person, "read again, the copy is someone's")
+        try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T15:00:00Z"), fetched: .now, for: id)
+        XCTAssertEqual(store.person(of: id), "guest:p-sam", "the copy naming no one took the record")
+        XCTAssertThrowsError(try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T16:00:00Z", person: "guest:p-annie"),
+                                              fetched: .now, for: id), "Annie's copy came in over Sam's")
+    }
 }
 
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
@@ -481,8 +503,8 @@ final class SilentProtocol: URLProtocol {
 }
 
 final class CopyFetcherTests: XCTestCase {
-    private func serve(_ answers: [Answer]) throws {
-        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers))]
+    private func serve(_ answers: [Answer], person: String = "guest:p-sam") throws {
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers, person: person))]
         for answer in answers {
             let body = Data(answer.body.utf8)
             StubProtocol.answers["/__ovenlight/copy/" + sha(body)] = (200, [:], body)
@@ -507,14 +529,28 @@ final class CopyFetcherTests: XCTestCase {
         XCTAssertEqual(kept.body(of: kept.manifest.entries[0]).map { String(decoding: $0, as: UTF8.self) }, recipeBox[0].body)
     }
 
-    /// A copy without its start page is never shown, so it never replaces one.
-    func testACopyWithoutItsStartPageIsLeftOut() async throws {
+    /// A copy without its start page, `/` or elsewhere, is never shown, and the one here goes, as
+    /// the connector's 404 `not_found` takes it, when the copy is for the person this iPhone is at
+    /// its computer, as only theirs would replace it. The next copy with the page comes in.
+    func testACopyWithoutItsStartPageDeletesTheOneHere() async throws {
         let store = temporaryStore(self)
-        let id = try saveCopy(recipeBox, in: store)
-        try serve(Array(recipeBox.dropFirst()))
-        let fetched = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
-        XCTAssertEqual(fetched, .failed)
-        XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
+        for start in ["/", "/style.css"] {
+            let id = try saveCopy(recipeBox, in: store)
+            func refresh() async -> CopyFetcher.Outcome {
+                await CopyFetcher.refresh(host: appHost, start: start, storeID: id, session: StubProtocol.session(), store: store)
+            }
+            try serve(recipeBox.filter { $0.path != start }, person: "guest:p-annie")
+            let another = await refresh()
+            XCTAssertEqual(another, .failed, start)
+            XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count, "another person's copy took the one here (\(start))")
+            try serve(recipeBox.filter { $0.path != start })
+            let startless = await refresh()
+            XCTAssertEqual(startless, .removed, start)
+            XCTAssertNil(store.copy(for: id), start)
+            try serve(recipeBox)
+            let back = await refresh()
+            XCTAssertEqual(back, .updated, start)
+        }
     }
 
     /// A fetch that fails leaves at most its own manifest's bodies beside the copy here, for its
@@ -1597,6 +1633,8 @@ final class PageServer: @unchecked Sendable {
         var hangUp = false
         /// Read, then answered as a connector whose app is down answers: a 502 marked unavailable.
         var appDown = false
+        /// Sent as a download that never ends: 64 KB every 10 ms until the client goes.
+        var endless = false
     }
 
     private let listener: NWListener
@@ -1649,6 +1687,11 @@ final class PageServer: @unchecked Sendable {
         heads[path] = request?.headers
         let page = pages[path]
         if page?.hangUp == true { return connection.cancel() }
+        if page?.endless == true {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"export.csv\"\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8), completion: .idempotent)
+            return stream(on: connection)
+        }
         let body = Data((page?.body ?? "not found").utf8)
         let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
         let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
@@ -1658,6 +1701,13 @@ final class PageServer: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
             connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+
+    private func stream(on connection: NWConnection) {
+        connection.send(content: Data(count: 64 << 10), completion: .contentProcessed { [self] error in
+            guard error == nil else { return connection.cancel() }
+            queue.asyncAfter(deadline: .now() + .milliseconds(10)) { self.stream(on: connection) }
+        })
     }
 }
 
@@ -2268,6 +2318,160 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(asked)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
+    }
+
+    /// A download the app's server redirects to another origin, at once or after a hop on its
+    /// own, stops being one: WebKit hands the redirect to the navigation policy as a page load,
+    /// never to the download's delegate, so the other server isn't asked by the download and no
+    /// file comes. Pins the WebKit behavior "downloads come only from its own origin" rests on.
+    func testADownloadRedirectedOffTheAppsOriginStops() async throws {
+        let elsewhere = try await PageServer(["/export.csv": .init(body: "a,b", attachment: true)])
+        defer { elsewhere.stop() }
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/r": .init(body: "", redirect: "http://localhost:\(elsewhere.port)/export.csv"),
+                                           "/hop": .init(body: "", redirect: "/r")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        for (count, path) in ["/r", "/hop"].enumerated() {
+            _ = try await webView.evaluateJavaScript("""
+                { const a = document.createElement('a'); a.href = '\(path)'; a.download = ''; document.body.append(a); a.click() }; 1
+                """)
+            let asked = await within { server.requests(to: "/r") == count + 1 }
+            XCTAssertTrue(asked, "\(path): the download didn't start")
+            let ended = await within { !coordinator.isDownloading }
+            XCTAssertTrue(ended, "\(path): the download ran on")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(elsewhere.requests(to: "/export.csv"), 0, "\(path): the redirect was followed")
+            XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "\(path): another origin's file came as the app's")
+        }
+    }
+
+    /// A download the app's server redirects on its own origin reaches the download's redirect
+    /// check, which lets it through: the file comes.
+    func testADownloadRedirectedOnTheAppsOriginComes() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/same": .init(body: "", redirect: "/export.csv"),
+                                           "/export.csv": .init(body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/same'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its share sheet fully up, so the teardown can take it down.
+        let came = await within {
+            pool.waitingDownloads[app.id]?.map(\.lastPathComponent) == ["export.csv"]
+                && (top.presentedViewController as? ShareSheet)?.isBeingPresented == false
+        }
+        XCTAssertTrue(came, "the redirected file didn't come")
+        XCTAssertEqual(server.requests(to: "/export.csv"), 1)
+    }
+
+    /// A download stops, and its file goes, before the phone's free space would fall under the
+    /// floor: an app's server can send without end, and nothing on screen shows a download
+    /// running. One whose stated size would cross it writes nothing.
+    func testADownloadStopsBeforeThePhoneFills() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 1, body: "a,b", attachment: true),
+                                           "/endless.csv": .init(body: "", endless: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        var free = DownloadPolicy.freeSpaceFloor + 2
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { free }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let folders = { Set((try? FileManager.default.contentsOfDirectory(atPath: DownloadPolicy.directory.path)) ?? []) }
+        let before = folders()
+        // Three bytes stated, with two to spare over the floor.
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(coordinator.isDownloading)
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a download went under the floor")
+        XCTAssertEqual(folders(), before, "it wrote a file")
+        // Counted afresh, so a file the first one left can't fail what follows.
+        let beforeEndless = folders()
+        free = 1 << 40
+        _ = try await webView.evaluateJavaScript("location.href = '/endless.csv'; 1")
+        let writing = await within { coordinator.isDownloading && folders().count == beforeEndless.count + 1 }
+        XCTAssertTrue(writing, "the endless download didn't start")
+        free = DownloadPolicy.freeSpaceFloor - 1
+        let stopped = await within(5) { !coordinator.isDownloading }
+        XCTAssertTrue(stopped, "the download ran on under the floor")
+        let gone = await within { folders() == beforeEndless }
+        XCTAssertTrue(gone, "its file stayed")
+    }
+
+    /// A download that ends with the phone's free space under the floor, between the checks
+    /// at each megabyte, is dropped as it finishes, as on Android, and the person who started
+    /// it hears it didn't make it.
+    func testADownloadThatEndsUnderTheFloorIsDropped() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 1, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        var free: Int64 = 1 << 40
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { free }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let folders = { Set((try? FileManager.default.contentsOfDirectory(atPath: DownloadPolicy.directory.path)) ?? []) }
+        let before = folders()
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/export.csv'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its head is in and its folder made; its three bytes come a second later.
+        let writing = await within { coordinator.isDownloading && folders().count == before.count + 1 }
+        XCTAssertTrue(writing, "the download didn't start")
+        free = DownloadPolicy.freeSpaceFloor - 1
+        let ended = await within(5) { !coordinator.isDownloading }
+        XCTAssertTrue(ended, "the download ran on")
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a file that ended under the floor was offered")
+        XCTAssertEqual(folders(), before, "its file stayed")
+        XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv"))
     }
 
     /// The page's own share sheet is no cover: a burst's later files come while the sheet for

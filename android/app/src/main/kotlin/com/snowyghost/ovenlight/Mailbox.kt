@@ -33,10 +33,14 @@ import okhttp3.Request
  * access ended, `off` for no copy kept for this person, or `starter`), the app's host, the
  * sequence number that stops rollback, a starter's expiry and invite (the ID of the invite it
  * was made for), and where each body is sealed. The formats are the connector's
- * (connector/seal), whose vectors android/core's tests open.
+ * (connector/seal), whose vectors android/core's tests open. [person] is the one it's for, as
+ * its whoami names them ([CopyManifest.Companion.person], which reads an empty `userId` as no
+ * one): every `off` names the person the computer takes this phone for, and one that names no one
+ * isn't decoded.
  */
 class MailboxManifest(
     val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val invite: String?, val entries: List<Entry>,
+    val person: String?,
 ) {
     class Entry(val body: String, val chunk: String, val key: String) {
         companion object {
@@ -56,8 +60,9 @@ class MailboxManifest(
                 json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),
                 json.string("invite"),
                 EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
+                CopyManifest.person(json["whoami"]),
             )
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.kind != "off" || it.person != null }
     }
 }
 
@@ -145,7 +150,7 @@ class Mailbox(
         /** Access ended: the copy is gone, and the app goes as a 403 `not_invited` takes it. */
         Removed,
 
-        /** No copy is kept for this person any more: the copy is gone. */
+        /** No copy is kept for this person any more, or the newest can't be shown here: the copy is gone. */
         Off,
 
         /** Older than one this phone took, or another person's (see CopyStore.person). */
@@ -186,7 +191,7 @@ class Mailbox(
     /**
      * A `removed` or `off` record a wake carried, the same bytes as its manifest object: checked
      * and taken as a fetched one, with no network. Wiping a copy only deletes files, which needs
-     * no Keystore key, and the ledger and each copy's `made` are plain files.
+     * no Keystore key, and the ledger, each copy's `made` and its person ([CopyStore.person]) are plain files.
      */
     suspend fun revoke(record: ByteArray, target: Target, now: Instant = Instant.now()): Outcome {
         val records = ledger.read() ?: return Outcome.Failed
@@ -204,7 +209,7 @@ class Mailbox(
         return untaken(manifest, records[target.slot], target) == null
     }
 
-    /** What a `removed` or `off` comes to when it isn't taken, or null when it wipes the copy. */
+    /** What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't taken, or null when it wipes the copy. */
     private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?, target: Target): Outcome? {
         val last = record?.seq ?: 0
         if (manifest.seq < last) return Outcome.Refused
@@ -212,8 +217,13 @@ class Mailbox(
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
         // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-        if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+        // An `off` for someone this phone isn't (CopyStore.person), or for anyone while it is no one
+        // yet, means it was moved, so the copy here is another person's: it goes, whatever the
+        // clocks. One for its own person made before the copy, as a move's before that person's
+        // direct one, would wipe a copy that is theirs, and so would such a copy. A copy naming no
+        // one, once this phone is someone, isn't its person's, so it goes too. While the phone is
+        // no one, the made rule decides.
+        if (manifest.kind != "removed" && store.person(target.storeID) == manifest.person && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
         return null
     }
 
@@ -279,9 +289,12 @@ class Mailbox(
                 }
                 val copy = CopyManifest.decode(plain)
                 if (copy?.entry(target.start) == null) {
-                    // Never shown, and not asked for again until it changes.
+                    // Never shown, and not asked for again until it changes. One without the start page
+                    // takes the copy here as an `off` would: the phone holds the newest its slot says, or nothing.
+                    val ends = copy != null && untaken(manifest, record, target) == null
+                    if (ends) deleteCopy(target.storeID)
                     ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
-                    return Outcome.Failed
+                    return if (ends) Outcome.Off else Outcome.Failed
                 }
                 // A copy this old would be deleted here, so the relay can't serve it again in
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.

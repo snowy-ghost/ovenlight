@@ -18,7 +18,9 @@ import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,13 +54,26 @@ class PageDownloadsTests {
     private var free = Long.MAX_VALUE / 2
     private var answer: Pair<Int, String> = 200 to "flour,500\n"
     private var held: java.util.concurrent.CountDownLatch? = null
+    /** The refetch's body never ends, though it comes no faster than a few megabytes a second. */
+    private var endless = false
     private val server = OkHttpClient.Builder().addInterceptor { chain ->
         held?.await(5, java.util.concurrent.TimeUnit.SECONDS)
         val (code, body) = answer
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("answer")
             .apply { if (code in 300..399) header("Location", "https://pantry.tail0000.ts.net/secret") }
-            .header("Content-Disposition", "attachment; filename=\"export.csv\"").body(body.toResponseBody()).build()
+            .header("Content-Disposition", "attachment; filename=\"export.csv\"")
+            .body(if (endless) endlessBody() else body.toResponseBody()).build()
     }.build()
+
+    private fun endlessBody() = object : okio.Source {
+        override fun read(sink: okio.Buffer, byteCount: Long): Long {
+            Thread.sleep(10)
+            sink.write(ByteArray(64 * 1024))
+            return 64 * 1024L
+        }
+        override fun timeout() = okio.Timeout.NONE
+        override fun close() = Unit
+    }.buffer().asResponseBody(null, -1)
     /** The names of downloads that said they failed. */
     private val failures = java.util.concurrent.CopyOnWriteArrayList<String?>()
     // Made in the test, once the folder is.
@@ -192,8 +207,13 @@ class PageDownloadsTests {
         assertEquals("flour,500\n", shelf().single().readText())
     }
 
+    /**
+     * A download stops, and its file goes, before the phone's free space would fall under the
+     * floor: an app's server can send without end, and nothing on screen shows a download
+     * running. One whose stated size would cross it writes nothing.
+     */
     @Test
-    fun testADownloadLeavesThePhoneRoom() {
+    fun testADownloadStopsBeforeThePhoneFills() {
         free = PageDownloads.FREE_SPACE_FLOOR + 4
         answer = 200 to "flour,500\n"
         start("https://$host/export.csv")
@@ -201,6 +221,39 @@ class PageDownloadsTests {
         start("data:text/plain,hello")
         assertTrue(shelf().isEmpty())
         assertEquals("and the partial files went", 0, folder.listFiles()!!.size)
+
+        free = Long.MAX_VALUE / 2
+        endless = true
+        start("https://$host/endless.csv")
+        val writing = { folder.walkTopDown().any { it.isFile && it.length() > 0 } }
+        repeat(300) { if (!writing()) Thread.sleep(10) }
+        assertTrue("the endless download didn't start", writing())
+        free = PageDownloads.FREE_SPACE_FLOOR - 1
+        repeat(300) { if (folder.listFiles()!!.isNotEmpty()) Thread.sleep(10) }
+        assertEquals("it ran on under the floor, or its file stayed", 0, folder.listFiles()!!.size)
+        assertTrue(shelf().isEmpty())
+    }
+
+    /**
+     * A download that ends with the phone's free space under the floor, between the checks at
+     * each megabyte, is dropped as it finishes, and the person who started it hears it didn't
+     * make it.
+     */
+    @Test
+    fun testADownloadThatEndsUnderTheFloorIsDropped() {
+        var checks = 0
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, scope, mayStart = { true }, client = { server },
+            // Room as its head comes, none once its last bytes are in.
+            freeBytes = { if (checks++ == 0) Long.MAX_VALUE / 2 else PageDownloads.FREE_SPACE_FLOOR - 1 },
+            failed = { failures += it }, now = { clock },
+        )
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        repeat(200) { if (failures.isEmpty()) Thread.sleep(10) }
+        assertEquals("the person didn't hear it", listOf("export.csv"), failures)
+        assertEquals("both checks ran", 2, checks)
+        assertTrue("a file that ended under the floor was offered", shelf().isEmpty())
+        assertEquals("its file stayed", 0, folder.listFiles()!!.size)
     }
 
     @Test

@@ -584,7 +584,7 @@ xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,na
 Debug builds take these as launch arguments:
 
 - `-openApp "Interview Coach"` opens an app directly. `ovenlight://open?app=<name>` does
-  the same on a device, in any build.
+  the same on a device in a Debug build only.
 - `-controlURL <url> -authKey <key>` joins a local Headscale instead of Tailscale.
 - `-joinInvite "<link>"` opens an invite, so one simulator can be an owner and, for
   another local owner, a guest.
@@ -758,14 +758,16 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   where the join page's Open in Ovenlight on iPhone links), and the site's
   `apple-app-site-association`, at
   `https://ovenlight.app/.well-known/apple-app-site-association`, lists this app for
-  `/join`, `/join/` and `/join.html` only. Without Ovenlight, the link opens the join page, `ovenlight.app/join`,
-  served from this repo's `site/` directory, which reads the fragment in the browser,
-  sends nothing, and offers a way to get the app, Open in Ovenlight, and Copy Invite on iPhone. Ovenlight also takes invite links pasted or typed under More, Join with
-  Invite, or scanned there as a QR code (VisionKit, on devices with a camera). The join
-  flow itself is in [protocol.md](protocol.md#joining-on-the-phone). The app then appears
-  on the launcher labeled "from \<owner>". An invite for an app already here offers Join
-  Again rather than claiming on its own, and a membership's saved names change only when
-  a claim succeeds.
+  `/join`, `/join/` and `/join.html` only. Without Ovenlight, the link opens the join
+  page, `ovenlight.app/join`, served from this repo's `site/` directory, which reads the
+  fragment in the browser, sends nothing, and offers a way to get the app, Open in
+  Ovenlight, and Copy Invite on iPhone. Ovenlight also takes invite links pasted or typed
+  under More, Join with Invite, or scanned there as a QR code (VisionKit, on devices with
+  a camera). The join flow itself is in [protocol.md](protocol.md#joining-on-the-phone).
+  The app then appears on the launcher labeled "from \<owner>". An invite for an app
+  already here offers Join Again rather than claiming on its own, and a membership's
+  saved names change only when a claim succeeds. A claim that gives no owner name keeps
+  the one the share already has, and a first join takes the link's.
 - **Failures** say what happened without naming the network: key already used, no longer
   valid, invite canceled, used on another phone, or the owner's computer not answering
   (the invite is kept for Try Again).
@@ -953,9 +955,9 @@ as the iPhone app takes launch arguments:
 - `--es controlURL <url> --es authKey <key>` signs the owner's node in to a local
   Headscale with a key.
 - `--es joinInvite <link>` opens an invite.
-- `--es openApp <name>` opens an app. `ovenlight://open?app=<name>` does the same in any
-  build, and so does `ovenlight://open?id=<app ID>`, which home screen shortcuts use.
-  Both wait for the unlock.
+- `--es openApp <name>` opens an app. `ovenlight://open?app=<name>` does the same in a
+  debug build only, and `ovenlight://open?id=<app ID>`, which home screen shortcuts use,
+  does it in any build. Both wait for the unlock.
 - `--ez lockNow true` locks Ovenlight.
 - `--ez sharingFixture true` fills in sample sharing data for screenshots.
 - `--ez fakeOldWebView true` shows the screen that asks for a WebView update.

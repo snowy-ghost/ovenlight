@@ -22,7 +22,8 @@ object CopyFetcher {
 
         /**
          * The connector keeps no copy for this person (Keep Warm off, or a connector without
-         * it), and said so with 404 `not_found`: the one here was deleted.
+         * it), and said so with 404 `not_found`, or its copy lacks the start page: the one here
+         * was deleted.
          */
         Removed,
         Failed,
@@ -35,7 +36,7 @@ object CopyFetcher {
 
     /**
      * [start] is the app's start page, as a request target: a copy without it is never shown,
-     * so it never replaces one.
+     * and takes the one here as the 404 does.
      */
     suspend fun refresh(host: String, start: String, storeID: UUID, send: Send, store: CopyStore, now: Instant = Instant.now()): Outcome {
         val answer = get(send, "https://$host/__ovenlight/copy", CopyManifest.MAX_BODY) ?: return Outcome.Failed
@@ -46,7 +47,13 @@ object CopyFetcher {
             return Outcome.Removed
         }
         val manifest = CopyManifest.decode(answer.body)
-        if (answer.status != 200 || manifest?.entry(start) == null) return Outcome.Failed
+        if (answer.status != 200 || manifest == null) return Outcome.Failed
+        // Only for the person this phone is at its computer, as only theirs would replace it.
+        if (manifest.entry(start) == null) {
+            if (store.person(storeID)?.let { it != manifest.person } == true) return Outcome.Failed
+            store.remove(storeID)
+            return Outcome.Removed
+        }
         return store.fetching(storeID) {
             store.collect(storeID, manifest)
             // Each body once, read up to the size its manifest gives it.

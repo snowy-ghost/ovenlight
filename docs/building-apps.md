@@ -532,10 +532,12 @@ To let people share links and text from other apps on their phone into your app,
   or going back doesn't take it twice.
 - Accept that a person may see a share fail. It goes only to your live app, never to a
   Keep Warm copy, and nothing holds it for later: with the computer away, they're told
-  nothing was sent and to share it again. If it left the phone and your app didn't answer it
-  (the app failed, timed out or wasn't running), they're told to check your app before
-  sharing it again. A share longer than 8 KB as a GET address or 64 KB as a POST body isn't
-  sent.
+  nothing was sent and to share it again. If it left the phone and your app didn't answer
+  it (the app failed, timed out or wasn't running), they're told to check your app before
+  sharing it again. A share longer than 8 KB as a GET address or 64 KB as a POST body
+  isn't sent, and the person is told it's too long for your app. On iPhone, if any part
+  of a share fails to load, Ovenlight keeps none of it and says it couldn't take it.
+  Android takes plain text only, never a file.
 
 The person chooses your app in Ovenlight after passing its lock, so a share comes in as
 that person, with the usual identity headers, as a top-level load in your app's own page.

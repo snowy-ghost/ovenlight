@@ -211,11 +211,12 @@ None of this is required: an app without it is still listed, by name.
   ([What doesn't work](building-apps.md#what-doesnt-work)).
 - **Claude's links**: two open the Claude app instead of a Safari sheet: a new chat
   (`https://claude.ai/new`, with any query and fragment the page writes) and Claude's Add
-  custom connector screen for a connector named Ovenlight at a `ts.net` address. They do
-  when the page's main frame activates the link or submits a form to it (a script's click
-  counts), within 10 seconds of a touch on the page and with the page on top. Otherwise,
-  or without the Claude app, they open in a Safari sheet like any other site. The person
-  still sends the chat or taps Add.
+  custom connector screen for a connector named Ovenlight at an address on the app's
+  tailnet (a host under the same `<tailnet>.ts.net` as the app's, so an app outside
+  `ts.net` never hands it on). They do when the page's main frame activates the link or
+  submits a form to it (a script's click counts), within 10 seconds of a touch on the
+  page and with the page on top. Otherwise, or without the Claude app, they open in a
+  Safari sheet like any other site. The person still sends the chat or taps Add.
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -229,7 +230,11 @@ None of this is required: an app without it is still listed, by name.
   own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only from a
   link activated in the page's main frame, and Ovenlight first asks "Open in Another
   App?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`, where iOS
-  asks, until a fourth in a row, which Ovenlight asks about too.
+  asks, until a fourth in a row, which Ovenlight asks about too. The question shows up to
+  80 characters of the link. A longer address keeps its site whole and cuts what follows
+  it, and a site too long for that shows its right-hand end after "…", starting at a
+  whole label unless only one would be left. A link with no site, such as `sms:` or
+  `mailto:`, is cut at its end, and a `user@` before a site counts as part of the site.
 
 ## In the Android app
 
@@ -259,25 +264,38 @@ None of this is required: an app without it is still listed, by name.
   once. An Allow lasts for the page it was given to.
 - **Other websites**: as on iPhone, except they open in a Custom Tab of the phone's
   browser, an ephemeral one where the browser offers it, and one that shares the
-  browser's session where it doesn't. A form's POST to another site is already sent by the
-  time Ovenlight sees it: the view goes back, and the address opens in the browser. A
-  tapped site link counts in the run, as dialogs do, and the tab opens in a task of its
-  own, outside Ovenlight's.
-- **Claude's links**: as on iPhone, except that Android goes by WebView's own sign of a
-  tap: a page's own move to one soon after a touch can count, a script's late click may
-  not, and a redirect in the page's main frame counts like a link. The fallback is a
-  Custom Tab.
+  browser's session where it doesn't. A form's POST to another site is already sent by
+  the time Ovenlight sees it: the view goes back, and the address opens in the browser.
+  The tab opens at once only when the person tapped or keyed the page in the last 10
+  seconds (a finger lifted where it went down, or Enter, Space or the D-pad's center,
+  never a scroll or a fling) and WebView counts the move as theirs. A redirect counts
+  only in a chain the person started, and a form's answer only when WebView counts its
+  submit as theirs after such a tap or key, so a sign-in through another site still
+  opens. With an accessibility service on, the page's own link opens on WebView's count
+  alone. Otherwise Ovenlight asks "Open in another app?" naming the address, cut as on
+  iPhone (Other apps), and offers "Don't let this app show more dialogs" from the first
+  one. Every trip counts in the run, as dialogs do, so even a tapped fourth asks. The tab
+  opens in a task of its own, outside Ovenlight's. Once it's open, the site goes by the
+  browser's rules: it can send the person on to another app, such as the dialer or
+  Messages, or an `intent:` target. Ovenlight doesn't ask, and the browser may not.
+- **Claude's links**: as on iPhone, except that Claude's app opens only when the move
+  meets the rule for other websites above by a tap or a key (iPhone counts any touch, a
+  scroll included), which an accessibility service never stands in for. Otherwise, or
+  without the Claude app, the link opens in a Custom Tab, asked about first whenever a
+  link to another site would be. When it asks only as the fourth in a row, Open goes to
+  Claude's app while the tap is under 10 seconds old.
 - **Navigations**: capped as on iPhone.
 - **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
-  question (until a fourth in a row), since the dialer waits for the person to call. An `intent:` link to a web
-  page opens as a plain link to it would, with the same refusals and tab. Any other is
-  stripped of its component, selector, the page's flags and any extra that names an
-  address, then opened in a task of its own with Ovenlight's new-task flag, and never
-  reaches Ovenlight itself. `android-app:`, `file:` and `content:` links are refused, and
-  so are a browser's own (`googlechrome:`, `firefox:`, `microsoft-edge:` and
-  `samsunginternet:`). Tailscale's console and every network's control server are refused
-  as web addresses, as on iPhone.
+  question (until a fourth in a row), since the dialer waits for the person to call. An
+  `intent:` link to a web page opens as a plain link to it would, with the same refusals
+  and tab. Any other is stripped of its component, selector, the page's flags and any
+  extra that names an address, then opened in a task of its own with Ovenlight's new-task
+  flag, and never reaches Ovenlight itself. `android-app:`, `file:` and `content:` links
+  are refused, and so are a browser's own (`googlechrome:`, `firefox:`, `microsoft-edge:`
+  and `samsunginternet:`). Tailscale's console and every network's control server are
+  refused as web addresses, as on iPhone. These rules cover the page's own links, never a
+  site in the Custom Tab (Other websites, above).
 
 ## Keep Warm copies
 
@@ -326,12 +344,16 @@ What a copy keeps:
   path the app answers for a new copy also counts as used when the person last opened the
   app. So a path stays while the person keeps opening the app and the app keeps answering
   it, and drops out 30 days after either stops. Once the person hasn't opened the app for
-  30 days, they have no copy at all, and their phone deletes the one it has. A copy holds
-  one answer for each path and query, asked with the `Accept` the person sent last, and
-  answers only those. With Pilot Light, the mailbox also holds at most 64 MiB of one
-  app's copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves
-  out an app whose copies pass 64 MiB or would fill the 155,000 files, and
-  `ovenlight status` says so.
+  30 days, they have no copy at all, and their phone deletes the one it has. The computer
+  saves an opening up to 30 seconds after it happens, or when the connector stops
+  cleanly, so a crash or power loss in between forgets it. If that was the person's only
+  opening in 30 days, such as a new guest's first, their phones get no copy until they
+  next open the app with the computer reachable. The copy then comes as after any first
+  opening, usually within a minute. A copy holds one answer for each path and query,
+  asked with the `Accept` the person sent last, and answers only those. With Pilot Light,
+  the mailbox also holds at most 64 MiB of one app's copies, and a computer's is full at
+  1 GiB or 155,000 files. The mailbox leaves out an app whose copies pass 64 MiB or would
+  fill the 155,000 files, and `ovenlight status` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

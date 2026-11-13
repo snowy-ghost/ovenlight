@@ -279,6 +279,9 @@ interface Notices {
      * again (see [PushRendering.target]).
      */
     fun post(channel: String, id: String, shown: PushPresentation, tap: String?)
+
+    /** Takes the notifications of [thread] (an app's host) out of the shade. */
+    fun removeShown(thread: String)
 }
 
 /**

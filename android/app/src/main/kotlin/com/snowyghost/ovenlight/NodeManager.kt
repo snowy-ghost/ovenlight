@@ -191,6 +191,8 @@ data class TailnetStatus(
         @SerialName("UserID") val userID: Long = 0,
         /** ACL tags; a tagged node belongs to the tailnet, not to a user. */
         @SerialName("Tags") val tags: List<String> = emptyList(),
+        /** Tailscale's stable node ID, which a node made anew under the same name doesn't keep. */
+        @SerialName("ID") val id: String = "",
     )
 
     @Serializable
@@ -323,6 +325,9 @@ class MembershipNode(
     /** For a guest: the app hosts to probe, its apps and the invites being claimed. */
     var guestHosts: () -> List<String> = { emptyList() }
 
+    /** For a guest: the slug of each of its apps that has one, by normalized host (see [PeerAbsence]). */
+    var guestSlugs: () -> Map<String, String> = { emptyMap() }
+
     /** For the owner: the launcher's apps (see [Discovery.watchedHosts]). */
     var launcherApps: () -> List<WebApp> = { emptyList() }
 
@@ -353,6 +358,9 @@ class MembershipNode(
 
     /** For a guest: app hosts gone from the node's peers for a few minutes (see [PeerAbsence]). */
     var onPeersGone: (Set<String>) -> Unit = {}
+
+    /** Runs with each status read, before any look the read leads to (see [NodePins]). */
+    var onStatus: suspend (TailnetStatus) -> Unit = {}
 
     private var node: TailnetNode? = null
     private var cachedFetch: Fetch? = null
@@ -650,6 +658,7 @@ class MembershipNode(
                 // In front, off any excursion, with a network: only then does the node's silence say anything.
                 if (stale.polled(outOfMapPoll, canHear = canHear() && !pollingPaused(), now = now())) scope.launch { restartStale() }
                 if (stale.needsLook) rediscover()
+                onStatus(status)
                 if (isOwner) {
                     watchOwnerLogin(status, node)
                 } else {
@@ -705,7 +714,7 @@ class MembershipNode(
             absence = PeerAbsence()
             return
         }
-        val gone = absence.record(absent)
+        val gone = absence.record(absent, guestSlugs(), status)
         if (gone.isNotEmpty()) onPeersGone(gone)
     }
 
@@ -954,7 +963,11 @@ class NodeManager(
             onAnswered()
         }
         node.onLooked = { answered -> onLooked(node, answered) }
+        node.onStatus = { onStatus(node, it) }
     }
+
+    /** Runs with each node's status read: each app's push key held to its app node (the app model sets this, see [NodePins]). */
+    var onStatus: suspend (MembershipNode, TailnetStatus) -> Unit = { _, _ -> }
 
     /** Runs after [refreshCopies] each time a node's look has answers: Pilot Light's registrations (the app model sets this). */
     var onAnswered: () -> Unit = {}
@@ -1537,8 +1550,85 @@ class PeerAbsence {
         return polls.filterValues { it >= pollsToEnd }.keys
     }
 
+    /**
+     * Records one poll as [record] does, taking as present each host whose app's tag ([slugs]
+     * gives each host's app) a peer in [status] carries. Renaming an app's node in Tailscale keeps
+     * its tag, which the guest's access grant points at, while removing the guest from the app
+     * retags their device, which takes every node with that tag out of its peers. A host with no
+     * slug goes by its name.
+     */
+    fun record(absent: Set<String>, slugs: Map<String, String>, status: TailnetStatus): Set<String> {
+        val tags = status.peers.flatMap { it.tags }.toSet()
+        return record(absent.filter { host -> slugs[host]?.let { OvenlightTag.app(it) !in tags } ?: true }.toSet())
+    }
+
     companion object {
         /** Three minutes at the connected node's poll interval. */
         const val pollsToEnd = 18
+    }
+}
+
+/**
+ * The app node each push key was made for, by the Tailscale stable node ID its host was listed
+ * under, from a loaded read of the node the app goes through. Every listed host is pinned, keyed or
+ * not, so a key made later holds to the node listed before it. A keyed host listed under another ID
+ * is a node made anew, and the old one's saved state (a stolen computer's, say) may still hold the
+ * key's grant, so the key is made anew ([Verdict.Renew]). A keyed host missing from every loaded
+ * read for [HOLD] loses its key at the next one ([Verdict.Drop]), and a false drop heals as a fresh
+ * key: listed again, the host is pinned at first sight and its next registration makes the key. A
+ * host with a verdict keeps its pin until the caller has acted on it. Pins are saved.
+ */
+class NodePins(val pins: MutableMap<String, Pin>) {
+    sealed interface Verdict {
+        data class Renew(val id: String) : Verdict
+        data object Drop : Verdict
+    }
+
+    @Serializable
+    data class Pin(val id: String? = null, val absentSince: Long? = null)
+
+    /** A read's hosts on the node's tailnet, and what each keyed one needs. */
+    data class Read(val seen: Set<String>, val verdicts: Map<String, Verdict>)
+
+    /** One read of the node the apps at [hosts] go through, at [now] in milliseconds. */
+    fun read(status: TailnetStatus, hosts: Set<String>, keyed: Set<String>, now: Long): Read {
+        val suffix = status.tailnet?.magicDNSSuffix
+        if (!isLoaded(status) || suffix == null) return Read(emptySet(), emptyMap())
+        val listed = status.peers.associate { Discovery.normalizedHost(it.dnsName) to it.id }
+        val seen = hosts.filter { it.endsWith(".$suffix") }.toSet()
+        val verdicts = mutableMapOf<String, Verdict>()
+        for (host in seen) {
+            val id = listed[host]
+            if (id != null) {
+                // No ID tells nothing of which node it is.
+                if (id.isEmpty()) continue
+                val pinned = pins[host]?.id
+                if (host in keyed && pinned != null && pinned != id) verdicts[host] = Verdict.Renew(id) else pins[host] = Pin(id)
+                continue
+            }
+            if (host !in keyed) continue
+            // A clock set back starts the hold again from its time, so it never runs past an hour.
+            val since = minOf(pins[host]?.absentSince ?: now, now)
+            pins[host] = (pins[host] ?: Pin()).copy(absentSince = since)
+            if (now - since >= HOLD) verdicts[host] = Verdict.Drop
+        }
+        return Read(seen, verdicts)
+    }
+
+    companion object {
+        const val HOLD = 3_600_000L
+
+        /** The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap), each map poll's first is whole, and Online says the node is in its poll. */
+        fun isLoaded(status: TailnetStatus): Boolean = status.backendState == "Running" && status.selfNode?.online == true
+
+        /** The first loaded read from now on, null if none comes within 15 seconds, as a node a cold launch starts takes a few to load. */
+        suspend fun loadedRead(now: () -> Long, read: suspend () -> TailnetStatus?): TailnetStatus? {
+            val end = now() + 15_000
+            do {
+                read()?.takeIf(::isLoaded)?.let { return it }
+                delay(500)
+            } while (now() < end)
+            return null
+        }
     }
 }

@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
         DebugLaunch.receive(this, intent)
         // A tapped notification: Ovenlight, and the app it names when a key opens it.
         if (intent.action == AndroidNotices.OPEN_NOTIFICATION) {
-            intent.getStringExtra(AndroidNotices.SEALED)?.let(model::openNotification)
+            AndroidNotices.sealed(intent)?.let(model::openNotification)
             return
         }
         if (intent.action != Intent.ACTION_VIEW) return

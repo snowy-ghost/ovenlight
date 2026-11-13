@@ -276,6 +276,11 @@ enum ConnectionCopy {
     }
     static let chooseName = "Choose a Name"
     static func appAddress(_ host: String) -> String { "Address: \(host)" }
+    /// On the join sheet, when the invite's owner has the name of one whose apps this phone has
+    /// from another network.
+    static func otherNetwork(owner: String, host: String) -> String {
+        "This is a different network from the \(owner) you already have apps from. \(appAddress(host))"
+    }
     static func privateServer(_ server: String, owner: String) -> String {
         "This invite uses \(server), a connection server \(owner) chose. Join only if you know this invite came from \(owner)."
     }
