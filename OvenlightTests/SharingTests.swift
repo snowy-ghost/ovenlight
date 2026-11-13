@@ -1946,6 +1946,28 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertTrue(sheet.labels.contains(ConnectionCopy.joinedDetail(owner: "Riley", as: nil)), "\(sheet.labels)")
         XCTAssertTrue(sheet.labels.contains("Open Echo Board"), "\(sheet.labels)")
         XCTAssertFalse(sheet.labels.contains { $0.contains("Bank") }, "the link's names: \(sheet.labels)")
+
+        // Joining with it while the sheet shows ends as joined, the app being here, and
+        // VoiceOver hears the app's name too.
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        addTeardownBlock { @MainActor in await GuestManager.shared.cancel(doctored) }
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(doctored)))
+            .environmentObject(registry).environmentObject(Router()))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<40 where !GuestManager.shared.shownJoins.contains(.init(doctored)) { try await Task.sleep(for: .milliseconds(50)) }
+        await GuestManager.shared.accept(doctored)
+        XCTAssertEqual(GuestManager.shared.phase(for: doctored), .joined(app.id))
+        let joined = ConnectionCopy.joined("Echo Board")
+        for _ in 0..<40 where !said.contains(joined) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(said.contains(joined), "\(said)")
+        XCTAssertFalse(said.contains(ConnectionCopy.joined("Bank Login")), "the link's name: \(said)")
     }
 
     /// A lost login keeps the invites still waiting, as one accepted since the owner removed

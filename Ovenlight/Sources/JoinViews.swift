@@ -247,7 +247,7 @@ private struct JoinInviteView: View {
     private func announcement(for phase: JoinPhase?) -> String? {
         switch phase {
         case .joining, .claiming: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
-        case .joined: ConnectionCopy.joined(invite.name)
+        case .joined: ConnectionCopy.joined(added(phase)?.name ?? invite.name)
         case .failed(let error): "\(error.title(owner: invite.owner, app: invite.name)). \(error.message(owner: invite.owner, app: invite.name))"
         case .nameTaken(let taken): ConnectionCopy.nameTaken(taken)
         case nil: nil
