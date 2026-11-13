@@ -50,6 +50,8 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
 	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	// A node a test starts never reaches Tailscale's control server, and d.dev stays a release's.
+	t.Setenv("TS_CONTROL_URL", "http://127.0.0.1:9")
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -1803,6 +1805,12 @@ func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	}
 	if err := d.reload(); err != nil || !slices.ContainsFunc(d.config().Apps, func(a App) bool { return a.Slug == "plants" }) {
 		t.Errorf("first publish's load: %v, apps %+v", err, d.config().Apps)
+	}
+	// That load started a real node, which holds its backend.log open until it closes, and
+	// Windows can't remove an open file with the test's folder. This runs before testDaemon's
+	// cleanups, so the node's copies store is still deleted after it.
+	if n := d.node("plants"); n != nil {
+		t.Cleanup(n.close)
 	}
 }
 
