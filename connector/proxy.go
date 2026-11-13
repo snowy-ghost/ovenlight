@@ -254,13 +254,16 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.share = r.Header.Get(shareHeader) != ""
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+	stripOwnAnswerHeaders(rec.Header()) // the app's trailers, copied in after the body
 }
 
-// answer is the proxy's ModifyResponse, for every answer the app makes, a WebSocket
+// answer is the proxy's ModifyResponse, for every final answer the app makes, a WebSocket
 // upgrade's included: the phone gets none of the connector's own names from the app, and
-// recordForCopy notes it.
+// recordForCopy notes it. Its trailers go unannounced here and are stripped after
+// ServeHTTP, a 1xx before it in statusRecorder.WriteHeader.
 func (n *appNode) answer(resp *http.Response) error {
 	stripOwnAnswerHeaders(resp.Header)
+	stripOwnAnswerHeaders(resp.Trailer)
 	return n.recordForCopy(resp)
 }
 
@@ -321,8 +324,12 @@ type statusRecorder struct {
 	status int
 }
 
-// WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first.
+// WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first,
+// which carries none of the connector's own names from the app.
 func (s *statusRecorder) WriteHeader(code int) {
+	if code < 200 {
+		stripOwnAnswerHeaders(s.Header())
+	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}

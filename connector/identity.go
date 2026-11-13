@@ -99,10 +99,11 @@ func stripReservedHeaders(h http.Header) {
 
 // stripOwnAnswerHeaders removes the connector's own names from an app's answer: a phone
 // takes an Ovenlight-* header on it for the connector's, an Ovenlight-Error above all, and
-// no app may send one (app-contract.md).
+// no app may send one (app-contract.md). A trailer goes too, announced or under
+// http.TrailerPrefix.
 func stripOwnAnswerHeaders(h http.Header) {
 	for name := range h {
-		if n := headerKey(name); strings.HasPrefix(n, "ovenlight-") || strings.HasPrefix(n, "x-ovenlight-") {
+		if n := headerKey(strings.TrimPrefix(name, http.TrailerPrefix)); strings.HasPrefix(n, "ovenlight-") || strings.HasPrefix(n, "x-ovenlight-") {
 			delete(h, name)
 		}
 	}

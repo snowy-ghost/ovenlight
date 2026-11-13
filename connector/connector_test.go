@@ -413,8 +413,9 @@ func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
 
 // No answer of the app's carries the connector's own names to the phone, which takes an
 // Ovenlight-Error on one for the connector's: a forged 409 other_node would have the phone
-// wipe the app's data and start over, at every load. A WebSocket upgrade's answer neither.
-// The app's other headers go through.
+// wipe the app's data and start over, at every load. A WebSocket upgrade's answer neither,
+// nor an informational answer before the final one, nor a trailer after its body. The
+// app's other headers go through.
 func TestProxyKeepsTheConnectorsNamesFromTheAppsAnswers(t *testing.T) {
 	forged := "Ovenlight-Error: other_node\r\nOvenlight-Copy: 1\r\nX-Ovenlight-Request: 1\r\nOvenlight_Role: owner\r\nX-App: kept\r\n"
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -423,9 +424,15 @@ func TestProxyKeepsTheConnectorsNamesFromTheAppsAnswers(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		if r.Header.Get("Upgrade") != "" {
+		switch {
+		case r.Header.Get("Upgrade") != "":
 			buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + forged + "\r\n")
-		} else {
+		case r.URL.Path == "/hints":
+			buf.WriteString("HTTP/1.1 103 Early Hints\r\n" + forged + "\r\n")
+			// Two trailers announced, the third not.
+			buf.WriteString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: Ovenlight-Error, X-Ovenlight-Request\r\n" +
+				"Connection: close\r\nX-App: kept\r\n\r\n4\r\nbody\r\n0\r\n" + forged + "\r\n")
+		default:
 			buf.WriteString("HTTP/1.1 409 Conflict\r\nContent-Length: 10\r\nConnection: close\r\n" + forged + "\r\nother node")
 		}
 		buf.Flush()
@@ -438,8 +445,17 @@ func TestProxyKeepsTheConnectorsNamesFromTheAppsAnswers(t *testing.T) {
 	whoIsAs(n, ownerID)
 	front := httptest.NewServer(n)
 	t.Cleanup(front.Close)
+	reserved := func(what string, h http.Header) {
+		t.Helper()
+		for name := range h {
+			if k := headerKey(name); strings.HasPrefix(k, "ovenlight-") || strings.HasPrefix(k, "x-ovenlight-") {
+				t.Errorf("%s: the app's %s: %s reached the phone", what, name, h.Get(name))
+			}
+		}
+	}
 	for _, c := range []struct{ name, request string }{
 		{"a page", "GET / HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n"},
+		{"early hints", "GET /hints HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n"},
 		{"a WebSocket", "GET /ws HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
 			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"},
 	} {
@@ -448,19 +464,31 @@ func TestProxyKeepsTheConnectorsNamesFromTheAppsAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		io.WriteString(conn, c.request)
-		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		conn.Close()
+		br := bufio.NewReader(conn)
+		res, err := http.ReadResponse(br, nil)
+		if err == nil && res.StatusCode == http.StatusEarlyHints {
+			if res.Header.Get("X-App") != "kept" {
+				t.Fatalf("%s: the 103 isn't the app's: %v", c.name, res.Header)
+			}
+			reserved(c.name+", its 103", res.Header)
+			res, err = http.ReadResponse(br, nil)
+		}
 		if err != nil {
+			conn.Close()
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if res.Header.Get("X-App") != "kept" {
 			t.Fatalf("%s: %d, not the app's answer: %v", c.name, res.StatusCode, res.Header)
 		}
-		for name := range res.Header {
-			if k := headerKey(name); strings.HasPrefix(k, "ovenlight-") || strings.HasPrefix(k, "x-ovenlight-") {
-				t.Errorf("%s: the app's %s: %s reached the phone", c.name, name, res.Header.Get(name))
+		reserved(c.name, res.Header)
+		if res.StatusCode != http.StatusSwitchingProtocols {
+			io.ReadAll(res.Body)
+			if c.name == "early hints" && res.Trailer.Get("X-App") != "kept" {
+				t.Fatalf("%s: no trailers came through: %v", c.name, res.Trailer)
 			}
+			reserved(c.name+", its trailer", res.Trailer)
 		}
+		conn.Close()
 	}
 }
 
