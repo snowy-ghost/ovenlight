@@ -97,7 +97,7 @@ if [ "$here" != "$there" ]; then
   n="$(/usr/bin/git -C "$root" rev-list --count "$here..$there")"
   echo "origin's master is $n commit$([ "$n" = 1 ] || echo s) ahead of this clone, at $there. What runs or is trusted here changes by:"
   /usr/bin/git -C "$root" --no-pager diff --no-ext-diff --no-textconv "$here" "$there" -- scripts/sign-connector.sh \
-    scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh docs/allowed_signers connector/release_keys
+    scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh connector/go.mod docs/allowed_signers connector/release_keys
   echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")"
   echo "type yes to update this clone to it and run it:"
   a=
@@ -425,6 +425,11 @@ sameps1() {
 checkbuild() {
   local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o
   [ -x "$gobin/go" ] || refuse "no Go in $gobin, which this Air builds the release with: install the official Go package from go.dev/dl"
+  # The build runs these from the commit, so they must be the copies the owner read at the gate.
+  for f in scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh connector/go.mod; do
+    [ "$(/usr/bin/git -C "$root" rev-parse -q --verify "$commit:$f")" = "$(/usr/bin/git -C "$root" rev-parse -q --verify "HEAD:$f")" ] ||
+      refuse "$f at $commit isn't the copy at this clone's HEAD: a release is cut from a commit carrying master's current copies of what builds it"
+  done
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")

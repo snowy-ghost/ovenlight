@@ -1498,6 +1498,32 @@ scenario_update() {
   pass "a yes updates the clone and signs with the new script"
 }
 
+scenario_buildscripts() {
+  fresh buildscripts "the Air builds a release only from a commit whose build scripts are the ones its owner read"
+  keyfolder air1 paper1
+  keys air1 paper1
+  # A build script master later took back, which marks each run of it.
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/changed-ran\"\n" if $. == 2' "$repo/scripts/release-connector.sh"
+  commit "a changed build script"
+  changed="$(git -C "$repo" rev-parse HEAD)"
+  build 1.1.0 1.0.6 1.1.0
+  rm "$dry/changed-ran"
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  refused "scripts/release-connector.sh at $changed isn't" sign air1 1.1.0
+  [ ! -e "$dry/changed-ran" ] || fail "the Air ran the changed script before refusing it"
+  pass "nothing from that commit ran"
+  # What picks the toolchain the build downloads and runs, too.
+  echo "// a comment" >> "$repo/connector/go.mod"
+  commit "a changed go.mod"
+  changed="$(git -C "$repo" rev-parse HEAD)"
+  build 1.1.0 1.0.6 1.1.0
+  git -C "$repo" revert --no-edit HEAD > /dev/null && git -C "$repo" push -q origin master
+  refused "connector/go.mod at $changed isn't" sign air1 1.1.0
+  build 1.1.0 1.0.6 1.1.0
+  run sign air1 1.1.0
+  pass "a build of master's head, whose copies match, is signed"
+}
+
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
 resum() {
   local old new
