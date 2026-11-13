@@ -12300,3 +12300,27 @@ func TestMailboxASlotsPathsAreSavedWithItsSum(t *testing.T) {
 		t.Errorf("landed, the slot saved: sum %s, paths %v, its copy's %v", now.Sum, now.Paths, sums(s.manifest(sam)))
 	}
 }
+
+// A start page too large for any copy counts as a refusal: Sam's slot keeps its copy
+// through the first 10 minutes, then goes off for good.
+func TestMailboxAnOversizedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	p := s.phone("coach", samDev, "Sam", "a1", false)
+	s.round(time.Minute)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.oversized = "Sam"
+	a.mu.Unlock()
+	var kinds []string
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		kinds = append(kinds, s.manifest(p).Kind)
+	}
+	if want := []string{"copy", "copy", "copy", "off", "off", "off"}; !slices.Equal(kinds, want) {
+		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
+	}
+}

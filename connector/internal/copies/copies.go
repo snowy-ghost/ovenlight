@@ -632,7 +632,8 @@ type result struct {
 // replay asks the app for every path, a few at a time, within maxCopy and maxManifest. A
 // path that failed this time keeps its last answer, when the copy had one from the last
 // requestTTL whose body is still on disk. A path that's gone doesn't, since the member may
-// no longer be allowed it. The start page, once the member has opened it, is ErrNoCopy
+// no longer be allowed it. A start page too large for the whole budget is gone too. The
+// start page, once the member has opened it, is ErrNoCopy
 // when it's gone and was already refusedSince refusalGrace ago, and otherwise keeps its
 // last answer as if it had failed, which it reports as refused, as do the paths gone with
 // it, since the refusal may be a moment's. A build with nothing new and something
@@ -683,6 +684,9 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
 	if start >= 0 {
 		res, body := fetchOne(ctx, requests[start], host, fetch)
+		if res.outcome == kept && (res.entry.weight() > b.left || res.entry.manifestSize() > b.manifest) {
+			res = result{outcome: gone} // past the whole budget, no copy can keep it
+		}
 		switch {
 		case res.outcome == gone && !requests[start].Opened:
 			// Never opened: this member's start page is elsewhere, and / goes like any path.

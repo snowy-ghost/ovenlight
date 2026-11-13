@@ -460,6 +460,35 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
 }
 
+// A start page too large for any copy, here for the headers a copy keeps, is one a copy
+// can't keep, as a refusal is: within refusalGrace its last answer stands in, and once it
+// still is after it, the member has no copy.
+func TestAnOversizedStartPageCountsAsARefusal(t *testing.T) {
+	s, c := storeIn(t)
+	var big atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && big.Load() {
+			w.Header().Set("Content-Security-Policy", strings.Repeat("a", maxManifest))
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/ui", "text/html")
+	if man, err := build(); err != nil || entry(man, "/") == nil {
+		t.Fatalf("first: man = %+v, err = %v", man, err)
+	}
+	big.Store(true)
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/") == nil || len(entry(man, "/").Headers["Content-Security-Policy"]) != 0 {
+		t.Errorf("oversized within the grace: man = %+v, err = %v", man, err)
+	}
+	c.add(refusalGrace)
+	if man, err := build(); !errors.Is(err, ErrNoCopy) {
+		t.Errorf("oversized after the grace: man = %+v, err = %v", man, err)
+	}
+}
+
 // A refusal first noted while the clock ran ahead still ends the copy once the grace has
 // passed after the clock was set right, not once the clock catches up.
 func TestARefusalNotedAheadStillEnds(t *testing.T) {

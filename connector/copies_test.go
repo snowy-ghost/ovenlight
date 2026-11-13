@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // copyApp is an app on 127.0.0.1 that greets whoever the identity headers name, and
@@ -35,6 +36,7 @@ type copyApp struct {
 	gone      atomic.Value  // when set, "<user> <path>": that path answers that user's builds 404
 	refuses   string        // the user whose start page is 403
 	private   string        // the user whose / redirects to /private, which is no-store
+	oversized string        // the user whose / has a Content-Security-Policy too large for any copy
 	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
 	// copies end, as the store rules: / refused them refusalGrace apart, or led them to a
 	// no-store page. refusedAt is when / first refused them of late. unopened are the users
@@ -65,7 +67,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang, after, csp, private := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private
+	refuses, fails, hang, after, csp, private, oversized := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private, a.oversized
 	if id, user := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"); a.now != nil && r.URL.Path == "/" && user != "" {
 		now, at := a.now(), a.refusedAt[id]
 		switch {
@@ -116,6 +118,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" && refuses != "" && r.Header.Get("Ovenlight-User") == refuses {
 		w.WriteHeader(http.StatusForbidden)
 		return
+	}
+	if r.URL.Path == "/" && oversized != "" && r.Header.Get("Ovenlight-User") == oversized {
+		w.Header().Set("Content-Security-Policy", strings.Repeat("a", push.MaxManifest))
 	}
 	if r.URL.Path == "/" && private != "" && r.Header.Get("Ovenlight-User") == private {
 		http.Redirect(w, r, "/private", http.StatusFound)
