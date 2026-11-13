@@ -2290,6 +2290,37 @@ final class CoordinatorLoadTests: XCTestCase {
         }
     }
 
+    /// A download the app's server redirects on its own origin reaches the download's redirect
+    /// check, which lets it through: the file comes.
+    func testADownloadRedirectedOnTheAppsOriginComes() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/same": .init(body: "", redirect: "/export.csv"),
+                                           "/export.csv": .init(body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/same'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its share sheet fully up, so the teardown can take it down.
+        let came = await within {
+            pool.waitingDownloads[app.id]?.map(\.lastPathComponent) == ["export.csv"]
+                && (top.presentedViewController as? ShareSheet)?.isBeingPresented == false
+        }
+        XCTAssertTrue(came, "the redirected file didn't come")
+        XCTAssertEqual(server.requests(to: "/export.csv"), 1)
+    }
+
     /// A download stops, and its file goes, before the phone's free space would fall under the
     /// floor: an app's server can send without end, and nothing on screen shows a download
     /// running. One whose stated size would cross it writes nothing.

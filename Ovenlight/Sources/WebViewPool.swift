@@ -2025,6 +2025,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         completionHandler(file)
     }
 
+    /// A redirect is followed only on the app's own origin. WebKit turns one to another origin
+    /// into a page load before asking (pinned by a test), and this holds if it ever asks.
+    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                  decisionHandler: @escaping @MainActor (WKDownload.RedirectPolicy) -> Void) {
+        decisionHandler(request.url.map { DownloadPolicy.allows(url: $0, from: nil, appURL: app.startURL) } == true ? .allow : .cancel)
+    }
+
     /// The share sheet saves the file to Files or sends it on. An empty one isn't worth a
     /// sheet (an `<a download>` the server answered with nothing), and none shows once the
     /// person stopped the page's dialogs.
