@@ -162,6 +162,12 @@ data class LauncherState(
 
     val pendingInvites: List<InviteLink> get() = memberships.flatMap { m -> m.pendingClaims.map { it.invite } }
 
+    /** The app a pending invite is for when the phone already holds it, as the join screen finds it ([Preflight.of]). */
+    fun heldApp(invite: InviteLink): WebApp? {
+        val memberOf = memberships.firstOrNull { it.matches(invite) }?.id
+        return (Preflight.of(invite, null, apps, memberOf) { id -> memberships.firstOrNull { it.id == id } } as? Preflight.AlreadyAdded)?.app
+    }
+
     companion object {
         /** [covered]: under a screen or an open app, as the iPhone's sheets and app keep its launcher unsaid (`LauncherView.statusSaid`). */
         fun covered(sheet: RootSheet?, openApp: WebApp?): Boolean = sheet?.isScreen == true || openApp != null
@@ -302,7 +308,7 @@ fun LauncherView(state: LauncherState) {
                         header = {
                             TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
                             PendingInvitesBanner(
-                                state.pendingInvites, state.phases, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
+                                state.pendingInvites, state.phases, held = state::heldApp, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                             state.pilotLightCard?.let { line -> PilotLightCardView(line, state) }

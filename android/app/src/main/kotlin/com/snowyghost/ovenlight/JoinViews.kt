@@ -547,7 +547,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 )
                             }
                             phase != null -> {
-                                title(ConnectionCopy.joining(invite.owner, invite.name))
+                                // An app already here, joined again, by its own names.
+                                title(ConnectionCopy.joining(added?.sharedBy ?: invite.owner, added?.name ?: invite.name))
                                 detail(ConnectionCopy.joiningDetail)
                                 CircularProgressIndicator(Modifier.padding(top = 6.dp))
                             }
@@ -786,7 +787,10 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
 
 /** Above the apps: invites still joining, or stopped by a failure. Tapping one reopens it in the join screen. */
 @Composable
-fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<JoinKey, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier) {
+fun PendingInvitesBanner(
+    invites: List<InviteLink>, phases: Map<JoinKey, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier,
+    held: (InviteLink) -> WebApp? = { null },
+) {
     if (invites.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -794,15 +798,18 @@ fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<JoinKey, JoinPha
             key(JoinKey(invite)) {
                 val phase = phases[JoinKey(invite)]
                 val stopped = phase?.stopReason(invite.owner, invite.name)
-                val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
+                // An app already here, invited to again, waits for its computer under its own names, as its join screen shows it.
+                val here = held(invite)
+                val preview = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
+                val app = here ?: preview
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIconView(app, image = null, size = 36.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(invite.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                            Text(app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
                             // TalkBack says why it stopped as that shows. A name taken is said by its alert.
                             Text(
-                                stopped ?: ConnectionCopy.joining(invite.owner, invite.name),
+                                stopped ?: ConnectionCopy.joining(here?.sharedBy ?: invite.owner, app.name),
                                 Modifier.semantics { if (phase is JoinPhase.Failed) liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                             )

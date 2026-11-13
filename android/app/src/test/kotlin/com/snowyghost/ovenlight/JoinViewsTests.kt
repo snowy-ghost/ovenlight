@@ -437,15 +437,39 @@ class JoinViewsTests {
 
     /**
      * A link's names are whatever its sender wrote, so once the app is here, joined now or before,
-     * the screen names it as its own computer did and says who shares it.
+     * the screen names it as its own computer did and says who shares it. Join Again names it so
+     * while the join runs too, on the screen and the launcher's banner.
      */
     @Test
     fun testTheJoinSheetNamesAnAppAlreadyAddedAsTheAppHasIt() {
         val doctored = invite.copy(name = "Bank Login", owner = "Your Bank")
+        var banner by mutableStateOf(false)
+        val launcher = LauncherState(
+            apps = listOf(echo),
+            memberships = listOf(Membership(invite, id = "m1").copy(pendingClaims = listOf(PendingClaim(doctored, java.time.Instant.now())))),
+        )
         state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })
-        show(JoinRequest(Result.success(doctored)))
+        composeRule.setContent {
+            Looked(look.value) {
+                if (banner) {
+                    PendingInvitesBanner(launcher.pendingInvites, state.phases, open = {}, held = launcher::heldApp)
+                } else {
+                    JoinFlowScreen(JoinRequest(Result.success(doctored)), state, onClose = {})
+                }
+            }
+        }
         inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
         assertTrue(shownText().none { "Bank" in it })
+
+        // Join Again, while it runs.
+        val joining = ConnectionCopy.joining("Riley", "Echo Board")
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) }, phases = mapOf(JoinKey(doctored) to JoinPhase.Joining))
+        inEveryLook(joining)
+        assertTrue("the link's names: ${shownText()}", shownText().none { "Bank" in it })
+        banner = true
+        inEveryLook("Echo Board", joining)
+        assertTrue("the link's names: ${shownText()}", shownText().none { "Bank" in it })
+        banner = false
 
         state = JoinState(phases = mapOf(JoinKey(doctored) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
