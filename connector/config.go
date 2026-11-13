@@ -120,12 +120,19 @@ func besideConfig(configPath, file string) string {
 // configFolderPrivate refuses a config folder that anyone but the owner (and on Windows,
 // SYSTEM and the Administrators) can write into, as stateFolderPrivate refuses the state
 // folder: they could rename commands.json away and put their own in its place, which the
-// connector runs as the owner. A folder not made yet holds nothing to run, so it passes
-// with missing set, and the caller refuses whatever it then reads there (madeAfterCheck).
+// connector runs as the owner. Like the state folder, it also refuses one whose access
+// list lets others read the API credential saved there (see jsonfile.CheckUnreadable). A
+// folder not made yet holds nothing to run, so it passes with missing set, and the caller
+// refuses whatever it then reads there (madeAfterCheck).
 func configFolderPrivate(configPath string) (missing bool, err error) {
-	err = jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
+	dir := filepath.Dir(configPath)
+	err = jsonfile.CheckFolderOf(dir, os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, configFolderError{fmt.Errorf("%w%s%s", err, configFolderAdvice, accessListFix(err, filepath.Dir(configPath), "-RN"))}
+		return false, configFolderError{fmt.Errorf("%w%s%s", err, configFolderAdvice, accessListFix(err, dir, "-RN"))}
+	} else if err == nil {
+		if err := jsonfile.CheckUnreadable(dir); err != nil {
+			return false, configFolderError{fmt.Errorf("%w, so another account could read your API credential: make the folder yours alone, or choose another with --config%s", err, accessListFix(err, dir, "-RN"))}
+		}
 	}
 	afterConfigCheck()
 	return err != nil, nil

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -39,6 +41,44 @@ func TestWriteStarterRefusesAParentWithAWriteEntry(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
 		t.Errorf("made %d entries in the parent (%v)", len(entries), err)
+	}
+}
+
+// A config folder whose access list lets other accounts read it is refused at each load,
+// and by auth set before it reads the secret, so no one is told a credential saved there
+// is readable only by them: it would take the folder's entry whatever its mode.
+func TestConfigFolderWithAReadEntry(t *testing.T) {
+	d, f := testDaemon(t)
+	dir := filepath.Dir(d.configPath)
+	addEntry(t, dir, "everyone allow read,file_inherit,directory_inherit")
+	want := dir + ` has an access list that lets other accounts read it, so another account could read your API credential: make the folder yours alone, or choose another with --config. ` +
+		`ls -led "` + dir + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("reload: %v, want %s", err, want)
+	}
+	if err := os.Remove(credentialsPath(d.configPath)); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(f.Token + "\n")
+	w.Close()
+	was := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = was; r.Close() })
+	_, _, err = captureOutput(t, func() error {
+		return cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	})
+	if err == nil || err.Error() != want {
+		t.Errorf("auth set: %v, want %s", err, want)
+	}
+	if left, _ := io.ReadAll(r); string(left) != f.Token+"\n" {
+		t.Errorf("auth set read the secret: %q left", left)
+	}
+	if _, err := os.Stat(credentialsPath(d.configPath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("auth set saved: %v", err)
 	}
 }
 
