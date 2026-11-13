@@ -897,6 +897,10 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 			Fix: "ovenlight setup-sharing --owner <your Tailscale login>", Actor: actorPerson})
 	} else {
 		checks = append(checks, Check{ID: "sharing-owner", Status: statusOK, Message: "owner is " + cfg.Owner})
+		if _, err := validGuestName(cfg.OwnerLabel); cfg.OwnerLabel != "" && err != nil {
+			checks = append(checks, Check{ID: "sharing-owner-label", Status: statusWarn, Actor: actorPerson,
+				Message: fmt.Sprintf("guests see you as %q, but %v", cfg.OwnerLabel, err), Fix: `ovenlight setup-sharing --owner-label "Name"`})
+		}
 	}
 	if reply == nil || !reply.Dev {
 		if err != nil {
