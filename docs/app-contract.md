@@ -13,7 +13,11 @@ resolve to `::1`, which the connector doesn't reach. Never bind to `0.0.0.0` or 
 address: anyone who can reach the port directly can send any identity headers they like.
 That includes the computer's other accounts even on `127.0.0.1`
 ([security.md](security.md#threat-model)). `check` fails when the app listens on anything
-other than loopback.
+other than loopback, and when another program listens on its port on an address the
+network reaches, as a copy started with `--host 0.0.0.0` can on a Mac beside the app on
+`127.0.0.1`. On a Mac it sees only your own programs, so one another account or root runs
+(a copy started with `sudo`) goes unnoticed. On Linux it names another user's as
+`another user's process`.
 
 ### Guard requests that come straight to the port
 
