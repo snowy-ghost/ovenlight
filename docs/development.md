@@ -151,14 +151,27 @@ diff in what runs or is trusted there (the signing script, the three build scrip
 rest of the tree changes, and only once you type yes does it move the clone there and run
 the new copy. It refuses a clone with uncommitted changes or a head off master. It also
 refuses when one of those files is gone or isn't a regular file, since no diff would show
-what runs in its place. Signing a pull (`--pull`, below) goes on with the clone's own
-scripts when GitHub can't be reached. It runs only the system's tools, Go from
-`/usr/local/go` and the Command Line Tools' git, clang and ld, all of which only root can
-change, and it checks Apple's signature on git, clang and ld. Install the Go version
-`connector/go.mod` names: the script doesn't check it, and at any other the build fetches
-that release into the module cache, which isn't root's. What it prints from a commit or
-the mini comes through as printable text, and no attributes file in a commit changes what
-git writes or shows.
+what runs in its place. To remove a listed file, take it off the signing script's list in
+one push, sign once so the diff shows that change, then delete the file in the next push.
+Signing a pull (`--pull`, below) goes on with the clone's own scripts when GitHub can't
+be reached.
+
+Before the diff, it refuses a head with a path holding a character outside printable
+ASCII, two paths or folders the same but for case, or an entry that isn't a plain file (a
+link or a submodule), since the Air's volume or git would put on disk what no diff shows.
+It holds the commit it builds to the same rule before cloning it. After git writes a
+tree, it runs or builds nothing from it until the tree is clean and every tracked file,
+with no filter applied, matches its blob in that commit. When git's update fails partway,
+or the check fails after it, it puts the clone back at its old head and refuses. If it
+can't, it says nothing in the clone can be trusted. What it prints from a commit or the
+mini comes through as printable text, and no attributes file in a commit changes what git
+writes or shows.
+
+It runs only the system's tools, Go from `/usr/local/go` and the Command Line Tools' git
+(2.41 or later), clang and ld, all of which only root can change, and it checks Apple's
+signature on git, clang and ld. Install the Go version `connector/go.mod` names: the
+script doesn't check it, and at any other the build fetches that release into the module
+cache, which isn't root's.
 
 It copies the build's `SHA256SUMS`, index and archives from
 `~/src/ovenlight/build/release` on the mini, clones the commit and builds it itself with
