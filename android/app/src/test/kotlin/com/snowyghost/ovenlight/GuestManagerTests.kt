@@ -1174,7 +1174,7 @@ class GuestManagerTests {
      * the name it has, rather than taking the new link's, which its sender wrote. A first join takes the link's.
      */
     @Test
-    fun testAClaimAnswerWithNoOwnerKeepsTheSharesNames() = runTest {
+    fun testAClaimAnswerWithNoOwnerKeepsTheSharesName() = runTest {
         val s = joinedForHouseGuide()
         val guide = s.registry.apps.single()
         assertEquals("a first join takes the link's", "Riley", guide.sharedBy)

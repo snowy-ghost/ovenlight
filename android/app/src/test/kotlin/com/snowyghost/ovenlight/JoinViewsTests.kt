@@ -440,7 +440,7 @@ class JoinViewsTests {
      * the screen names it as its own computer did and says who shares it.
      */
     @Test
-    fun testAJoinedAppShowsItsOwnNamesNotTheLinks() {
+    fun testTheJoinSheetNamesAnAppAlreadyAddedAsTheAppHasIt() {
         val doctored = invite.copy(name = "Bank Login", owner = "Your Bank")
         state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })
         show(JoinRequest(Result.success(doctored)))

@@ -198,7 +198,7 @@ class RouterTests {
      * link and a name is easy to guess. A shortcut's link by ID still opens its app.
      */
     @Test
-    fun testAReleaseBuildOpensNoAppByName() {
+    fun testOpeningAnAppByNameIsDebugOnly() {
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
         val router = Router(apps = { listOf(app) }, opensByName = false)
         router.handle(URI("ovenlight://open?app=Coach"))
