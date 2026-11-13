@@ -146,15 +146,15 @@ scripts/sign-connector.sh 1.2.0
 ```
 
 First it fetches origin's master. When master is ahead of the Air's clone, it shows the
-diff in what runs or is trusted there (the signing script, the three build scripts,
-`connector/go.mod`, `docs/allowed_signers` and `connector/release_keys`) and how much the
-rest of the tree changes, and only once you type yes does it move the clone there and run
-the new copy. It refuses a clone with uncommitted changes or a head off master. It also
-refuses when one of those files is gone or isn't a regular file, since no diff would show
-what runs in its place. To remove a listed file, take it off the signing script's list in
-one push, sign once so the diff shows that change, then delete the file in the next push.
-Signing a pull (`--pull`, below) goes on with the clone's own scripts when GitHub can't
-be reached.
+diff in what runs or is trusted there (the signing script, key setup, the three build
+scripts, `connector/go.mod`, `docs/allowed_signers` and `connector/release_keys`) and how
+much the rest of the tree changes, and only once you type yes does it move the clone
+there and run the new copy. It refuses a clone with uncommitted changes or a head off
+master. It also refuses when one of those files is gone or isn't a regular file, since no
+diff would show what runs in its place. To remove a listed file, take it off the signing
+script's list in one push, sign once so the diff shows that change, then delete the file
+in the next push. Signing a pull (`--pull`, below) goes on with the clone's own scripts
+when GitHub can't be reached.
 
 Before the diff, it refuses a head with a path holding a character outside printable
 ASCII, two paths or folders the same but for case, or an entry that isn't a plain file (a
