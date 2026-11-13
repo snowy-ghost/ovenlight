@@ -1580,6 +1580,50 @@ func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
 	}
 }
 
+// The API credential in a config folder others can write into is neither read nor
+// written, with the sentence each load gives: whoever can write the folder could put a
+// credential for a tailnet of their choosing in its place, whatever the file's own mode.
+func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, f := testDaemon(t)
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+
+	if got := d.syncOnce(); got != want {
+		t.Errorf("sync round: %q, want %q", got, want)
+	}
+	if got := d.guestList().SyncError; got != want {
+		t.Errorf("the guest list's sync error: %q", got)
+	}
+	if _, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("invite: %v", err)
+	}
+	if n := f.RequestCount(""); n != 0 {
+		t.Errorf("%d requests went to the API: %v", n, f.Requests)
+	}
+
+	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil)
+	if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" }); i < 0 {
+		t.Errorf("doctor: no credential check in %+v", checks)
+	} else if c := checks[i]; c.Status != statusFail || c.Message != want || c.Fix != "" {
+		t.Errorf("doctor: %+v", c)
+	}
+
+	// auth set refuses before it asks for the secret, so it writes nothing there.
+	creds := credentialsPath(d.configPath)
+	if err := os.Remove(creds); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	if err == nil || err.Error() != want {
+		t.Errorf("auth set: %v", err)
+	}
+	if _, err := os.Stat(creds); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("auth set saved: %v", err)
+	}
+}
+
 // The default config folder is made the owner's alone at each load, as the state folder is
 // at each start, so a default install is never refused, whatever made its folder.
 func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {

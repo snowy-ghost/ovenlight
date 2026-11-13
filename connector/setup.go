@@ -718,7 +718,7 @@ func shareableSlugs(cfg *Config, extra ...string) []string {
 // answers from the terminal. When the connector runs, the check after a change also
 // asks it what its app nodes see.
 func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil {
 		return nil, nil, err
 	}

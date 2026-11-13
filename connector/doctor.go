@@ -879,10 +879,13 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+	creds, err := loadCredentials(configPath)
 	refused := Check{ID: "sharing-credential", Status: statusFail, Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys}
 	if err != nil {
 		refused.Message = err.Error()
+	}
+	if errors.As(err, new(configFolderError)) { // the message says what to do, and a new credential wouldn't help
+		refused.Fix, refused.URL = "", ""
 	}
 	if !shareable && cfg.Owner == "" {
 		// A credential stored only to turn off app nodes' key expiry still has to load.
