@@ -275,18 +275,33 @@ class OpenPageTests {
 
     private fun viewTop(): Int = onMain { IntArray(2).also(page.view::getLocationOnScreen)[1] }
 
-    /** Switches the emulator's navigation, `gestural` or `threebutton`, and waits for the window to follow. */
+    /**
+     * Switches the emulator's navigation, `gestural` or `threebutton`, and waits for the window
+     * and the bar to follow. The window's insets can follow first, while the bar still takes the
+     * touches at the bottom of the screen, where a tap on a field would then land on the bar.
+     */
     private fun navigation(mode: String) {
         // Read to the end, so the switch has been made before the wait starts; System UI can take
         // more than 15 s to redraw its bar while the rest of the suite loads the emulator.
         ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand("cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$mode"),
         ).use { it.readBytes() }
-        waitFor("$mode navigation", millis = 30_000) { (tappableBottom() > 0) == (mode == "threebutton") }
+        val buttons = mode == "threebutton"
+        waitFor("$mode navigation", millis = 30_000) { (tappableBottom() > 0) == buttons && (buttons || !barTakesTouches()) }
         instrumentation.waitForIdleSync()
     }
 
     private fun tappableBottom(): Int = onMain { ViewCompat.getRootWindowInsets(page.view)?.getInsets(WindowInsetsCompat.Type.tappableElement())?.bottom ?: 0 }
+
+    /**
+     * Whether the navigation bar's window takes touches, as input sees it: System UI's bar on
+     * Android 10, the launcher's taskbar on later phones. Behind the gesture handle it takes none.
+     */
+    private fun barTakesTouches(): Boolean {
+        val bar = String(shell("dumpsys input")).lines()
+            .firstOrNull { ("NavigationBar0" in it || " Taskbar," in it) && "touchableRegion=" in it } ?: return false
+        return !bar.substringAfter("touchableRegion=").startsWith("<empty>")
+    }
 
     /** How far the page's view stops short of the bottom of the screen, in pixels. */
     private fun viewGap(): Int = onMain {
