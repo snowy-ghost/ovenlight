@@ -79,7 +79,7 @@ text with the header only.
 | `not_invited` | a guest device with no claim on this app, or a claim with an unknown, expired, canceled or removed invite |
 | `used_elsewhere` | the invite was already used by another device (a review or group invite, by 10) |
 | `other_person` | the device belongs to another guest |
-| `other_node` | the request named, in `Ovenlight-Node`, an app node other than this one, or this node doesn't know its own ID yet (a 409) |
+| `other_node` | the request named, in `Ovenlight-Node`, an app node other than this one, or named none or more than one (a 409) |
 | `name_taken` | a group invite claimed under a name taken here (see `POST /__ovenlight/claim`) |
 | `owner_only` | the admin API refused someone other than the owner; on port 443, a caller who is neither the owner nor a guest of this app |
 | `two_owners` | the admin API refused everyone: with no owner recorded, the apps' nodes are signed in to two Tailscale accounts, so the computer has no owner (`ovenlight doctor` names the app) |
@@ -103,8 +103,10 @@ path there is 404 `not_found`, in plain text.
 A request may carry `Ovenlight-Node`, the Tailscale stable node ID of the one app node it
 is for, as a phone's notification tap does. When that isn't this node's ID, the connector
 answers 409 `other_node` ([Other refusals](#other-refusals)) before the app sees the
-request. A request without the header isn't checked. Like every `Ovenlight-*` header, it
-never reaches the app.
+request. Until the node has read its own ID, for a few seconds as the connector starts,
+such a request gets 503 `unavailable` instead, which a phone reads as the app being down.
+A request without the header isn't checked. Like every `Ovenlight-*` header, it never
+reaches the app.
 
 ### `GET /.well-known/ovenlight.json`
 
