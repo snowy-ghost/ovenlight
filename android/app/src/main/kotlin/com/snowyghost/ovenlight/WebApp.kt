@@ -446,10 +446,27 @@ object NavigationPolicy {
         return url.takeIf { host.equals(http.host, ignoreCase = true) }
     }
 
-    /** The link as the confirmation names it, cut short. */
+    /**
+     * The link as the confirmation names it, cut short without hiding the site: what follows
+     * the host goes first, and a host too long for the room keeps its right-hand end, the site
+     * that owns it, from a label's start.
+     */
     fun target(url: URI): String {
         val text = url.toString()
-        return "\u201C" + (if (text.graphemeCount() > 80) text.graphemePrefix(79) + "\u2026" else text) + "\u201D"
+        return "\u201C" + (if (text.graphemeCount() > TARGET_LENGTH) cut(url, text) else text) + "\u201D"
+    }
+
+    private const val TARGET_LENGTH = 80
+
+    private fun cut(url: URI, text: String): String {
+        val room = TARGET_LENGTH - 1
+        val authority = url.rawAuthority?.takeUnless { url.isOpaque } ?: return text.graphemePrefix(room) + "\u2026"
+        val head = "${url.scheme}://$authority"
+        if (head.length <= room) return head + text.removePrefix(head).graphemePrefix(room - head.length) + "\u2026"
+        val start = "${url.scheme}://\u2026"
+        val tail = authority.takeLast(room - start.length)
+        val end = tail.substring(tail.indexOf('.').takeIf { it in 0 until tail.length - 1 }?.plus(1) ?: 0)
+        return start + end + if (text.length > head.length) "\u2026" else ""
     }
 
     /**

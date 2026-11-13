@@ -357,6 +357,26 @@ class NavigationPolicyTests {
         assertEquals("quoted and cut short", 82, NavigationPolicy.target(long).graphemeCount())
     }
 
+    /**
+     * The ask never hides the site: what follows the host goes first, and a host too long for the
+     * ask keeps its right-hand end, the site that owns it, with its left cut.
+     */
+    @Test
+    fun testTheAskKeepsTheSiteWholeAndCutsWhatFollowsIt() {
+        val spoof = "https://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in?next=" + "x".repeat(40)
+        assertEquals(
+            "\u201Chttps://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in\u2026\u201D",
+            NavigationPolicy.target(URI(spoof)),
+        )
+        val host = (1..40).joinToString(".") { "abcd" } + ".evil.example"
+        assertTrue(host.length >= 200)
+        val longHost = NavigationPolicy.target(URI("https://$host/path?q=1"))
+        assertTrue(longHost, longHost.startsWith("\u201Chttps://\u2026"))
+        assertTrue(longHost, longHost.endsWith(".abcd.evil.example\u2026\u201D"))
+        assertTrue(longHost, longHost.graphemeCount() <= 82)
+        assertEquals("a short one whole", "\u201Chttps://example.com/a\u201D", NavigationPolicy.target(URI("https://example.com/a")))
+    }
+
     /** Android only: links that would start another app's activity, read the phone's files or open a web page in a browser. */
     @Test
     fun testRefusesAndroidAppLinksAndLocalFiles() {
