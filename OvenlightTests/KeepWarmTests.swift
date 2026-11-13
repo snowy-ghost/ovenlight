@@ -1703,7 +1703,7 @@ final class PageServer: @unchecked Sendable {
         var page = pages[path]
         if page?.hangUp == true { return connection.cancel() }
         if let node = page?.node, let asked = request?.headers["ovenlight-node"], asked != node {
-            page = Page(body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
+            page = Page(delay: page?.delay ?? 0, body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
         }
         if page?.endless == true {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"export.csv\"\r\nConnection: close\r\n\r\n"
@@ -3182,6 +3182,28 @@ final class CoordinatorLoadTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(webView.url?.path, "/", "the other node's answer showed")
         XCTAssertEqual(server.gets(to: "/today"), 1)
+    }
+
+    /// A tapped page's 409 other_node counts even when the old page, while the tap's load waits
+    /// for its answer, tries a load of its own that's refused: that one named no node, and
+    /// goes nowhere.
+    func testARefusedLoadDuringATapLeavesItsOtherNodeCounted() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": .init(delay: 1, body: "<h1>Today</h1>", node: "n2")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var changed: [String] = []
+        coordinator.otherNode = { changed.append($0.host) }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.open(url(server, "/today"), node: "n1")
+        let asked = await within { server.gets(to: "/today") == 1 }
+        XCTAssertTrue(asked)
+        // A data: page in the main frame is always refused.
+        _ = try await webView.evaluateJavaScript("location.href = 'data:text/html,elsewhere'; 1")
+        let told = await within { !changed.isEmpty }
+        XCTAssertTrue(told, "the refused load's missing header hid the tapped page's other_node")
+        XCTAssertEqual(changed, [coordinator.app.host])
     }
 
     /// An app's own 409 other_node, on loads that named no node (a link's, an open without one,

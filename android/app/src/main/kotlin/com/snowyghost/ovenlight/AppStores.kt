@@ -31,6 +31,8 @@ class WebProfiles(
     private val mailbox: Mailbox,
     /** The app's push key and its registration go (see [PushRegistration.forget]). */
     private val forgetPush: suspend (WebApp) -> Unit,
+    /** Whether WebView has started ([WebViewSetup.ready]). */
+    private val ready: suspend () -> Boolean = WebViewSetup::ready,
 ) : AppRegistry.WebData {
     override fun discard(app: UUID) = discard.invoke(app)
 
@@ -90,8 +92,6 @@ class WebProfiles(
         if (!ready()) return emptyList()
         return ProfileStore.getInstance().allProfileNames.mapNotNull { name -> runCatching { UUID.fromString(name) }.getOrNull() }
     }
-
-    private suspend fun ready(): Boolean = WebViewSetup.ready()
 
     companion object {
         fun profileName(store: UUID): String = store.toString()

@@ -122,12 +122,17 @@ object WebViewSetup {
             mutableState.value = State.NeedsUpdate(webView?.packageName ?: DEFAULT_WEBVIEW_PACKAGE, webView?.versionName?.takeUnless(::meetsRequirement))
             return
         }
-        ProfileDeletions.run(context)
-        ProfileCacheClears.run(context)
+        runQueued(context)
         // The default profile's too, which no app's view uses (configure covers theirs).
         ServiceWorkerController.getInstance().setServiceWorkerClient(NoServiceWorkers)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         overrideProxy(context, "http://${TailnetCore.proxyAddress}") { if (!pretendingOld) mutableState.value = State.Ready }
+    }
+
+    /** What was queued while WebView wasn't started, before any profile loads. */
+    fun runQueued(context: Context) {
+        ProfileDeletions.run(context)
+        ProfileCacheClears.run(context)
     }
 
     /** An app view's settings, set once, after its profile. */

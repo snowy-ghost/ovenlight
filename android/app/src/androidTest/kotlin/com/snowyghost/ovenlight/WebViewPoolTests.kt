@@ -1222,6 +1222,25 @@ class WebViewPoolTests {
     }
 
     /**
+     * Back from a page while the tapped one is still pinned (a 204, which never commits) goes as
+     * ever: WebView never asks shouldOverrideUrlLoading about it.
+     */
+    @Test
+    fun testBackDuringATapGoesAsEver() {
+        val app = recipes()
+        val page = open(app) { request -> if (request.url.path == "/today") noContent() else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "location.href = '/other'; 1")
+        waitFor("the page's own load") { onMain { page.view.url }?.endsWith("/other") == true && onMain { page.view.progress } == 100 }
+        onMain { page.open("${app.startURL}today", "n1") }
+        waitFor("the tapped load") { onMain { page.view.settings.cacheMode } == WebSettings.LOAD_NO_CACHE }
+        Thread.sleep(1_000)
+        evaluate(page.view, "history.back(); 1")
+        waitFor("Back") { onMain { page.view.url }?.endsWith("/other") == false }
+        assertEquals(WebSettings.LOAD_DEFAULT, onMain { page.view.settings.cacheMode })
+    }
+
+    /**
      * An app's own 409 other_node, on loads that named no node (a link's, a reload), changes
      * nothing: no close, no wipe, no renewal. An older connector lets an app's answer through as
      * it was sent.
@@ -1324,19 +1343,24 @@ class WebViewPoolTests {
 
     /**
      * A change of node while WebView isn't started clears the store's cache at its next start,
-     * before any page loads (ProfileCacheClears, which WebProfiles.clearReplayed queues then).
+     * before any page loads (WebProfiles.clearReplayed queues it, and the start runs the queue).
      */
     @Test
     fun testACacheClearQueuedBeforeWebViewStartsRunsAtItsStart() {
-        val profile = WebProfiles.profileName(recipes().dataStoreID)
+        val app = recipes()
+        val profile = WebProfiles.profileName(app.dataStoreID)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, CopyStore.shared, MailboxLedger(File(temp.root, "mailbox.json")), File(temp.root, "staged"), Sealing.GoCore)
+        val notStarted = WebProfiles(context, discard = {}, mailbox = mailbox, forgetPush = {}, ready = { false })
         NodeServer(mapOf("/" to "200 OK\r\nCache-Control: max-age=600")).use { server ->
             useProxy("http://127.0.0.1:${server.port}")
             val (view, finished) = bareView(profile)
             try {
                 for (path in listOf("/", "/blank", "/")) load(view, finished, server.url(path))
                 assertEquals("a plain load comes from the cache", 1, server.gets("/"))
-                ProfileCacheClears.enqueue(context, profile)
-                onMain { ProfileCacheClears.run(context) }
+                runBlocking { notStarted.clearReplayed(app.dataStoreID) }
+                for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("cleared before the start", 1, server.gets("/"))
+                onMain { WebViewSetup.runQueued(context) }
                 for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
                 assertEquals("the cache stayed", 2, server.gets("/"))
             } finally {

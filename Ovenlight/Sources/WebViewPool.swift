@@ -1451,7 +1451,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // One with no address would skip every check below.
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
-        if isMainFrame { loadNamedNode = action.request.value(forHTTPHeaderField: Self.nodeHeader) != nil }
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): refused Back or Forward across its copy")
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
@@ -1516,6 +1515,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 newest?(true)
             }
         case .allow:
+            // Only a load that goes ahead in this view: one refused, or a new window's, leaves
+            // the load under way to its answer.
+            if action.targetFrame?.isMainFrame == true {
+                loadNamedNode = action.request.value(forHTTPHeaderField: Self.nodeHeader) != nil
+            }
             decisionHandler(.allow)
         case .openExternally(let external):
             decisionHandler(.cancel)

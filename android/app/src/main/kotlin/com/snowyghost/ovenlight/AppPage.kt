@@ -759,10 +759,8 @@ class AppPage(
      * skipped, where a page from another node could wait.
      */
     private fun load(url: String) {
-        val tap = pinnedTap?.takeIf { it.page == withoutFragment(url) }
-        // Anything else goes as ever, the tap still pinned or not.
-        view.settings.cacheMode = if (tap == null) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_NO_CACHE
-        if (tap == null) return view.loadUrl(url)
+        val tap = pinnedTap?.takeIf { it.page == withoutFragment(url) } ?: return view.loadUrl(url)
+        view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
         view.loadUrl(url, mapOf(NODE_HEADER to tap.node))
     }
 
@@ -1383,15 +1381,14 @@ class AppPage(
             }
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
-            // The page's own load of another page goes as ever ([load]), a redirect of the tapped one not.
-            if (!overridden && request.isForMainFrame && !request.isRedirect && withoutFragment(request.url.toString()) != pinnedTap?.page) {
-                view.settings.cacheMode = WebSettings.LOAD_DEFAULT
-            }
             return overridden
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            // Only the tapped page skips the cache ([load]): any other goes as ever, the tap still
+            // pinned or not, Back and history.back() included, which shouldOverrideUrlLoading never sees.
+            if (url?.let(::withoutFragment) != pinnedTap?.page) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
             if (shareStarted && !shareCommitted) shareLanding = true
             shareCommitted = shareStarted
             val empty = url?.let(::withoutFragment) == clearingPage
