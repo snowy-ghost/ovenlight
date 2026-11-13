@@ -164,6 +164,8 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 	switch {
 	case errors.Is(err, copies.ErrNoCopy):
 		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept", n.App().Name))
+	case errors.Is(err, copies.ErrNoStartPage):
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s is answering, but not with its start page right now", n.App().Name))
 	case errors.Is(err, copies.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now", n.App().Name))
 	case err != nil:
