@@ -165,12 +165,12 @@ written() {
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
-# question, and it runs the scripts already here. In the release account, $clone is a link
-# to a tree in $trees, and a yes checks the commit out into a new tree, checks it, and moves
-# the link there in one rename, so the link names only a tree checked whole. In the owner's
-# own account, $clone is his clone, which this never writes.
-[ "$root" = "$(cd "$clone" 2> /dev/null && pwd -P)" ] ||
-  refuse "this copy of the script is in $root, which isn't where $clone leads now: cd $clone again, then run it"
+# question, and it runs the scripts already here. In every account, $clone is a link to a
+# tree in $trees, and a yes checks the commit out into a new tree, checks it, and moves the
+# link there in one rename, so the link names only a tree checked whole.
+c="$(cd "$clone" 2> /dev/null && pwd -P)" || refuse "signing runs from $clone, which isn't there: the Air guide's setup makes it"
+[ "$root" = "$c" ] || refuse "signing runs from $clone, and this copy of the script is in $root: cd $clone, then run it"
+[ "${root%/*}" = "$trees" ] || refuse "$clone leads to $root, which isn't a tree in $trees: the Air guide's setup makes one"
 here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
 if /usr/bin/git -C "$root" fetch -q origin master; then
   there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
@@ -203,8 +203,6 @@ if [ "$here" != "$there" ]; then
       echo "$f at $there holds bytes other than printable ASCII, tab and newline, shown above as ?"
   done
   echo "and the whole tree by$(/usr/bin/git -C "$root" diff --shortstat "$here" "$there")" | shown
-  [ "${root%/*}" = "$trees" ] ||
-    refuse "this clone stays at $here, since it isn't a tree in $trees: once you've read the above, update it by hand (git pull --ff-only), then run this again"
   echo "type yes to update this clone to it and run it:"
   a=
   read -r a || true

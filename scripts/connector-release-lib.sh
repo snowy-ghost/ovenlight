@@ -42,7 +42,7 @@ if [ -n "${OVENLIGHT_RELEASE_DRY+set}" ]; then
   minisync="$dry/mini"         # ~/Sync/ovenlight on the mini, from the Air
   keydir="$dry/keys"           # ~/.ssh/ovenlight-release-keys
   rsync=rsync                  # by name, which the harness can make fail
-  clone="$dry/repo"            # ~/src/ovenlight
+  clone="$dry/repo"            # ~/src/ovenlight-release
   trees="$dry/trees"           # ~/src/ovenlight-trees
 else
   dry=
@@ -52,9 +52,8 @@ else
   minisync="mini:Sync/ovenlight"
   keydir="$HOME/.ssh/ovenlight-release-keys"
   rsync=/usr/bin/rsync         # macOS's, which its updates keep current, never one on PATH
-  # The signing clone: in the release account a link to the tree in use, one per commit it
-  # took, and in the owner's own account his clone.
-  clone="$home/src/ovenlight"
+  # The signing clone, in every account: a link to the tree in use, one per commit it took.
+  clone="$home/src/ovenlight-release"
   trees="$home/src/ovenlight-trees"
 fi
 master=origin/master

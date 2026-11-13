@@ -1245,10 +1245,10 @@ scenario_gates() {
   refused "has no .release-dry-run" env OVENLIGHT_RELEASE_DRY="$repo" "$repo/scripts/release-connector.sh" --unsigned 1.1.0 1.0.6 1.1.0
   # Outside a dry run, with defaults that point into the scratch folder all the same, a fixture
   # key never signs. It's refused before the mini is asked the time.
-  mkdir "$dry/home/src"
-  ln -s "$repo" "$dry/home/src/ovenlight"
+  git -C "$dry/git" worktree add -q --detach "$dry/home/src/ovenlight-trees/first" "$(git -C "$repo" rev-parse HEAD)"
+  ln -s "$dry/home/src/ovenlight-trees/first" "$dry/home/src/ovenlight-release"
   refused "is a dry-run fixture key" env -u OVENLIGHT_RELEASE_DRY HOME="$dry/home" \
-    "$repo/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0
+    "$dry/home/src/ovenlight-release/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0
   refused "isn't the two keys in" sign paper2 1.1.0
   refused "the paper key signs only the release that brings in its successor" sign paper1 1.1.0
   # A SHA256SUMS line that names no archive, here one that would add a secure of its own to
@@ -1846,7 +1846,7 @@ scenario_stalecwd() {
   run sign air1 1.1.0 <<< yes
   [ "$(cd "$repo" && pwd -P)" != "$first" ] && [ -d "$first" ] || fail "the update didn't move the link to a new tree beside the old one"
   # shellcheck disable=SC2016 # bash -c expands them
-  refused "this copy of the script is in $first, which isn't where ${trees%/*}/repo leads now: cd ${trees%/*}/repo again, then run it" \
+  refused "signing runs from ${trees%/*}/repo, and this copy of the script is in $first: cd ${trees%/*}/repo, then run it" \
     bash -c 'cd "$1" && scripts/sign-connector.sh --check' stale "$first"
 }
 
@@ -1871,21 +1871,26 @@ scenario_sweep() {
   pass "the update cleared the trees' folder but for the old tree and the new, and left what its links named"
 }
 
-scenario_plainclone() {
-  planting plainclone "where ~/src/ovenlight is a clone, as in the owner's own account, the Air shows what changes and leaves the update to him"
-  rm "$repo"
-  git clone -q "$dry/origin.git" "$repo"
-  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/plain-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
+scenario_devclone() {
+  planting devclone "signing runs from no clone but the release link's tree, the owner's own ~/src/ovenlight included, and refuses before any fetch"
+  mkdir -p "$dry/home/src"
+  git clone -q "$dry/origin.git" "$dry/home/src/ovenlight"
+  perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/dev-ran\"\n" if $. == 2' "$dry/other/scripts/sign-connector.sh"
   elsewhere "a new script"
-  refused "this clone stays at $old, since it isn't a tree in $trees: once you've read the above, update it by hand (git pull --ff-only)" sign air1 1.1.0 <<< yes
-  # shellcheck disable=SC2016 # the line as the diff shows it
-  grep -qxF '+touch "$OVENLIGHT_RELEASE_DRY/plain-ran"' "$dry/log" || { cat "$dry/log" >&2; fail "it didn't show the diff"; }
-  [ ! -L "$repo" ] && [ ! -e "$dry/plain-ran" ] && [ "$(ls -A "$trees")" = first ] || fail "it wrote the clone, made a tree or ran the new script"
+  local dev
+  dev="$(cd "$dry/home/src/ovenlight" && pwd -P)"
+  # His own account, with no release link yet, and a dry run, where the link is there.
+  refused "signing runs from ${dev%/*}/ovenlight-release, which isn't there: the Air guide's setup makes it" \
+    env -u OVENLIGHT_RELEASE_DRY HOME="$dry/home" "$dev/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0 <<< yes
+  ! grep -qF "ahead of this clone" "$dry/log" || fail "it showed the gate"
+  refused "signing runs from ${trees%/*}/repo, and this copy of the script is in $dev: cd ${trees%/*}/repo, then run it" \
+    "$dev/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0 <<< yes
+  ! grep -qF "ahead of this clone" "$dry/log" || fail "it showed the gate"
+  [ ! -e "$dev/.git/FETCH_HEAD" ] && [ "$(git -C "$dev" rev-parse HEAD origin/master | sort -u)" = "$old" ] || fail "it fetched or moved the clone"
+  # shellcheck disable=SC2012 # the names here are plain ASCII
+  [ ! -e "$dry/dev-ran" ] && [ "$(ls -A "$trees")" = first ] || fail "it made a tree or ran the new script"
+  pass "the clone was refused before any fetch, gate or write"
   unchanged
-  git -C "$repo" pull -q --ff-only
-  run sign air1 1.1.0
-  [ -e "$dry/plain-ran" ] && [ -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ] || { cat "$dry/log" >&2; fail "after a pull by hand it didn't sign with the new script"; }
-  pass "after a pull by hand it signs with the new script"
 }
 
 scenario_writtenbuild() {
