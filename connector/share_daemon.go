@@ -29,7 +29,7 @@ func (d *daemon) api() (controlAPI, error) {
 	if d.dev.Headscale != "" {
 		return headscaleAPI{bin: d.dev.Headscale, config: d.dev.HeadscaleConfig}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if d.dev.Headscale != "" {
 		return tsapi.Key{}, nil
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
+	creds, err := loadCredentials(d.configPath)
 	if errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Key{}, nil
 	}
