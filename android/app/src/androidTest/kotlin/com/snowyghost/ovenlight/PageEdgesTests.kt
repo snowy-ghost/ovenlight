@@ -109,7 +109,8 @@ class PageEdgesTests {
         instrumentation.addMonitor(started)
         composeRule.runOnUiThread {
             val activity = composeRule.activity
-            view = WebView(activity)
+            // As the app's, so the person's touch on it counts (PageWebView.touched).
+            view = PageWebView(activity)
             WebViewSetup.configure(view)
             val lifecycle = AppLifecycle(scope, SystemClock::elapsedRealtime, setAway = {}, stopCapture = {}, closeNodes = {}, cameToFront = {})
             // No camera or microphone for these pages: Android's permission is never held.
@@ -354,13 +355,18 @@ class PageEdgesTests {
         assertTrue(started.intents.isEmpty())
     }
 
-    /** shouldOverrideUrlLoading never sees a POST: the page goes back, and the address opens outside. */
+    /** shouldOverrideUrlLoading never sees a POST: the page goes back, and the address opens outside once the person says so, since nobody touched the page. */
     @Test
     fun testACrossSitePostIsStopped() {
         // Submitted by the page's script, so the page before it counts as untouched (see PageEdges.committed).
         load("<form id=f method=post action='https://forms.example.com/submit'><input name=a value=1></form>")
         evaluate("document.getElementById('f').submit()")
-        waitFor("the address to open outside", 20_000) { started.intents.isNotEmpty() }
+        waitFor("the question", 20_000) { edges.dialog.value != null }
+        composeRule.onNodeWithText("Recipe Box wants to open “https://forms.example.com/submit”.").assertExists()
+        Thread.sleep(2_000)
+        assertTrue("nothing opens unasked", started.intents.isEmpty())
+        onMain { edges.open(edges.dialog.value as PageEdges.Dialog.OpenSite) }
+        waitFor("the address to open outside") { started.intents.isNotEmpty() }
         Thread.sleep(2_000)
         assertEquals("one start: ${started.intents.map { "${it.action} ${it.dataString} ${it.`package`}" }}", 1, started.intents.size)
         assertEquals("https://forms.example.com/submit", started.intents.single().dataString)

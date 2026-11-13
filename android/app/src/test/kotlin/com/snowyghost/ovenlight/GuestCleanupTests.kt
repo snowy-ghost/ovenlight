@@ -49,6 +49,30 @@ class GuestCleanupTests {
         }
     }
 
+    /**
+     * An invite borrows a name when its owner has the name of someone whose apps the phone has,
+     * compared without case, while those apps come from another network.
+     */
+    @Test
+    fun testAnInviteBorrowsANameOnlyFromAnotherNetwork() {
+        val riley = membership("m1")
+        fun invite(owner: String = "Riley", control: String = "https://c.example", host: String) =
+            InviteLink(control = URI(control), key = "k", owner = owner, app = "notes", invite = "n", host = host, name = "Notes", to = "Sam")
+        val elsewhere = "notes.tailevil99.ts.net"
+        assertTrue("same name, another network", Claim.borrowsAName(invite(host = elsewhere), listOf("Riley" to riley)))
+        assertTrue("same name, another control server", Claim.borrowsAName(invite(control = "https://other.example", host = notes), listOf("Riley" to riley)))
+        assertFalse("a second invite from the same network", Claim.borrowsAName(invite(host = notes), listOf("Riley" to riley)))
+        assertFalse("another name", Claim.borrowsAName(invite(owner = "Jordan", host = elsewhere), listOf("Riley" to riley)))
+        assertFalse("no shares on the phone", Claim.borrowsAName(invite(host = elsewhere), emptyList()))
+        assertTrue("case doesn't count", Claim.borrowsAName(invite(owner = "RILEY", host = elsewhere), listOf("riley" to riley)))
+        assertTrue("nor a character that doesn't show", Claim.borrowsAName(invite(owner = "Riley\u200B", host = elsewhere), listOf("Riley" to riley)))
+        val namesake = membership("m2").copy(networkDomain = "tailevil99.ts.net")
+        assertFalse(
+            "one share of that name already comes from its network",
+            Claim.borrowsAName(invite(host = elsewhere), listOf("Riley" to riley, "Riley" to namesake)),
+        )
+    }
+
     private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
 
     @Test

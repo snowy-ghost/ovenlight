@@ -110,7 +110,7 @@ class ScreenAccessibilityTests {
         LauncherView(
             LauncherState(
                 apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.AwaitingApproval, deviceName = "pixel-9",
-                memberships = listOf(membership), phases = mapOf("i1" to JoinPhase.Failed(JoinError.Network)),
+                memberships = listOf(membership), phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.Network)),
             ),
         )
     }
@@ -251,12 +251,12 @@ class ScreenAccessibilityTests {
 
     @Test
     fun testAJoinThatCantReachTheApp() = check {
-        JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf("i1" to JoinPhase.Failed(JoinError.Network))), onClose = {})
+        JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.Network))), onClose = {})
     }
 
     @Test
     fun testAJoinedApp() = check {
-        JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf("i1" to JoinPhase.Joined(guide.id)), apps = listOf(guide)), onClose = {})
+        JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Joined(guide.id)), apps = listOf(guide)), onClose = {})
     }
 
     @Test
@@ -318,5 +318,5 @@ class ScreenAccessibilityTests {
     }
 
     @Test
-    fun testJoining() = check { JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf("i1" to JoinPhase.Claiming)), onClose = {}) }
+    fun testJoining() = check { JoinFlowScreen(JoinRequest(Result.success(invite)), JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Claiming)), onClose = {}) }
 }

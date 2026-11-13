@@ -113,8 +113,8 @@ data class LauncherState(
     /** The phone has no network (see [TailnetCore.online]). */
     val phoneOffline: Boolean = false,
     val memberships: List<Membership> = emptyList(),
-    /** Invites being accepted this session, by invite ID. */
-    val phases: Map<String, JoinPhase> = emptyMap(),
+    /** Invites being accepted this session. */
+    val phases: Map<JoinKey, JoinPhase> = emptyMap(),
     /** Apps whose tile says their computer is offline. */
     val offline: Set<UUID> = emptySet(),
     /** When the Keep Warm copy each offline app opens as was made. */

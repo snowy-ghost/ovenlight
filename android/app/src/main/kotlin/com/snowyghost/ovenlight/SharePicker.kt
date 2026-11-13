@@ -45,7 +45,7 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
     val item = last ?: return
     // Any app can send a share, so while the picker shows, an overlay can't tap a row: Android 12 and up hide overlays, and below that a row drops a tap through one.
     GuardedFromOverlays()
-    val guard = rememberOverlayGuard()
+    val guard = rememberOverlayGuard(item)
     // Nor can a tap meant for the app that sent the share land on a row as the picker shows.
     val counts = rememberGoAhead(item)
     val apps by model.registry.appsFlow.collectAsState()
@@ -121,6 +121,8 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
                     if (item.url.isNotEmpty()) Text(item.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            // Why a row dropped a tap, above them all, since the rows scroll.
+            guard.Reason()
             if (rows.isEmpty) Footer(ShareCopy.empty)
             group(ShareCopy.ownGroup, rows.own)
             group(ShareCopy.sharedGroup, rows.shared)
@@ -185,16 +187,17 @@ private const val LOOK_AGAIN_MILLIS = 3_000L
 /** "Send to Riley’s computer?", before an item goes to someone else's app. */
 @Composable
 internal fun ShareConfirmation(app: WebApp, onDismiss: () -> Unit, onSend: () -> Unit) {
+    val guard = rememberOverlayGuard(app)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(ShareCopy.confirmTitle(app)) },
         text = {
             // Any app can send the share, so while the question asks, an overlay can't tap Send, nor can a tap meant for that app as it shows.
             GuardedFromOverlays()
-            DialogText(ShareCopy.confirmMessage(app))
+            DialogText(ShareCopy.confirmMessage(app)) { guard.Reason() }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(ShareCopy.dontSend) } },
-        confirmButton = { GoAheadButton(app, ShareCopy.send, onSend) },
+        confirmButton = { GoAheadButton(app, ShareCopy.send, guard, onSend) },
     )
 }
 

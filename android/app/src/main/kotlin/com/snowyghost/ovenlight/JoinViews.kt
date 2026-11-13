@@ -145,8 +145,8 @@ class JoinRequest(invite: Result<InviteLink>? = null) {
 
 /** What the join screen shows and what its buttons do, made from the model (see [JoinFlowView]), so tests can give it their own. */
 data class JoinState(
-    /** Invites being accepted this session, by invite ID. */
-    val phases: Map<String, JoinPhase> = emptyMap(),
+    /** Invites being accepted this session. */
+    val phases: Map<JoinKey, JoinPhase> = emptyMap(),
     /** What accepting an invite would do ([GuestManager.preflight]). */
     val preflight: (InviteLink) -> Preflight = { Preflight.Ready },
     val apps: List<WebApp> = emptyList(),
@@ -162,6 +162,10 @@ data class JoinState(
     /** What this phone is called in the invite's network ([GuestManager.knownName]). */
     val knownName: (InviteLink) -> String? = { null },
     val retry: (InviteLink) -> Unit = {},
+    /** The app the invite's starter copy added, while its claim waits ([GuestManager.starterApp]). */
+    val starterApp: (InviteLink) -> WebApp? = { null },
+    /** Whether the invite borrows a known owner's name from another network ([GuestManager.borrowsAName]). */
+    val borrowsAName: (InviteLink) -> Boolean = { false },
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
     val open: (WebApp) -> Unit = {},
@@ -191,12 +195,14 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             canScan = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) },
             // The join goes on in the model's scope when the screen closes; the launcher shows it.
             accept = { invite, name -> scope.launch { guests.accept(invite, name) } },
-            rename = { invite, name -> scope.launch { guests.rename(invite.invite, name) } },
+            rename = { invite, name -> scope.launch { guests.rename(invite, name) } },
             knownName = guests::knownName,
-            retry = { scope.launch { guests.retry(it.invite) } },
+            retry = { scope.launch { guests.retry(it) } },
+            starterApp = guests::starterApp,
+            borrowsAName = guests::borrowsAName,
             cancel = { invite, done ->
                 scope.launch {
-                    guests.cancel(invite.invite)
+                    guests.cancel(invite)
                     done()
                 }
             },
@@ -377,10 +383,10 @@ private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScr
 private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Joined, but the app went since (removed, or its access ended): the invite asks again.
-    val phase = state.phases[invite.invite]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
+    val phase = state.phases[JoinKey(invite)]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
     // Any app can send the link, so while the question asks, an overlay can't tap Join.
     if (phase == null || phase is JoinPhase.NameTaken) GuardedFromOverlays()
-    val guard = rememberOverlayGuard()
+    val guard = rememberOverlayGuard(invite)
     val preflight = state.preflight(invite)
     // The invited app once it's on this phone, joined now or before. Its icon can't be fetched
     // until joining gives this phone access to its computer; adding the app fetches it, so the
@@ -389,10 +395,10 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
         ?: (preflight as? Preflight.AlreadyAdded)?.app
     val preview = remember(invite) { WebApp(name = invite.name, startURL = invite.appURL) }
     // The app this invite's starter copy added, which opens while the claim waits for the computer.
-    val starter = state.apps.firstOrNull { it.starterInvite == invite.invite }
+    val starter = state.starterApp(invite)
     val image = added?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
     // The name typed for a group invite, which starts as the one this phone has with its owner.
-    val name = rememberSaveable(invite.invite, saver = TextFieldState.Saver) {
+    val name = rememberSaveable(JoinKey(invite), saver = TextFieldState.Saver) {
         TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
     }
     val typed = InviteLink.guestName(name.text.toString())
@@ -434,6 +440,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val imeVisible = WindowInsets.isImeVisible
     val actions: @Composable () -> Unit = {
         Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            guard.Reason()
             @Composable
             fun primary(label: String, enabled: Boolean = true, joins: Boolean = false, action: () -> Unit) = Button(
                 // Below Android 12 the guard can't hide overlays, so a tap through one doesn't join.
@@ -445,9 +452,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
 
             val open = stringResource(R.string.join_open, invite.name)
             when {
-                phase is JoinPhase.Joined -> primary(open) { added?.let(state.open) ?: close() }
+                phase is JoinPhase.Joined -> primary(stringResource(R.string.join_open, added?.name ?: invite.name)) { added?.let(state.open) ?: close() }
                 phase == null && preflight is Preflight.AlreadyAdded -> {
-                    primary(open) { state.open(preflight.app) }
+                    primary(stringResource(R.string.join_open, preflight.app.name)) { state.open(preflight.app) }
                     // A new invite after the owner removed the app must reach its connector. A
                     // group link names the person, as this phone's claim answered or whoami says.
                     TextButton(
@@ -521,8 +528,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
 
                         when {
                             phase is JoinPhase.Joined || (phase == null && preflight is Preflight.AlreadyAdded) -> {
-                                title(ConnectionCopy.joined(invite.name))
-                                detail(ConnectionCopy.joinedDetail(invite.owner, state.knownName(invite)))
+                                // The app's own names, which its owner's computer gave, not the link's.
+                                title(ConnectionCopy.joined(added?.name ?: invite.name))
+                                detail(ConnectionCopy.joinedDetail(added?.sharedBy ?: invite.owner, state.knownName(invite)))
                             }
                             phase is JoinPhase.NameTaken -> {
                                 title(ConnectionCopy.nameTakenTitle)
@@ -559,8 +567,17 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                     invite.isGroup -> ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
                                     else -> ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
                                 }
-                                val spoken = "$text ${ConnectionCopy.appAddress(invite.host)}"
+                                val borrowed = state.borrowsAName(invite)
+                                val spoken = if (borrowed) text else "$text ${ConnectionCopy.appAddress(invite.host)}"
                                 detail(text, Modifier.semantics { contentDescription = spoken })
+                                // The link's names are its sender's words: one that borrows a known owner's
+                                // shows where it comes from, the address with it, read once.
+                                if (borrowed) {
+                                    Text(
+                                        ConnectionCopy.otherNetwork(invite.owner, invite.host), Modifier.padding(top = 4.dp),
+                                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }
@@ -770,13 +787,13 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
 
 /** Above the apps: invites still joining, or stopped by a failure. Tapping one reopens it in the join screen. */
 @Composable
-fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier) {
+fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<JoinKey, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier) {
     if (invites.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (invite in invites.distinctBy { it.invite }) {
-            key(invite.invite) {
-                val phase = phases[invite.invite]
+        for (invite in invites.distinctBy { JoinKey(it) }) {
+            key(JoinKey(invite)) {
+                val phase = phases[JoinKey(invite)]
                 val stopped = phase?.stopReason(invite.owner, invite.name)
                 val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
