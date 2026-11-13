@@ -76,9 +76,9 @@ type daemon struct {
 	exits     chan string
 	exitBegun atomic.Bool  // set by exit: the updater does nothing more
 	calls     atomic.Int32 // control requests being answered
-	// lastRequest is when a request through an app node, the admin API or the control
-	// socket last started or ended, in Unix nanoseconds, and openRequests counts those not
-	// yet ended: the updater swaps at a quiet moment.
+	// lastRequest is when an admitted request through an app node, the admin API or the
+	// control socket last started or ended, in Unix nanoseconds, and openRequests counts
+	// those not yet ended: the updater swaps at a quiet moment.
 	lastRequest  atomic.Int64
 	openRequests atomic.Int32
 }
