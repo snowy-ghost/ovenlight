@@ -597,13 +597,15 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
   connector keeps it in its state directory without reading it. The relay checks it,
   Apple's signature on every request or the purchase with Google Play, so no account is
-  needed. Whoever holds the proof
-  can use the relay as that purchase, so
-  it travels only between the owner's own devices, and the relay limits each purchase to
-  ten connectors, 100 messages a minute and 2,000 a day. The relay asks the store about
-  a purchase that counts once a week, and again after the store notifies it of a change.
-  So a refund ends Pilot Light within about an hour of the store's notice while a
-  connector is in use, and within a week if no notice comes.
+  needed. Whoever holds the proof can use the relay as that purchase, so the phone gives
+  it only to devices on the owner's tailnet that are signed in as the owner or tagged as
+  app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
+  in a tailnet shared with other admins, any of them could collect the proof, along with
+  the push address, grant and sleep alert settings the phone sends with it. The relay
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. The
+  relay asks the store about a purchase that counts once a week, and again after the
+  store notifies it of a change. So a refund ends Pilot Light within about an hour of the
+  store's notice while a connector is in use, and within a week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
@@ -1408,7 +1410,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   learns of the removal, for 30 days at most: behind the phone's own lock, and Ovenlight's
   while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
-  the admin console (Machines), then set up again on another computer, as for a move
+  the admin console (Machines). If the computer ran Tailscale signed in as you, delete
+  that Tailscale device there too. Until you do, or until its key expires (with key
+  expiry off, it never does), whoever has the computer counts as you on every app, even
+  once the apps run on another computer. They can also list your guests, make invites and
+  read your Pilot Light purchase. Then check your tailnet policy, devices and keys, as
+  for a leaked API credential above, since a device the credential made outlives its
+  revocation, and a key it made may too. Set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
   and the credential unreadable on a Mac that's off, but the automatic login that
   [connector.md](connector.md#what-the-computer-needs) suggests for a Mac without a
