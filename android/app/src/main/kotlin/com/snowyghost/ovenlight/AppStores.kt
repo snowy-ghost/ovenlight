@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.webkit.WebView
 import androidx.core.graphics.scale
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -50,6 +52,27 @@ class WebProfiles(
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
         suspendCancellableCoroutine { done -> WebStorageCompat.deleteBrowsingData(profile.webStorage) { if (done.isActive) done.resume(Unit) } }
+    }
+
+    /**
+     * What a page of the app could load again without asking its app node: the HTTP cache. The
+     * page's own data stays (cookies, localStorage, IndexedDB), and so does a service worker, as
+     * only deleting the profile's data removes one. As the host's app node changes
+     * (AppModel.wipeForNode).
+     */
+    suspend fun clearReplayed(store: UUID) {
+        val name = profileName(store)
+        if (!ready()) return
+        withContext(Dispatchers.Main) {
+            // The profile store answers on the main thread alone.
+            if (ProfileStore.getInstance().getProfile(name) == null) return@withContext
+            // A view in the store's profile clears that profile's cache, not another's.
+            WebView(context).apply {
+                WebViewCompat.setProfile(this, name)
+                clearCache(true)
+                destroy()
+            }
+        }
     }
 
     override suspend fun delete(store: UUID) {

@@ -843,7 +843,7 @@ final class SafariClearTests: XCTestCase {
     }
 
     func testATappedNotificationForAnotherAppTakesThePagesSafariViewAway() async throws {
-        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil) }
+        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil, node: nil) }
     }
 
     func testAnOvenlightLinkTakesThePagesSafariViewAway() async throws {

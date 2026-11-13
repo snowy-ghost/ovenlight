@@ -48,9 +48,12 @@ class AndroidNotices(private val context: Context) : Notices {
 
     override fun removeChannel(id: String) = manager.deleteNotificationChannel(id)
 
-    override fun post(channel: String, id: String, shown: PushPresentation, tap: String?) {
+    override fun post(channel: String, id: String, shown: PushPresentation, tap: String?, node: String?) {
         // The tag is the tap's identity, which tells PendingIntents apart: two tags can share a hash code.
-        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).setIdentifier(id).apply { tap?.let { putExtra(SEALED, it) } }
+        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).setIdentifier(id).apply {
+            tap?.let { putExtra(SEALED, it) }
+            node?.let { putExtra(NODE, it) }
+        }
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(shown.title)
@@ -79,9 +82,13 @@ class AndroidNotices(private val context: Context) : Notices {
         /** A tapped notification's intent, which carries its sealed message (MainActivity). */
         const val OPEN_NOTIFICATION = "com.snowyghost.ovenlight.OPEN_NOTIFICATION"
         const val SEALED = "s"
+        const val NODE = "n"
 
         /** A tap's sealed message, null when [intent]'s extras don't unparcel, as another app's can be made not to. */
         fun sealed(intent: Intent): String? = runCatching { intent.getStringExtra(SEALED) }.getOrNull()
+
+        /** The app node a tap's message was posted for (PushDelivery), as [sealed] reads it. */
+        fun node(intent: Intent): String? = runCatching { intent.getStringExtra(NODE) }.getOrNull()
     }
 }
 

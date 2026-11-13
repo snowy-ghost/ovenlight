@@ -59,7 +59,8 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.snowyghost.ovenlight
           - $(AppIdentifierPrefix)com.snowyghost.ovenlight.push
-        # The folder a share rests in between the extension and the picker.
+        # The folder a share rests in between the extension and the picker, and the app
+        # nodes the notification extension reads (PushRendering.pinnedNode).
         com.apple.security.application-groups:
           - group.com.snowyghost.ovenlight
     info:
@@ -120,6 +121,9 @@ targets:
       properties:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.snowyghost.ovenlight.push
+        # The app nodes the app pins each host to, which each notification names (PushRendering.pinnedNode).
+        com.apple.security.application-groups:
+          - group.com.snowyghost.ovenlight
     info:
       path: OvenlightNotifications/Info.plist
       properties:

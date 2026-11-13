@@ -697,6 +697,7 @@ enum class ConnectorError(val code: String) {
     TooLarge("too_large"),
     Unavailable("unavailable"),
     UnknownCaller("unknown_caller"),
+    OtherNode("other_node"),
     ;
 
     companion object {
