@@ -2813,10 +2813,13 @@ extension PushGrantTests {
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         let keys = { try XCTUnwrap(PushKeys.all()) }
         let node = { PushRendering.pinnedNode(of: $0, in: store) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PushSeen-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let seen = PushSeen(file: folder.appendingPathComponent("push-seen.json"))
         for (host, pinned) in [(chores.host, "n1"), (guide, nil)] {
             let delivered = UNMutableNotificationContent()
             delivered.userInfo = ["s": try sealedTap(host)]
-            let shown = PushRendering.content(for: delivered, keys: try keys(), seen: PushSeen(file: FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(name).json")), now: .now, node: node)
+            let shown = PushRendering.content(for: delivered, keys: try keys(), seen: seen, now: .now, node: node)
             XCTAssertEqual(shown.userInfo["n"] as? String, pinned, host)
             let tap = PushRegistration.tap(of: shown.userInfo, remote: true, keys: try keys())
             XCTAssertEqual(tap, .app(host: host, path: "/today", sealed: try XCTUnwrap(delivered.userInfo["s"] as? String), node: pinned))
@@ -2993,6 +2996,22 @@ extension PushGrantTests {
         for load in loads { await load.value }
         XCTAssertEqual(loaded, [chores.host: true, notes.host: true], "each after its own wipe")
         _ = await change.value
+    }
+
+    /// Hosts changing node at one read have their pages closed at the read, every one before
+    /// the first wipe: none stays on screen from its old node while it waits its turn.
+    func testHostsChangingAtOneReadCloseTheirPagesAtTheRead() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.ts.net/")!, discovered: true)
+        let apps = [chores, notes]
+        await follow(registration, try pinStatus(("chores", "n1"), ("notes", "m1")), apps, clock)
+        var closed: Set<String> = [], closedAtFirstWipe: Set<String>?
+        _ = await registration.followNodes(try pinStatus(("chores", "n2"), ("notes", "m2")), apps: apps, now: clock.now, wipe: { app, rekey in
+            if closedAtFirstWipe == nil { closedAtFirstWipe = closed }
+            await clock.wipe(app, rekey)
+        }, close: { closed.formUnion($0) })
+        XCTAssertEqual(closedAtFirstWipe, [chores.host, notes.host])
+        XCTAssertEqual(Set(clock.wiped), [chores.host, notes.host])
     }
 
     /// A host listed with no stable node ID says nothing of which node it is: no renewal, no

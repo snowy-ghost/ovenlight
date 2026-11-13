@@ -1205,6 +1205,23 @@ class WebViewPoolTests {
     }
 
     /**
+     * Only the tapped page skips the cache: with its load still pinned (a 204, which never commits),
+     * the page's own load of another page goes as ever.
+     */
+    @Test
+    fun testOnlyTheTappedPageSkipsTheCache() {
+        val app = recipes()
+        val page = open(app) { request -> if (request.url.path == "/today") noContent() else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.open("${app.startURL}today", "n1") }
+        waitFor("the tapped load") { onMain { page.view.settings.cacheMode } == WebSettings.LOAD_NO_CACHE }
+        Thread.sleep(1_000)
+        evaluate(page.view, "location.href = '/other'; 1")
+        waitFor("the page's own load") { onMain { page.view.url }?.endsWith("/other") == true }
+        assertEquals(WebSettings.LOAD_DEFAULT, onMain { page.view.settings.cacheMode })
+    }
+
+    /**
      * An app's own 409 other_node, on loads that named no node (a link's, a reload), changes
      * nothing: no close, no wipe, no renewal. An older connector lets an app's answer through as
      * it was sent.
@@ -1298,6 +1315,30 @@ class WebViewPoolTests {
                 )
                 waitFor("the read") { evaluate(view, "typeof window.kept") == "string" }
                 assertEquals("cookies, localStorage and IndexedDB stay", "a=1 1 1", evaluate(view, "window.kept"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
+     * A change of node while WebView isn't started clears the store's cache at its next start,
+     * before any page loads (ProfileCacheClears, which WebProfiles.clearReplayed queues then).
+     */
+    @Test
+    fun testACacheClearQueuedBeforeWebViewStartsRunsAtItsStart() {
+        val profile = WebProfiles.profileName(recipes().dataStoreID)
+        NodeServer(mapOf("/" to "200 OK\r\nCache-Control: max-age=600")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView(profile)
+            try {
+                for (path in listOf("/", "/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("a plain load comes from the cache", 1, server.gets("/"))
+                ProfileCacheClears.enqueue(context, profile)
+                onMain { ProfileCacheClears.run(context) }
+                for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("the cache stayed", 2, server.gets("/"))
             } finally {
                 onMain { view.destroy() }
                 useProxy("http://${TailnetCore.proxyAddress}")

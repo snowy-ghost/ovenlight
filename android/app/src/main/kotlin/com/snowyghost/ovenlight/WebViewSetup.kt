@@ -123,6 +123,7 @@ object WebViewSetup {
             return
         }
         ProfileDeletions.run(context)
+        ProfileCacheClears.run(context)
         // The default profile's too, which no app's view uses (configure covers theirs).
         ServiceWorkerController.getInstance().setServiceWorkerClient(NoServiceWorkers)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -232,6 +233,40 @@ object ProfileDeletions {
         val existing = store.allProfileNames.toSet()
         val left = pending.filter { name -> name in existing && !runCatching { store.deleteProfile(name) }.getOrDefault(false) }
         preferences(context).edit(commit = true) { putStringSet(KEY, left.toSet()) }
+    }
+}
+
+/**
+ * Profiles whose HTTP cache goes before any of their pages loads again, as their host's app node
+ * changed with WebView not started (WebProfiles.clearReplayed): kept synchronously, and cleared at
+ * the next start, before any profile loads.
+ */
+@SuppressLint("RequiresFeature") // Runs only once the requirement check found MULTI_PROFILE.
+object ProfileCacheClears {
+    private const val KEY = "pendingCacheClears"
+
+    private fun preferences(context: Context) = context.getSharedPreferences("webview", Context.MODE_PRIVATE)
+
+    fun enqueue(context: Context, profileName: String) {
+        val pending = preferences(context).getStringSet(KEY, emptySet()).orEmpty()
+        preferences(context).edit(commit = true) { putStringSet(KEY, pending + profileName) }
+    }
+
+    fun run(context: Context) {
+        val pending = preferences(context).getStringSet(KEY, emptySet()).orEmpty()
+        if (pending.isEmpty()) return
+        val store = ProfileStore.getInstance()
+        for (name in pending) if (store.getProfile(name) != null) clear(context, name)
+        preferences(context).edit(commit = true) { remove(KEY) }
+    }
+
+    /** A view in the profile clears that profile's cache, not another's. */
+    fun clear(context: Context, profileName: String) {
+        WebView(context).apply {
+            WebViewCompat.setProfile(this, profileName)
+            clearCache(true)
+            destroy()
+        }
     }
 }
 

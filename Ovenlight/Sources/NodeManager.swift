@@ -1783,7 +1783,9 @@ final class NodeManager: ObservableObject {
     @discardableResult
     func followNodes(of node: MembershipNode, _ status: TailnetStatus) async -> Set<String> {
         let apps = appsForCopies().filter { !$0.isStarter && self.node(for: $0) === node }
-        return await PushRegistration.shared.followNodes(status, apps: apps, wipe: wipeForNode)
+        return await PushRegistration.shared.followNodes(status, apps: apps, wipe: wipeForNode) {
+            _ = GuestManager.shared.closePages(of: self.apps(at: $0))
+        }
     }
 
     /// A tapped page's node answered that it's another (`WebCoordinator`): the host's node
@@ -1799,14 +1801,18 @@ final class NodeManager: ObservableObject {
     /// (`replayable`), and the copies go, coming back from the new node at the next look, with
     /// the host's key made anew in between (`rekey`).
     private func wipeForNode(_ app: WebApp, rekey: () -> Void) async {
-        let host = Discovery.normalizedHost(app.host)
-        let sharing = appsForCopies().filter { !$0.isStarter && Discovery.normalizedHost($0.host) == host }
+        let sharing = apps(at: [Discovery.normalizedHost(app.host)])
         _ = GuestManager.shared.closePages(of: sharing)
         for each in sharing {
             await WKWebsiteDataStore(forIdentifier: each.dataStoreID).removeData(ofTypes: Self.replayable, modifiedSince: .distantPast)
         }
         await KeepWarmSession.wipe(sharing, in: Mailbox.shared, close: { _ = GuestManager.shared.closePages(of: $0) },
                                    makeSession: copySession(for:), rekey: rekey)
+    }
+
+    /// Every app at `hosts`, each with pages of its own.
+    private func apps(at hosts: Set<String>) -> [WebApp] {
+        appsForCopies().filter { !$0.isStarter && hosts.contains(Discovery.normalizedHost($0.host)) }
     }
 
     /// What an app's store holds that an old node's pages could replay: everything but the

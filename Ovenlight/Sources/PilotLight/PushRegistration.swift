@@ -271,10 +271,12 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// A read of the node `apps` go through, against the node each of their hosts was pinned
     /// to (`NodePins`): a host listed under another node goes through `nodeChanged`, and a key
-    /// whose node has been gone the hold goes, its copies through `wipe`. The hosts a tap may
+    /// whose node has been gone the hold goes, its copies through `wipe`. The pages at every
+    /// changed host close at the read (`close`), not at the host's turn. The hosts a tap may
     /// open the page of.
     func followNodes(_ status: TailnetStatus, apps: [WebApp], now: Date = .now,
-                     wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async -> Set<String> {
+                     wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void,
+                     close: (_ hosts: Set<String>) -> Void = { _ in }) async -> Set<String> {
         guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
         let hosts = Set(apps.map { PushKeys.normalized($0.host) }).subtracting(following)
         let saved = pins
@@ -284,7 +286,9 @@ final class PushRegistration: NSObject, ObservableObject {
         // Each host given a verdict, at once, so no other read renews a host this one will.
         following.formUnion(verdicts.keys)
         // And each changed host's loads wait from the read on, not from its turn.
-        changing.formUnion(verdicts.filter { $0.value != .drop }.keys)
+        let changed = Set(verdicts.filter { $0.value != .drop }.keys)
+        changing.formUnion(changed)
+        if !changed.isEmpty { close(changed) }
         for (host, verdict) in verdicts {
             defer {
                 following.remove(host)

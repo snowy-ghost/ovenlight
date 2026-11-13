@@ -156,6 +156,7 @@ class AppModel(context: Context) {
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
         log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession, forgetPage = router::forgetPage,
+        closePages = { guests.closePages(appsAt(it)) },
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim, node = push::pinnedNode) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
@@ -171,7 +172,7 @@ class AppModel(context: Context) {
         ovenlight, session = nodes::fetch, webData = webData,
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
-    val guests = GuestManager(
+    val guests: GuestManager = GuestManager(
         nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = { app -> push.renew(app) { rekey -> mailbox.wipe(app, rekey) } },
         owesRemoval = push::owes, deviceRemoved = push::deviceRemoved,
     ).also { pool.guests = it }
@@ -383,12 +384,14 @@ class AppModel(context: Context) {
      * look, with the key made anew in between ([rekey]).
      */
     private suspend fun wipeForNode(app: WebApp, rekey: suspend () -> Unit) {
-        val host = Discovery.normalizedHost(app.host)
-        val sharing = registry.apps.filter { !it.isStarter && Discovery.normalizedHost(it.host) == host }
+        val sharing = appsAt(setOf(Discovery.normalizedHost(app.host)))
         guests.closePages(sharing)
         for (each in sharing) webData.clearReplayed(each.dataStoreID)
         mailbox.wipe(app, rekey)
     }
+
+    /** Every app at [hosts], each with pages of its own. */
+    private fun appsAt(hosts: Set<String>): List<WebApp> = registry.apps.filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }
 
     /** A tapped page's node answered that it's another (AppPage): the host's node changed, and the app opens at its start page. */
     private fun otherNode(app: WebApp) {

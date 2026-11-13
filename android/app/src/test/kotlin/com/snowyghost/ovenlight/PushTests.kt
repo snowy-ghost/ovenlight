@@ -1720,12 +1720,15 @@ class PushTests {
     }
 
     /** A registration whose clock is [clock]'s. */
-    private fun pinning(clock: PinClock, preferences: KeyValueStore = MemoryStore(), forgetPage: (String) -> Unit = {}, io: CoroutineDispatcher = Dispatchers.IO) = PushRegistration(
+    private fun pinning(
+        clock: PinClock, preferences: KeyValueStore = MemoryStore(), forgetPage: (String) -> Unit = {}, io: CoroutineDispatcher = Dispatchers.IO,
+        closePages: (Set<String>) -> Unit = {},
+    ) = PushRegistration(
         keys, preferences, NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         ),
-        CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now }, io = io, forgetPage = forgetPage,
+        CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now }, io = io, forgetPage = forgetPage, closePages = closePages,
     )
 
     /** Reads [status] every [every] seconds for [seconds], as a ready node polls, and returns what the last one trusted. */
@@ -2304,6 +2307,24 @@ class PushTests {
         gate.complete(Unit)
         assertEquals("each after its own wipe", listOf(true, true), loads.awaitAll())
         change.join()
+    }
+
+    /** Hosts changing node at one read have their pages closed at the read, every one before the first wipe: none stays on screen from its old node while it waits its turn. */
+    @Test
+    fun testHostsChangingAtOneReadCloseTheirPagesAtTheRead() = runTest {
+        val clock = PinClock()
+        val closed = mutableSetOf<String>()
+        val push = pinning(clock, closePages = { closed += it })
+        val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
+        val apps = listOf(chores, notes)
+        push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
+        var closedAtFirstWipe: Set<String>? = null
+        push.followNodes(pinStatus("chores" to "n2", "notes" to "m2"), apps) { app, rekey ->
+            if (closedAtFirstWipe == null) closedAtFirstWipe = closed.toSet()
+            clock.wipe(app, rekey)
+        }
+        assertEquals(setOf(chores.host, notes.host), closedAtFirstWipe)
+        assertEquals(setOf(chores.host, notes.host), clock.wiped.toSet())
     }
 
     /** A host listed with no stable node ID says nothing of which node it is: no renewal, no hold and no drop, however long. */

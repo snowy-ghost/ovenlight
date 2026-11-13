@@ -71,6 +71,8 @@ class PushRegistration(
     private val relaySession: Send = { null },
     /** Leaves a tapped notification for the host, not open yet, at its app's start page (Router.forgetPage). */
     private val forgetPage: (host: String) -> Unit = {},
+    /** Closes every page at the hosts, as their app node changes ([followNodes]). */
+    private val closePages: (hosts: Set<String>) -> Unit = {},
 ) {
     /**
      * What each connector took since Ovenlight last came to the front. Each launch and return
@@ -753,8 +755,9 @@ class PushRegistration(
     /**
      * A read of the node [apps] go through, against the node each of their hosts was pinned to
      * ([NodePins]): a host listed under another node goes through [nodeChanged], and a key whose
-     * node has been gone the hold goes, its copies through [wipe]. The hosts a tap may open the
-     * page of.
+     * node has been gone the hold goes, its copies through [wipe]. The pages at every changed host
+     * close at the read ([closePages]), not at the host's turn. The hosts a tap may open the page
+     * of.
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
         val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
@@ -767,7 +770,9 @@ class PushRegistration(
         val waiting = verdicts.keys.toMutableSet()
         following += waiting
         // And each changed host's loads wait from the read on, not from its turn.
-        for ((host, verdict) in verdicts) if (verdict is NodePins.Verdict.Replaced) changing[host] = CompletableDeferred()
+        val changed = verdicts.filterValues { it is NodePins.Verdict.Replaced }.keys.toSet()
+        for (host in changed) changing[host] = CompletableDeferred()
+        if (changed.isNotEmpty()) closePages(changed)
         try {
             for ((host, verdict) in verdicts) {
                 waiting -= host
