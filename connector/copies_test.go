@@ -32,6 +32,7 @@ type copyApp struct {
 	hopHost   atomic.Bool   // / redirects to /hop, which redirects as / does with ownHost
 	relRef    atomic.Value  // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool   // every path answers 503
+	gone      atomic.Value  // when set, "<user> <path>": that path answers that user's builds 404
 	refuses   string        // the user whose start page is 403
 	private   string        // the user whose / redirects to /private, which is no-store
 	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
@@ -99,6 +100,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-hang:
 		case <-r.Context().Done():
 		}
+	}
+	if g, _ := a.gone.Load().(string); r.Header.Get(copyHeader) != "" && g == r.Header.Get("Ovenlight-User")+" "+r.URL.Path {
+		http.NotFound(w, r)
+		return
 	}
 	if fails != "" && r.Header.Get("Ovenlight-User") == fails {
 		w.WriteHeader(http.StatusInternalServerError)

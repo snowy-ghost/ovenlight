@@ -93,7 +93,11 @@ type Slot struct {
 	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
 	// so an unchanged copy isn't sent again. It's empty while a PUT is in doubt.
 	Sum string `json:"sum,omitempty"`
-	Seq int64  `json:"seq"`
+	// Paths are the paths of the copy Sum is the sum of, each as the first 8 bytes of its
+	// SHA-256 in hex, sorted: saved and cleared with Sum, so a slot whose copy keeps a path
+	// its person's copy lost is due at once. None (not an empty list) is due once.
+	Paths []string `json:"paths,omitzero"`
+	Seq   int64    `json:"seq"`
 	// Sent is when the relay last confirmed it, or when its first copy was written ahead.
 	Sent time.Time `json:"sent,omitzero"`
 	// Bodies are every body the relay may hold for the slot: those a manifest it may hold

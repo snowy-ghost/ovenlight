@@ -359,14 +359,23 @@ func (m *member) openedLately(now time.Time) bool {
 // and their last build made a copy (one that found none saved nil). It asks the app
 // nothing, and the member's file outlasts a restart.
 func (s *Store) Keeps(userID, host string) bool {
+	man := s.Saved(userID)
+	return man != nil && LandsInCopy(man.Entries, host)
+}
+
+// Saved is the member's copy as their last build made it, nil for none or once they
+// haven't opened the app within requestTTL. It asks the app nothing, and makes no member.
+func (s *Store) Saved(userID string) *Manifest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
-		return false
+		return nil
 	}
 	s.loadLocked()
-	m := s.members[userID]
-	return m != nil && m.openedLately(s.Now()) && m.Manifest != nil && LandsInCopy(m.Manifest.Entries, host)
+	if m := s.members[userID]; m != nil && m.openedLately(s.Now()) {
+		return m.Manifest
+	}
+	return nil
 }
 
 // settle moves the times noted while the clock ran ahead back to now, so they age from
