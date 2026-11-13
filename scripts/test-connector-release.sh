@@ -1579,8 +1579,10 @@ scenario_gone() {
   ln -s tools "$dry/other/scripts"
   perl -i -pe 'print "touch \"\$OVENLIGHT_RELEASE_DRY/link-ran\"\n" if $. == 2' "$dry/other/tools/sign-connector.sh"
   elsewhere "the scripts behind a link"
+  old="$(git -C "$repo" rev-parse HEAD)"
   refused "scripts/sign-connector.sh is gone from" sign air1 1.1.0 <<< yes
-  grep -qF "so this clone stays at $(git -C "$repo" rev-parse HEAD). A listed file leaves master in two pushes" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal doesn't say to tell the lead"; }
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$old" ] || fail "the Air's clone took origin's head"
+  grep -qF "so this clone stays at $old. A listed file leaves master in two pushes" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal doesn't say to tell the lead"; }
   [ ! -e "$dry/link-ran" ] || fail "the Air ran the script behind the link"
   pass "nothing behind the link ran"
 }
