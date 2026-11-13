@@ -181,12 +181,12 @@ elif [ "$mode" = pull ]; then
 else
   refuse "couldn't fetch origin's master"
 fi
-[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
+[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: tell the lead"
 gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
   scripts/release-key-setup.sh connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
   /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
-    refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
+    refuse "this clone's HEAD, $here, isn't on origin's master: tell the lead"
   f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
   for f in "${gated[@]}"; do

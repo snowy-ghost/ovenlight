@@ -1498,10 +1498,10 @@ scenario_update() {
   grep -qF "type yes" "$dry/log" && { cat "$dry/log" >&2; fail "it asked with nothing incoming"; }
   pass "with nothing incoming it asks nothing"
   echo >> "$repo/LICENSE"
-  refused "this clone has uncommitted changes" sign air1 1.1.0 <<< yes
+  refused "this clone has uncommitted changes: tell the lead" sign air1 1.1.0 <<< yes
   git -C "$repo" checkout -q -- LICENSE
   git -C "$repo" commit -q --allow-empty -m "a commit origin lacks"
-  refused "isn't on origin's master" sign air1 1.1.0 <<< yes
+  refused "isn't on origin's master: tell the lead" sign air1 1.1.0 <<< yes
   git -C "$repo" reset -q --hard HEAD~1
   # A commit pushed from elsewhere whose script says when it runs.
   git clone -q "$dry/origin.git" "$dry/other"
@@ -1923,6 +1923,18 @@ scenario_devclone() {
   # shellcheck disable=SC2012 # the names here are plain ASCII
   [ ! -e "$dry/dev-ran" ] && [ "$(ls -A "$trees")" = first ] || fail "it made a tree or ran the new script"
   pass "the clone was refused before any fetch, gate or write"
+  # A link leading outside the trees' folder, and a real folder where the link goes.
+  ln -s "$dev" "$dry/home/src/ovenlight-release"
+  refused "${dev%/*}/ovenlight-release leads to $dev, which isn't a tree in ${dev%/*}/ovenlight-trees: the Air guide's setup makes one" \
+    env -u OVENLIGHT_RELEASE_DRY HOME="$dry/home" "$dev/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0 <<< yes
+  rm "$dry/home/src/ovenlight-release"
+  git clone -q "$dry/origin.git" "$dry/home/src/ovenlight-release"
+  git -C "$dry/home/src/ovenlight-release" reset -q --hard "$old"
+  refused "${dev%/*}/ovenlight-release leads to ${dev%/*}/ovenlight-release, which isn't a tree in ${dev%/*}/ovenlight-trees: the Air guide's setup makes one" \
+    env -u OVENLIGHT_RELEASE_DRY HOME="$dry/home" "$dry/home/src/ovenlight-release/scripts/sign-connector.sh" --key "$dry/private/air1" 1.1.0 <<< yes
+  ! grep -qF "ahead of this clone" "$dry/log" && [ ! -e "$dry/home/src/ovenlight-release/.git/FETCH_HEAD" ] &&
+    [ "$(git -C "$dry/home/src/ovenlight-release" rev-parse HEAD)" = "$old" ] || fail "the folder at the link's place was fetched, gated or moved"
+  pass "a link outside the trees' folder and a folder in the link's place were refused before any fetch"
   unchanged
 }
 
