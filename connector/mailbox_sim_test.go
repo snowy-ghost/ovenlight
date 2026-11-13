@@ -1611,10 +1611,10 @@ func (m *sim) live(d time.Duration) {
 		m.relay.mu.Unlock()
 		round := m.tick(time.Minute)
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
-		// takes it, unless its index fails, which only a relay down or cut does (busy and lose
-		// answer the index): a round that sends none settles in any mode. One whose builds ran
-		// past its timeout ends before its settle, so clearing here can only count a later
-		// start more strictly.
+		// takes it, unless its index fails other than by a rate limit, which only a relay down
+		// or cut does (spent rate-limits it, busy and lose answer it): a round that sends none
+		// settles in any mode. One whose builds ran past its timeout ends before its settle, so
+		// clearing here can only count a later start more strictly.
 		if _, failing := m.failing["mailbox.json"]; round && !failing && (m.mode != "down" && m.mode != "cut" || m.indexes() == indexes) {
 			m.oldSave = false
 		}
@@ -3795,9 +3795,11 @@ func TestMailboxSimulatorRestartBeforeASaveCatchesUp(t *testing.T) {
 		t.Fatalf("setup: no off went again after the start from the old save: %v", m.did)
 	}
 	// The excuse lasts only until a round settles with the file saving again: here the
-	// guest's removal brings one.
+	// guest's removal brings one, its PUT answered busy, as a relay that answers the index
+	// still settles.
 	m.disk("mailbox.json")
 	m.disk("mailbox.json")
+	m.setRelay("busy")
 	m.drop(g)
 	m.live(5 * time.Minute)
 	if m.oldSave {
