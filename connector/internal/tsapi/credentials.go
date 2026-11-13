@@ -96,7 +96,7 @@ func LoadCredentials(path string) (Credentials, error) {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if u, _ := url.Parse(c.BaseURL); u.Scheme == "http" && os.Getenv("OVENLIGHT_DEV") != "1" { // Validate parsed it
-		return Credentials{}, fmt.Errorf("%s: the API URL %q is plain http, which only development builds take (OVENLIGHT_DEV=1): run `ovenlight auth set` to store a credential for Tailscale's API", path, c.BaseURL)
+		return Credentials{}, fmt.Errorf("%s: the API URL %q is plain http, which only development takes (OVENLIGHT_DEV=1): run `ovenlight auth set` to store a credential for Tailscale's API", path, c.BaseURL)
 	}
 	return c, nil
 }
