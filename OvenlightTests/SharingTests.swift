@@ -2975,6 +2975,17 @@ final class AdminAPITests: XCTestCase {
         XCTAssertNil(kept[0].problem)
     }
 
+    /// On an owner node Tailnet Lock keeps out, no computer answering says to sign this iPhone,
+    /// not that they may be asleep.
+    @MainActor
+    func testNoComputerAnsweringALockedOutOwnerSaysToSignIt() {
+        let unreachable: [String: AdminError] = ["coach.t.ts.net": .unreachable]
+        XCTAssertEqual(OwnerSharing.problem(failed: unreachable, lockedOut: true), ConnectionCopy.lockedOutDetail)
+        XCTAssertEqual(OwnerSharing.problem(failed: [:], lockedOut: true), ConnectionCopy.lockedOutDetail, "with nothing asked")
+        XCTAssertEqual(OwnerSharing.problem(failed: unreachable, lockedOut: false), AdminError.unreachable.message, "signed, its computer asleep")
+        XCTAssertNil(OwnerSharing.problem(failed: [:], lockedOut: false), "nothing asked: the screen's own words")
+    }
+
     /// A computer that went to sleep is listed offline, so the refresh asks it nothing: it
     /// stays, as it was, with its apps offline and why, rather than vanishing.
     func testAnAsleepComputerKeepsItsListing() {

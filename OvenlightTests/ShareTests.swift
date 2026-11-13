@@ -311,6 +311,16 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(target().send(huge, to: app()), .tooLong)
     }
 
+    /// A cut that ends in white space stays too long once the hand-off reads it back.
+    func testAnItemCutToSizeIsStillTooLongOnceReadBack() throws {
+        let handoff = handoff()
+        let cut = ShareItem(text: String(repeating: "a", count: 65_000) + String(repeating: " ", count: 2_000) + String(repeating: "b", count: 1_000))
+        XCTAssertEqual(cut.text.utf8.count, ShareItem.maxFieldBytes)
+        try handoff.write(cut)
+        XCTAssertEqual(handoff.read(), cut)
+        XCTAssertEqual(target(method: "POST").send(try XCTUnwrap(handoff.read()), to: app()), .tooLong)
+    }
+
     // MARK: The picker's rows
 
     func testRowsGroupByWhoseComputer() {
