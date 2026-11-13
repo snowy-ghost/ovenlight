@@ -337,11 +337,11 @@ class PageEdges(
 
     /**
      * shouldOverrideUrlLoading never sees a POST, nor a page's own move to a blob: URL, so a
-     * POST to another site, or a blob of another origin, gets this far. WebView reports one
-     * as it starts, as it fails and as its page commits, in no fixed order. Each time it
-     * stops, the view goes back if it shows that page by then, and the address goes once, as
-     * one of the page's own trips to another site ([trip]), as iOS does, though here the
-     * request has already gone.
+     * POST to another site, or a blob of another origin, gets this far, its request already
+     * gone. Its page comes here as it commits ([pageStarted]) and again once it has finished
+     * ([pageFinished]), and what the view shows comes again at the end of a way back's window.
+     * Each time, the view stops and goes back if it shows that page by then, and the address
+     * goes once, as one of the page's own trips to another site ([trip]), as iOS does.
      */
     private fun skipped(url: String?) {
         url ?: return
