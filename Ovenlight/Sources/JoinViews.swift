@@ -294,8 +294,10 @@ private struct JoinInviteView: View {
         VStack(spacing: 10) {
             switch (phase, guests.preflight(invite)) {
             case (.joined, _), (nil, .alreadyAdded):
-                title(ConnectionCopy.joined(invite.name))
-                detail(ConnectionCopy.joinedDetail(owner: invite.owner, as: guests.knownName(for: invite)))
+                // The app's own names, which its owner's computer gave (`claimed`), not the link's.
+                let app = added(phase)
+                title(ConnectionCopy.joined(app?.name ?? invite.name))
+                detail(ConnectionCopy.joinedDetail(owner: app?.sharedBy ?? invite.owner, as: guests.knownName(for: invite)))
             case (.nameTaken(let taken), _):
                 title(ConnectionCopy.nameTakenTitle)
                 detail(ConnectionCopy.nameTaken(taken))
@@ -372,9 +374,9 @@ private struct JoinInviteView: View {
         VStack(spacing: 12) {
             switch (phase, guests.preflight(invite)) {
             case (.joined(let id), _):
-                primary("Open \(invite.name)") { open(id) }
+                primary("Open \(added(phase)?.name ?? invite.name)") { open(id) }
             case (nil, .alreadyAdded(let app)):
-                primary("Open \(invite.name)") { open(app.id) }
+                primary("Open \(app.name)") { open(app.id) }
                 // A new invite after the owner removed the app must reach its connector.
                 // A group link names the person, as this phone's claim answered or whoami says.
                 Button { Task { await guests.accept(invite, name: invite.isGroup ? guests.knownName(for: invite) : nil) } } label: {

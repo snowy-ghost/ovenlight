@@ -1921,6 +1921,33 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertTrue(ordinary.hints.contains(ConnectionCopy.appAddress(second.host)), "the address stays a hint: \(ordinary.hints)")
     }
 
+    /// Once the app is on the phone, the sheet names it and its owner as the app has them,
+    /// which its owner's computer gave, not as a second link to it says.
+    @MainActor
+    func testTheJoinSheetNamesAnAppAlreadyAddedAsTheAppHasIt() async throws {
+        let control = URL(string: "https://controlplane.tailscale.com")!
+        let first = InviteLink(control: control, key: "tskey-1", owner: "Riley", app: "echo-board", invite: UUID().uuidString,
+                               host: "echo-board.taildef456.ts.net", name: "Echo Board", to: "Sam")
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let membership = Membership(invite: first)
+        NodeManager.shared.memberships.upsert(membership)
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: first.host, slug: "echo-board",
+                                                   membershipID: membership.id, sharedBy: "Riley"))
+        addTeardownBlock { @MainActor in
+            await registry.remove(app.id)
+            await NodeManager.shared.removeGuest(membership.id)
+        }
+        let doctored = InviteLink(control: control, key: "tskey-2", owner: "Your Bank", app: "echo-board", invite: UUID().uuidString,
+                                  host: first.host, name: "Bank Login", to: "Sam")
+        guard case .alreadyAdded(let found) = GuestManager.shared.preflight(doctored), found.id == app.id else {
+            return XCTFail("the app isn't already added: \(GuestManager.shared.preflight(doctored))")
+        }
+        let sheet = try await joinSheet(doctored, registry: registry, title: ConnectionCopy.joined("Echo Board"))
+        XCTAssertTrue(sheet.labels.contains(ConnectionCopy.joinedDetail(owner: "Riley", as: nil)), "\(sheet.labels)")
+        XCTAssertTrue(sheet.labels.contains("Open Echo Board"), "\(sheet.labels)")
+        XCTAssertFalse(sheet.labels.contains { $0.contains("Bank") }, "the link's names: \(sheet.labels)")
+    }
+
     /// A lost login keeps the invites still waiting, as one accepted since the owner removed
     /// the device: the node signs in again with the first one's key, and only the apps go.
     @MainActor
