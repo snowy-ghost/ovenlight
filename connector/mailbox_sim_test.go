@@ -1274,6 +1274,11 @@ func (m *sim) move() {
 	if res.Person != p.person && !slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q != p && q.person == res.Person }) {
 		m.unseen[to] = true
 	}
+	// A move to another ID forgets when the old person last opened the app too (Forget), so
+	// their other phones get off and no copy until one of them opens it again.
+	if res.Person != p.person {
+		m.unseen[from] = true
+	}
 	m.pages.Unlock()
 	for _, q := range m.phones {
 		if q.dev.DeviceID == p.dev.DeviceID {
