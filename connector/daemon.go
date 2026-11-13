@@ -951,11 +951,17 @@ func stateFolderPrivate(stateDir string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := folderPrivate(appLogDir(stateDir), ", so another account could have the connector end your programs: make the folder yours alone"+changedAdvice,
-		", so another account could read what your apps print, which can include their secrets: make the folder yours alone"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := appLogFolderPrivate(appLogDir(stateDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return err
+}
+
+// appLogFolderPrivate is stateFolderPrivate's judgment of the app log folder, which the
+// supervisor makes when it finds it gone.
+func appLogFolderPrivate(logs string) error {
+	return folderPrivate(logs, ", so another account could have the connector end your programs: make the folder yours alone"+changedAdvice,
+		", so another account could read what your apps print, which can include their secrets: make the folder yours alone")
 }
 
 // stateFolderAlone is stateFolderPrivate's judgment of the state folder without its log

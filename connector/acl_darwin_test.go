@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -473,5 +474,33 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 	t.Logf("the longest folder refusal: %d characters", len([]rune(longest)))
 	if got := errorText(errors.New(longest)); got != longest {
 		t.Errorf("errorText cuts the longest folder refusal (%d characters) to %q", len([]rune(longest)), got)
+	}
+}
+
+// An app log folder removed while the connector runs is made again by the next start of
+// the app, and takes the entry the folder above hands down: the supervisor judges it as
+// the connector's start does, so the app runs with its output not kept, and the refusal
+// is in the connector's log. Once the entry is gone the next start keeps it.
+func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
+	var logs lockedBuffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	parent := t.TempDir()
+	s, dir := testSupervisors(t, quick)
+	s.logDir = filepath.Join(parent, "logs")
+	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}
+	s.apply([]App{app})
+	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "hello") }, "the output kept in the folder it made")
+	if err := os.RemoveAll(s.logDir); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, parent, "everyone allow add_file,delete_child,file_inherit,directory_inherit")
+	s.restart(app)
+	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+	if want := "[coach] can't keep the app's output: " + logFolderAdvice(s.logDir, "write into", "another account could have the connector end your programs"); !strings.Contains(logs.String(), want) {
+		t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
+	}
+	if appLog(s, "coach") != "" {
+		t.Errorf("the app's output was kept in a refused folder: %q", appLog(s, "coach"))
 	}
 }

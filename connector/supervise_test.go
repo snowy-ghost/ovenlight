@@ -1195,7 +1195,7 @@ func TestHardLinkPlantedAsTheLog(t *testing.T) {
 	if got := readFile(t, kept); got != "the owner's" {
 		t.Errorf("written through the planted link: %q", got)
 	}
-	want := "[coach] can't keep the app's output: " + planted + " has another owner or another name, which could pass what is written there to another account"
+	want := "[coach] can't keep the app's output: " + planted + " is another account's file or also has another name, so what the app prints could reach another account: remove it, then run ovenlight restart coach"
 	if !strings.Contains(logs.String(), want) {
 		t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
 	}
@@ -1206,6 +1206,73 @@ func TestHardLinkPlantedAsTheLog(t *testing.T) {
 	}
 	if got := readFile(t, kept); got != "the owner's" {
 		t.Errorf("emptied through the planted link: %q", got)
+	}
+}
+
+// A pipe planted as an app's log is refused without being opened, which would wait for a
+// writer while the supervisor holds its lock: the app starts with its output not kept, and
+// the person is told what to remove and to restart. A link planted there is told the same,
+// and the file it leads to is left alone. Removing it and restarting keeps the output.
+func TestPlantedLogOfAnotherKindIsRefusedUnopened(t *testing.T) {
+	for _, kind := range []string{"fifo", "link"} {
+		t.Run(kind, func(t *testing.T) {
+			var logs lockedBuffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			s, dir := testSupervisors(t, quick)
+			if err := os.MkdirAll(s.logDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			planted, kept := filepath.Join(s.logDir, "coach.log"), filepath.Join(t.TempDir(), "kept")
+			writeFile(t, kept, "the owner's")
+			if kind == "fifo" {
+				if err := syscall.Mkfifo(planted, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(kept, planted); err != nil {
+				t.Fatal(err)
+			}
+			app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}
+			started := make(chan struct{})
+			go func() { s.apply([]App{app}); close(started) }()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the start waited on the planted file")
+			}
+			waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+			want := "[coach] can't keep the app's output: " + planted + " is another account's file or also has another name, so what the app prints could reach another account: remove it, then run ovenlight restart coach"
+			if !strings.Contains(logs.String(), want) {
+				t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
+			}
+			if got := readFile(t, kept); got != "the owner's" {
+				t.Errorf("written through the planted link: %q", got)
+			}
+			if err := os.Remove(planted); err != nil {
+				t.Fatal(err)
+			}
+			s.restart(app)
+			waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "hello") }, "the app's output kept once it is removed")
+		})
+	}
+}
+
+// An app log folder the supervisor makes anew, because it was removed while the connector
+// ran, is judged as the start judges it before an app prints into it. One that passes
+// keeps the output.
+func TestSupervisorJudgesTheLogFolderItMakes(t *testing.T) {
+	s, _ := testSupervisors(t, quick)
+	if err := s.readyLogFolder(); err != nil {
+		t.Fatalf("a folder it made, which passes: %v", err)
+	}
+	if err := os.Chmod(s.logDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.readyLogFolder(); err != nil { // there already, so the start's to judge
+		t.Fatalf("a folder it found: %v", err)
+	}
+	if err := appLogFolderPrivate(s.logDir); err == nil || !strings.Contains(err.Error(), "another account could have the connector end your programs") {
+		t.Errorf("the judgment passes a folder others can write into: %v", err)
 	}
 }
 

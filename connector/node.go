@@ -1049,23 +1049,46 @@ type restartingFile struct {
 }
 
 // open opens the file to append, emptied first if flag holds O_TRUNC. A file that must be
-// the account's alone is opened without following a link and judged on its handle before
-// anything is written or emptied, so a link another account left while the folder let it
-// gets none of the app's output, which can hold its secrets. Such a check stays only where
-// a planted file would receive the owner's secrets or direct the connector to act, as with
-// an app's log and its process group record (readRecord). Anything else left in a folder
-// that was open to others is the refusal's to answer, in the words it gives the owner.
+// the account's alone is looked at before it is opened, as readRecord looks at a record: a
+// link, a pipe or any file that isn't a regular one is refused unopened, since opening a
+// pipe waits for a writer and Windows' open follows a link; a missing one is made new, so
+// nothing is made through a link; a regular one is opened, confirmed to be the file looked
+// at, and judged on its handle before anything is written or emptied. A link another
+// account left while the folder let it so gets none of the app's output, which can hold its
+// secrets. Such a check stays only where a planted file would receive the owner's secrets
+// or direct the connector to act, as with an app's log and its process group record
+// (readRecord, which looks through a folder it holds open instead). Anything else left in a
+// folder that was open to others is the refusal's to answer, in the words it gives the owner.
 func (r *restartingFile) open(flag int) error {
 	if !r.alone {
 		return r.use(os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|flag, 0o600))
 	}
-	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|noFollow, 0o600)
-	if err != nil {
+	seen, err := os.Lstat(r.path)
+	var f *os.File
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if f, err = os.OpenFile(r.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND|noFollow, 0o600); errors.Is(err, fs.ErrExist) {
+			return notAloneError{r.path} // something was put there since the look
+		} else if err != nil {
+			return err
+		}
+		flag &^= os.O_TRUNC // new, so empty
+	case err != nil:
 		return err
+	case !seen.Mode().IsRegular():
+		return notAloneError{r.path}
+	default:
+		if f, err = os.OpenFile(r.path, os.O_WRONLY|os.O_APPEND|noFollow, 0); err != nil {
+			return err
+		}
+		if now, err := f.Stat(); err != nil || !os.SameFile(seen, now) {
+			f.Close()
+			return cmp.Or(err, error(notAloneError{r.path}))
+		}
 	}
 	if ok, err := jsonfile.OwnsAlone(f, os.Geteuid()); err != nil || !ok {
 		f.Close()
-		return cmp.Or(err, fmt.Errorf("%s has another owner or another name, which could pass what is written there to another account", r.path))
+		return cmp.Or(err, error(notAloneError{r.path}))
 	}
 	if flag&os.O_TRUNC != 0 {
 		if err := emptyFile(f, r.path); err != nil {
@@ -1074,6 +1097,15 @@ func (r *restartingFile) open(flag int) error {
 		}
 	}
 	return r.use(f, nil)
+}
+
+// notAloneError is an app's log, or the name it is to have, that is a link, a pipe, another
+// account's file or a file with another name too, which could pass what the app prints to
+// another account. The supervisor adds what to do.
+type notAloneError struct{ path string }
+
+func (e notAloneError) Error() string {
+	return e.path + " is another account's file or also has another name, so what the app prints could reach another account"
 }
 
 // emptyFile empties the file f has open to append, through a second handle onto the same

@@ -475,15 +475,20 @@ func (s *supervisors) start(app App) *supervisor {
 	prefix := "[" + app.Slug + "] "
 	p.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	var closeLog func() error
-	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
-		p.logf("can't keep the app's output: %v", err)
-	} else {
+	err := s.readyLogFolder()
+	if err == nil {
 		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog, alone: true}
-		if err := f.open(0); err != nil {
-			p.logf("can't keep the app's output: %v", err)
-		} else {
+		if err = f.open(0); err == nil {
 			p.out, closeLog = keepWriting{f}, f.Close
 		}
+	}
+	if err != nil {
+		// A crash restart reuses this log, or none, and only the supervisor's own start opens
+		// it again, which ovenlight restart makes (restartApp).
+		if errors.As(err, &notAloneError{}) {
+			err = fmt.Errorf("%w: remove it, then run ovenlight restart %s", err, app.Slug)
+		}
+		p.logf("can't keep the app's output: %v", err)
 	}
 	go func() {
 		p.loop()
@@ -493,6 +498,22 @@ func (s *supervisors) start(app App) *supervisor {
 		close(p.done)
 	}()
 	return p
+}
+
+// readyLogFolder makes the app log folder, and judges it as the connector's start does
+// when it is the one that made it: what it inherits from the folder above could let others
+// write into it or read it, and apps print their secrets there. One already there is the
+// start's to have judged (readyStateFolder).
+func (s *supervisors) readyLogFolder() error {
+	_, err := os.Stat(s.logDir)
+	made := errors.Is(err, fs.ErrNotExist)
+	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
+		return err
+	}
+	if made {
+		return appLogFolderPrivate(s.logDir)
+	}
+	return nil
 }
 
 // keepWriting drops what the log can't take, so a full disk never stops the copy from the

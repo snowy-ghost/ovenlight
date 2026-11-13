@@ -3167,6 +3167,33 @@ func TestBackendLogStartsOverWhileRunning(t *testing.T) {
 	}
 }
 
+// A link planted as an app's log, to a file of the owner's with no other name, is refused
+// before it is opened, on Windows too, whose open follows it: the app's output never
+// reaches the file, and a start over never empties it.
+func TestAppLogRefusesALink(t *testing.T) {
+	dir := t.TempDir()
+	kept, planted := filepath.Join(dir, "kept"), filepath.Join(dir, "coach.log")
+	writeFile(t, kept, "the owner's")
+	if err := os.Symlink(kept, planted); err != nil {
+		t.Skipf("this account can't make a link: %v", err)
+	}
+	want := planted + " is another account's file or also has another name, so what the app prints could reach another account"
+	for _, flag := range []int{0, os.O_TRUNC} {
+		f := &restartingFile{path: planted, max: maxAppLog, alone: true}
+		err := f.open(flag)
+		if err == nil {
+			f.Write([]byte("the app's secret\n"))
+			f.Close()
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("open(%d) = %v, want %q", flag, err, want)
+		}
+	}
+	if got := readFile(t, kept); got != "the owner's" {
+		t.Errorf("written or emptied through the planted link: %q", got)
+	}
+}
+
 // A second person with a taken name is refused before any key exists, and someone new
 // never inherits another guest's devices, even under a similar name.
 func TestANameNeverGrantsAnotherPersonsDevices(t *testing.T) {
