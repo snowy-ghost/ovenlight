@@ -2239,6 +2239,43 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
+    /// A download the app's server redirects to another origin, at once or after a hop on its
+    /// own, stops being one: WebKit hands the redirect to the navigation policy as a page load,
+    /// never to the download's delegate, so the other server isn't asked by the download and no
+    /// file comes. Pins the WebKit behavior "downloads come only from its own origin" rests on.
+    func testADownloadRedirectedOffTheAppsOriginStops() async throws {
+        let elsewhere = try await PageServer(["/export.csv": .init(body: "a,b", attachment: true)])
+        defer { elsewhere.stop() }
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/r": .init(body: "", redirect: "http://localhost:\(elsewhere.port)/export.csv"),
+                                           "/hop": .init(body: "", redirect: "/r")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        for (count, path) in ["/r", "/hop"].enumerated() {
+            _ = try await webView.evaluateJavaScript("""
+                { const a = document.createElement('a'); a.href = '\(path)'; a.download = ''; document.body.append(a); a.click() }; 1
+                """)
+            let asked = await within { server.requests(to: "/r") == count + 1 }
+            XCTAssertTrue(asked, "\(path): the download didn't start")
+            let ended = await within { !coordinator.isDownloading }
+            XCTAssertTrue(ended, "\(path): the download ran on")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(elsewhere.requests(to: "/export.csv"), 0, "\(path): the redirect was followed")
+            XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "\(path): another origin's file came as the app's")
+        }
+    }
+
     /// The page's own share sheet is no cover: a burst's later files come while the sheet for
     /// its first one shows.
     func testDownloadsKeepComingWhileTheFirstSheetShows() async throws {
