@@ -2355,14 +2355,16 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(coordinator.isDownloading)
         XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a download went under the floor")
         XCTAssertEqual(folders(), before, "it wrote a file")
+        // Counted afresh, so a file the first one left can't fail what follows.
+        let beforeEndless = folders()
         free = 1 << 40
         _ = try await webView.evaluateJavaScript("location.href = '/endless.csv'; 1")
-        let writing = await within { coordinator.isDownloading && folders().count == before.count + 1 }
+        let writing = await within { coordinator.isDownloading && folders().count == beforeEndless.count + 1 }
         XCTAssertTrue(writing, "the endless download didn't start")
         free = DownloadPolicy.freeSpaceFloor - 1
         let stopped = await within(5) { !coordinator.isDownloading }
         XCTAssertTrue(stopped, "the download ran on under the floor")
-        XCTAssertEqual(folders(), before, "its file stayed")
+        XCTAssertEqual(folders(), beforeEndless, "its file stayed")
     }
 
     /// A download that ends with the phone's free space under the floor, between the checks
