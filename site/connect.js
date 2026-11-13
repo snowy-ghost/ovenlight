@@ -34,14 +34,24 @@
   }
   function message(text) { return claude("/new?q=" + encodeURIComponent(text)); }
 
-  // A display label, as join.js makes one: no control or format characters except the
-  // joiners and flag tags, trimmed, at most 64 characters.
+  // A display label, as join.js makes one, which is how the iPhone shows a name: no control
+  // or format characters except the joiners and flag tags, line and paragraph separators as
+  // spaces, trimmed, at most 64 characters of at most 16 scalars each, and "" unless one shows.
   function label(text) {
-    var clean = (text || "").replace(/(?![‌‍\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").trim();
+    var scalars = Array.from((text || "").replace(/(?![\u200C\u200D\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").replace(/[\p{Zl}\p{Zp}]/gu, " "));
+    var clean = scalars.slice(0, 64 * 16).join("").trim();
+    // Without Intl.Segmenter, each code point counts as a character.
     var chars = typeof Intl.Segmenter === "function"
       ? Array.from(new Intl.Segmenter().segment(clean), function (part) { return part.segment; })
       : Array.from(clean);
-    return chars.slice(0, 64).join("");
+    var kept = "";
+    for (var i = 0; i < chars.length && i < 64; i++) {
+      var marks = Array.from(chars[i]);
+      kept += marks.slice(0, 16).join("");
+      // Cut short, a character can end in a joiner that would take in the next one.
+      if (marks.length > 16) break;
+    }
+    return /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}\u2800]/u.test(kept) ? kept : "";
   }
 
   // Only an address shaped like a box's, as the phones take it to hand Claude's
@@ -124,7 +134,11 @@
     var title = "Fix " + app + " with Claude";
     document.getElementById("title").textContent = title;
     document.title = title;
-    document.getElementById("open-claude").href = message(GUIDE + "My Ovenlight app " + app + " isn't working right. Run status and read the app's logs, then find the problem and fix it. Here's what I see: ");
+    // Tag characters and the variation selectors after them (U+E0000 to U+E0FFF) never show
+    // as text, so the name in Claude's message drops them: a link could otherwise carry
+    // words to Claude that the page doesn't show. A flag like England's loses its tags there.
+    var named = app.replace(/[\u{E0000}-\u{E0FFF}]/gu, "");
+    document.getElementById("open-claude").href = message(GUIDE + "My Ovenlight app " + named + " isn't working right. Run status and read the app's logs, then find the problem and fix it. Here's what I see: ");
     document.getElementById("fix").hidden = false;
   } else {
     document.getElementById("broken").hidden = false;

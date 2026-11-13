@@ -315,4 +315,12 @@ describe("/connect", () => {
     assert.equal(await page.evaluate(() => location.hash), "");
     await context.close();
   });
+
+  test("Fix with Claude's message carries no tag characters, which never show", async () => {
+    const tags = Array.from({ length: 2000 }, (_, i) => String.fromCodePoint(0xE0020 + (i % 0x60))).join("");
+    const { page, context } = await open(IPHONE, "https://ovenlight.app/connect#fix=" + encodeURIComponent("Notes" + tags));
+    const href = await page.locator("#open-claude").getAttribute("href");
+    assert.equal(decodeURIComponent(href.split("?q=")[1]), "Read the Ovenlight guide first. My Ovenlight app Notes isn't working right. Run status and read the app's logs, then find the problem and fix it. Here's what I see: ");
+    await context.close();
+  });
 });
