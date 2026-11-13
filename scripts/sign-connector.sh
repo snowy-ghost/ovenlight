@@ -92,7 +92,7 @@ if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" cl
 the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
 gv="$(/usr/bin/git --version)" re='^git version ([0-9]+)\.([0-9]+)'
 [[ "$gv" =~ $re ]] && [ $((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]})) -ge 2041 ] ||
-  refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them with Software Update"
+  refuse "the Command Line Tools' git says \"$gv\", and only 2.41 and later take attributes from GIT_ATTR_SOURCE in place of a commit's .gitattributes, which could change what git shows and writes here: update them on this Air (Software Update, which may need a newer macOS), then sign again"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes

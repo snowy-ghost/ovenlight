@@ -1451,6 +1451,15 @@ scenario_tools() {
   grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang that isn't Apple's own code"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "nothing was built or signed"
+  # Apple's own git, clang and ld, and an xcrun in their folder, which runs in git's place and
+  # answers as an older git, or with nothing.
+  ln -sf /Library/Developer/CommandLineTools/usr/bin/clang "$dry/CommandLineTools/usr/bin/clang"
+  for v in "git version 2.39.5 (Apple Git-154)" ""; do
+    printf '#!/bin/sh\necho "%s"\n' "$v" > "$dry/CommandLineTools/usr/bin/xcrun"
+    chmod +x "$dry/CommandLineTools/usr/bin/xcrun"
+    refused "the Command Line Tools' git says \"$v\", and only 2.41 and later" sign air1 1.1.0
+    grep -qF "(Software Update, which may need a newer macOS), then sign again" "$dry/log" || { cat "$dry/log" >&2; fail "the refusal doesn't say what to do"; }
+  done
   rm -r "$dry/CommandLineTools"
   ln -s /Library/Developer/CommandLineTools "$dry/CommandLineTools"
   # Tools of the same names earlier on PATH, which signing never runs.
