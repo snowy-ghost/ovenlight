@@ -2965,6 +2965,29 @@ final class LockTimingTests: XCTestCase {
         XCTAssertFalse(launch().isLocked, "a delay: quit 30 seconds after it left the front")
     }
 
+    /// Locking stops every page's microphone and camera, by hand and as Ovenlight comes back
+    /// past its delay. An unlock stops nothing.
+    func testLockingStopsEveryPagesCapture() async {
+        var now = ContinuousClock.now
+        let lock = LockManager(now: { now }, defaults: .throwaway(for: self))
+        let previous = lock.lockAfterSeconds
+        defer { lock.lockAfterSeconds = previous }
+        lock.lockAfterSeconds = 60
+        var stops = 0
+        lock.didLock = { stops += 1 }
+        await lock.unlock(with: FakeFaceID())
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertEqual(stops, 0, "an unlock stopped capture")
+        lock.lock()
+        XCTAssertEqual(stops, 1, "locked by hand")
+        await lock.unlock(with: FakeFaceID())
+        lock.didEnterBackground()
+        now += .seconds(60)
+        lock.willBecomeActive()
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertEqual(stops, 2, "locked on coming back")
+    }
+
     func testAnEmptyNodeFolderOrListIsNothingToLock() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: base) }
