@@ -3100,6 +3100,59 @@ func TestMailboxSimulatorRevocationAnswerLostWhileRebuilding(t *testing.T) {
 	m.settle()
 }
 
+// An owner phone's copy lands with its answer lost while the ledger rebuilds. While the node
+// keeps its name, the slot still takes copies, so it holds the rebuild open until its retry
+// lands, and the index that ends the rebuild names it. Once the node is renamed it takes
+// none, and that index drops it whole (seed 1010325), which the index invariant forgives
+// only then.
+func TestMailboxSimulatorCopyAnswerLostWhileRebuilding(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("renamed=%v", renamed), func(t *testing.T) {
+			m := newSim(t, 2)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			landed := func(p *simPhone) {
+				for range 60 {
+					if s := m.slots[slotOf(t, p.device)]; s != nil && !s.landed.IsZero() {
+						return
+					}
+					m.live(time.Minute)
+				}
+			}
+			a := m.owner()
+			m.write("coach")
+			m.live(30 * time.Minute)
+			m.restart(true, true)
+			m.write("coach")
+			landed(a)
+			m.setRelay("lose")
+			w := m.owner()
+			slot := slotOf(t, w.device)
+			landed(w)
+			if m.d.pilot.box.ledger.Read().Rebuilding == nil || !m.unlearned[slot] {
+				t.Fatalf("setup: no copy landed unlearned in the second phone's slot while the ledger rebuilt: %v", m.did)
+			}
+			m.setRelay("")
+			if renamed {
+				m.rename()
+			}
+			m.live(mailboxPace)
+			m.relay.mu.Lock()
+			_, held := m.relay.box[slot]
+			m.relay.mu.Unlock()
+			switch {
+			case !renamed && !held:
+				t.Errorf("the index that ended the rebuild dropped the second phone's slot, whose node kept its name: %v", m.did)
+			case renamed && held:
+				t.Fatalf("setup: the index that ended the rebuild kept the renamed slot: %v", m.did)
+			}
+			m.settle()
+		})
+	}
+}
+
 // A guest's copy lands, the computer's clock goes back 10 minutes, and Keep Warm goes off.
 // The off made on the computer's clock now would be older than the copy the phone holds,
 // which both phones refuse, so the phone that reads its slot must still wipe the copy.
