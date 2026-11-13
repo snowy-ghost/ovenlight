@@ -1181,6 +1181,25 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual((try? JSONSerialization.jsonObject(with: named.httpBody ?? Data()) as? [String: Any])?["name"] as? String, "Annie")
     }
 
+    /// An invite borrows a name when its owner has the name of someone whose apps the phone has,
+    /// compared without case, while those apps come from another network.
+    func testAnInviteBorrowsANameOnlyFromAnotherNetwork() {
+        let riley = membership("m1")
+        func invite(owner: String = "Riley", control: String = "https://c.example", host: String) -> InviteLink {
+            InviteLink(control: URL(string: control)!, key: "k", owner: owner, app: "notes", invite: "n", host: host, name: "Notes", to: "Sam")
+        }
+        let elsewhere = "notes.tailevil99.ts.net"
+        XCTAssertTrue(Claim.borrowsAName(invite(host: elsewhere), from: [("Riley", riley)]), "same name, another network")
+        XCTAssertTrue(Claim.borrowsAName(invite(control: "https://other.example", host: notes), from: [("Riley", riley)]),
+                      "same name, another control server")
+        XCTAssertFalse(Claim.borrowsAName(invite(host: notes), from: [("Riley", riley)]), "a second invite from the same network")
+        XCTAssertFalse(Claim.borrowsAName(invite(owner: "Jordan", host: elsewhere), from: [("Riley", riley)]), "another name")
+        XCTAssertFalse(Claim.borrowsAName(invite(host: elsewhere), from: []), "no shares on the phone")
+        XCTAssertTrue(Claim.borrowsAName(invite(owner: "RILEY", host: elsewhere), from: [("riley", riley)]), "case doesn't count")
+        XCTAssertTrue(Claim.borrowsAName(invite(owner: "Riley\u{200B}", host: elsewhere), from: [("Riley", riley)]),
+                      "nor a character that doesn't show")
+    }
+
     /// A node that joined but holds no app and waits on no other claim can't reach a group's
     /// app, so the group link registers it again with its own key, as its join starts.
     func testAGroupLinkRegistersAgainOnlyANodeWithNoAppAndNoOtherClaim() {
@@ -1834,6 +1853,72 @@ final class GuestCleanupTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(opened, [app.id])
         await guests.leave(membershipID)
+    }
+
+    /// What VoiceOver finds on the join sheet for `invite`, once its title is up: each element's
+    /// label and hint.
+    @MainActor
+    private func joinSheet(_ invite: InviteLink, registry: AppRegistry, title: String? = nil) async throws -> (labels: [String], hints: [String]) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
+            .environmentObject(registry).environmentObject(Router()))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func read(_ object: NSObject) -> (labels: [String], hints: [String]) {
+            var labels: [String] = [], hints: [String] = []
+            if object.isAccessibilityElement {
+                labels.append(object.accessibilityLabel ?? "")
+                hints.append(object.accessibilityHint ?? "")
+            }
+            for child in (object.accessibilityElements ?? []).compactMap({ $0 as? NSObject }) + ((object as? UIView)?.subviews ?? []) {
+                let more = read(child)
+                labels += more.labels
+                hints += more.hints
+            }
+            return (labels, hints)
+        }
+        let view = try XCTUnwrap(window.rootViewController?.view)
+        let title = title ?? ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name)
+        for _ in 0..<40 where !read(view).labels.contains(title) { try await Task.sleep(for: .milliseconds(50)) }
+        let found = read(view)
+        XCTAssertTrue(found.labels.contains(title), "the sheet is up: \(found.labels)")
+        return found
+    }
+
+    /// A link that borrows the name of an owner whose apps the phone has, from another network,
+    /// gets one more line on the join sheet, its address included, which VoiceOver reads once.
+    /// A second invite from the same network gets the sheet as it always was.
+    @MainActor
+    func testTheJoinSheetSaysWhenALinkBorrowsAKnownOwnersName() async throws {
+        let control = URL(string: "https://controlplane.tailscale.com")!
+        let known = InviteLink(control: control, key: "tskey-1", owner: "Riley", app: "echo-board", invite: UUID().uuidString,
+                               host: "echo-board.taildef456.ts.net", name: "Echo Board", to: "Sam")
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let membership = Membership(invite: known)
+        NodeManager.shared.memberships.upsert(membership)
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: known.host, slug: "echo-board",
+                                                   membershipID: membership.id, sharedBy: "Riley"))
+        addTeardownBlock { @MainActor in
+            await registry.remove(app.id)
+            await NodeManager.shared.removeGuest(membership.id)
+        }
+        let borrowed = InviteLink(control: control, key: "tskey-2", owner: "riley", app: "notes", invite: UUID().uuidString,
+                                  host: "notes.tailevil99.ts.net", name: "Notes", to: "Sam")
+        let line = ConnectionCopy.otherNetwork(owner: "riley", host: borrowed.host)
+        XCTAssertEqual(line, "This is a different network from the riley you already have apps from. Address: notes.tailevil99.ts.net")
+        let sheet = try await joinSheet(borrowed, registry: registry)
+        // The walk meets each element more than once (as an accessibility element and as a view), so
+        // "once" is as often as the title: its own element, not repeated inside another.
+        let title = ConnectionCopy.joinTitle(owner: borrowed.owner, app: borrowed.name)
+        XCTAssertEqual(sheet.labels.filter { $0 == line }.count, sheet.labels.filter { $0 == title }.count, "the line, once: \(sheet.labels)")
+        XCTAssertFalse((sheet.labels + sheet.hints).contains { $0 != line && $0.contains(borrowed.host) }, "the address read twice: \(sheet)")
+
+        let second = InviteLink(control: control, key: "tskey-3", owner: "Riley", app: "notes", invite: UUID().uuidString,
+                                host: "notes.taildef456.ts.net", name: "Notes", to: "Sam")
+        let ordinary = try await joinSheet(second, registry: registry)
+        XCTAssertFalse(ordinary.labels.contains { $0.contains("different network") }, "a second invite from the same network: \(ordinary.labels)")
+        XCTAssertTrue(ordinary.hints.contains(ConnectionCopy.appAddress(second.host)), "the address stays a hint: \(ordinary.hints)")
     }
 
     /// A lost login keeps the invites still waiting, as one accepted since the owner removed

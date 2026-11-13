@@ -237,6 +237,15 @@ enum Claim {
         memberships.first { $0.matches(invite) }.flatMap { $0.guestName.isEmpty ? nil : $0.guestName }
     }
 
+    /// Whether the invite's owner has the name of someone whose apps this phone has (`shares`:
+    /// each app's owner and membership), compared as the connector compares names, while no
+    /// app of that name's comes from the invite's network. A link can say any name; the
+    /// network is the owner's own.
+    static func borrowsAName(_ invite: InviteLink, from shares: [(owner: String, membership: Membership)]) -> Bool {
+        let namesakes = shares.filter { GuestPerson.sameName($0.owner, invite.owner) }
+        return !namesakes.isEmpty && !namesakes.contains { $0.membership.matches(invite) }
+    }
+
     /// The claims accepted before a group invite's in its membership that it waits for: it goes
     /// once they land, through the app this phone then holds, or once they end. A claim waiting
     /// for the computer is never dropped for a group link. Not one for an app already here, which
@@ -522,6 +531,16 @@ final class GuestManager: ObservableObject {
     }
 
     func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships.filter { !isLeaving($0) }) }
+
+    /// Whether the invite borrows the name of an owner whose apps this phone has, from another
+    /// network (see `Claim.borrowsAName`).
+    func borrowsAName(_ invite: InviteLink) -> Bool {
+        let shares = (registry?.apps ?? []).compactMap { app -> (owner: String, membership: Membership)? in
+            guard !app.isStarter, let id = app.membershipID, let membership = store[id], !isLeaving(membership) else { return nil }
+            return (app.sharedBy ?? membership.ownerName, membership)
+        }
+        return Claim.borrowsAName(invite, from: shares)
+    }
 
     /// The membership an invite to its network joins through, unless that one is leaving.
     private func membership(for invite: InviteLink) -> Membership? {

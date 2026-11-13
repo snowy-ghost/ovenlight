@@ -317,12 +317,20 @@ private struct JoinInviteView: View {
             case (nil, .ready):
                 let holder = invite.isTrial && invite.to.isEmpty && !invite.isGroup
                 title(holder ? TrialWords.joinTitle : ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
+                let borrowed = guests.borrowsAName(invite)
                 // The address reads as code to a friend; VoiceOver still offers it.
                 detail(holder ? TrialWords.joinDetail
                        : invite.isTrial ? TrialWords.friendDetail(owner: invite.owner, app: invite.name)
                        : invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
                        : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
-                    .accessibilityHint(ConnectionCopy.appAddress(invite.host))
+                    .accessibilityHint(borrowed ? "" : ConnectionCopy.appAddress(invite.host))
+                // The link's names are its sender's words: one that borrows a known owner's shows
+                // where it comes from, the address with it, read once.
+                if borrowed {
+                    detail(ConnectionCopy.otherNetwork(owner: invite.owner, host: invite.host))
+                        .font(.footnote)
+                        .padding(.top, 4)
+                }
                 if invite.isGroup { nameField }
                 if !invite.usesTailscaleControl {
                     ProblemLabel(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner))
