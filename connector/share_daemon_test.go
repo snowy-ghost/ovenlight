@@ -1172,6 +1172,23 @@ func TestOpeningSharingSweepsStrayScreenshots(t *testing.T) {
 	}
 }
 
+// With no records file to read, nothing says which screenshots are stray: a start that
+// finds sharing.json gone keeps the screenshots for the owner to look at.
+func TestOpeningSharingWithoutRecordsKeepsScreenshots(t *testing.T) {
+	state := t.TempDir()
+	dir := feedbackDir(state)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "shot.png"), "png")
+	if _, err := openSharing(state); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "shot.png")) {
+		t.Error("shot.png was swept with no sharing.json read")
+	}
+}
+
 // The inbox keeps the newest feedback: past its bytes or its item count, the sender's
 // oldest item goes, or the oldest overall when the sender has none.
 func TestFeedbackInboxRolls(t *testing.T) {
