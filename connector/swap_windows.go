@@ -13,6 +13,8 @@ import (
 
 // sinceBoot is how long ago Windows started, sleep included. A Fast Startup shutdown
 // hibernates Windows rather than ending it, so this counts on through one.
+// DurationSinceBoot is GetTickCount64, which counts sleep and hibernation, as Microsoft's
+// Interrupt Time page says: https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time
 var sinceBoot = windows.DurationSinceBoot
 
 // signedIn is when the connector's session signed in, or zero in session 0, where the

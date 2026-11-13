@@ -31,13 +31,19 @@ type pendingSwap struct {
 	Namespace  string
 }
 
-// swapIn checks that Next runs and is p.Version, records the trial, puts Next in place
-// of the running binary and has the connector exit through its normal shutdown, so the
-// service starts the new one. It returns nil once the exit has begun, so a control
-// request can still be answered. An error means nothing was swapped and the running
-// binary is in place: the updater records it as the version's failure and tries it again
-// the next night.
+// swapIn checks the state and config folders as the new release's start will, checks
+// that Next runs and is p.Version, records the trial, puts Next in place of the running
+// binary and has the connector exit through its normal shutdown, so the service starts
+// the new one. It returns nil once the exit has begun, so a control request can still be
+// answered. An error means nothing was swapped and the running binary is in place: the
+// updater records it as the version's failure and tries it again the next night.
 func (d *daemon) swapIn(p pendingSwap) error {
+	if err := readyStateFolder(d.stateDir); err != nil {
+		return err
+	}
+	if _, err := readyConfigFolder(d.configPath); err != nil {
+		return err
+	}
 	if err := checkNext(p.Next, p.Version); err != nil {
 		return err
 	}

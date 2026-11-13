@@ -211,7 +211,7 @@ private struct JoinInviteView: View {
     }
 
     var body: some View {
-        let phase = guests.phases[invite.invite]
+        let phase = guests.phase(for: invite)
         // One layout that scrolls when it doesn't fit, so the keyboard coming up never swaps
         // the name field for another one and drops its focus.
         GeometryReader { geo in
@@ -222,10 +222,10 @@ private struct JoinInviteView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
         .onAppear {
-            guests.shownJoins.insert(invite.invite)
+            guests.shownJoins.insert(.init(invite))
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
         }
-        .onDisappear { guests.shownJoins.remove(invite.invite) }
+        .onDisappear { guests.shownJoins.remove(.init(invite)) }
         // The join landing while the sheet shows opens the app. One already joined when the
         // sheet came up keeps its Open button.
         .onChange(of: phase) { old, new in
@@ -246,12 +246,18 @@ private struct JoinInviteView: View {
     /// What VoiceOver hears as joining moves on: the screen's title, and why it failed.
     private func announcement(for phase: JoinPhase?) -> String? {
         switch phase {
-        case .joining, .claiming: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
-        case .joined: ConnectionCopy.joined(invite.name)
+        case .joining, .claiming: joining(phase)
+        case .joined: ConnectionCopy.joined(added(phase)?.name ?? invite.name)
         case .failed(let error): "\(error.title(owner: invite.owner, app: invite.name)). \(error.message(owner: invite.owner, app: invite.name))"
         case .nameTaken(let taken): ConnectionCopy.nameTaken(taken)
         case nil: nil
         }
+    }
+
+    /// The title while joining runs: an app already here, joined again, by its own names.
+    private func joining(_ phase: JoinPhase?) -> String {
+        let app = added(phase)
+        return ConnectionCopy.joining(owner: app?.sharedBy ?? invite.owner, app: app?.name ?? invite.name)
     }
 
     private func layout(for phase: JoinPhase?) -> some View {
@@ -294,21 +300,23 @@ private struct JoinInviteView: View {
         VStack(spacing: 10) {
             switch (phase, guests.preflight(invite)) {
             case (.joined, _), (nil, .alreadyAdded):
-                title(ConnectionCopy.joined(invite.name))
-                detail(ConnectionCopy.joinedDetail(owner: invite.owner, as: guests.knownName(for: invite)))
+                // The app's own names, which its owner's computer gave (`claimed`), not the link's.
+                let app = added(phase)
+                title(ConnectionCopy.joined(app?.name ?? invite.name))
+                detail(ConnectionCopy.joinedDetail(owner: app?.sharedBy ?? invite.owner, as: guests.knownName(for: invite)))
             case (.nameTaken(let taken), _):
                 title(ConnectionCopy.nameTakenTitle)
                 detail(ConnectionCopy.nameTaken(taken))
                 nameField
             // The copy's line waits for the computer, where a locked-out phone waits to be signed.
-            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite.invite) != nil:
+            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(error.message(owner: invite.owner, app: invite.name))
             case (.joining, _), (.claiming, _):
-                title(ConnectionCopy.joining(owner: invite.owner, app: invite.name))
+                title(joining(phase))
                 detail(ConnectionCopy.joiningDetail)
                 ProgressView().padding(.top, 6)
             case (nil, .refused(let error)):
@@ -317,12 +325,20 @@ private struct JoinInviteView: View {
             case (nil, .ready):
                 let holder = invite.isTrial && invite.to.isEmpty && !invite.isGroup
                 title(holder ? TrialWords.joinTitle : ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
+                let borrowed = guests.borrowsAName(invite)
                 // The address reads as code to a friend; VoiceOver still offers it.
                 detail(holder ? TrialWords.joinDetail
                        : invite.isTrial ? TrialWords.friendDetail(owner: invite.owner, app: invite.name)
                        : invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
                        : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
-                    .accessibilityHint(ConnectionCopy.appAddress(invite.host))
+                    .accessibilityHint(borrowed ? "" : ConnectionCopy.appAddress(invite.host))
+                // The link's names are its sender's words: one that borrows a known owner's shows
+                // where it comes from, the address with it, read once.
+                if borrowed {
+                    detail(ConnectionCopy.otherNetwork(owner: invite.owner, host: invite.host))
+                        .font(.footnote)
+                        .padding(.top, 4)
+                }
                 if invite.isGroup { nameField }
                 if !invite.usesTailscaleControl {
                     ProblemLabel(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner))
@@ -364,9 +380,9 @@ private struct JoinInviteView: View {
         VStack(spacing: 12) {
             switch (phase, guests.preflight(invite)) {
             case (.joined(let id), _):
-                primary("Open \(invite.name)") { open(id) }
+                primary("Open \(added(phase)?.name ?? invite.name)") { open(id) }
             case (nil, .alreadyAdded(let app)):
-                primary("Open \(invite.name)") { open(app.id) }
+                primary("Open \(app.name)") { open(app.id) }
                 // A new invite after the owner removed the app must reach its connector.
                 // A group link names the person, as this phone's claim answered or whoami says.
                 Button { Task { await guests.accept(invite, name: invite.isGroup ? guests.knownName(for: invite) : nil) } } label: {
@@ -374,23 +390,23 @@ private struct JoinInviteView: View {
                 }
             case (.failed(let error), _) where error.isRetryable:
                 // A starter copy opens while the claim waits for the computer.
-                if let starter = guests.starterApp(for: invite.invite) {
+                if let starter = guests.starterApp(for: invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
-                    Button { Task { await guests.retry(invite.invite) } } label: { Text("Try Again").minimumHitArea() }
+                    Button { Task { await guests.retry(invite) } } label: { Text("Try Again").minimumHitArea() }
                 } else {
-                    primary("Try Again") { Task { await guests.retry(invite.invite) } }
+                    primary("Try Again") { Task { await guests.retry(invite) } }
                 }
-                Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (.failed, _), (nil, .refused):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
-                if let starter = guests.starterApp(for: invite.invite) {
+                if let starter = guests.starterApp(for: invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
                 }
             case (.nameTaken, _):
                 primary("Join", action: join)
                     .disabled(InviteLink.guestName(name) == nil)
-                Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
                     .disabled(invite.isGroup && InviteLink.guestName(name) == nil)
@@ -411,8 +427,8 @@ private struct JoinInviteView: View {
     private func join() {
         let typed = InviteLink.guestName(name)
         guard !invite.isGroup || typed != nil else { return }
-        if case .nameTaken = guests.phases[invite.invite], let typed {
-            Task { await guests.rename(invite.invite, to: typed) }
+        if case .nameTaken = guests.phase(for: invite), let typed {
+            Task { await guests.rename(invite, to: typed) }
         } else {
             Task { await guests.accept(invite, name: invite.isGroup ? typed : nil) }
         }
@@ -531,6 +547,10 @@ struct SharedByCaption: View {
     }
 }
 
+private extension InviteLink {
+    var joinKey: GuestManager.JoinKey { GuestManager.JoinKey(self) }
+}
+
 /// Above the apps: invites still joining.
 struct PendingInvitesBanner: View {
     @EnvironmentObject private var node: NodeManager
@@ -539,11 +559,18 @@ struct PendingInvitesBanner: View {
     var shown = true
     let open: (InviteLink) -> Void
 
+    /// One row per join, known as the join is (`JoinKey`): an invite ID is the sender's to
+    /// choose, so two networks' invites can carry the same one.
+    private var pending: [InviteLink] {
+        var joins = Set<GuestManager.JoinKey>()
+        return node.memberships.memberships.flatMap { $0.pendingClaims.map(\.invite) }.filter { joins.insert(GuestManager.JoinKey($0)).inserted }
+    }
+
     var body: some View {
-        let pending = node.memberships.memberships.flatMap { $0.pendingClaims.map(\.invite) }
+        let pending = self.pending
         if !pending.isEmpty {
             VStack(spacing: 8) {
-                ForEach(pending, id: \.invite) { invite in
+                ForEach(pending, id: \.joinKey) { invite in
                     Button { open(invite) } label: { row(invite) }
                         .buttonStyle(.plain)
                 }
@@ -554,13 +581,14 @@ struct PendingInvitesBanner: View {
 
     private func row(_ invite: InviteLink) -> some View {
         HStack(spacing: 12) {
-            AppIconView(app: WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
+            let app = held(invite)
+            AppIconView(app: app ?? WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(invite.name).font(.subheadline.weight(.semibold))
+                Text(app?.name ?? invite.name).font(.subheadline.weight(.semibold))
                 Text(status(invite)).font(.footnote)
             }
             Spacer(minLength: 8)
-            switch guests.phases[invite.invite] {
+            switch guests.phase(for: invite) {
             case .failed, .nameTaken:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
             default:
@@ -572,22 +600,30 @@ struct PendingInvitesBanner: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         // Why a join stopped, as it shows. The join's own screen says it while it shows.
-        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(.init(invite)))
     }
 
     /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it. A relaunch
     /// brings it back on the row with no alert, and it isn't said again.
     private func said(_ invite: InviteLink) -> String? {
-        if case .nameTaken? = guests.phases[invite.invite] { return nil }
+        if case .nameTaken? = guests.phase(for: invite) { return nil }
         return stopReason(invite)
     }
 
     private func stopReason(_ invite: InviteLink) -> String? {
-        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
+        guests.phase(for: invite)?.stopReason(owner: invite.owner, app: invite.name)
+    }
+
+    /// The app the invite is for, when the phone already holds it: a new invite to it waits
+    /// for its computer under the app's own names, as the join's screen shows it.
+    private func held(_ invite: InviteLink) -> WebApp? {
+        if case .alreadyAdded(let app) = guests.preflight(invite) { return app }
+        return nil
     }
 
     private func status(_ invite: InviteLink) -> String {
-        stopReason(invite) ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
+        let app = held(invite)
+        return stopReason(invite) ?? ConnectionCopy.joining(owner: app?.sharedBy ?? invite.owner, app: app?.name ?? invite.name)
     }
 }
 

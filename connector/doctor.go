@@ -100,7 +100,7 @@ func bindAddrs(ls []listener) (addrs, exposed []string) {
 			continue
 		}
 		addrs = append(addrs, l.addr)
-		if ip := net.ParseIP(l.host()); ip == nil || !ip.IsLoopback() {
+		if !l.loopback() {
 			exposed = append(exposed, l.addr)
 		}
 	}
@@ -125,6 +125,22 @@ func (l listener) host() string {
 		return "*"
 	}
 	return host
+}
+
+// loopback reports whether the listener listens on a loopback address only, which the
+// network can't reach.
+func (l listener) loopback() bool {
+	ip := net.ParseIP(l.host())
+	return ip != nil && ip.IsLoopback()
+}
+
+// who names the listener's process for a message: its name, quoted with quote, and pid,
+// or "another user's process" for pid 0, as Linux reports a process it can't look into.
+func (l listener) who(quote func(string) string) string {
+	if l.pid == 0 {
+		return "another user's process"
+	}
+	return fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
 }
 
 // parseListeners reads `lsof -F pcn` output: a listener for each process and address.
@@ -716,7 +732,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
-		checks = append(checks, mailboxChecks(status.PilotLight, now)...)
+		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
@@ -879,10 +895,13 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+	creds, err := loadCredentials(configPath)
 	refused := Check{ID: "sharing-credential", Status: statusFail, Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys}
 	if err != nil {
 		refused.Message = err.Error()
+	}
+	if errors.As(err, new(configFolderError)) { // the message says what to do, and a new credential wouldn't help
+		refused.Fix, refused.URL = "", ""
 	}
 	if !shareable && cfg.Owner == "" {
 		// A credential stored only to turn off app nodes' key expiry still has to load.
@@ -897,6 +916,10 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 			Fix: "ovenlight setup-sharing --owner <your Tailscale login>", Actor: actorPerson})
 	} else {
 		checks = append(checks, Check{ID: "sharing-owner", Status: statusOK, Message: "owner is " + cfg.Owner})
+		if _, err := validGuestName(cfg.OwnerLabel); cfg.OwnerLabel != "" && err != nil {
+			checks = append(checks, Check{ID: "sharing-owner-label", Status: statusWarn, Actor: actorPerson,
+				Message: fmt.Sprintf("guests see you as %q, but %v", cfg.OwnerLabel, err), Fix: `ovenlight setup-sharing --owner-label "Name"`})
+		}
 	}
 	if reply == nil || !reply.Dev {
 		if err != nil {
@@ -948,7 +971,7 @@ func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Con
 	case err != nil:
 		return []Check{{ID: "sharing-policy", Status: statusWarn, Message: "couldn't check what the tailnet policy lets guest devices reach: " + err.Error()}}
 	case len(risks) > 0:
-		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st), Actor: actorPerson}}
+		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st, risks), Actor: actorPerson}}
 	}
 	return nil
 }
@@ -984,11 +1007,11 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string)
 }
 
 // mailboxChecks warns while Pilot Light's mailbox holds back, as status says it.
-func mailboxChecks(v *pilotView, now time.Time) []Check {
+func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 	if v == nil {
 		return nil
 	}
-	line, fix := mailboxLine(v, now)
+	line, fix := mailboxLine(v, now, stateDir)
 	if line == "" {
 		return nil
 	}

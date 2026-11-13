@@ -79,6 +79,12 @@ private class FakeStarters : Starters {
     }
 }
 
+/**
+ * The phase of the one join with this invite ID, for KeepWarmTests, whose session can move its
+ * read to [GuestManager.phase] and drop this.
+ */
+internal operator fun Map<JoinKey, JoinPhase>.get(inviteID: String): JoinPhase? = entries.singleOrNull { it.key.invite == inviteID }?.value
+
 private fun answer(status: Int, json: String, code: String? = null) =
     FetchResponse(status, json.toByteArray(), if (code == null) emptyMap() else mapOf(ConnectorError.header to code))
 
@@ -130,7 +136,7 @@ class GuestManagerTests {
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
         deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(), io: CoroutineDispatcher? = null,
-        main: CoroutineDispatcher? = null,
+        main: CoroutineDispatcher? = null, wiping: (String) -> Unit = {},
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -139,7 +145,7 @@ class GuestManagerTests {
             clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
             scope, io ?: dispatcher, { testScheduler.currentTime }, {},
         )
-        val registry = offlineRegistry(ovenlight, forgetPush)
+        val registry = offlineRegistry(ovenlight, forgetPush, wiping = wiping)
         val router = Router()
         val guests = GuestManager(
             nodes, registry, router, scope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
@@ -188,7 +194,7 @@ class GuestManagerTests {
         assertEquals("the invite stops waiting", emptyList<PendingClaim>(), membership.pendingClaims)
         assertEquals("Riley Chen", membership.ownerName)
         assertEquals("an invite's `to` names no one, and the claim answered no name", "", membership.guestName)
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phase(echoInvite))
 
         val claim = s.clients.requests.first { it.url.toString() == claimURL }
         assertEquals("POST", claim.method)
@@ -222,12 +228,71 @@ class GuestManagerTests {
         s.clients.upError = "tsnet.Up: backend: authkey already used"
         s.guests.accept(echoInvite)
 
-        assertEquals(JoinPhase.Failed(JoinError.KeyUsed), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.KeyUsed), s.guests.phase(echoInvite))
         assertEquals("the membership leaves with its last invite", emptyList<Membership>(), s.nodes.memberships.memberships)
         assertTrue(s.registry.apps.isEmpty())
         assertTrue(s.clients.nodes.all { it.closed })
         assertFalse("its state is deleted", File(folder, "tailscale").listFiles().orEmpty().any())
         assertTrue("nothing was claimed", s.clients.requests.none { it.url.toString() == claimURL })
+    }
+
+    /**
+     * A join whose membership goes while the join waits leaves no phase, so the link opened
+     * again isn't stuck on "Joining…" until a relaunch. Stop Joining can land after a join reads
+     * its claim, which then writes a phase with the membership still saved, before the removal
+     * Stop Joining started deletes it.
+     */
+    @Test
+    fun testAJoinWhoseMembershipGoesWhileItWaitsLeavesNoPhase() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(echoInvite).copy(pendingClaims = listOf(PendingClaim(echoInvite, Instant.now())))
+        s.nodes.memberships.upsert(membership)
+        var waiting: JoinPhase? = null
+        s.clients.onStart = {
+            waiting = s.guests.phase(echoInvite)
+            s.nodes.memberships.delete(membership.id) // as the removal ends
+        }
+        s.guests.retry(echoInvite)
+        assertEquals("waiting for its node", JoinPhase.Joining, waiting)
+        assertNull(s.guests.phase(echoInvite))
+    }
+
+    /** Stop Joining while the claim's status read is out sends no claim, so a one-use invite the person declined isn't used. */
+    @Test
+    fun testStopJoiningDuringTheStatusReadSendsNoClaim() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.clients.onStatus = {
+            // The first read once the node has joined is the claim's.
+            s.guests.membershipID(echoInvite)?.takeIf { s.nodes.memberships[it]?.joined == true }?.let { id ->
+                s.nodes.memberships.update(id) { it.copy(pendingClaims = emptyList()) } // as Stop Joining lands
+            }
+        }
+        s.guests.accept(echoInvite)
+        assertEquals("no claim", 0, s.clients.requests.count { it.url.toString() == claimURL })
+        assertTrue(s.registry.apps.isEmpty())
+        assertNull(s.guests.phase(echoInvite))
+    }
+
+    /**
+     * Android only: a starter app's owner is only its link's word, and a share being left is
+     * going, so neither lends a name the join screen warns about; an app joined does, under its
+     * membership's owner name.
+     */
+    @Test
+    fun testAStarterAppOrAShareBeingLeftLendsNoName() = runTest {
+        val s = setup()
+        val riley = Membership(echoInvite)
+        s.nodes.memberships.upsert(riley)
+        val borrowed = guideInvite.copy(host = "house-guide.tailevil99.ts.net")
+        s.registry.addShared("Echo Board", echoInvite.host, "echo-board", riley.id, "Riley", starterExpires = Instant.now().plusSeconds(3600), starterInvite = echoInvite.invite)!!
+        assertFalse("a starter app's owner", s.guests.borrowsAName(borrowed))
+        s.registry.addShared("House Guide", guideInvite.host, "house-guide", riley.id, "Riley")!!
+        assertTrue("an app joined", s.guests.borrowsAName(borrowed))
+        s.nodes.memberships.upsert(riley.copy(leaving = true))
+        assertFalse("a share being left", s.guests.borrowsAName(borrowed))
     }
 
     @Test
@@ -239,17 +304,17 @@ class GuestManagerTests {
         val started = testScheduler.currentTime
         s.guests.accept(echoInvite)
 
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
         assertTrue("it kept trying for the claim's budget", testScheduler.currentTime - started >= Claim.budget.inWholeMilliseconds)
         assertTrue(claims > 3)
         val membership = s.nodes.memberships.memberships.single()
         assertEquals("kept for Try Again", listOf(echoInvite.invite), membership.pendingClaims.map { it.invite.invite })
-        assertEquals(echoInvite.invite, s.guests.membershipID(echoInvite.invite)?.let { s.nodes.memberships[it]?.pendingClaims?.single()?.invite?.invite })
+        assertEquals(echoInvite.invite, s.guests.membershipID(echoInvite)?.let { s.nodes.memberships[it]?.pendingClaims?.single()?.invite?.invite })
 
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
-        s.guests.retry(echoInvite.invite)
+        s.guests.retry(echoInvite)
         assertEquals(listOf("Echo"), s.registry.apps.map { it.name })
-        assertTrue(s.guests.phases.value[echoInvite.invite] is JoinPhase.Joined)
+        assertTrue(s.guests.phase(echoInvite) is JoinPhase.Joined)
     }
 
     /** A claim tried again says how long it has waited since the invite was accepted, by the date. */
@@ -260,10 +325,10 @@ class GuestManagerTests {
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
         wall = wall.plusSeconds(600)
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
-        s.guests.retry(echoInvite.invite)
+        s.guests.retry(echoInvite)
         val claim = s.clients.requests.last { it.url.toString() == claimURL }
         assertEquals("""{"key":"${echoInvite.key}","waited":600}""", Buffer().also { claim.body!!.writeTo(it) }.readUtf8())
     }
@@ -274,7 +339,7 @@ class GuestManagerTests {
         s.clients.anyStatus = status("Running", suffix = "tail0000.ts.net")
         s.guests.accept(echoInvite)
 
-        assertEquals(JoinPhase.Failed(JoinError.WrongNetwork), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.WrongNetwork), s.guests.phase(echoInvite))
         assertTrue("this join registered the node, so it logs out", s.clients.nodes.single().loggedOut)
         assertTrue(s.clients.requests.none { it.url.toString() == claimURL })
         assertTrue(s.nodes.memberships.memberships.isEmpty())
@@ -288,7 +353,7 @@ class GuestManagerTests {
             if (request.url.toString() == claimURL) answer(403, """{"error":"used","code":"used_elsewhere"}""") else null
         }
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.UsedOnAnotherDevice), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.UsedOnAnotherDevice), s.guests.phase(echoInvite))
         assertEquals("asked once", 1, s.clients.requests.count { it.url.toString() == claimURL })
         assertTrue(s.nodes.memberships.memberships.isEmpty())
     }
@@ -300,13 +365,13 @@ class GuestManagerTests {
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
         val accepting = backgroundScope.launch { s.guests.accept(echoInvite) }
         advanceTimeBy(3_000)
-        assertEquals(JoinPhase.Claiming, s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Claiming, s.guests.phase(echoInvite))
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
-        s.guests.cancel(echoInvite.invite)
+        s.guests.cancel(echoInvite)
         advanceTimeBy(30_000)
         assertTrue(accepting.isCompleted)
         assertTrue(s.registry.apps.isEmpty())
-        assertNull(s.guests.phases.value[echoInvite.invite])
+        assertNull(s.guests.phase(echoInvite))
         assertTrue("left with nothing, the membership goes", s.nodes.memberships.memberships.isEmpty())
     }
 
@@ -322,7 +387,7 @@ class GuestManagerTests {
         advanceTimeBy(1_500)
         assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.OwnApp), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.OwnApp), s.guests.phase(echoInvite))
         assertTrue(s.nodes.memberships.memberships.isEmpty())
     }
 
@@ -345,14 +410,14 @@ class GuestManagerTests {
         val held = s.registry.addShared("Echo Board", echoInvite.host, "echo-board", UUID.randomUUID().toString(), "Kim")!!
         assertEquals(Preflight.Refused(JoinError.WrongNetwork), s.guests.preflight(echoInvite))
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.WrongNetwork), s.guests.phases.value[echoInvite.invite])
-        assertNull("no membership waits on it", s.guests.membershipID(echoInvite.invite))
+        assertEquals(JoinPhase.Failed(JoinError.WrongNetwork), s.guests.phase(echoInvite))
+        assertNull("no membership waits on it", s.guests.membershipID(echoInvite))
         assertTrue(s.clients.requests.isEmpty())
         assertEquals(
             "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.",
             JoinError.WrongNetwork.message("Riley", "Echo Board"),
         )
-        s.guests.cancel(echoInvite.invite)
+        s.guests.cancel(echoInvite)
         s.registry.remove(held.id)
         assertEquals(Preflight.Ready, s.guests.preflight(echoInvite))
     }
@@ -379,6 +444,18 @@ class GuestManagerTests {
         assertNull("the notice waits for the app to go", s.guests.notice.value)
         s.router.appDismissed()
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
+    }
+
+    /** Stopping sharing deletes the app's data store, and the copy kept with it, at once (KeepWarmTests has the copy). */
+    @Test
+    fun testRemovingASharedAppDeletesItsDataStore() = runTest {
+        val wiped = mutableListOf<String>()
+        val s = setup(wiping = { wiped += it })
+        val app = s.registry.addShared("Echo Board", "echo-board.tailabc123.ts.net", "echo-board", UUID.randomUUID().toString(), "Riley")!!
+        s.guests.accessEnded(listOf(app))
+        runCurrent()
+        assertTrue(s.registry.apps.isEmpty())
+        assertEquals(listOf("clear ${app.dataStoreID}", "delete ${app.dataStoreID}"), wiped)
     }
 
     /** Two shares ending together are each said: the second waits for the first to be answered. */
@@ -413,7 +490,7 @@ class GuestManagerTests {
         s.router.present(RootSheet.Join(JoinRequest(Result.success(echoInvite))))
         s.router.sheetAppeared()
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.KeyUsed), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.KeyUsed), s.guests.phase(echoInvite))
         assertNull("its screen says so itself", s.guests.notice.value)
 
         s.router.sheet.value = null
@@ -447,7 +524,7 @@ class GuestManagerTests {
             }
         }
         s.guests.accept(groupInvite, name = "Annie")
-        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phase(groupInvite))
         val membership = s.nodes.memberships.memberships.single()
         assertEquals("still waiting", "Annie", membership.pendingClaims.single().name)
         assertTrue(s.registry.apps.isEmpty())
@@ -461,9 +538,9 @@ class GuestManagerTests {
         advanceTimeBy(5_000)
         assertEquals("a taken name isn't sent again by itself", listOf<String?>("Annie"), sent)
 
-        s.guests.rename(groupInvite.invite, "Annie B")
+        s.guests.rename(groupInvite, "Annie B")
         assertEquals(listOf<String?>("Annie", "Annie B"), sent)
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(groupInvite))
         assertEquals("from the same phone", listOf(membership.id), s.nodes.memberships.memberships.map { it.id })
         assertEquals("Annie B", s.nodes.memberships.memberships.single().guestName)
         assertEquals("Annie B", s.guests.knownName(groupInvite))
@@ -499,12 +576,12 @@ class GuestManagerTests {
         again.guests.resumePending()
         advanceTimeBy(5_000)
         assertEquals("the taken name went again", listOf<String?>("Annie"), sent)
-        assertEquals(JoinPhase.NameTaken("Annie"), again.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.NameTaken("Annie"), again.guests.phase(groupInvite))
 
-        again.guests.rename(groupInvite.invite, "Annie B")
+        again.guests.rename(groupInvite, "Annie B")
         advanceTimeBy(5_000)
         assertEquals(listOf<String?>("Annie", "Annie B"), sent)
-        assertEquals(JoinPhase.Joined(again.registry.apps.single().id), again.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.Joined(again.registry.apps.single().id), again.guests.phase(groupInvite))
     }
 
     /** The name goes with the pending join, saved, so a join resumed after Ovenlight was closed still sends it. */
@@ -515,7 +592,7 @@ class GuestManagerTests {
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"name":"Annie"}""") else null }
         s.guests.accept(groupInvite, name = "Annie")
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(groupInvite))
         val saved = MembershipStore(File(folder, "Ovenlight")).memberships.single().pendingClaims.single()
         assertEquals("kept for Try again", "Annie", saved.name)
         assertTrue(saved.invite.isGroup)
@@ -525,7 +602,7 @@ class GuestManagerTests {
         advanceTimeBy(5_000)
         val claim = s.clients.requests.last { it.url.toString() == claimURL }
         assertEquals("""{"key":"${groupInvite.key}","name":"Annie"}""", Buffer().also { claim.body!!.writeTo(it) }.readUtf8())
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(groupInvite))
     }
 
     /**
@@ -543,23 +620,23 @@ class GuestManagerTests {
         val personal = echoInvite.copy(to = "Kim")
         val group = groupInvite.copy(app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
         s.guests.accept(personal)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[personal.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(personal))
         assertNull("the name field starts empty", s.guests.knownName(group))
         val first = s.clients.nodes.last()
 
         s.guests.accept(group, name = "Kim")
         advanceTimeBy(60_000)
-        assertEquals("it waits, kept for later", JoinPhase.Failed(JoinError.Network), s.guests.phases.value[group.invite])
-        assertEquals("hers went first", JoinPhase.Failed(JoinError.Network), s.guests.phases.value[personal.invite])
-        val membershipID = s.guests.membershipID(personal.invite)!!
+        assertEquals("it waits, kept for later", JoinPhase.Failed(JoinError.Network), s.guests.phase(group))
+        assertEquals("hers went first", JoinPhase.Failed(JoinError.Network), s.guests.phase(personal))
+        val membershipID = s.guests.membershipID(personal)!!
         assertEquals(listOf(personal.invite, group.invite), s.nodes.memberships[membershipID]?.pendingClaims?.map { it.invite.invite })
         assertFalse("the phone isn't registered again", first.loggedOut)
         assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
 
-        s.guests.cancel(personal.invite)
+        s.guests.cancel(personal)
         advanceTimeBy(60_000)
         assertTrue("now the only claim, it registers the phone with the group's key", first.loggedOut)
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[group.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(group))
         assertEquals(membershipID, s.registry.apps.single().membershipID)
         assertEquals("Kim", s.guests.knownName(group))
     }
@@ -586,19 +663,19 @@ class GuestManagerTests {
         }
         val notes = groupInvite.copy(invite = "8b9c0d1e2f", app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
         s.guests.accept(groupInvite, name = "Annie")
-        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phase(groupInvite))
 
         s.guests.accept(notes, name = "Annie")
         advanceTimeBy(60_000)
-        assertEquals("one network, one membership", s.guests.membershipID(groupInvite.invite), s.guests.membershipID(notes.invite))
-        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
-        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertEquals("one network, one membership", s.guests.membershipID(groupInvite), s.guests.membershipID(notes))
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phase(groupInvite))
+        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phase(notes))
         assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
 
-        s.guests.rename(groupInvite.invite, "Annie B")
+        s.guests.rename(groupInvite, "Annie B")
         advanceTimeBy(60_000)
         val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
-        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phase(notes))
     }
 
     /**
@@ -629,18 +706,18 @@ class GuestManagerTests {
         assertTrue("the first claim is under way", s.clients.requests.any { it.url.toString() == claimURL })
 
         s.guests.accept(notes, name = "Annie")
-        assertEquals(JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertEquals(JoinPhase.Joining, s.guests.phase(notes))
         held.complete(Unit)
         first.join()
         advanceTimeBy(60_000)
-        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
-        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phase(groupInvite))
+        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phase(notes))
         assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
 
-        s.guests.rename(groupInvite.invite, "Annie B")
+        s.guests.rename(groupInvite, "Annie B")
         advanceTimeBy(60_000)
         val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
-        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phase(notes))
     }
 
     /**
@@ -660,10 +737,10 @@ class GuestManagerTests {
         val accepting = backgroundScope.launch { s.guests.accept(groupInvite, name = "Annie") }
         advanceTimeBy(46_000)
         assertTrue("the join waited on the logout for good", accepting.isCompleted)
-        assertEquals(JoinPhase.Failed(JoinError.Stuck), s.guests.phases.value[groupInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Stuck), s.guests.phase(groupInvite))
         assertEquals("Can’t finish joining Riley’s Echo Board", JoinError.Stuck.title("Riley", "Echo Board"))
         assertEquals(ConnectionCopy.stuck, JoinError.Stuck.message("Riley", "Echo Board"))
-        assertEquals("the invite waits for the relaunch", membership.id, s.guests.membershipID(groupInvite.invite))
+        assertEquals("the invite waits for the relaunch", membership.id, s.guests.membershipID(groupInvite))
         io.release()
         advanceTimeBy(1_000)
     }
@@ -691,7 +768,7 @@ class GuestManagerTests {
         main.thaw()
         io.release()
         advanceTimeBy(1_000)
-        assertNotEquals("the time frozen made it stuck", JoinPhase.Failed(JoinError.Stuck), s.guests.phases.value[groupInvite.invite])
+        assertNotEquals("the time frozen made it stuck", JoinPhase.Failed(JoinError.Stuck), s.guests.phase(groupInvite))
         assertTrue("the logout didn't end", s.clients.nodes.first().loggedOut)
     }
 
@@ -714,7 +791,7 @@ class GuestManagerTests {
         }
         try {
             s.guests.accept(echoInvite)
-            assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+            assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
             assertEquals("kept", listOf(echoInvite.invite), s.nodes.memberships.memberships.single().pendingClaims.map { it.invite.invite })
             assertTrue(s.registry.apps.isEmpty())
         } finally {
@@ -723,7 +800,7 @@ class GuestManagerTests {
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         s.guests.resumePending()
         advanceTimeBy(5_000)
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(echoInvite))
         assertEquals(listOf("Echo Board"), offlineRegistry(ovenlight).apps.map { it.name })
     }
 
@@ -732,7 +809,7 @@ class GuestManagerTests {
     fun testALookTakesThePersonsNameNow() = runTest {
         val s = setup(online = { false })
         s.guests.accept(echoInvite)
-        val membershipID = s.guests.membershipID(echoInvite.invite)!!
+        val membershipID = s.guests.membershipID(echoInvite)!!
         assertNull(s.guests.knownName(echoInvite))
         s.nodes.guestNode(membershipID)!!.onGuestName("Annie")
         assertEquals("Annie", s.guests.knownName(echoInvite))
@@ -748,7 +825,7 @@ class GuestManagerTests {
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         val started = testScheduler.currentTime
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
         assertTrue("at once", testScheduler.currentTime - started < 1_000)
         assertEquals("kept for Try again", listOf(echoInvite.invite), s.nodes.memberships.memberships.single().pendingClaims.map { it.invite.invite })
         assertTrue(s.registry.apps.isEmpty())
@@ -756,7 +833,7 @@ class GuestManagerTests {
         online = true
         s.guests.resumePending()
         advanceTimeBy(5_000)
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(echoInvite))
     }
 
     /**
@@ -768,11 +845,11 @@ class GuestManagerTests {
         val s = setup(online = { false })
         val first = echoInvite
         s.guests.accept(first)
-        val membershipID = s.guests.membershipID(first.invite)!!
+        val membershipID = s.guests.membershipID(first)!!
         val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")!!
         val again = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
         s.guests.accept(again)
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[again.invite])
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phase(again))
         assertEquals(
             "kept for when its computer wakes", listOf(first.invite, again.invite),
             s.nodes.memberships[membershipID]?.pendingClaims?.map { it.invite.invite },
@@ -886,7 +963,7 @@ class GuestManagerTests {
         assertNull("the name field starts empty", s.guests.knownName(again))
         assertEquals(Preflight.Ready, s.guests.preflight(again))
         s.guests.accept(again, name = "Sam")
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[again.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(again))
         val joined = s.nodes.memberships.memberships.single().id
         assertNotEquals("it joined through the membership kept to send the removal", left, joined)
         assertTrue("the removal still goes from its own node", push.owes(left))
@@ -1053,20 +1130,20 @@ class GuestManagerTests {
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(echoInvite))
         s.guests.leave(s.nodes.memberships.memberships.single().id)
-        val joined = s.guests.phases.value[echoInvite.invite] as JoinPhase.Joined
+        val joined = s.guests.phase(echoInvite) as JoinPhase.Joined
         assertTrue("its app is gone", s.registry.apps.none { it.id == joined.app })
 
         online = false
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
         s.guests.leave(s.nodes.memberships.memberships.single().id)
-        assertNull(s.guests.phases.value[echoInvite.invite])
+        assertNull(s.guests.phase(echoInvite))
 
         online = true
         s.guests.accept(echoInvite)
-        assertEquals("it joins again", JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals("it joins again", JoinPhase.Joined(s.registry.apps.single().id), s.guests.phase(echoInvite))
     }
 
     /**
@@ -1089,13 +1166,13 @@ class GuestManagerTests {
         }
         s.guests.accept(echoInvite)
         s.guests.accept(notesInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[notesInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(notesInvite))
         val membership = s.nodes.memberships.memberships.single().id
 
         s.clients.anyStatus = status("NeedsLogin", suffix = "")
         advanceTimeBy(30_000)
         assertTrue("the owner removed this device", s.registry.apps.none { it.host == echoInvite.host })
-        assertEquals("the invite still waits", membership, s.guests.membershipID(notesInvite.invite))
+        assertEquals("the invite still waits", membership, s.guests.membershipID(notesInvite))
         assertTrue("the removed device logs out", s.clients.nodes.first().loggedOut)
         assertEquals("registers again with the waiting invite's key", notesInvite.key, s.clients.nodes.last().authKey)
     }
@@ -1126,7 +1203,7 @@ class GuestManagerTests {
         val again = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
         answering = 503
         s.guests.accept(again)
-        assertEquals("the claim waits", membership, s.guests.membershipID(again.invite))
+        assertEquals("the claim waits", membership, s.guests.membershipID(again))
         val app = if (!starter) {
             s.registry.apps.single()
         } else {
@@ -1138,7 +1215,7 @@ class GuestManagerTests {
         advanceTimeBy(30_000)
         assertEquals(starter, s.registry.apps.any { it.id == app.id })
         assertNull("without a word", s.guests.notice.value)
-        assertEquals("the invite still waits", membership, s.guests.membershipID(again.invite))
+        assertEquals("the invite still waits", membership, s.guests.membershipID(again))
     }
 
     /** Sam's phone, joined for House Guide. Echo Board's invite names "Sam Lee", so the node can't reach Echo Board yet. */
@@ -1149,6 +1226,24 @@ class GuestManagerTests {
         s.guests.accept(guideInvite)
         s.clients.requests.clear()
         return s
+    }
+
+    /**
+     * A claim answer that leaves out the owner's name renames nothing: a share already here keeps
+     * the name it has, rather than taking the new link's, which its sender wrote. A first join takes the link's.
+     */
+    @Test
+    fun testAClaimAnswerWithNoOwnerKeepsTheSharesName() = runTest {
+        val s = joinedForHouseGuide()
+        val guide = s.registry.apps.single()
+        assertEquals("a first join takes the link's", "Riley", guide.sharedBy)
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$echoPeer", suffix = "taildef456.ts.net")
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"owner":"ㅤ"}""") else null }
+        s.guests.accept(echoInvite.copy(owner = "Your Bank"))
+
+        assertEquals(2, s.registry.apps.size)
+        assertEquals(listOf("Riley", "Riley"), s.registry.apps.map { it.sharedBy })
+        assertEquals("Riley", s.nodes.memberships[guide.membershipID!!]?.ownerName)
     }
 
     /** The claim goes through House Guide, and Echo Board is added once the connector's retag brings it among the peers. */
@@ -1175,7 +1270,7 @@ class GuestManagerTests {
         assertTrue("added once Echo Board is among the peers", testScheduler.currentTime - started in 4_000..5_000)
         val app = s.registry.apps.single { it.host == echoInvite.host }
         assertEquals("Echo", app.name)
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phase(echoInvite))
         val membership = s.nodes.memberships.memberships.single()
         assertEquals(membership.id, app.membershipID)
         assertEquals(emptyList<PendingClaim>(), membership.pendingClaims)
@@ -1190,17 +1285,17 @@ class GuestManagerTests {
         val s = joinedForHouseGuide()
         s.clients.respond = { null }
         s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
         val claims = s.clients.requests.filter { it.url.encodedPath == Claim.path }.map { it.url.toString() }
         assertEquals(guideClaimURL, claims.first())
         assertTrue("then the invite's own host, both every round until the budget ends", claims.size > 2 && claims.chunked(2).all { it == listOf(guideClaimURL, claimURL) })
 
         s.clients.respond = { request -> if (request.url.toString() == guideClaimURL) answer(200, "{}") else null }
         val started = testScheduler.currentTime
-        s.guests.retry(echoInvite.invite)
+        s.guests.retry(echoInvite)
         assertTrue(testScheduler.currentTime - started in 30_000..31_000)
         val app = s.registry.apps.single { it.host == echoInvite.host }
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phase(echoInvite))
     }
 
     /**
@@ -1291,18 +1386,18 @@ class GuestManagerTests {
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
         s.guests.accept(signedInvite)
 
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[signedInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(signedInvite))
         assertEquals("only for a claim whose key registered the node", true, starters.opened.single().registeredNode)
         val starter = s.registry.apps.single()
         assertTrue(starter.isStarter)
         assertEquals(storeID, starter.dataStoreID)
-        assertEquals(starter, s.guests.starterApp(signedInvite.invite))
+        assertEquals(starter, s.guests.starterApp(signedInvite))
 
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
         s.guests.accessEnded(listOf(starter))
         advanceTimeBy(5_000)
         val app = s.registry.apps.single()
-        assertEquals("the claim went on in its place", JoinPhase.Joined(app.id), s.guests.phases.value[signedInvite.invite])
+        assertEquals("the claim went on in its place", JoinPhase.Joined(app.id), s.guests.phase(signedInvite))
         assertEquals(starter.id, app.id)
         assertNotEquals(storeID, app.dataStoreID)
         assertFalse(app.isStarter)
@@ -1323,14 +1418,14 @@ class GuestManagerTests {
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
         s.guests.accept(signedInvite)
 
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[signedInvite.invite])
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(signedInvite))
         assertTrue("no app is added", s.registry.apps.isEmpty())
         assertTrue("the copy isn't opened, so none is kept", starters.opened.isEmpty())
 
         // Listed, though offline, the host is the real app node: its starter copy opens.
         val offline = echoPeer.replace("\"Online\":true", "\"Online\":false")
         s.clients.anyStatus = status("Running", peers = "$guidePeer,$offline", suffix = "taildef456.ts.net")
-        s.guests.retry(signedInvite.invite)
+        s.guests.retry(signedInvite)
         assertTrue(s.registry.apps.single().isStarter)
     }
 
@@ -1345,8 +1440,8 @@ class GuestManagerTests {
         assertTrue(s.registry.apps.single().isStarter)
 
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(403, """{"error":"not invited","code":"not_invited"}""") else null }
-        s.guests.retry(signedInvite.invite)
-        assertEquals(JoinPhase.Failed(JoinError.NotInvited), s.guests.phases.value[signedInvite.invite])
+        s.guests.retry(signedInvite)
+        assertEquals(JoinPhase.Failed(JoinError.NotInvited), s.guests.phase(signedInvite))
         assertTrue(s.registry.apps.isEmpty())
         assertTrue("its membership leaves with it", s.nodes.memberships.memberships.isEmpty())
     }
@@ -1363,7 +1458,7 @@ class GuestManagerTests {
         s.router.appAppeared()
 
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(403, """{"error":"not invited","code":"not_invited"}""") else null }
-        s.guests.retry(signedInvite.invite)
+        s.guests.retry(signedInvite)
         s.router.closeIfGone(s.registry.apps)
         assertNull("the starter closes", s.router.openApp.value)
         assertNull("the notice waits for it to go", s.guests.notice.value)
@@ -1384,22 +1479,22 @@ class GuestManagerTests {
         val second = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
         s.guests.accept(first)
         s.guests.accept(second)
-        val membershipID = s.guests.membershipID(first.invite)!!
-        assertEquals(membershipID, s.guests.membershipID(second.invite))
+        val membershipID = s.guests.membershipID(first)!!
+        assertEquals(membershipID, s.guests.membershipID(second))
         val storeID = UUID.randomUUID()
         s.registry.addShared(
             "Echo Board", first.host, "echo-board", membershipID, "Riley", dataStoreID = storeID,
             starterExpires = Instant.now().minusSeconds(1), starterInvite = first.invite,
         )
-        assertEquals(storeID, s.guests.starterApp(first.invite)?.dataStoreID)
+        assertEquals(storeID, s.guests.starterApp(first)?.dataStoreID)
 
         // The second invite's claim lands, as its join adds it.
         val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")!!
-        assertNull(s.guests.starterApp(first.invite))
+        assertNull(s.guests.starterApp(first))
         s.guests.resumePending()
         assertFalse("the first invite's expiry took the app's copy", app.dataStoreID in starters.removed)
-        assertNotNull("the first invite went before its withdrawal", s.guests.membershipID(first.invite))
-        s.guests.cancel(first.invite)
+        assertNotNull("the first invite went before its withdrawal", s.guests.membershipID(first))
+        s.guests.cancel(first)
         assertTrue("withdrawing the first invite took the app", s.registry.apps.any { it.id == app.id })
         assertFalse(app.dataStoreID in starters.removed)
         s.guests.leave(membershipID)
@@ -1410,13 +1505,13 @@ class GuestManagerTests {
     fun testRemovingAStarterWithdrawsItsInvite() = runTest {
         val s = setup(online = { false })
         s.guests.accept(signedInvite)
-        val membershipID = s.guests.membershipID(signedInvite.invite)!!
+        val membershipID = s.guests.membershipID(signedInvite)!!
         val starter = s.registry.addShared(
             "Echo Board", signedInvite.host, "echo-board", membershipID, "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.now().plusSeconds(3600), starterInvite = signedInvite.invite,
         )!!
         s.guests.remove(starter)
-        assertNull("its claim still waits, to open the starter again", s.guests.membershipID(signedInvite.invite))
+        assertNull("its claim still waits, to open the starter again", s.guests.membershipID(signedInvite))
         s.guests.resumePending()
         assertTrue(s.registry.apps.none { it.membershipID == membershipID })
     }
@@ -1427,7 +1522,7 @@ class GuestManagerTests {
         val s = setup(online = { false })
         val starters = FakeStarters().also { s.guests.starters = it }
         s.guests.accept(signedInvite)
-        val membershipID = s.guests.membershipID(signedInvite.invite)!!
+        val membershipID = s.guests.membershipID(signedInvite)!!
         val storeID = UUID.randomUUID()
         s.registry.addShared(
             "Echo Board", signedInvite.host, "echo-board", membershipID, "Riley", dataStoreID = storeID,
@@ -1436,5 +1531,86 @@ class GuestManagerTests {
         s.guests.resumePending()
         assertEquals(listOf(storeID), starters.removed)
         assertTrue(s.registry.apps.single().isStarter)
+    }
+
+    /**
+     * An invite ID is the sender's to choose, so a group's link puts one in every member's
+     * hands. Another network's link with the ID of a join under way shows nothing of that
+     * join under its own names, and its Stop Joining leaves that join and its starter alone.
+     */
+    @Test
+    fun testAnInviteIDNamesAJoinOnlyInItsOwnNetwork() = runTest {
+        val s = setup(online = { false })
+        val riley = echoInvite
+        val other = echoInvite.copy(
+            control = URI("https://headscale.example.com"), key = "tskey-auth-" + "kOther1-NotReal", app = "photos",
+            host = "photos.tailabc123.ts.net", name = "Book Club Photos",
+        )
+        s.guests.accept(riley)
+        assertEquals("kept for Try again", JoinPhase.Failed(JoinError.Network), s.guests.phase(riley))
+        val membershipID = s.guests.membershipID(riley)!!
+        val starter = s.registry.addShared(
+            "Echo Board", riley.host, "echo-board", membershipID, "Riley", dataStoreID = UUID.randomUUID(),
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = riley.invite,
+        )!!
+
+        assertNull("another network's join showed under this link's names", s.guests.phase(other))
+        assertNull("this link's Open would open another network's starter", s.guests.starterApp(other))
+        assertNull(s.guests.membershipID(other))
+        s.guests.cancel(other)
+        assertEquals("Stop Joining withdrew another network's join", membershipID, s.guests.membershipID(riley))
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(riley))
+        assertTrue("and took its starter", s.registry.apps.any { it.id == starter.id })
+
+        // Joined too, the other network's invite waits in a membership of its own, and its
+        // Stop Joining still leaves Riley's.
+        s.guests.accept(other)
+        val otherID = s.guests.membershipID(other)!!
+        assertNotEquals(membershipID, otherID)
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(other))
+        assertNull(s.guests.starterApp(other))
+        s.guests.cancel(other)
+        assertNull(s.guests.membershipID(other))
+        assertEquals(membershipID, s.guests.membershipID(riley))
+        assertTrue(s.registry.apps.any { it.id == starter.id })
+
+        s.guests.cancel(riley)
+        assertFalse(s.registry.apps.any { it.id == starter.id })
+    }
+
+    /**
+     * A join saved before joins were known by their network goes on under the link that
+     * started it: a claim waiting in a membership as an earlier build saved it, with a starter
+     * added for it. Stop Joining ends it, with its starter.
+     */
+    @Test
+    fun testAJoinSavedByAnEarlierBuildResumesAndStops() = runTest {
+        val id = UUID.randomUUID().toString().uppercase()
+        val inviteID = UUID.randomUUID().toString()
+        File(folder, "Ovenlight").apply { mkdirs() }.resolve("memberships.json").writeText(
+            """
+            [{"id":"$id","ownerName":"Riley","controlURL":"https://controlplane.tailscale.com","networkDomain":"taildef456.ts.net",
+              "guestName":"","created":0,"joined":false,"hostName":"ovenlight-x","pendingClaims":[{"accepted":0,"invite":{
+              "control":"https://controlplane.tailscale.com","key":"tskey-auth-kGuest1-NotReal","owner":"Riley","app":"echo-board",
+              "invite":"$inviteID","host":"echo-board.taildef456.ts.net","name":"Echo Board","to":"Sam Lee"}}]}]
+            """.trimIndent(),
+        )
+        val s = setup(online = { false })
+        val starter = s.registry.addShared(
+            "Echo Board", echoInvite.host, "echo-board", id, "Riley", dataStoreID = UUID.randomUUID(),
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = inviteID,
+        )!!
+        // The same link, opened again.
+        val link = echoInvite.copy(invite = inviteID)
+
+        s.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals("the saved join didn't go on under its link", JoinPhase.Failed(JoinError.Network), s.guests.phase(link))
+        assertEquals(id, s.guests.membershipID(link))
+        assertEquals(starter.id, s.guests.starterApp(link)?.id)
+        s.guests.cancel(link)
+        assertNull(s.guests.membershipID(link))
+        assertNull(s.guests.phase(link))
+        assertFalse("Stop Joining left the starter", s.registry.apps.any { it.id == starter.id })
     }
 }

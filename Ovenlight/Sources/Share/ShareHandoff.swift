@@ -75,22 +75,28 @@ extension ShareItem {
         }
     }
 
-    /// A text read only so far, so a huge one never loads whole: far past a field, so one cut
-    /// here is still too long once its edges are trimmed. One that comes as no file (an app
-    /// that hands over a string object) loads whole, and is cut to a field all the same.
+    /// A text that comes as a file, read only so far, so a huge one never loads whole. One
+    /// longer is cut there only while the cut, trimmed, still fills a field, so the picker says
+    /// it's too long; otherwise it's unread (nil), since a cut that ends in white space would
+    /// trim to something short enough to go out as if it were whole. One that comes as no file
+    /// (an app that hands over a string object) loads whole, and is cut to a field all the same.
+    private static let maxTextFileBytes = ShareItem.maxFieldBytes * 16
+
     private static func text(from provider: NSItemProvider) async -> String? {
         let utf8 = UTType.utf8PlainText.identifier
         guard provider.hasItemConformingToTypeIdentifier(utf8) else { return await load(String.self, from: provider) }
-        let read: String? = await withCheckedContinuation { continuation in
+        let read: Data? = await withCheckedContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: utf8) { file, _ in
                 let handle = file.flatMap { try? FileHandle(forReadingFrom: $0) }
-                let data = try? handle?.read(upToCount: ShareItem.maxFieldBytes * 16)
+                let data = try? handle?.read(upToCount: maxTextFileBytes + 1)
                 try? handle?.close()
-                continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) })
+                continuation.resume(returning: data)
             }
         }
-        if let read { return read }
-        return await load(String.self, from: provider)
+        guard let read else { return await load(String.self, from: provider) }
+        let text = String(decoding: read.prefix(maxTextFileBytes), as: UTF8.self)
+        guard read.count > maxTextFileBytes else { return text }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > ShareItem.maxFieldBytes ? text : nil
     }
 
     private static func load<T: _ObjectiveCBridgeable>(_ type: T.Type, from provider: NSItemProvider) async -> T? where T._ObjectiveCType: NSItemProviderReading {
@@ -116,6 +122,7 @@ struct ShareHandoff {
     }
 
     var file: URL? { directory?.appendingPathComponent("item.json") }
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
 
     func write(_ item: ShareItem) throws {
         guard var directory, let file else { throw CocoaError(.fileNoSuchFile) }
@@ -124,7 +131,7 @@ struct ShareHandoff {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
-        try JSONEncoder().encode(item).write(to: file, options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(item).write(to: file, options: Self.writeOptions)
     }
 
     func read() -> ShareItem? {

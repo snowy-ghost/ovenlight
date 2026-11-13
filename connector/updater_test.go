@@ -591,6 +591,62 @@ func (tu *testUpdater) busyAt(t time.Time) {
 	tu.poll(context.Background())
 }
 
+// Only a caller the node admits counts as use: a request it refuses can't keep the
+// updater from its quiet moment.
+func TestRefusedRequestsAreNotUse(t *testing.T) {
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.setOwner(d.cfg.Owner)
+	const self, admin = "https://coach.tail1.ts.net", "https://coach.tail1.ts.net:8443/v1/guests"
+	lee := Identity{Login: "lee@example.com", DeviceID: "nLee"}
+	send := func(h http.Handler, who Identity, url string, header map[string]string) int {
+		whoIsAs(n, who)
+		req := httptest.NewRequest("GET", url, nil)
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	crossSite := map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+	refused := []struct {
+		name   string
+		h      http.Handler
+		who    Identity
+		url    string
+		header map[string]string
+	}{
+		{"a cross-site image", n, ownerID, self + whoamiPath, crossSite},
+		{"another name for the node", n, ownerID, "https://evil.example.com" + whoamiPath, nil},
+		{"another user", n, lee, self + whoamiPath, nil},
+		{"an unclaimed guest device", n, samDev, self + whoamiPath, nil},
+		{"a cross-site image at the admin API", n.adminHandler(), ownerID, admin, crossSite},
+		{"another user at the admin API", n.adminHandler(), lee, admin, nil},
+	}
+	for _, c := range refused {
+		if code := send(c.h, c.who, c.url, c.header); code < 400 {
+			t.Fatalf("%s: %d, want a refusal", c.name, code)
+		}
+		if at := d.lastRequest.Load(); at != 0 {
+			t.Errorf("%s counted as use at %v", c.name, time.Unix(0, at))
+			d.lastRequest.Store(0)
+		}
+	}
+	for _, c := range []struct {
+		h   http.Handler
+		url string
+	}{{n, self + whoamiPath}, {n.adminHandler(), admin}} {
+		d.lastRequest.Store(0)
+		if code := send(c.h, ownerID, c.url, nil); code != http.StatusOK {
+			t.Fatalf("the owner at %s: %d", c.url, code)
+		}
+		if d.lastRequest.Load() == 0 || d.openRequests.Load() != 0 {
+			t.Errorf("the owner at %s: last request %d, open %d", c.url, d.lastRequest.Load(), d.openRequests.Load())
+		}
+	}
+}
+
 func TestUpdaterSwapsAtAQuietMoment(t *testing.T) {
 	srv, tu, data := readyAt(t, false)
 	tu.busyAt(at(2, 20, 0))

@@ -562,6 +562,10 @@ func TestBuildSiteManifestThemeNewline(t *testing.T) {
 func TestRootWithAnotherHomeRefused(t *testing.T) {
 	other := t.TempDir()
 	t.Setenv("HOME", other)
+	// The XDG folders are the test's to set, not the account's running it: GitHub's Linux
+	// runner sets XDG_CONFIG_HOME to its own ~/.config, which root would rightly refuse.
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	// A current folder that isn't root's alone, whoever runs the test.
 	elsewhere := t.TempDir()
 	if err := os.Chmod(elsewhere, 0o777); err != nil {
@@ -1558,15 +1562,25 @@ func TestKeyExpiryOffForBrowserLogins(t *testing.T) {
 
 // withoutTerminal gives the tests no terminal on standard input, as an agent's shell runs
 // commands, also when the test binary runs from a console, which go test doesn't give it.
-// Each TestMain calls it, and a test that wants input sets os.Stdin itself.
+// Each TestMain calls it, and a test that wants input sets os.Stdin itself. Where the test
+// can't open the null device, as an AppContainer child couldn't on CI's Windows Server
+// runner, standard input is an empty pipe, no terminal either.
 func withoutTerminal() {
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "opening the null device:", err)
-		os.Exit(1)
+		var w *os.File
+		if null, w, err = os.Pipe(); err != nil {
+			fmt.Fprintln(os.Stderr, "making an empty standard input:", err)
+			os.Exit(1)
+		}
+		w.Close()
 	}
 	os.Stdin = null
 }
+
+// startStdin is the standard input the test binary started with, which withoutTerminal
+// takes away from tests, for a helper process that runs until its parent closes it.
+var startStdin = os.Stdin
 
 // auth set refuses an OAuth client's secret, saying to use an API access token.
 func TestAuthSetRefusesAnOAuthClient(t *testing.T) {
@@ -1796,6 +1810,10 @@ func TestAdminAPIGate(t *testing.T) {
 		json.Unmarshal(rec.Body.Bytes(), &e)
 		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: %d %s %v, want %d %q", c.name, rec.Code, rec.Body, rec.Header(), c.want, c.code)
+		}
+		// The admin API shares the apps' Host check, and its node is no app.
+		if want := "Use this node's tailnet name."; c.want == http.StatusMisdirectedRequest && e.Error != want {
+			t.Errorf("%s: %q, want %q", c.name, e.Error, want)
 		}
 	}
 	// Another site's page is refused before the node asks who is calling, owner or not.

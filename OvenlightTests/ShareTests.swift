@@ -148,8 +148,7 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(ShareItem(text: "https://example.com/b", url: "https://example.com/a").text, "https://example.com/b", "a URL it has already")
     }
 
-    /// The share sheet's first text is the one kept, over the caption. How far a huge one is
-    /// read needs another app's share sheet on a device: a string made here passes either way.
+    /// The share sheet's first text is the one kept, over the caption.
     func testTheExtensionKeepsTheFirstTextItsGiven() async {
         let input = NSExtensionItem()
         input.attributedContentText = NSAttributedString(string: "caption")
@@ -321,6 +320,44 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(target(method: "POST").send(try XCTUnwrap(handoff.read()), to: app()), .tooLong)
     }
 
+    /// A text file too long to read whole is unread, not cut: cut after a long run of white
+    /// space, it would trim to its first word and go out as if it were whole.
+    func testATextFileTooLongToReadWholeIsUnread() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data(("hello" + String(repeating: " ", count: 1_100_000) + "more words").utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+            $0(file, false, nil)
+            return nil
+        }
+        let input = NSExtensionItem()
+        input.attachments = [provider]
+        let (item, unread) = await ShareItem.from([input])
+        XCTAssertTrue(unread, "a text past the read went out as \(item.text.prefix(20).debugDescription)")
+        XCTAssertNotEqual(item.text, "hello")
+    }
+
+    /// A text file too long to read whole, whose start alone fills a field, comes to the picker
+    /// cut, where it's too long to send, rather than as a share to try again.
+    func testATextFileTooLongToReadWholeIsTooLongToSend() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data(String(repeating: "a", count: 1_100_000).utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+            $0(file, false, nil)
+            return nil
+        }
+        let input = NSExtensionItem()
+        input.attachments = [provider]
+        let (item, unread) = await ShareItem.from([input])
+        XCTAssertFalse(unread)
+        XCTAssertEqual(item.text.utf8.count, ShareItem.maxFieldBytes)
+        XCTAssertEqual(target(method: "POST").send(item, to: app()), .tooLong)
+        XCTAssertEqual(target().send(item, to: app()), .tooLong)
+    }
+
     // MARK: The picker's rows
 
     func testRowsGroupByWhoseComputer() {
@@ -403,6 +440,12 @@ final class ShareTests: XCTestCase {
         try handoff.write(ShareItem(text: "Soup"))
         let values = try XCTUnwrap(handoff.directory).resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
+    /// A share waiting for its app can be read only while the iPhone is unlocked. The simulator
+    /// reports no file protection, so this reads the options the hand-off is written with.
+    func testAWaitingShareIsUnreadableWhileLocked() {
+        XCTAssertTrue(ShareHandoff.writeOptions.contains(.completeFileProtection))
     }
 
     func testAShareGoesAfter24Hours() throws {

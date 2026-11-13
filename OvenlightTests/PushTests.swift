@@ -109,16 +109,15 @@ final class PushMessageTests: XCTestCase {
     /// Notifications arriving together each note what they showed: none is lost to another's
     /// write.
     func testMessagesNotedAtOnceAreAllKept() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together"))
-        defaults.removePersistentDomain(forName: "PushTests.together")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let now = Date(timeIntervalSince1970: 1_760_300_060)
         let at = Int(now.timeIntervalSince1970)
         DispatchQueue.concurrentPerform(iterations: 200) { i in
             _ = seen.present(Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "m\#(i)", "at": \#(at)}"#),
                              key: "c\(i)", now: now)
         }
-        XCTAssertEqual((defaults.dictionary(forKey: PushSeen.key) as? [String: Double])?.count, 200)
+        let records = try JSONSerialization.jsonObject(with: Data(contentsOf: seen.file)) as? [String: Any]
+        XCTAssertEqual((records?["seen"] as? [String: Double])?.count, 200)
         for i in 0..<200 {
             let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "l\#(i)", "at": \#(at - 1)}"#)
             guard case .newer = seen.present(late, key: "c\(i)", now: now) else { return XCTFail("c\(i) shows what is newer") }
@@ -128,9 +127,7 @@ final class PushMessageTests: XCTestCase {
     /// An alert stamped a day ahead, as a relay lying about its time can have it, that the relay
     /// sends again a day later still comes quietly: it was shown already.
     func testAnAlertReplayedWithItsTimeADayAheadComesQuietly() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let t0 = 1_760_300_000
         let down = Self.message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "x", "at": \#(t0 + 86400)}"#)
         guard case .shown(let first?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0))) else { return XCTFail("shown") }
@@ -245,15 +242,14 @@ final class PushMessageTests: XCTestCase {
     func testAnUpReplacesItsComputersAlert() async throws {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defer { defaults.removePersistentDomain(forName: #function) }
+        let seen = store()
         let now = Date(timeIntervalSince1970: 1_760_300_600)
         func delivered(_ json: String) throws -> UNNotificationContent {
             let content = UNMutableNotificationContent()
             content.title = "Ovenlight"
             content.sound = .default
             content.userInfo = ["s": try PilotLightTest.seal(Data(json.utf8), to: key.publicKey)]
-            return PushRendering.content(for: content, keys: keys, seen: PushSeen(defaults: defaults), now: now)
+            return PushRendering.content(for: content, keys: keys, seen: seen, now: now)
         }
         let down = try delivered(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": [], "key": "k1", "id": "d1", "at": 1760300000}"#)
         let other = try delivered(#"{"v": 1, "kind": "down", "computer": "Den PC", "apps": [], "key": "k2", "id": "d2", "at": 1760300000}"#)
@@ -292,9 +288,7 @@ final class PushMessageTests: XCTestCase {
     func testRenderingOpensReplacesAndRemembers() throws {
         let vectors = try PushVectors.load()
         let key = try vectors.key()
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.rendering"))
-        defaults.removePersistentDomain(forName: "PushTests.rendering")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let delivered = UNMutableNotificationContent()
         delivered.title = "Ovenlight"
         delivered.body = "New notification"
@@ -356,7 +350,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(PushKeys.all()?.map(\.muted), [true])
 
         let vectors = try PushVectors.load()
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let delivered = UNMutableNotificationContent()
         delivered.sound = .default
         delivered.userInfo = ["s": vectors.vectors[0].sealed]
@@ -393,7 +387,7 @@ final class PushMessageTests: XCTestCase {
 
         let delivered = UNMutableNotificationContent()
         delivered.userInfo = plain
-        XCTAssertTrue(PushRendering.content(for: delivered, keys: keys, seen: PushSeen(defaults: .standard), now: .now).userInfo.isEmpty)
+        XCTAssertTrue(PushRendering.content(for: delivered, keys: keys, seen: store(), now: .now).userInfo.isEmpty)
     }
 
     /// A connector holds only its own apps' keys: a message that opens with one app's key
@@ -412,32 +406,36 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(PushRendering.open(app, keys: others + keys("chores.tailabc123.ts.net", owner: false))?.host, "chores.tailabc123.ts.net")
     }
 
+    /// A store in a folder of its own, gone at the test's end.
+    private func store() -> PushSeen {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PushSeen-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return PushSeen(file: folder.appendingPathComponent("push-seen.json"))
+    }
+
     private func with(_ content: UNMutableNotificationContent, sealed: String) -> UNMutableNotificationContent {
         let copy = content.mutableCopy() as! UNMutableNotificationContent
         copy.userInfo = ["s": sealed]
         return copy
     }
 
-    private func sleepAlerts(_ name: String) throws -> (render: (String, Date) throws -> UNNotificationContent, cleanup: () -> Void) {
+    private func sleepAlerts() -> (String, Date) throws -> UNNotificationContent {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defaults.removePersistentDomain(forName: name)
-        let seen = PushSeen(defaults: defaults)
-        return ({ json, now in
+        let seen = store()
+        return { json, now in
             let content = UNMutableNotificationContent()
             content.title = "Ovenlight"
             content.sound = .default
             content.userInfo = ["s": try PilotLightTest.seal(Data(json.utf8), to: key.publicKey)]
             return PushRendering.content(for: content, keys: keys, seen: seen, now: now)
-        }, { defaults.removePersistentDomain(forName: name) })
+        }
     }
 
     /// A relay's resend, or an out-of-order delivery, brings an old alert after the all-clear:
     /// it shows the all-clear again, quietly, and the next outage's alert still sounds.
     func testALateAlertDoesntReplaceItsAllClear() throws {
-        let (render, cleanup) = try sleepAlerts(#function)
-        defer { cleanup() }
+        let render = sleepAlerts()
         let now = Date(timeIntervalSince1970: 1_760_301_300)
         let up = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": 1760301200}"#, now)
         let late = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": 1760300000}"#, now)
@@ -455,8 +453,7 @@ final class PushMessageTests: XCTestCase {
     /// A sleep alert that sounds comes through a Focus, as time sensitive. One that comes
     /// quietly, as well before the end of the quiet hours it was held to, stays passive.
     func testOnlyASleepAlertThatSoundsIsTimeSensitive() throws {
-        let (render, cleanup) = try sleepAlerts(#function)
-        defer { cleanup() }
+        let render = sleepAlerts()
         let until = Date(timeIntervalSince1970: 1_760_328_800)
         let early = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": 1760300000, "until": 1760328800}"#,
                                until.addingTimeInterval(-3600))
@@ -468,8 +465,7 @@ final class PushMessageTests: XCTestCase {
     }
 
     func testALateAllClearDoesntReplaceANewerAlert() throws {
-        let (render, cleanup) = try sleepAlerts(#function)
-        defer { cleanup() }
+        let render = sleepAlerts()
         let now = Date(timeIntervalSince1970: 1_760_302_100)
         let down = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d2", "at": 1760302000}"#, now)
         let late = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": 1760301200}"#, now)
@@ -486,10 +482,7 @@ final class PushMessageTests: XCTestCase {
     func testAnAlertAndItsAllClearArrivingTogetherLeaveTheAlert() throws {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together.pair"))
-        defaults.removePersistentDomain(forName: "PushTests.together.pair")
-        defer { defaults.removePersistentDomain(forName: "PushTests.together.pair") }
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let now = Date(timeIntervalSince1970: 1_760_302_100)
         let pairs = 400
         var arrivals: [UNMutableNotificationContent] = []
@@ -516,8 +509,7 @@ final class PushMessageTests: XCTestCase {
     /// A computer whose clock ran ahead, then was put right, still alerts: its message from the
     /// future counts as sent when it came.
     func testAClockThatRanAheadDoesntHoldBackLaterAlerts() throws {
-        let (render, cleanup) = try sleepAlerts(#function)
-        defer { cleanup() }
+        let render = sleepAlerts()
         let now = Date(timeIntervalSince1970: 1_760_301_300)
         _ = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": \#(1_760_301_300 + 3 * 86_400)}"#, now)
         let down = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": \#(1_760_301_300 + 600)}"#,
@@ -529,8 +521,7 @@ final class PushMessageTests: XCTestCase {
     /// A computer whose clock runs a few minutes ahead: an older alert that comes late still
     /// shows what is newer, not itself as news.
     func testALateAlertFromAClockAFewMinutesAheadStillShowsWhatIsNewer() throws {
-        let (render, cleanup) = try sleepAlerts(#function)
-        defer { cleanup() }
+        let render = sleepAlerts()
         let now = Date(timeIntervalSince1970: 1_760_301_300)
         let up = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": \#(1_760_301_300 + 60)}"#, now)
         let late = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": \#(1_760_301_300 + 30)}"#,
@@ -541,9 +532,7 @@ final class PushMessageTests: XCTestCase {
     }
 
     func testSeenForgetsAfterADay() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.seen"))
-        defaults.removePersistentDomain(forName: "PushTests.seen")
-        let seen = PushSeen(defaults: defaults)
+        let seen = store()
         let now = Date(timeIntervalSince1970: 1_760_300_000)
         // Each arrives as it is sent, so only its ID can make it a repeat.
         func quiet(_ id: String, at when: Date) -> Bool? {
@@ -555,6 +544,25 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(quiet("a", at: now.addingTimeInterval(60)), true)
         XCTAssertEqual(quiet("b", at: now), false)
         XCTAssertEqual(quiet("a", at: now.addingTimeInterval(PushPresentation.appNews + 120)), false, "a day on, its ID is forgotten")
+    }
+
+    /// What was shown stays out of preferences, which a backup carries: the IDs, and the words
+    /// last shown for a computer, its name and its apps' names, live in a file kept out of
+    /// backups.
+    func testWhatWasShownStaysOutOfBackedUpPreferences() throws {
+        let seen = store()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
+        let now = Date(timeIntervalSince1970: 1_760_300_600)
+        let content = UNMutableNotificationContent()
+        content.userInfo = ["s": try PilotLightTest.seal(
+            Data(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": 1760300500}"#.utf8),
+            to: key.publicKey)]
+        XCTAssertEqual(PushRendering.content(for: content, keys: keys, seen: seen, now: now).title, "Riley’s Mac can’t be reached")
+        XCTAssertEqual(try seen.file.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "k1", "id": "d0", "at": 1760300400}"#)
+        guard case .newer(_, let newest) = seen.present(late, key: "k1", now: now) else { return XCTFail("the file still says what is newer") }
+        XCTAssertEqual(newest.title, "Riley’s Mac can’t be reached")
     }
 }
 
@@ -1365,7 +1373,7 @@ final class PushRegistrationTests: XCTestCase {
             let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                     invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
             await guests.accept(invite)
-            let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+            let id = try XCTUnwrap(guests.membershipID(for: invite))
             left.append(id)
             XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
             XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1422,7 +1430,7 @@ final class PushRegistrationTests: XCTestCase {
         }
         let first = invite()
         await guests.accept(first)
-        let left = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: first))
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: left, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         nodes.memberships.update(left) { $0.guestName = "Sam" }
@@ -1433,11 +1441,11 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(guests.knownName(for: again), "the name field starts empty")
         XCTAssertEqual(guests.preflight(again), .ready)
         await guests.accept(again, name: "Sam")
-        let joined = try XCTUnwrap(guests.membershipID(for: again.invite))
+        let joined = try XCTUnwrap(guests.membershipID(for: again))
         XCTAssertNotEqual(joined, left, "it joined through the membership kept to send the removal")
         XCTAssertTrue(registration.owes(through: left), "the removal still goes from its own node")
         XCTAssertNotNil(nodes.guestNode(left))
-        await guests.cancel(again.invite)
+        await guests.cancel(again)
         await nodes.removeGuest(joined)
         await nodes.removeGuest(left)
     }
@@ -1458,7 +1466,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let id = try XCTUnwrap(guests.membershipID(for: invite))
         addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
@@ -1494,7 +1502,7 @@ final class PushRegistrationTests: XCTestCase {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
-        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let left = try XCTUnwrap(guests.membershipID(for: invite))
         let again = Membership(invite: invite)
         addTeardownBlock { @MainActor in
             await nodes.removeGuest(left)
@@ -2063,6 +2071,30 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNotEqual(group, PushKeys.accessGroup)
     }
 
+    /// The push keys and the relay binding open only on this iPhone, after its first unlock: no
+    /// backup or transfer brings them to another phone.
+    func testPushKeysStayOnThisDevice() throws {
+        PushKeys.deleteAll()
+        defer {
+            PushKeys.deleteAll()
+            PushKeys.setBinding(nil)
+        }
+        let host = "chores.example.ts.net"
+        XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true))
+        XCTAssertTrue(PushKeys.setBinding(Data([0xab])))
+        var key: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                  kSecAttrAccount as String: PushKeys.account(host)]
+        if let group = PushKeys.accessGroup { key[kSecAttrAccessGroup as String] = group }
+        for (name, item) in [("the push key", key), ("the binding", PushKeys.bindingItem)] {
+            var lookup = item
+            lookup[kSecReturnAttributes as String] = true
+            var found: CFTypeRef?
+            XCTAssertEqual(SecItemCopyMatching(lookup as CFDictionary, &found), errSecSuccess, name)
+            XCTAssertEqual((found as? [String: Any])?[kSecAttrAccessible as String] as? String,
+                           kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String, name)
+        }
+    }
+
     /// Defaults that read empty, as at a launch prewarmed before the first unlock, are no
     /// sign of a new install: the binding stays, and goes untrusted, and no step reaches the
     /// relay, which would otherwise take a set with no app in it.
@@ -2603,13 +2635,14 @@ extension PushGrantTests {
         XCTAssertEqual(relay.requests.last?.method, "DELETE", "its grant was the phone's last, so its row goes")
     }
 
-    /// Two short sessions an hour apart, as a phone opened for a minute or two: the second's
-    /// first loaded read drops the key of a node missing from both.
+    /// Two short sessions an hour apart, as a phone opened for a minute or two, the first long
+    /// after the node was last listed: the hour runs from the first session's first read, and
+    /// the second's first loaded read drops the key of a node missing from both.
     func testTwoShortSessionsAnHourApartDrop() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
         _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        clock.pass(60)
+        clock.pass(2 * 3_600)
         await reads(registration, gone, [chores], clock, seconds: 170)
         XCTAssertNotNil(key(chores.host), "in the hold")
         clock.pass(3_600 - 170)
@@ -2625,7 +2658,7 @@ extension PushGrantTests {
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         await follow(registration, try pinStatus(), [chores], clock)
         clock.pass(3_600)
-        for status in [try pinStatus(backend: "Starting"), try pinStatus(inPoll: false), try pinStatus(suffix: "")] {
+        for status in [try pinStatus(backend: "Starting"), try pinStatus(inPoll: false)] {
             await follow(registration, status, [chores], clock)
             clock.pass(10)
         }
@@ -2635,28 +2668,33 @@ extension PushGrantTests {
         XCTAssertNil(key(chores.host), "the next loaded read")
     }
 
-    /// A false drop, its node listed again under the pinned ID, heals with no word to the
-    /// person. The read that lists it pins the node again, and a tap opens its page from then
-    /// on. The next registration, due at once, makes a fresh key and takes it to the
-    /// connector. Once the connector answers that its computer has Pilot Light, the relay's
-    /// set takes the fresh key's grant and the app's copies are asked for again, sealed to the
-    /// fresh key. Nothing is shown, and the app's switch stays as it was.
-    func testAFalseDropHealsUnseen() async throws {
+    /// An app whose key went comes back with a fresh one, with no word to the person, as a
+    /// false drop heals: its node listed again under the pinned ID. The drop takes the pin, the
+    /// read that lists the node pins it again, and a tap opens its page from then on. The next
+    /// registration, due at once, makes a fresh key and takes it to the connector. Once the
+    /// connector answers that its computer has Pilot Light, the relay's set takes the fresh
+    /// key's grant and the app's copies are asked for again, sealed to the fresh key. The app's
+    /// switch stays as it was.
+    func testAFreshKeyComesOnReturn() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores
         try await bind(registration)
         try await hearPilotLight(Self.guide, at: registration)
         let old = try XCTUnwrap(key(chores.host)), other = try grantHash(Self.guide.host, at: registration)
+        let defaults = UserDefaults(suiteName: #function)
+        func pins() throws -> [String: NodePins.Pin] {
+            try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(defaults?.data(forKey: PushRegistration.pinsKey)))
+        }
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         await follow(registration, try pinStatus(), [chores], clock)
         clock.pass(3_600)
         await follow(registration, try pinStatus(), [chores], clock)
         await settle(registration)
-        XCTAssertNil(key(chores.host), "the false drop")
+        XCTAssertNil(key(chores.host), "the drop")
         XCTAssertFalse(registration.hasPilotLight(chores.host))
+        XCTAssertNil(try pins()[chores.host], "the drop takes its pin")
         let healed = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         XCTAssertEqual(healed, [chores.host], "a tap opens its page from the read that lists it")
-        let pins = try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(UserDefaults(suiteName: #function)?.data(forKey: PushRegistration.pinsKey)))
-        XCTAssertEqual(pins[chores.host], NodePins.Pin(id: "n1"))
+        XCTAssertEqual(try pins()[chores.host], NodePins.Pin(id: "n1"))
         XCTAssertEqual(clock.wiped, [chores.host], "wiped once, by the drop")
         XCTAssertNil(key(chores.host), "no key until its registration")
         try await hearPilotLight(chores, at: registration)
@@ -2667,20 +2705,48 @@ extension PushGrantTests {
         XCTAssertEqual(registration.off, [], "its switch as it was")
     }
 
-    /// An app whose key went comes back with a fresh one: its node is pinned anew and its
-    /// next registration makes the key.
-    func testAFreshKeyComesOnReturn() async throws {
+    /// A forgotten app's hold goes with its key: a fresh key at the host days later, as a
+    /// guest's re-invite makes, outlasts one miss.
+    func testAForgottenAppLeavesNoHoldBehind() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores
-        let old = try XCTUnwrap(PushKeys.key(for: chores.host, owner: true, create: true))
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_600)
-        XCTAssertNil(key(chores.host))
-        XCTAssertNotNil(registration.due(chores), "due at once")
-        let fresh = try XCTUnwrap(key(chores.host))
-        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
-        let trusted = await follow(registration, try pinStatus(("chores", "n9")), [chores], clock)
-        XCTAssertEqual(trusted, [chores.host], "pinned at first sight")
-        XCTAssertEqual(key(chores.host)?.rawRepresentation, fresh.rawRepresentation)
+        await follow(registration, try pinStatus(), [chores], clock)
+        registration.forget(chores)
+        clock.pass(3 * 24 * 3_600)
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNotNil(key(chores.host), "one miss starts a hold of its own")
+        XCTAssertEqual(clock.wiped, [])
+    }
+
+    /// A key swept with its app gone, as a removal cut short leaves, takes its hold with it, as
+    /// `testAForgottenAppLeavesNoHoldBehind`.
+    func testASweptAppLeavesNoHoldBehind() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(), [chores], clock)
+        registration.sweep(keeping: [], memberships: [])
+        clock.pass(3 * 24 * 3_600)
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNotNil(key(chores.host), "one miss starts a hold of its own")
+    }
+
+    /// A clock set back between two misses starts the hold again from its time, so the drop
+    /// comes an hour after it.
+    func testAClockSetBackHoldsAnHourFromThen() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        _ = PushKeys.key(for: chores.host, owner: true, create: true)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(), [chores], clock)
+        clock.pass(-24 * 3_600)
+        await reads(registration, try pinStatus(), [chores], clock, seconds: 3_590)
+        XCTAssertNotNil(key(chores.host), "in the hold")
+        clock.pass(10)
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNil(key(chores.host), "an hour after the clock was set back")
     }
 
     /// A guest's app follows its own network's node, read through its membership: a node made
@@ -2750,7 +2816,7 @@ extension PushGrantTests {
         for (host, pinned) in [(chores.host, "n1"), (guide, nil)] {
             let delivered = UNMutableNotificationContent()
             delivered.userInfo = ["s": try sealedTap(host)]
-            let shown = PushRendering.content(for: delivered, keys: try keys(), seen: PushSeen(defaults: store), now: .now, node: node)
+            let shown = PushRendering.content(for: delivered, keys: try keys(), seen: PushSeen(file: FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(name).json")), now: .now, node: node)
             XCTAssertEqual(shown.userInfo["n"] as? String, pinned, host)
             let tap = PushRegistration.tap(of: shown.userInfo, remote: true, keys: try keys())
             XCTAssertEqual(tap, .app(host: host, path: "/today", sealed: try XCTUnwrap(delivered.userInfo["s"] as? String), node: pinned))

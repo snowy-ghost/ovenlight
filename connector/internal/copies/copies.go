@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -68,6 +70,11 @@ var ErrUnavailable = errors.New("the app isn't answering")
 // error: the app is down or hung for everyone, not failing one member.
 var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
+// ErrNoStartPage is the ErrUnavailable of a build the app answered, but not with the start
+// page the member opened, and that has no last answer for it: the app refused it within
+// refusalGrace, or failed it while answering other paths.
+var ErrNoStartPage = fmt.Errorf("%w: no answer to keep for the start page", ErrUnavailable)
+
 // ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
 // page the app refused or answered with something a copy can't keep, or who was deleted,
 // even while it waited: the member has no copy, and their last one goes.
@@ -102,8 +109,9 @@ type Entry struct {
 	Size    int64             `json:"size"`
 }
 
-// Fetch asks the app for path as the member, with the Accept they sent.
-type Fetch func(ctx context.Context, path, accept string) (*http.Response, error)
+// Fetch asks the app for path as the member, under host, the name the copy is built under,
+// with the Accept they sent.
+type Fetch func(ctx context.Context, host, path, accept string) (*http.Response, error)
 
 // member is one person's file: who they are, the paths they used and their last copy.
 type member struct {
@@ -119,7 +127,8 @@ type member struct {
 	pending  []string           // bodies the build under way wrote or found, which no copy names yet
 	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
-	stale    bool // the app was written to since the build under way or the last one began
+	stale    bool      // the app was written to since the build under way or the last one began
+	saved    *Manifest // the copy the member's file names, which a restart reads back
 }
 
 // Store holds one app's copies under dir: members/<SHA-256 of the user ID>.json, and the
@@ -133,6 +142,7 @@ type Store struct {
 	bodies  sync.RWMutex // taken next: shared to write a body, alone to collect or delete them
 	mu      sync.Mutex
 	members map[string]*member
+	removed map[string]*Manifest // the copy each file Keep couldn't remove names, by member, until a Keep removes it
 	loaded  bool
 	save    *time.Timer
 	deleted bool
@@ -163,7 +173,7 @@ func Open(dir string) *Store {
 // reading by that reading, which stops while macOS or Linux sleeps, so a laptop's 30 days
 // would otherwise be 30 days awake.
 func newStore(dir string) *Store {
-	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}}
+	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}, removed: map[string]*Manifest{}}
 }
 
 // Keepable reports whether a GET the connector passed to the app belongs in the member's
@@ -354,14 +364,23 @@ func (m *member) openedLately(now time.Time) bool {
 // and their last build made a copy (one that found none saved nil). It asks the app
 // nothing, and the member's file outlasts a restart.
 func (s *Store) Keeps(userID, host string) bool {
+	man := s.Saved(userID)
+	return man != nil && LandsInCopy(man.Entries, host)
+}
+
+// Saved is the member's copy as their last build made it, nil for none or once they
+// haven't opened the app within requestTTL. It asks the app nothing, and makes no member.
+func (s *Store) Saved(userID string) *Manifest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleted {
-		return false
+		return nil
 	}
 	s.loadLocked()
-	m := s.members[userID]
-	return m != nil && m.openedLately(s.Now()) && m.Manifest != nil && LandsInCopy(m.Manifest.Entries, host)
+	if m := s.members[userID]; m != nil && m.openedLately(s.Now()) {
+		return m.Manifest
+	}
+	return nil
 }
 
 // settle moves the times noted while the clock ran ahead back to now, so they age from
@@ -421,7 +440,7 @@ func trim(rs []Request, now time.Time) []Request {
 
 // Build returns the member's copy: the last one if it was made within Fresh, else one
 // made by asking the app, through fetch, for each path the member used. host is the
-// app's name, which a redirect must stay on, and whoami is what the member's whoami
+// app's name, which every fetch asks under and a redirect must stay on, and whoami is what the member's whoami
 // answers. A build runs on its own, so one whose caller gives up still finishes for the
 // next. One member's builds run one at a time, and a build that failed in the last
 // minute answers with its error rather than asking the app again.
@@ -617,20 +636,24 @@ type result struct {
 
 // replay asks the app for every path, a few at a time, within maxCopy and maxManifest. A
 // path that failed this time keeps its last answer, when the copy had one from the last
-// requestTTL. A path that's gone doesn't, since the member may no longer be allowed it.
-// The start page, once the member has opened it, is ErrNoCopy when it's gone and was
-// already refusedSince refusalGrace ago, and otherwise keeps its last answer as if it had
-// failed, which it reports as refused, as do the paths gone with it, since the refusal may
-// be a moment's. A build with nothing new and something failed is ErrUnavailable, or
-// ErrNoAnswer when no request got a response, so the member's last copy stays. It also
-// returns the paths the app answered, and the ones no longer worth asking.
+// requestTTL whose body is still on disk. A path that's gone doesn't, since the member may
+// no longer be allowed it. A start page too large for the whole budget is gone too. The
+// start page, once the member has opened it, is ErrNoCopy
+// when it's gone and was already refusedSince refusalGrace ago, and otherwise keeps its
+// last answer as if it had failed, which it reports as refused, as do the paths gone with
+// it, since the refusal may be a moment's. A build with nothing new and something
+// failed, or without the start page the member opened, not even its last answer, is
+// ErrUnavailable, or ErrNoAnswer when no request got a response, or ErrNoStartPage when
+// the app answered but not with the start page, so the member's last copy stays: no
+// phone shows a copy without its start page, so one would leave the phone the copy it
+// holds. It also returns the paths the app answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
 	var heard atomic.Bool
 	ask := fetch
-	fetch = func(ctx context.Context, path, accept string) (*http.Response, error) {
-		resp, err := ask(ctx, path, accept)
+	fetch = func(ctx context.Context, host, path, accept string) (*http.Response, error) {
+		resp, err := ask(ctx, host, path, accept)
 		if err == nil {
 			heard.Store(true)
 		}
@@ -644,7 +667,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	}
 	// keep is what the copy keeps of an answer or a failure, in turn: an answer past the
 	// budget, or whose body can't be written, failed, and a failed request keeps its last
-	// answer, if it's recent enough and the budget still holds it.
+	// answer, if it's recent enough, its body is still on disk and the budget holds it.
 	now := s.Now()
 	keep := func(i int, res result, body []byte) result {
 		if res.outcome == kept && !b.take(res.entry) {
@@ -653,8 +676,8 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			b.give(res.entry)
 			res = result{outcome: failed}
 		}
-		if res.outcome == failed {
-			if e, ok := last[requests[i].Path]; ok && now.Sub(requests[i].Answered) <= requestTTL && b.take(&e) {
+		if e, ok := last[requests[i].Path]; res.outcome == failed && ok && now.Sub(requests[i].Answered) <= requestTTL {
+			if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); err == nil && b.take(&e) {
 				res.entry = &e
 			}
 		}
@@ -666,6 +689,9 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
 	if start >= 0 {
 		res, body := fetchOne(ctx, requests[start], host, fetch)
+		if res.outcome == kept && (res.entry.weight() > b.left || res.entry.manifestSize() > b.manifest) {
+			res = result{outcome: gone} // past the whole budget, no copy can keep it
+		}
 		switch {
 		case res.outcome == gone && !requests[start].Opened:
 			// Never opened: this member's start page is elsewhere, and / goes like any path.
@@ -736,9 +762,13 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			}
 		}
 	}
-	if len(answered) == 0 && missed {
-		if !heard.Load() {
+	noStart := start >= 0 && requests[start].Opened && results[start].entry == nil
+	if len(answered) == 0 && missed || noStart {
+		switch {
+		case !heard.Load():
 			return nil, nil, nil, refused, ErrNoAnswer
+		case noStart && (refused || len(answered) > 0):
+			return nil, nil, nil, refused, ErrNoStartPage
 		}
 		return nil, nil, nil, refused, ErrUnavailable
 	}
@@ -772,7 +802,7 @@ func LandsInCopy(entries []Entry, host string) bool {
 func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	resp, err := fetch(ctx, r.Path, r.Accept)
+	resp, err := fetch(ctx, host, r.Path, r.Accept)
 	if err != nil {
 		return result{outcome: failed}, nil
 	}
@@ -905,19 +935,22 @@ func (s *Store) writeBody(m *member, hash string, body []byte) error {
 	return writeFile(path, body)
 }
 
-// writeFile writes a body: jsonfile.WriteFile, which tests replace to fail a write.
-var writeFile = jsonfile.WriteFile
+// writeFile writes a body and writeMember a member's file: jsonfile.WriteFile, which tests
+// replace to fail a write. removeMember is jsonfile.Remove, likewise.
+var writeFile, writeMember, removeMember = jsonfile.WriteFile, jsonfile.WriteFile, jsonfile.Remove
 
-// Body returns where the body with this hash is kept, if the member's current copy
-// names it: no member fetches another's answers by guessing their hash.
+// Body returns where the body with this hash is kept, if the member opened the app within
+// requestTTL, as Build and Keeps ask, and their current copy names it: no member fetches
+// another's answers by guessing their hash. It makes no member, as Keeps doesn't.
 func (s *Store) Body(userID, hash string) (string, bool) {
 	if !isHash(hash) {
 		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.memberLocked(userID)
-	if m == nil || m.Manifest == nil || !slices.ContainsFunc(m.Manifest.Entries, func(e Entry) bool { return e.Body == hash }) {
+	s.loadLocked()
+	m := s.members[userID]
+	if s.deleted || m == nil || !m.openedLately(s.Now()) || m.Manifest == nil || !slices.ContainsFunc(m.Manifest.Entries, func(e Entry) bool { return e.Body == hash }) {
 		return "", false
 	}
 	return filepath.Join(s.dir, "bodies", hash), true
@@ -935,7 +968,8 @@ func isHash(s string) bool {
 // stops, and keeps nothing. It also ages the others, whose devices may never ask again:
 // a member who hasn't opened the app for requestTTL goes, and of the rest, the paths not
 // seen for requestTTL and a copy made longer ago. A member whose build is under way is in
-// use, and left as it is.
+// use, and left as it is. A member file it can't remove keeps its copy's bodies, and the
+// next Keep tries again.
 func (s *Store) Keep(keep func(userID string) bool) {
 	s.files.Lock()
 	s.mu.Lock()
@@ -957,24 +991,84 @@ func (s *Store) Keep(keep func(userID string) bool) {
 				s.changedLocked(m)
 			}
 		}
-		if keep(id) && (m.building != nil || m.openedLately(now)) {
+		if keep(id) && (m.building != nil || m.openedLately(now) || m.forgotten()) {
 			continue
 		}
 		gone = append(gone, id)
 		delete(s.members, id)
+		s.removed[id] = m.saved
 		if m.stop != nil {
 			m.stop()
 		}
 	}
-	s.mu.Unlock()
-	for _, id := range gone {
-		jsonfile.Remove(s.memberPath(id))
+	for id := range s.removed {
+		if err := removeMember(s.memberPath(id)); err == nil || errors.Is(err, fs.ErrNotExist) {
+			delete(s.removed, id)
+		}
 	}
+	s.mu.Unlock()
 	s.files.Unlock()
 	if len(gone) > 0 || aged {
 		s.Flush() // first, as a build does, so no saved copy names a body that's gone
 		s.collect()
 	}
+}
+
+// Forget deletes the member's copy and paths, as Keep does, but keeps whether they opened
+// the start page and since when the app refuses it, which decide whether the copy their
+// phones hold goes (see replay). That record may be the moved device's alone (all of the
+// member's was, when it was their only device), so it tells their other devices at most
+// that one of theirs opened the start page, and when. They have no copy until they open
+// the app again. The member's file is replaced in one write, so a crash leaves the old
+// one or the new one, and a build under way keeps nothing. It returns the error of that
+// write, or of removing the file, which leaves the old one on disk until a later save.
+func (s *Store) Forget(userID string) error {
+	s.mu.Lock()
+	s.loadLocked()
+	m := s.members[userID]
+	i := -1
+	if m != nil {
+		i = slices.IndexFunc(m.Requests, func(r Request) bool { return r.Path == "/" && r.Opened })
+	}
+	if i < 0 {
+		s.mu.Unlock()
+		s.Keep(func(id string) bool { return id != userID })
+		s.files.Lock()
+		defer s.files.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, left := s.removed[userID]; !left {
+			return nil
+		}
+		err := removeMember(s.memberPath(userID)) // again, for its error
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			delete(s.removed, userID)
+			return nil
+		}
+		return err
+	}
+	r := m.Requests[i]
+	if m.stop != nil {
+		m.stop()
+	}
+	// The old member's saved copy stays named until the new file replaces it (see collect).
+	f := &member{UserID: userID, Requests: []Request{{Path: "/", Accept: r.Accept, Seen: r.Seen, Opened: true}},
+		RefusedSince: m.RefusedSince, saved: m.saved}
+	s.members[userID] = f
+	s.changedLocked(f)
+	s.mu.Unlock()
+	err := s.flush(userID)
+	s.collect()
+	return err
+}
+
+// forgotten is a member Forget left only their start page's record, who hasn't opened the
+// app since: Keep keeps them, as it doesn't a member who hasn't opened the app lately,
+// until the record ages out (see trim). So is a member whose only record is a 2xx GET of /
+// that no app page sent (Ovenlight's own, or a script's through the proxy), harmlessly,
+// since they have no copy.
+func (m *member) forgotten() bool {
+	return m.LastOpened.IsZero() && len(m.Requests) == 1 && m.Requests[0].Path == "/" && m.Requests[0].Opened
 }
 
 // Delete removes every copy of the app, for good: the app was unpublished.
@@ -1006,7 +1100,10 @@ func (s *Store) Delete() error {
 
 // Flush saves the members whose paths or copy changed. One that can't be saved is tried
 // again at the next save.
-func (s *Store) Flush() {
+func (s *Store) Flush() { s.flush("") }
+
+// flush is Flush, returning the error of writing userID's file, if any.
+func (s *Store) flush(userID string) (failed error) {
 	s.files.Lock()
 	defer s.files.Unlock()
 	s.mu.Lock()
@@ -1016,23 +1113,31 @@ func (s *Store) Flush() {
 	}
 	var changed []*member
 	var data [][]byte
+	var mans []*Manifest
 	for _, m := range s.members {
 		if !m.dirty {
 			continue
 		}
 		if b, err := json.Marshal(m); err == nil {
 			m.dirty = false
-			changed, data = append(changed, m), append(data, b)
+			changed, data, mans = append(changed, m), append(data, b), append(mans, m.Manifest)
 		}
 	}
 	s.mu.Unlock()
 	for i, m := range changed {
-		if jsonfile.WriteFile(s.memberPath(m.UserID), data[i]) != nil {
-			s.mu.Lock()
+		err := writeMember(s.memberPath(m.UserID), data[i])
+		s.mu.Lock()
+		if err != nil {
 			s.changedLocked(m)
-			s.mu.Unlock()
+		} else {
+			m.saved = mans[i]
+		}
+		s.mu.Unlock()
+		if err != nil && m.UserID == userID {
+			failed = err
 		}
 	}
+	return failed
 }
 
 func (s *Store) changedLocked(m *member) {
@@ -1056,7 +1161,8 @@ func (s *Store) memberLocked(userID string) *member {
 	s.loadLocked()
 	m := s.members[userID]
 	if m == nil {
-		m = &member{UserID: userID}
+		m = &member{UserID: userID, saved: s.removed[userID]} // the file Keep couldn't remove is theirs again
+		delete(s.removed, userID)
 		s.members[userID] = m
 	}
 	if m.settle(s.Now()) {
@@ -1079,13 +1185,14 @@ func (s *Store) loadLocked() {
 		if err != nil || json.Unmarshal(data, &m) != nil || m.UserID == "" || s.memberPath(m.UserID) != f {
 			continue
 		}
+		m.saved = m.Manifest
 		s.members[m.UserID] = &m
 	}
 }
 
-// collect deletes the bodies no member's copy names and no member's build under way
-// wrote, and the temporary member files a crash left mid-write. No body or member file
-// is written meanwhile.
+// collect deletes the bodies no member's copy names, in memory or in their file (one Keep
+// couldn't remove included), and no member's build under way wrote, and the temporary
+// member files a crash left mid-write. No body or member file is written meanwhile.
 func (s *Store) collect() {
 	s.files.Lock()
 	defer s.files.Unlock()
@@ -1098,14 +1205,18 @@ func (s *Store) collect() {
 	}
 	s.loadLocked()
 	named := map[string]bool{}
+	mans := slices.Collect(maps.Values(s.removed))
 	for _, m := range s.members {
 		for _, hash := range m.pending {
 			named[hash] = true
 		}
-		if m.Manifest == nil {
+		mans = append(mans, m.Manifest, m.saved)
+	}
+	for _, man := range mans {
+		if man == nil {
 			continue
 		}
-		for _, e := range m.Manifest.Entries {
+		for _, e := range man.Entries {
 			named[e.Body] = true
 		}
 	}

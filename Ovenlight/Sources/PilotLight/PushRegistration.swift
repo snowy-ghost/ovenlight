@@ -444,8 +444,9 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         // Only keys read say which slots are gone: a read that failed would drop every record.
         if let left = PushKeys.all() { ledger.keep(slots: Set(left.map { MailboxSeal.slot(for: $0.key.publicKey) })) }
-        // A host can have misses and no key left.
+        // A host can have misses and no key left, and a key read with no host leaves its pin.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
+        if pins.keys.contains(where: { !hosts.contains($0) }) { pins = pins.filter { hosts.contains($0.key) } }
         remember(notifies: notifies.intersection(hosts))
     }
 
@@ -465,6 +466,8 @@ final class PushRegistration: NSObject, ObservableObject {
         sent[host] = nil
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
+        // Nor a hold its key's node left (`NodePins`), which would drop a key made later at once.
+        if pins[host] != nil { pins[host] = nil }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         removeShown(of: host)
         // Nothing more goes to its connector, and the relay's next set leaves it out.
@@ -1157,7 +1160,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         // title, subtitle, body, the page a tap opens and "quiet" for one with no banner.
         if UserDefaults.standard.bool(forKey: "pushLog") {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all() ?? [],
-                                              seen: PushSeen(defaults: .standard), now: .now)
+                                              seen: PushSeen(), now: .now)
             let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all() ?? [])?.path ?? "",
                         shown.interruptionLevel == .passive ? "quiet" : ""].joined(separator: "\t") + "\n"
             SavedJSON.appendToDocuments(line, file: "push-log.txt")

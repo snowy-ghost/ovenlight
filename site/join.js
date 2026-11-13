@@ -19,16 +19,27 @@
   var onOpenHost = location.hostname === "open.ovenlight.app";
   var opensOnIPhone = onIPhone && !onOpenHost;
 
-  // A display label, as Ovenlight shows it: no control or format characters (Swift's
-  // controlCharacters, so no bidi overrides) except the joiners emoji and scripts such as
-  // Persian need (U+200C, U+200D) and the tags in flags like England's (U+E0020 to
-  // U+E007F), trimmed, at most 64 characters.
+  // A display label, as the iPhone shows one (InviteLink.label): no control or format
+  // characters (Swift's controlCharacters, so no bidi overrides) except the joiners emoji and
+  // scripts such as Persian need (U+200C, U+200D) and the tags in flags like England's
+  // (U+E0020 to U+E007F), a line or paragraph separator read as a space, trimmed, at most 64
+  // characters of at most 16 scalars each, and "" unless a character shows (not a default
+  // ignorable, format or white space character, nor the blank braille pattern U+2800).
   function label(text) {
-    var clean = (text || "").replace(/(?![\u200C\u200D\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").trim();
+    var scalars = Array.from((text || "").replace(/(?![\u200C\u200D\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").replace(/[\p{Zl}\p{Zp}]/gu, " "));
+    var clean = scalars.slice(0, 64 * 16).join("").trim();
+    // Without Intl.Segmenter, each code point counts as a character.
     var chars = typeof Intl.Segmenter === "function"
       ? Array.from(new Intl.Segmenter().segment(clean), function (part) { return part.segment; })
       : Array.from(clean);
-    return chars.slice(0, 64).join("");
+    var kept = "";
+    for (var i = 0; i < chars.length && i < 64; i++) {
+      var marks = Array.from(chars[i]);
+      kept += marks.slice(0, 16).join("");
+      // Cut short, a character can end in a joiner that would take in the next one.
+      if (marks.length > 16) break;
+    }
+    return /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}\u2800]/u.test(kept) ? kept : "";
   }
 
   var inviteLink = "";

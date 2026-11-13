@@ -113,8 +113,10 @@ data class LauncherState(
     /** The phone has no network (see [TailnetCore.online]). */
     val phoneOffline: Boolean = false,
     val memberships: List<Membership> = emptyList(),
-    /** Invites being accepted this session, by invite ID. */
-    val phases: Map<String, JoinPhase> = emptyMap(),
+    /** Invites being accepted this session. */
+    val phases: Map<JoinKey, JoinPhase> = emptyMap(),
+    /** What accepting an invite would do, as the join screen asks ([GuestManager.preflight]). */
+    val preflight: (InviteLink) -> Preflight = { Preflight.Ready },
     /** Apps whose tile says their computer is offline. */
     val offline: Set<UUID> = emptySet(),
     /** When the Keep Warm copy each offline app opens as was made. */
@@ -161,6 +163,9 @@ data class LauncherState(
     val ownerLockedOut: Boolean get() = ownerStatus?.isLockedOut == true
 
     val pendingInvites: List<InviteLink> get() = memberships.flatMap { m -> m.pendingClaims.map { it.invite } }
+
+    /** The app a pending invite is for when the phone already holds it, by the join screen's [preflight]. */
+    fun heldApp(invite: InviteLink): WebApp? = (preflight(invite) as? Preflight.AlreadyAdded)?.app
 
     companion object {
         /** [covered]: under a screen or an open app, as the iPhone's sheets and app keep its launcher unsaid (`LauncherView.statusSaid`). */
@@ -219,6 +224,8 @@ fun LauncherView(model: AppModel) {
             phoneOffline = !online,
             memberships = memberships,
             phases = phases,
+            // The join screen's question (JoinFlowView), so the banner and the screen agree on an app already here.
+            preflight = remember(apps, memberships, ownerEnabled, ownerStatus) { { invite: InviteLink -> model.guests.preflight(invite) } },
             offline = offline,
             copies = copies,
             iconRevisions = iconRevisions,
@@ -302,7 +309,7 @@ fun LauncherView(state: LauncherState) {
                         header = {
                             TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
                             PendingInvitesBanner(
-                                state.pendingInvites, state.phases, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
+                                state.pendingInvites, state.phases, held = state::heldApp, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                             state.pilotLightCard?.let { line -> PilotLightCardView(line, state) }

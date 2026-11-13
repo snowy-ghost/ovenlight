@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -211,6 +212,18 @@ func TestRemoveWaitsForAReader(t *testing.T) {
 	}
 }
 
+// A save over a folder fails at once, as on Unix, rather than waiting as for a file
+// another process holds, since no wait moves the folder.
+func TestWriteFileOverAFolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path, []byte("{}\n")); !errors.Is(err, syscall.EISDIR) {
+		t.Errorf("WriteFile over a folder: %v, want EISDIR", err)
+	}
+}
+
 // A temp file is owner-only from the moment it exists, though the directory it is made in
 // passes Everyone read access on to what it holds.
 func TestCreateTempIsPrivateFromTheStart(t *testing.T) {
@@ -280,6 +293,13 @@ func TestCheckFolderOf(t *testing.T) {
 		if want := dir + " is a folder " + who + " can write into"; who != "" && (err == nil || err.Error() != want) {
 			t.Errorf("%s: %v, want %s", sddl, err, want)
 		}
+	}
+	// No access list at all lets anyone do anything.
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckFolderOf(dir, -1); err == nil || err.Error() != dir+" has no access list, so anyone can write into it" || !errors.Is(err, ErrNotPrivate) {
+		t.Errorf("no access list: %v", err)
 	}
 	// Its owner can give themselves write at any time, so a folder another account owns is
 	// refused whatever its access list says.

@@ -368,7 +368,7 @@ class LauncherViewTests {
         show(
             LauncherState(
                 memberships = listOf(membership(joining, failed)),
-                phases = mapOf("i1" to JoinPhase.Joining, "i2" to JoinPhase.Failed(JoinError.Network)),
+                phases = mapOf(JoinKey(joining) to JoinPhase.Joining, JoinKey(failed) to JoinPhase.Failed(JoinError.Network)),
                 present = { presented += it },
             ),
         )
@@ -470,7 +470,7 @@ class LauncherViewTests {
         show(
             LauncherState(
                 memberships = listOf(membership(joining, failed, taken)),
-                phases = mapOf("i1" to JoinPhase.Joining, "i2" to JoinPhase.Failed(JoinError.Network), "i3" to JoinPhase.NameTaken("Sam")),
+                phases = mapOf(JoinKey(joining) to JoinPhase.Joining, JoinKey(failed) to JoinPhase.Failed(JoinError.Network), JoinKey(taken) to JoinPhase.NameTaken("Sam")),
             ),
         )
         fun live(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(text, substring = true)

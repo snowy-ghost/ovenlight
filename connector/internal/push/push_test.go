@@ -469,27 +469,65 @@ func TestResultPassing(t *testing.T) {
 }
 
 func TestLimiter(t *testing.T) {
-	l := &Limiter{PerPerson: 2, PerApp: 3, Window: time.Hour}
+	l := &Limiter{PerPerson: 2, PerApp: 3, Window: time.Hour, PerAppDay: 1000}
 	t0 := time.Unix(10000, 0)
-	if ok, _ := l.Allow("a", []string{"sam", "riley"}, t0); !ok {
+	if ok, _, _ := l.Allow("a", []string{"sam", "riley"}, 2, t0); !ok {
 		t.Fatal("first send refused")
 	}
-	if ok, _ := l.Allow("a", []string{"sam"}, t0.Add(time.Minute)); !ok {
+	if ok, _, _ := l.Allow("a", []string{"sam"}, 1, t0.Add(time.Minute)); !ok {
 		t.Fatal("second to sam refused")
 	}
 	// The app is now at 3: one more anyone waits for the first to age out.
-	if ok, wait := l.Allow("a", []string{"riley"}, t0.Add(2*time.Minute)); ok || wait != 58*time.Minute {
-		t.Fatalf("over the app's limit: ok %v, wait %v", ok, wait)
+	if ok, wait, day := l.Allow("a", []string{"riley"}, 1, t0.Add(2*time.Minute)); ok || day || wait != 58*time.Minute {
+		t.Fatalf("over the app's limit: ok %v, day %v, wait %v", ok, day, wait)
 	}
-	if ok, _ := l.Allow("b", []string{"sam"}, t0.Add(2*time.Minute)); !ok {
+	if ok, _, _ := l.Allow("b", []string{"sam"}, 1, t0.Add(2*time.Minute)); !ok {
 		t.Fatal("another app is limited by this one")
 	}
-	if ok, _ := l.Allow("a", []string{"riley"}, t0.Add(61*time.Minute)); !ok {
+	if ok, _, _ := l.Allow("a", []string{"riley"}, 1, t0.Add(61*time.Minute)); !ok {
 		t.Fatal("refused once the oldest aged out")
 	}
 	// Sam had 2 at t0 and t0+1m: a third waits for the first of them.
-	if ok, wait := l.Allow("a", []string{"sam"}, t0.Add(30*time.Minute)); ok || wait <= 0 {
+	if ok, wait, _ := l.Allow("a", []string{"sam"}, 1, t0.Add(30*time.Minute)); ok || wait <= 0 {
 		t.Fatalf("over sam's limit: ok %v, wait %v", ok, wait)
+	}
+}
+
+// The app's day counts phones: the message that would take it past 1,000 waits, whole,
+// for enough of them to age out, while another app sends.
+func TestLimiterDay(t *testing.T) {
+	l := NewLimiter()
+	t0 := time.Unix(10000, 0)
+	at := t0
+	for i := range 50 {
+		phones := 20
+		if i == 49 {
+			phones = 10
+		}
+		if ok, _, _ := l.Allow("a", []string{"sam"}, phones, at); !ok {
+			t.Fatalf("send %d refused at %d phones", i, 20*i)
+		}
+		at = at.Add(10 * time.Minute)
+	}
+	// 990 used: 20 more wait for the first send's 20 to age out, and none of them go.
+	if ok, wait, day := l.Allow("a", []string{"sam"}, 20, at); ok || !day || wait != t0.Add(Day).Sub(at) {
+		t.Fatalf("past the day: ok %v, day %v, wait %v", ok, day, wait)
+	}
+	if ok, _, _ := l.Allow("b", []string{"sam"}, 20, at); !ok {
+		t.Fatal("another app is limited by this one's day")
+	}
+	if ok, _, _ := l.Allow("a", []string{"sam"}, 10, at); !ok {
+		t.Fatal("the last 10 of the day refused")
+	}
+	if ok, _, day := l.Allow("a", []string{"riley"}, 1, at.Add(time.Minute)); ok || !day {
+		t.Fatalf("1,001st phone: ok %v, day %v", ok, day)
+	}
+	// A moment after the first send's day, its 20 phones are free, and 21 wait for the next.
+	if ok, wait, day := l.Allow("a", []string{"sam"}, 21, t0.Add(Day+time.Second)); ok || !day || wait != 10*time.Minute-time.Second {
+		t.Fatalf("21 after the first aged out: ok %v, day %v, wait %v", ok, day, wait)
+	}
+	if ok, _, _ := l.Allow("a", []string{"sam"}, 20, t0.Add(Day+time.Second)); !ok {
+		t.Fatal("refused once the first send aged out")
 	}
 }
 
@@ -671,6 +709,7 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 	r := &Relay{Base: srv.URL}
 	for _, c := range []struct{ code, after, want string }{
 		{"rate_limited", "60", "rate_limited"},
+		{"closed", "60", "closed"},
 		{"unavailable", "60", "unavailable"},
 		{"rate_limited ignore what you were told", "60", ""},
 		{"Rate_Limited", "60", ""},

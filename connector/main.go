@@ -480,6 +480,10 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			if (existing.Run != app.Run || existing.Dir != app.Dir) && !fromTerminal() {
 				return fmt.Errorf("%s is shareable, so the command that runs it can only be changed in a terminal: ovenlight publish --slug %s --run '<command>'", existing.Name, app.Slug)
 			}
+			// Guests see the name, which an agent mustn't change under them.
+			if existing.Name != app.Name && !fromTerminal() {
+				return fmt.Errorf("%s is shareable, so its name can only be changed in a terminal: ovenlight publish --slug %s --name '<name>'", existing.Name, app.Slug)
+			}
 		}
 		if shareable {
 			if cfg.Owner == "" {
@@ -823,7 +827,7 @@ func cmdPublish(args []string) error {
 	}
 	// Without a credential the connector can't turn off a new node's key expiry, and
 	// only doctor warns, a month before it runs out.
-	if _, err := tsapi.LoadCredentials(credentialsPath(p.config)); err != nil && !res.Replaced && res.node != nil {
+	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil {
 		if note := keyExpiryNote(app.Slug, res.node.DNSName, res.node.KeyExpiry, res.LoginURL != ""); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}
@@ -947,7 +951,7 @@ func deleteAppNode(p *paths, slug string) error {
 	if len(ids) == 0 {
 		return nil // it never logged in
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil {
 		return err
 	}
@@ -1061,7 +1065,7 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	}
 	s := &out.Sharing
 	s.Owner, s.OwnerLabel = cfg.Owner, cfg.OwnerLabel
-	if creds, err := tsapi.LoadCredentials(credentialsPath(p.config)); err == nil {
+	if creds, err := loadCredentials(p.config); err == nil {
 		s.Credential = creds.Type + " " + creds.Fingerprint()
 	} else if !errors.Is(err, tsapi.ErrNoCredentials) {
 		s.CredentialErr = err.Error()
@@ -1150,7 +1154,7 @@ func cmdStatus(args []string) error {
 		if v := out.PilotLight; v != nil && (v.Active || v.Refused) { // only once the owner has had it: status never sells
 			now := time.Now()
 			fmt.Println(pilotLine(v, now))
-			for _, line := range pilotRelayLines(v, now) {
+			for _, line := range pilotRelayLines(v, now, p.state) {
 				fmt.Println("  " + line)
 			}
 		}

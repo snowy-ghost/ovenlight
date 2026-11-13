@@ -503,7 +503,7 @@ class AppModel(context: Context) {
                 if (state == NodeState.Ready && sheet == RootSheet.Approve) router.sheet.value = null
             }
         }
-        scope.launch { lock.isLocked.collect { locked -> if (locked) pool.stopCapture() } }
+        pool.stopCaptureWhenLocked()
         // Which apps can be shared follows the owner's computers: ask again once the connection is
         // up, whenever a computer comes or goes, and as discovery adds or drops the owner's apps.
         scope.launch {
@@ -617,6 +617,8 @@ class Router(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     /** A sheet with work in it, which only a link's own hold lets go of. */
     private val holdsScreen: () -> Boolean = { false },
+    /** `ovenlight://open?app=<name>` opens an app: debug builds only (see [handle]). */
+    private val opensByName: Boolean = InviteLink.isDebugBuild,
 ) {
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
@@ -723,8 +725,8 @@ class Router(
         }
     }
 
-    /** Whether the join screen shows the invite with this ID. */
-    fun showsInvite(id: String): Boolean = (sheet.value as? RootSheet.Join)?.request?.invite?.getOrNull()?.invite == id
+    /** Whether the join screen shows this invite. */
+    fun showsInvite(key: JoinKey): Boolean = (sheet.value as? RootSheet.Join)?.request?.invite?.getOrNull()?.let { JoinKey(it) } == key
 
     /** Shows a sheet, closing the open app first. */
     fun present(sheet: RootSheet) {
@@ -794,8 +796,9 @@ class Router(
     }
 
     /**
-     * A link, whichever way it arrived: an invite, `ovenlight://open?app=<name>`, or a home screen
-     * shortcut's `ovenlight://open?id=<app ID>` (Android only, since names can change).
+     * A link, whichever way it arrived: an invite, a home screen shortcut's
+     * `ovenlight://open?id=<app ID>` (Android only, since names can change), or in a debug build
+     * `ovenlight://open?app=<name>`. Any app can send these links, and a name is easy to guess.
      */
     fun handle(url: URI) {
         if (InviteLink.isInvite(url)) {
@@ -807,14 +810,16 @@ class Router(
         val items = url.rawQuery?.split('&')?.map { it.split('=', limit = 2) } ?: return
         fun item(key: String) = items.firstOrNull { removingPercentEncoding(it[0]) == key }?.getOrNull(1)?.let(::removingPercentEncoding)
         val id = item("id")
-        val name = item("app")
-        pendingPage = null
-        waitingSince = null
-        pending = when {
+        val name = item("app")?.takeIf { opensByName }
+        val wanted: (WebApp) -> Boolean = when {
             id != null -> { app -> app.id.toString() == id }
             name != null -> { app -> sameName(app.name, name) }
+            // A link that opens nothing changes nothing: a notification's app still opens at its page.
             else -> return
         }
+        pendingPage = null
+        waitingSince = null
+        pending = wanted
         appsChanged(apps())
     }
 

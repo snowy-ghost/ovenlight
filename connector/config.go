@@ -117,6 +117,50 @@ func besideConfig(configPath, file string) string {
 	return filepath.Join(filepath.Dir(configPath), name+file)
 }
 
+// configFolderPrivate refuses a config folder that anyone but the owner (and on Windows,
+// SYSTEM and the Administrators) can write into, as stateFolderPrivate refuses the state
+// folder: they could rename commands.json away and put their own in its place, which the
+// connector runs as the owner. A folder not made yet holds nothing to run, so it passes
+// with missing set, and the caller refuses whatever it then reads there (madeAfterCheck).
+func configFolderPrivate(configPath string) (missing bool, err error) {
+	err = jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, configFolderError{fmt.Errorf("%w%s", err, configFolderAdvice)}
+	}
+	afterConfigCheck()
+	return err != nil, nil
+}
+
+// afterConfigCheck runs once configFolderPrivate has passed a folder, for a test to make
+// the folder then as another account could.
+var afterConfigCheck = func() {}
+
+// madeAfterCheck is the refusal of a file read from a config folder configFolderPrivate
+// found missing: whoever made the folder in between chose what is in it, perhaps another
+// account that can write into its parent. A folder the connector makes is there before
+// the load that reads it.
+func madeAfterCheck(configPath string) error {
+	return configFolderError{fmt.Errorf("%s appeared after the connector checked it%s", filepath.Dir(configPath), configFolderAdvice)}
+}
+
+// readyConfigFolder is each load's check of the config folder. The default one is made the
+// owner's alone first, as the state folder is, so no folder a default install has can be
+// refused. One named with --config may be a folder the person keeps open to others on
+// purpose, such as a project's, so it is only checked.
+func readyConfigFolder(configPath string) (missing bool, err error) {
+	if filepath.Clean(configPath) == filepath.Clean(defaultConfigPath()) {
+		ownFolder(filepath.Dir(configPath))
+	}
+	return configFolderPrivate(configPath)
+}
+
+// configFolderError is configFolderPrivate's refusal, which a release on trial rolls back on.
+type configFolderError struct{ error }
+
+func (e configFolderError) Unwrap() error { return e.error }
+
+const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
+
 // appCommand is an app's command and the directory it runs in, as the commands file
 // keeps them by slug.
 type appCommand struct {

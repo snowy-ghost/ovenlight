@@ -46,6 +46,37 @@ private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(
     return id
 }
 
+/// Runs `work` with the lock `CopyStore.shared` counts its fetches under held by another thread,
+/// as a delete elsewhere can hold it, so a copy opening meanwhile stays in its read. The lock goes
+/// when `work` ends, or earlier when `work` calls the `release` it's given. The thread lets go
+/// after 10 seconds all the same, which fails the test, so a hold that blocks `work` can't hang it.
+@MainActor
+func holdingTheStoresLock<T>(_ work: (_ release: () -> Void) async throws -> T) async rethrows -> T {
+    let held = DispatchSemaphore(value: 0), letGo = DispatchSemaphore(value: 0), gone = DispatchSemaphore(value: 0)
+    let timedOut = OSAllocatedUnfairLock(initialState: false)
+    let holder = Thread {
+        CopyStore.shared.holdingFetchCount {
+            held.signal()
+            if letGo.wait(timeout: .now() + 10) == .timedOut { timedOut.withLock { $0 = true } }
+        }
+        gone.signal()
+    }
+    // As the main thread, which waits for it.
+    holder.qualityOfService = .userInteractive
+    holder.start()
+    held.wait()
+    var holding = true
+    func release() {
+        guard holding else { return }
+        holding = false
+        letGo.signal()
+        gone.wait()
+        XCTAssertFalse(timedOut.withLock { $0 }, "the store's lock went before the test let it go")
+    }
+    defer { release() }
+    return try await work(release)
+}
+
 /// Runs `body` on a thread with the 512 KB stack of the threads Swift concurrency runs tasks on.
 private func onSmallStack(_ body: @escaping () -> Void) {
     let done = DispatchSemaphore(value: 0)
@@ -1609,6 +1640,8 @@ final class PageServer: @unchecked Sendable {
         var node: String?
         /// Kept by WebKit's cache for a while, where a load that may use it doesn't ask again.
         var cacheable = false
+        /// Sent as a download that never ends: 64 KB every 10 ms until the client goes.
+        var endless = false
     }
 
     private let listener: NWListener
@@ -1672,6 +1705,11 @@ final class PageServer: @unchecked Sendable {
         if let node = page?.node, let asked = request?.headers["ovenlight-node"], asked != node {
             page = Page(body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
         }
+        if page?.endless == true {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"export.csv\"\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8), completion: .idempotent)
+            return stream(on: connection)
+        }
         let body = Data((page?.body ?? "not found").utf8)
         let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
         let status = page == nil ? "404 Not Found" : page?.status ?? page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
@@ -1682,6 +1720,13 @@ final class PageServer: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
             connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+
+    private func stream(on connection: NWConnection) {
+        connection.send(content: Data(count: 64 << 10), completion: .contentProcessed { [self] error in
+            guard error == nil else { return connection.cancel() }
+            queue.asyncAfter(deadline: .now() + .milliseconds(10)) { self.stream(on: connection) }
+        })
     }
 }
 
@@ -1749,8 +1794,8 @@ final class TypingTests: XCTestCase {
 final class CoordinatorLoadTests: XCTestCase {
     private var windows: [UIWindow] = []
 
-    /// Ovenlight unlocked and in front, as for a person looking at its pages, whatever the test
-    /// host launched as: over saved data, it launches locked. The lock window comes with its
+    /// Ovenlight unlocked and in front, as for a person looking at its pages. The test host
+    /// launches unlocked (`OvenlightApp`'s lock skips it), but its lock window comes with its
     /// first screen, which may come after the first tests start.
     override func setUp() async throws {
         _ = await within(30) { OverlayPresenter.installed != nil }
@@ -2292,6 +2337,160 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(asked)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
+    }
+
+    /// A download the app's server redirects to another origin, at once or after a hop on its
+    /// own, stops being one: WebKit hands the redirect to the navigation policy as a page load,
+    /// never to the download's delegate, so the other server isn't asked by the download and no
+    /// file comes. Pins the WebKit behavior "downloads come only from its own origin" rests on.
+    func testADownloadRedirectedOffTheAppsOriginStops() async throws {
+        let elsewhere = try await PageServer(["/export.csv": .init(body: "a,b", attachment: true)])
+        defer { elsewhere.stop() }
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/r": .init(body: "", redirect: "http://localhost:\(elsewhere.port)/export.csv"),
+                                           "/hop": .init(body: "", redirect: "/r")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        for (count, path) in ["/r", "/hop"].enumerated() {
+            _ = try await webView.evaluateJavaScript("""
+                { const a = document.createElement('a'); a.href = '\(path)'; a.download = ''; document.body.append(a); a.click() }; 1
+                """)
+            let asked = await within { server.requests(to: "/r") == count + 1 }
+            XCTAssertTrue(asked, "\(path): the download didn't start")
+            let ended = await within { !coordinator.isDownloading }
+            XCTAssertTrue(ended, "\(path): the download ran on")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(elsewhere.requests(to: "/export.csv"), 0, "\(path): the redirect was followed")
+            XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "\(path): another origin's file came as the app's")
+        }
+    }
+
+    /// A download the app's server redirects on its own origin reaches the download's redirect
+    /// check, which lets it through: the file comes.
+    func testADownloadRedirectedOnTheAppsOriginComes() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/same": .init(body: "", redirect: "/export.csv"),
+                                           "/export.csv": .init(body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/same'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its share sheet fully up, so the teardown can take it down.
+        let came = await within {
+            pool.waitingDownloads[app.id]?.map(\.lastPathComponent) == ["export.csv"]
+                && (top.presentedViewController as? ShareSheet)?.isBeingPresented == false
+        }
+        XCTAssertTrue(came, "the redirected file didn't come")
+        XCTAssertEqual(server.requests(to: "/export.csv"), 1)
+    }
+
+    /// A download stops, and its file goes, before the phone's free space would fall under the
+    /// floor: an app's server can send without end, and nothing on screen shows a download
+    /// running. One whose stated size would cross it writes nothing.
+    func testADownloadStopsBeforeThePhoneFills() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 1, body: "a,b", attachment: true),
+                                           "/endless.csv": .init(body: "", endless: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        var free = DownloadPolicy.freeSpaceFloor + 2
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { free }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let folders = { Set((try? FileManager.default.contentsOfDirectory(atPath: DownloadPolicy.directory.path)) ?? []) }
+        let before = folders()
+        // Three bytes stated, with two to spare over the floor.
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(coordinator.isDownloading)
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a download went under the floor")
+        XCTAssertEqual(folders(), before, "it wrote a file")
+        // Counted afresh, so a file the first one left can't fail what follows.
+        let beforeEndless = folders()
+        free = 1 << 40
+        _ = try await webView.evaluateJavaScript("location.href = '/endless.csv'; 1")
+        let writing = await within { coordinator.isDownloading && folders().count == beforeEndless.count + 1 }
+        XCTAssertTrue(writing, "the endless download didn't start")
+        free = DownloadPolicy.freeSpaceFloor - 1
+        let stopped = await within(5) { !coordinator.isDownloading }
+        XCTAssertTrue(stopped, "the download ran on under the floor")
+        let gone = await within { folders() == beforeEndless }
+        XCTAssertTrue(gone, "its file stayed")
+    }
+
+    /// A download that ends with the phone's free space under the floor, between the checks
+    /// at each megabyte, is dropped as it finishes, as on Android, and the person who started
+    /// it hears it didn't make it.
+    func testADownloadThatEndsUnderTheFloorIsDropped() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 1, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        var free: Int64 = 1 << 40
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { free }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let folders = { Set((try? FileManager.default.contentsOfDirectory(atPath: DownloadPolicy.directory.path)) ?? []) }
+        let before = folders()
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/export.csv'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        // Its head is in and its folder made; its three bytes come a second later.
+        let writing = await within { coordinator.isDownloading && folders().count == before.count + 1 }
+        XCTAssertTrue(writing, "the download didn't start")
+        free = DownloadPolicy.freeSpaceFloor - 1
+        let ended = await within(5) { !coordinator.isDownloading }
+        XCTAssertTrue(ended, "the download ran on")
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a file that ended under the floor was offered")
+        XCTAssertEqual(folders(), before, "its file stayed")
+        XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv"))
     }
 
     /// The page's own share sheet is no cover: a burst's later files come while the sheet for
@@ -4080,11 +4279,15 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(started)
         defer { node.front.stop() }
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let first = Task { await session.open(appName: app.name) }
-        await Task.yield()
-        // An hour on, when a new copy is due.
-        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
-        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+        // The store's lock keeps the open reading the copy while the fetch is tried.
+        let first = await holdingTheStoresLock { _ in
+            let first = Task { await session.open(appName: app.name) }
+            await Task.yield()
+            // An hour on, when a new copy is due.
+            KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
+            XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+            return first
+        }
         let opened = await first.value
         XCTAssertNotNil(opened)
         session.close()
@@ -4094,8 +4297,10 @@ final class KeepWarmSessionTests: XCTestCase {
     /// front deletes no copy a page is showing.
     func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
         let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        let now = Date.now
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: now.addingTimeInterval(1 - CopyStore.maxAge))
+        // A minute short of its age as the open reads it, by the clock: the copy file keeps
+        // whole seconds, so a second short could be past it by then. Past it a minute on.
+        let aged = Date.now.addingTimeInterval(61)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: aged.addingTimeInterval(-1 - CopyStore.maxAge))
         defer { CopyStore.shared.remove(app.dataStoreID) }
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
         let started = await node.front.ensureRunning()
@@ -4104,13 +4309,13 @@ final class KeepWarmSessionTests: XCTestCase {
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened)
-        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        CopyStore.shared.warm(now: aged)
         XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
         session.close()
         // The count of fetches falls off the main actor (see `stopShowing`).
         var gone = false
         for _ in 0..<50 where !gone {
-            CopyStore.shared.warm(now: now.addingTimeInterval(2))
+            CopyStore.shared.warm(now: aged)
             gone = !CopyStore.shared.exists(app.dataStoreID)
             if !gone { try await Task.sleep(for: .milliseconds(100)) }
         }
@@ -4650,14 +4855,18 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { node.front.stop() }
         let dropped = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let replacement = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opening = Task { await dropped.open(appName: app.name) }
-        await Task.yield()
-        dropped.close()
+        // The store's lock keeps the first open reading the copy until its view is dropped.
+        let opening = await holdingTheStoresLock { _ in
+            let opening = Task { await dropped.open(appName: app.name) }
+            await Task.yield()
+            dropped.close()
+            return opening
+        }
         let made = await replacement.open(appName: app.name)
         XCTAssertNotNil(made)
         replacement.route()
-        // As the dropped view's coordinator does with an open that ends after it stopped.
-        if await opening.value != nil { dropped.close() }
+        let droppedMade = await opening.value
+        XCTAssertNil(droppedMade, "the dropped view's open came to something")
         KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
         let browser = Browser(proxy: try XCTUnwrap(node.front.configuration(for: app.id)))
@@ -5300,25 +5509,25 @@ final class StarterCopyTests: XCTestCase {
         let first = invite(), second = invite()
         await guests.accept(first)
         await guests.accept(second)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
-        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first))
+        XCTAssertEqual(guests.membershipID(for: second), membershipID)
         let storeID = try saveCopy(recipeBox, in: .shared)
         defer { CopyStore.shared.remove(storeID) }
         registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID, sharedBy: "Riley",
                            dataStoreID: storeID, starterExpires: .now - 1, starterInvite: first.invite)
-        XCTAssertEqual(guests.starterApp(for: first.invite)?.dataStoreID, storeID)
+        XCTAssertEqual(guests.starterApp(for: first)?.dataStoreID, storeID)
 
         // The second invite's claim lands, as its join adds it, and the app's first live load
         // brings it a copy.
         let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
                                                    sharedBy: "Riley"))
-        XCTAssertNil(guests.starterApp(for: first.invite))
+        XCTAssertNil(guests.starterApp(for: first))
         let liveStore = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
         defer { CopyStore.shared.remove(liveStore) }
         await guests.resumePending()
         XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore), "the first invite's expiry took the app's copy")
-        XCTAssertNotNil(guests.membershipID(for: first.invite), "the first invite went before its withdrawal")
-        await guests.cancel(first.invite)
+        XCTAssertNotNil(guests.membershipID(for: first), "the first invite went before its withdrawal")
+        await guests.cancel(first)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "withdrawing the first invite took the app")
         XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore))
         await guests.leave(membershipID)
@@ -5338,7 +5547,7 @@ final class StarterCopyTests: XCTestCase {
         NetworkPath.shared.pretend(satisfied: false)
         await guests.accept(link)
         NetworkPath.shared.pretend(satisfied: true)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: link.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: link))
         addTeardownBlock { @MainActor in await guests.leave(membershipID) }
         NodeManager.shared.memberships.update(membershipID) { membership in
             for index in membership.pendingClaims.indices { membership.pendingClaims[index].registeredNode = true }
@@ -5375,7 +5584,7 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: store.root.path)) ?? [], [], "the starter's copy was kept")
 
         await guests.openStarter(link.invite, in: membershipID, status: status(listing: appHost))
-        let starter = try XCTUnwrap(guests.starterApp(for: link.invite), "the starter for a listed host didn't open")
+        let starter = try XCTUnwrap(guests.starterApp(for: link), "the starter for a listed host didn't open")
         XCTAssertNotNil(store.copy(for: starter.dataStoreID))
     }
 
@@ -5415,6 +5624,34 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
+    /// Stopping sharing deletes the app's website data store, and the copy kept with it, at once.
+    func testRemovingASharedAppDeletesItsDataStore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1", sharedBy: "Riley"))
+        let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: appHost, .path: "/", .name: "session", .value: "1"]))
+        _ = WKWebsiteDataStore.default()
+        await WKWebsiteDataStore(forIdentifier: storeID).httpCookieStore.setCookie(cookie)
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        let before = await stores()
+        XCTAssertTrue(before.contains(storeID))
+        await registry.remove(app.id)
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
+        // WebKit may still list a store for a moment after removing it.
+        var after = await stores()
+        for _ in 0..<100 where after.contains(storeID) {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it")
+    }
+
     /// Clear App Data keeps the app and its notification key, so the computer takes this
     /// iPhone for the same person: the record moves to the new store, and the old one goes.
     func testClearingAnAppsDataKeepsItsPersonRecord() async throws {
@@ -5430,6 +5667,7 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNotEqual(newID, storeID)
         XCTAssertEqual(CopyStore.shared.person(of: newID), "guest:p-annie", "a mailbox copy for Sam would come in")
         XCTAssertNil(CopyStore.shared.person(of: storeID))
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived the data it was cleared with")
     }
 
     /// Removing a starter app withdraws its invite, so its claim can't open it again.
@@ -5440,12 +5678,12 @@ final class StarterCopyTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         let waiting = invite()
         await guests.accept(waiting)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: waiting.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: waiting))
         let starter = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
                                                        sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600,
                                                        starterInvite: waiting.invite))
         await guests.remove(starter)
-        XCTAssertNil(guests.membershipID(for: waiting.invite), "its claim still waits, to open the starter again")
+        XCTAssertNil(guests.membershipID(for: waiting), "its claim still waits, to open the starter again")
         await guests.resumePending()
         XCTAssertFalse(registry.apps.contains { $0.membershipID == membershipID })
         await NodeManager.shared.removeGuest(membershipID)

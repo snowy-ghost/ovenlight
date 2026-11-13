@@ -33,12 +33,15 @@ PATCH_DIR=scripts/libtailscale
 NOTICES=THIRD_PARTY_NOTICES.txt
 
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
-# the stamp below wouldn't show, as for the connector's release. Only the caches stay where
-# that file puts them.
-GOCACHE="$(go env GOCACHE)"
-GOMODCACHE="$(go env GOMODCACHE)"
-export GOCACHE GOMODCACHE GOENV=off GOWORK=off
-unset GOFLAGS
+# the stamp below wouldn't show, as for the connector's release. Nor does the shell's module
+# proxy or checksum database: every module and toolchain comes through Go's default proxy and
+# is checked against sum.golang.org. Nor do its cgo flags, which the clang wrappers don't need.
+# Only the caches stay where that file puts them, read with the local go so that nothing is
+# fetched before these are set.
+GOCACHE="$(GOTOOLCHAIN=local go env GOCACHE)"
+GOMODCACHE="$(GOTOOLCHAIN=local go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+unset GOFLAGS GONOSUMDB GOPRIVATE GONOPROXY GOINSECURE CGO_CFLAGS CGO_CPPFLAGS CGO_CXXFLAGS CGO_LDFLAGS
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # The tailscale.com it builds against, in place of libtailscale's own: the one

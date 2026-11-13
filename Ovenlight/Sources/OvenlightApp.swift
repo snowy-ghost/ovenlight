@@ -14,7 +14,9 @@ struct OvenlightApp: App {
         SavedJSON.keepOutOfBackups()
         let registry = AppRegistry()
         _registry = StateObject(wrappedValue: registry)
-        let lock = LockManager { Self.hasSavedData() }
+        // Not in the test host, where the tests' saved data would lock it at launch, and the
+        // unlock's Face ID would leave the scene inactive under whichever test is running.
+        let lock = LockManager { !NodeManager.isRunningTests && Self.hasSavedData() }
         _lock = StateObject(wrappedValue: lock)
         let router = Router(isLocked: { [weak lock] in lock?.holdsLinks ?? true }, apps: { [weak registry] in registry?.apps ?? [] })
         _router = StateObject(wrappedValue: router)
@@ -284,6 +286,14 @@ final class Router: ObservableObject {
         }
     }
 
+    /// `ovenlight://open?app=NAME` opens the app of that name, for the simulator and UI tests,
+    /// in Debug builds only. In Release it does what any other `ovenlight://` link does: nothing.
+    #if DEBUG
+    static var opensAppsByName = true
+    #else
+    static let opensAppsByName = false
+    #endif
+
     func handle(_ url: URL) {
         guard holds.isEmpty else {
             held = { [weak self] in self?.handle(url) }
@@ -294,7 +304,7 @@ final class Router: ObservableObject {
             present(.join(JoinRequest(url: url)))
             return
         }
-        guard scheme == InviteLink.scheme, url.host?.lowercased() == "open",
+        guard Self.opensAppsByName, scheme == InviteLink.scheme, url.host?.lowercased() == "open",
               let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
         pendingName = name
@@ -554,6 +564,7 @@ struct RootView: View {
         }
         .onChange(of: lock.isLocked) { _, locked in
             overlay.update(isLocked: locked, isActive: Self.countsAsActive(scenePhase))
+            // Again after the overlay locks: a grant that landed before it knew is stopped here.
             if locked { WebViewPool.shared.stopCapture() }
             WebViewPool.shared.setMediaSuspended(locked)
             // Only the page on top shows its files. One a pending link opens shows them as it

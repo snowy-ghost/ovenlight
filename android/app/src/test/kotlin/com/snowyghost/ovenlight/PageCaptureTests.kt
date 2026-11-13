@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import java.net.URI
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -330,6 +331,31 @@ class PageCaptureTests {
         capturing = false
         advanceTimeBy(PageCapture.STOP_WAIT_MILLIS)
         assertEquals("let go within the wait, it stays", 1, destroyed)
+    }
+
+    /**
+     * Locking stops every page's microphone and camera as Ovenlight's own stop, so a page on
+     * screen that holds on still goes. An unlock stops nothing.
+     */
+    @Test
+    fun testLockingStopsEveryPagesCapture() = runTest {
+        val pages = listOf(capture(), capture())
+        pages.first().onPermissionRequest(Request(own, audio))
+        capturing = true
+        val stopped = mutableListOf<Int>()
+        pages.forEachIndexed { i, page -> page.capturing { stopped += i } }
+        val isLocked = MutableStateFlow(false)
+        WebViewPool.stopCaptureWhenLocked(backgroundScope, isLocked) { pages }
+        runCurrent()
+        assertEquals(emptyList<Int>(), stopped)
+        isLocked.value = true
+        runCurrent()
+        assertEquals("each page's tracks stop", listOf(0, 1), stopped)
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS + 1)
+        assertEquals("the page on screen that holds on goes", 1, destroyed)
+        isLocked.value = false
+        runCurrent()
+        assertEquals("an unlock stopped capture", listOf(0, 1), stopped)
     }
 
     /** A page granted only the microphone holds no camera, so one held after the stop isn't its. */

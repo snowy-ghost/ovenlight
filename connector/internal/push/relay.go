@@ -58,6 +58,7 @@ const (
 const (
 	CodeNotSubscribed     = "not_subscribed"
 	CodeTooManyConnectors = "too_many_connectors"
+	CodeClosed            = "closed" // support closed the purchase to every connector but those it named
 	CodeRateLimited       = "rate_limited"
 	CodeStale             = "stale"
 	CodeOverQuota         = "over_quota"
@@ -67,7 +68,7 @@ const (
 )
 
 // relayCodes are every code the relay sends: those above, and those the connector only shows.
-var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
+var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeClosed, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
 	"bad_request", "not_found", "unavailable"}
 
 // Error is the relay's refusal.
@@ -100,12 +101,12 @@ type Relay struct {
 	// Hold, when set, answers a request under proof in the relay's place: an error it
 	// returns, the request returns without sending anything. A check-in or a stop it
 	// never answers: their caller holds them itself, as a watch the relay may hold for
-	// the computer needs them to reach it. The connector's askRenewal sends with no Hold,
-	// asking hourly within its refusedWhile under a purchase Hold would answer.
+	// the computer needs them to reach it.
 	Hold func(proof string) error
 	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
-	// Dated, when set, takes the relay's time as each answer's Date header puts it.
+	// Dated, when set, takes the relay's time as each answer's Date header puts it, zero
+	// when it carries none.
 	Dated func(time.Time)
 	// Pass, when set, gives the pass a check-in or stop under proof carries, "" for none:
 	// the one the relay last answered for its purchase (Beat.Pass), which counts it in that
@@ -265,7 +266,8 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	defer resp.Body.Close()
-	if date, err := http.ParseTime(resp.Header.Get("Date")); err == nil && r.Dated != nil {
+	if r.Dated != nil {
+		date, _ := http.ParseTime(resp.Header.Get("Date")) // zero when it carries none
 		r.Dated(date)
 	}
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, max))

@@ -342,8 +342,18 @@ func TestSetupSharingRestoreBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
+	edited := string(f.Policy) + "// Alex's hand edit\n"
+	f.SetPolicy([]byte(edited))
 	if err := run.restore(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	// The policy it replaced is kept beside the backups, where --rollback doesn't pick it.
+	kept, _ := filepath.Glob(filepath.Join(backupDir(run.stateDir), "*.replaced"))
+	if len(kept) != 1 || mustRead(t, kept[0]) != edited || !strings.Contains(out.String(), kept[0]) {
+		t.Errorf("the replaced policy isn't kept (%v):\n%s", kept, out)
+	}
+	if _, body, _ := latestBackup(run.stateDir); string(body) != defaultPolicy {
+		t.Errorf("the latest backup is now:\n%s", body)
 	}
 	if want := "It removes the grants of coach, so guests can't open them, and a guest's phone that still reaches another of your apps deletes them after about three minutes.\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("restore doesn't name the apps it removes:\n%s", out)
@@ -394,6 +404,25 @@ func TestSetupSharingRestoreRefusesWhatGuestsWouldReach(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	if string(f.Policy) != applied || !strings.Contains(out.String(), `acls rule 1 lets "*" reach ["*:*"]`) {
+		t.Errorf("restore output:\n%s", out)
+	}
+}
+
+// A backup with neither acls nor grants may be Tailscale's allow-all default, so --rollback
+// won't restore it while a guest is on the tailnet.
+func TestRestoreRefusesABackupWithoutRules(t *testing.T) {
+	f, run, out := setupFixture(t, "yes\n")
+	pending, err := saveBackup(run.stateDir, []byte(`{"ssh": []}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepBackup(pending)
+	f.Devices = append(f.Devices, tsapi.Device{NodeID: "nSam", Name: "sam.tail1.ts.net", Hostname: "sam", Tags: []string{policy.GuestTag("coach")}})
+	if err := run.restore(t.Context()); !errors.Is(err, errRefused) {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if string(f.Policy) != defaultPolicy || !strings.Contains(out.String(), "neither acls nor grants") ||
+		!strings.Contains(out.String(), policy.AllowAllGrant) || strings.Contains(out.String(), "the backup's rules") {
 		t.Errorf("restore output:\n%s", out)
 	}
 }
@@ -455,6 +484,28 @@ func TestChooseOwner(t *testing.T) {
 	two := &controlReply{Apps: []NodeStatus{{NodeUser: "a@example.com"}, {NodeUser: "b@example.com"}}}
 	if _, _, err := chooseOwner("", "", &Config{}, two); err == nil {
 		t.Error("two node users should need --owner")
+	}
+}
+
+// The label guests see follows the rules of every name the owner types. One saved before
+// the rule is kept as it is, and doctor names it.
+func TestOwnerLabelFollowsTheNameRules(t *testing.T) {
+	cfg := &Config{Owner: "me@example.com"}
+	for _, bad := range []string{"\u3164", "\u2800\u2800", "\u200b", "=?utf-8?q?Sam?=", "-Sam", "Sa\u202em", strings.Repeat("a", 65)} {
+		if _, _, err := chooseOwner("", bad, cfg, nil); err == nil || !strings.Contains(err.Error(), "--owner-label") {
+			t.Errorf("label %q: err = %v", bad, err)
+		}
+	}
+	if _, label, err := chooseOwner("", "Sam \U0001F469\u200d\U0001F373", cfg, nil); err != nil || label != "Sam \U0001F469\u200d\U0001F373" {
+		t.Errorf("a label with an emoji: %q %v", label, err)
+	}
+	saved := &Config{Owner: "me@example.com", OwnerLabel: "\u3164"}
+	if _, label, err := chooseOwner("", "", saved, nil); err != nil || label != "\u3164" {
+		t.Errorf("a saved label: %q %v", label, err)
+	}
+	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil), "sharing-owner-label")
+	if c.Status != statusWarn || !strings.Contains(c.Message, "no visible characters") || !strings.Contains(c.Fix, "--owner-label") {
+		t.Errorf("doctor: %+v", c)
 	}
 }
 
@@ -730,6 +781,7 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 		t.Errorf("the state of a node still in the tailnet: %v", err)
 	}
 
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -787,6 +839,7 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 	}
 
 	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: run.stateDir}
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}

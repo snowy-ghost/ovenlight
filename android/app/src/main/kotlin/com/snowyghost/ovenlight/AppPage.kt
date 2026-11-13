@@ -1193,8 +1193,7 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        val touched = view.lastTouch?.let { SystemClock.elapsedRealtime() - it < TOUCH_WINDOW_MILLIS } == true
-        if (!touched && !isActing(view)) return
+        if (!view.touched() && !isActing(view)) return
         mutableRefusedWrites.value += 1
     }
 
@@ -1342,7 +1341,10 @@ class AppPage(
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (request.isForMainFrame) mainFrameRequest = withoutFragment(request.url.toString()) to request.method
+            if (request.isForMainFrame) {
+                mainFrameRequest = withoutFragment(request.url.toString()) to request.method
+                edges.mainFrameRequested(request)
+            }
             return emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
         }
 
@@ -1588,7 +1590,7 @@ class AppPage(
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds
 
-        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]), or a link for Claude goes to Claude's app ([handsToClaude]). */
+        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]), and after their tap or key a trip to another site opens unasked (PageEdges.trip), Claude's app included ([handsToClaude]). */
         internal const val TOUCH_WINDOW_MILLIS = 10_000L
 
         /**

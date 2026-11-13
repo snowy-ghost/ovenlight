@@ -59,6 +59,9 @@ WIN_PROFILE=snowyghost/ovenlight
 # build machine's macOS. Flags rather than MACOSX_DEPLOYMENT_TARGET: the build cache keys
 # on them, so cached objects built for another target aren't reused.
 MACOS_MIN=13.0
+# The toolchain cgo, lipo and notarytool run from, the same as sign-connector.sh's on the Air
+# whatever Xcode either Mac selects, so both builds match.
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 
 unsigned=false
 outdir=
@@ -247,8 +250,8 @@ EOF
 }
 
 # build <binary> <env>...: go build in that environment and no other. A dry run writes a
-# stand-in instead, which holds release_keys as the binary embeds it, and the connector's
-# tree, so a build of another tree has other bytes.
+# stand-in instead, which holds release_keys as the binary embeds it, the connector's tree and
+# the clang cgo would use, so a build of another tree or toolchain has other bytes.
 build() {
   local out="$1"
   shift
@@ -256,6 +259,7 @@ build() {
     { printf '#!/bin/sh\n# A dry run'"'"'s stand-in for ovenlight %s, with its release keys:\n' "$version"
       sed 's/^/# /' "$conn/release_keys"
       printf '# tree %s\n' "$(git -C "$root" rev-parse HEAD:connector)"
+      printf '# clang %s\n' "$(xcrun -f clang)"
       printf 'echo %s\n' "$version"; } > "$out"
     chmod +x "$out"
     return

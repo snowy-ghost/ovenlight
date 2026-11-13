@@ -76,9 +76,9 @@ type daemon struct {
 	exits     chan string
 	exitBegun atomic.Bool  // set by exit: the updater does nothing more
 	calls     atomic.Int32 // control requests being answered
-	// lastRequest is when a request through an app node, the admin API or the control
-	// socket last started or ended, in Unix nanoseconds, and openRequests counts those not
-	// yet ended: the updater swaps at a quiet moment.
+	// lastRequest is when an admitted request through an app node, the admin API or the
+	// control socket last started or ended, in Unix nanoseconds, and openRequests counts
+	// those not yet ended: the updater swaps at a quiet moment.
 	lastRequest  atomic.Int64
 	openRequests atomic.Int32
 }
@@ -123,10 +123,9 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
-	ownStateFolder(stateDir)
 	// The check reads the owner and the access list, which the label leaves alone, so it
 	// comes first and a refused folder is never labeled.
-	if err := stateFolderPrivate(stateDir); err != nil {
+	if err := readyStateFolder(stateDir); err != nil {
 		return err
 	}
 	if err := labelStateDir(stateDir); err != nil {
@@ -180,18 +179,13 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	}
 	// Reloads run beside the signal loop, so SIGTERM never waits for one to finish
 	// starting every node; opMu keeps them in order.
-	reload := func(what string) {
-		if err := d.reload(); err != nil {
-			log.Printf("%s: %v", what, err)
-		}
-	}
-	go reload("config")
+	go d.reloadLogged("config")
 	for {
 		restart := false
 		select {
 		case sig := <-signals:
 			if sig == syscall.SIGHUP {
-				go reload("reload")
+				go d.reloadLogged("reload")
 				continue
 			}
 			log.Printf("%v: shutting down", sig)
@@ -291,16 +285,19 @@ func lockStateDir(stateDir string) (*os.File, error) {
 	return lock, nil
 }
 
-// shutdown closes every node and stops the apps' processes. It takes opMu first, as the
-// other mutators do, so it waits for a reload or conversion that is still starting a node.
+// shutdown stops the apps' processes and closes every node. It stops the processes first,
+// without waiting for the last check-in or opMu: launchd kills the connector 5 seconds
+// after its SIGTERM, and the apps, in process groups of their own, would outlive it (see
+// stopGrace). The supervisors' own lock keeps a reload from starting any after that. It
+// takes opMu for the nodes, as the other mutators do, so it waits for a reload or
+// conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
-	d.procs.halt()
+	var procs sync.WaitGroup
+	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
-	var procs sync.WaitGroup
-	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.mu.Lock()
 	var nodes sync.WaitGroup
 	for _, n := range d.nodes {
@@ -340,7 +337,14 @@ func (d *daemon) reload() error {
 	if d.isStopping() {
 		return nil
 	}
+	missing, err := readyConfigFolder(d.configPath)
+	if err != nil {
+		return err
+	}
 	cfg, found, err := loadConfigFile(d.configPath)
+	if missing && found {
+		return madeAfterCheck(d.configPath)
+	}
 	if err != nil {
 		return err
 	}
@@ -428,6 +432,20 @@ func (d *daemon) reload() error {
 	d.sweepPush(nil)
 	d.pilot.pokeMailbox() // an app published or unpublished, or its Keep Warm changed
 	return nil
+}
+
+// reloadLogged is the start's reload, and SIGHUP's, which log what fails. A release on
+// trial that is refused its config folder serves nothing, so it rolls back at once, with
+// the folder's sentence as the reason, rather than at the trial's end blaming the apps.
+func (d *daemon) reloadLogged(what string) {
+	err := d.reload()
+	if err == nil {
+		return
+	}
+	log.Printf("%s: %v", what, err)
+	if t := d.trial; t != nil && t.running() && errors.As(err, new(configFolderError)) && t.rollback(err, d) {
+		t.exit("rolled back to " + t.rec.From)
+	}
 }
 
 // firstLoginKey gives a node that never logged in a key for its first login, when the
@@ -680,6 +698,9 @@ type controlReply struct {
 	// StillJoined is, in a share-cancel reply, how many of the devices that joined with the
 	// invite still have the app (Invite.Joined counts removed ones too).
 	StillJoined int `json:"stillJoined,omitempty"`
+	// CancelErrors are, in a share-cancel reply, what the cancel couldn't change in the
+	// tailnet, worded as a revoke's Errors.
+	CancelErrors []string `json:"cancelErrors,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
@@ -867,24 +888,35 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
 
-// ownStateFolder makes the owner's state folder theirs alone, as install.sh and
-// MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as they are. The
-// folder holds the credentials, and no one else can then reach the control socket in the
-// moment between its bind and its chmod. Only the connector does: a command changes
-// nothing. Another user's folder refuses the change, and stateFolderPrivate refuses the
-// folder. Root, who could change it, and Windows, whose modes mean nothing, leave it alone.
-func ownStateFolder(stateDir string) {
+// ownFolder makes the owner's state folder, or default config folder, theirs alone, as
+// install.sh and MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as
+// they are. The folders hold the credentials, and no one else can then reach the control
+// socket in the moment between its bind and its chmod. Only the connector does: a command
+// changes nothing. Another user's folder refuses the change, and the check after it
+// refuses the folder. Root, who could change it, and Windows, whose modes mean nothing,
+// leave it alone.
+func ownFolder(dir string) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		return
 	}
-	info, err := os.Stat(stateDir)
+	info, err := os.Stat(dir)
 	if err != nil || info.Mode().Perm()&0o077 == 0 {
 		return
 	}
 	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o077
-	if os.Chmod(stateDir, mode) == nil {
-		log.Printf("made %s yours alone (mode was %v)", stateDir, info.Mode().Perm())
+	if os.Chmod(dir, mode) == nil {
+		log.Printf("made %s yours alone (mode was %v)", dir, info.Mode().Perm())
 	}
+}
+
+// readyStateFolder is each start's check of its state folder: made the owner's alone where
+// ownFolder can, and refused where stateFolderPrivate still finds others can write.
+// An update runs it before its swap, since a release refused here would only roll back.
+// That is the running release's check, so a swap refuses only where this release couldn't
+// restart either.
+func readyStateFolder(stateDir string) error {
+	ownFolder(stateDir)
+	return stateFolderPrivate(stateDir)
 }
 
 // stateFolderError is stateFolderPrivate's refusal, which says what to do, so status and

@@ -336,16 +336,30 @@ object NavigationPolicy {
      * Claude reaches: [onClaude] at /customize/connectors with no fragment, and a query of exactly
      * `modal=add-custom-connector`, `connectorName=Ovenlight` and `connectorUrl`, each once, so
      * Claude's universal link (which a `step` key leaves out) always takes it. The connectorUrl,
-     * percent-decoded once and never parsed, must match [boxConnectorURL]. Claude's modal still
-     * waits for the person's Add.
+     * percent-decoded once and never parsed, must match [boxConnectorURL], on the tailnet of the
+     * page's own app ([appHost], [isOnTailnet]): the box's Claude node sits beside its app.
+     * Claude's modal still waits for the person's Add.
      */
-    fun isClaudeConnectorAdd(url: URI): Boolean {
+    fun isClaudeConnectorAdd(url: URI, appHost: String): Boolean {
         if (!onClaude(url, "/customize/connectors") || url.rawFragment != null) return false
         val pairs = url.rawQuery?.split("&")?.map { it.substringBefore("=") to it.substringAfter("=", "") } ?: return false
         val query = pairs.toMap()
         if (pairs.size != 3 || query.size != 3 || query["modal"] != "add-custom-connector" || query["connectorName"] != "Ovenlight") return false
         val box = query["connectorUrl"]?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() } ?: return false
-        return boxConnectorURL.matches(box)
+        if (!boxConnectorURL.matches(box)) return false
+        // The pattern allows no user, port or other slash, so the host runs from the scheme to /mcp.
+        return isOnTailnet(box.removePrefix("https://").substringBefore("/"), appHost)
+    }
+
+    /**
+     * Whether [host] is a node on the tailnet of [appHost], itself a node under ts.net (a label
+     * before `<tailnet>.ts.net`): it ends in a dot and the app host's last three labels,
+     * compared normalized.
+     */
+    internal fun isOnTailnet(host: String, appHost: String): Boolean {
+        val labels = Discovery.normalizedHost(appHost).split(".")
+        if (labels.size < 4 || labels.last() != "net" || labels[labels.size - 2] != "ts" || "" in labels) return false
+        return Discovery.normalizedHost(host).endsWith("." + labels.takeLast(3).joinToString("."))
     }
 
     /**
@@ -356,8 +370,8 @@ object NavigationPolicy {
      */
     internal val boxConnectorURL = Regex("""^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""")
 
-    /** A link PageEdges hands to Claude's app when the phone has it: Claude's composer (Fix with Claude, or the box page's Open Claude), or a box's Add to Claude. */
-    fun opensInClaude(url: URI): Boolean = isClaudeComposer(url) || isClaudeConnectorAdd(url)
+    /** A link PageEdges hands to Claude's app when the phone has it, from a page of the app at [appHost]: Claude's composer (Fix with Claude, or the box page's Open Claude), or a box's Add to Claude. */
+    fun opensInClaude(url: URI, appHost: String): Boolean = isClaudeComposer(url) || isClaudeConnectorAdd(url, appHost)
 
     /** https, claude.ai exactly, [path] exactly, and no port or user. */
     private fun onClaude(url: URI, path: String): Boolean =
@@ -432,14 +446,34 @@ object NavigationPolicy {
         return url.takeIf { host.equals(http.host, ignoreCase = true) }
     }
 
-    /** The link as the confirmation names it, cut short. */
+    /**
+     * The link as the confirmation names it, cut short without hiding the site: what follows
+     * the host goes first, and a host too long for the room keeps as much of its right-hand end,
+     * the site that owns it, as fits: from a label's start while two labels still show, and
+     * otherwise from inside the label.
+     */
     fun target(url: URI): String {
         val text = url.toString()
-        return "\u201C" + (if (text.graphemeCount() > 80) text.graphemePrefix(79) + "\u2026" else text) + "\u201D"
+        return "\u201C" + (if (text.graphemeCount() > TARGET_LENGTH) cut(url, text) else text) + "\u201D"
+    }
+
+    private const val TARGET_LENGTH = 80
+
+    private fun cut(url: URI, text: String): String {
+        val room = TARGET_LENGTH - 1
+        val authority = url.rawAuthority?.takeUnless { url.isOpaque } ?: return text.graphemePrefix(room) + "\u2026"
+        val head = "${url.scheme}://$authority"
+        if (head.length <= room) return head + text.removePrefix(head).graphemePrefix(room - head.length) + "\u2026"
+        val start = "${url.scheme}://\u2026"
+        val tail = authority.takeLast(room - start.length)
+        val boundary = tail.substring(tail.indexOf('.') + 1)
+        val end = if ('.' in boundary.dropLast(1)) boundary else tail
+        return start + end + if (text.length > head.length) "\u2026" else ""
     }
 
     /**
-     * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
+     * [tapped]: the navigation carries a user gesture, which a script's click can carry too. Other apps (mailto, tel...) open
+     * only then, and only from the main frame.
      * [controlHosts]: Tailscale's pages and every control server this phone registers with (NodeManager.controlHosts).
      * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which opens nothing else:
      * no other site or app opens, whose view would load whatever the page put in the address.

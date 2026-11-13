@@ -53,7 +53,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowToast
 
 /**
  * The join screen in each state it has, in light, dark and at twice the text size, with every
@@ -294,11 +293,11 @@ class JoinViewsTests {
         val root = (composeRule.onNodeWithText("Join").fetchSemanticsNode().root as ViewRootForTest).view.rootView
         composeRule.tap(root, "Join", obscured = true)
         assertEquals("a tap through an overlay doesn't join", emptyList<InviteLink>(), accepted)
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.saidWhyTheTapWasDropped()
         composeRule.tap(root, "Join", obscured = false)
         assertEquals(listOf(group), accepted)
 
-        state = state.copy(phases = mapOf("i1" to JoinPhase.NameTaken("Annie")))
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.NameTaken("Annie")))
         composeRule.waitForIdle()
         composeRule.tap(root, "Join", obscured = true)
         assertEquals("nor does it rename", emptyList<String>(), renamed)
@@ -322,7 +321,7 @@ class JoinViewsTests {
         val decor = (composeRule.onRoot().fetchSemanticsNode().root as ViewRootForTest).view.rootView
         fun guarded() = composeRule.runOnIdle { decor.filterTouchesWhenObscured }
         assertTrue("asking", guarded())
-        state = JoinState(phases = mapOf("i1" to JoinPhase.Claiming))
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Claiming))
         assertFalse("joining", guarded())
         state = JoinState()
         assertTrue("asking again", guarded())
@@ -391,11 +390,11 @@ class JoinViewsTests {
     @Test
     fun testJoiningThenOpeningTheApp() {
         val opened = mutableListOf<WebApp>()
-        state = JoinState(phases = mapOf("i1" to JoinPhase.Claiming), open = { opened += it })
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Claiming), open = { opened += it })
         show()
         inEveryLook(ConnectionCopy.joining("Riley", "Echo Board"), ConnectionCopy.joiningDetail)
         composeRule.onNodeWithText("Join").assertDoesNotExist()
-        state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joined("Echo Board"), "It’s with your apps now, shared by Riley.", "Open Echo Board")
         // The join landing opens the app by itself. Here the screen stays, so Open opens it again.
         assertEquals(listOf(echo), opened)
@@ -410,11 +409,11 @@ class JoinViewsTests {
     @Test
     fun testJoiningOpensTheApp() {
         val opened = mutableListOf<WebApp>()
-        state = JoinState(phases = mapOf("i1" to JoinPhase.Claiming), open = { opened += it })
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Claiming), open = { opened += it })
         show()
         composeRule.waitForIdle()
         assertEquals(emptyList<WebApp>(), opened)
-        state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         composeRule.waitForIdle()
         assertEquals(listOf(echo), opened)
         // Anything else changing while it shows opens nothing more.
@@ -427,12 +426,80 @@ class JoinViewsTests {
     @Test
     fun testAnInviteAlreadyJoinedKeepsItsOpenButton() {
         val opened = mutableListOf<WebApp>()
-        state = JoinState(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo), open = { opened += it })
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Joined(echo.id)), apps = listOf(echo), open = { opened += it })
         show()
         inEveryLook(ConnectionCopy.joined("Echo Board"), "Open Echo Board")
         assertEquals(emptyList<WebApp>(), opened)
         tap("Open Echo Board")
         assertEquals(listOf(echo), opened)
+    }
+
+    /**
+     * A link's names are whatever its sender wrote, so once the app is here, joined now or before,
+     * the screen names it as its own computer did and says who shares it. Join Again names it so
+     * while the join runs too, on the screen and the launcher's banner.
+     */
+    @Test
+    fun testTheJoinSheetNamesAnAppAlreadyAddedAsTheAppHasIt() {
+        val doctored = invite.copy(name = "Bank Login", owner = "Your Bank")
+        var banner by mutableStateOf(false)
+        val launcher = LauncherState(
+            apps = listOf(echo),
+            memberships = listOf(Membership(invite, id = "m1").copy(pendingClaims = listOf(PendingClaim(doctored, java.time.Instant.now())))),
+            preflight = { state.preflight(it) }, // the screen's question, as the launcher passes it
+        )
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })
+        composeRule.setContent {
+            Looked(look.value) {
+                if (banner) {
+                    PendingInvitesBanner(launcher.pendingInvites, state.phases, open = {}, held = launcher::heldApp)
+                } else {
+                    JoinFlowScreen(JoinRequest(Result.success(doctored)), state, onClose = {})
+                }
+            }
+        }
+        inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
+        assertTrue(shownText().none { "Bank" in it })
+
+        // Join Again, while it runs.
+        val joining = ConnectionCopy.joining("Riley", "Echo Board")
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) }, phases = mapOf(JoinKey(doctored) to JoinPhase.Joining))
+        inEveryLook(joining)
+        assertTrue("the link's names: ${shownText()}", shownText().none { "Bank" in it })
+        banner = true
+        inEveryLook("Echo Board", joining)
+        assertTrue("the link's names: ${shownText()}", shownText().none { "Bank" in it })
+        banner = false
+
+        state = JoinState(phases = mapOf(JoinKey(doctored) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        inEveryLook(ConnectionCopy.joined("Echo Board"), ConnectionCopy.joinedDetail("Riley", null), "Open Echo Board")
+        assertTrue(shownText().none { "Bank" in it })
+    }
+
+    /**
+     * A link that borrows the name of an owner whose apps the phone has, from another network,
+     * gets one more line on the join screen, its address included, which TalkBack reads once.
+     * A second invite from the same network gets the screen as it always was.
+     */
+    @Test
+    fun testTheJoinSheetSaysWhenALinkBorrowsAKnownOwnersName() {
+        val riley = Membership(invite, id = "m1")
+        state = JoinState(borrowsAName = { Claim.borrowsAName(it, listOf("Riley" to riley)) })
+        val borrowed = invite.copy(owner = "riley", app = "notes", invite = "i2", host = "notes.tailevil99.ts.net", name = "Notes")
+        var request by mutableStateOf(JoinRequest(Result.success(borrowed)))
+        composeRule.setContent { Looked(look.value) { JoinFlowScreen(request, state, onClose = {}) } }
+        val line = ConnectionCopy.otherNetwork("riley", borrowed.host)
+        assertEquals("This is a different network from the riley you already have apps from. Address: notes.tailevil99.ts.net", line)
+        inEveryLook(ConnectionCopy.joinTitle("riley", "Notes"), line)
+        assertEquals("the line, once, as its own element", 1, shownText().count { it == line })
+        assertTrue("the address read only in the line: ${shownText()}", shownText().none { it != line && borrowed.host in it })
+
+        val second = invite.copy(app = "notes", invite = "i3", host = "notes.taildef456.ts.net", name = "Notes")
+        request = JoinRequest(Result.success(second))
+        inEveryLook(ConnectionCopy.joinTitle("Riley", "Notes"))
+        assertTrue("a second invite from the same network: ${shownText()}", shownText().none { "different network" in it })
+        val words = ConnectionCopy.joinDetail("Riley", "Notes", "Sam")
+        assertTrue("the address stays on the invite's words", shownText().contains("$words ${ConnectionCopy.appAddress(second.host)}"))
     }
 
     /** A label that wraps, at twice the text size, grows its button rather than losing its second line. */
@@ -464,7 +531,7 @@ class JoinViewsTests {
         val retried = mutableListOf<InviteLink>()
         val canceled = mutableListOf<InviteLink>()
         state = JoinState(
-            phases = mapOf("i1" to JoinPhase.Failed(JoinError.Network)), retry = { retried += it },
+            phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.Network)), retry = { retried += it },
             cancel = { invite, done ->
                 canceled += invite
                 done()
@@ -501,14 +568,14 @@ class JoinViewsTests {
         tap("Join")
         assertEquals(listOf(group to "Annie"), accepted)
 
-        state = state.copy(phases = mapOf("i1" to JoinPhase.NameTaken("Annie")))
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.NameTaken("Annie")))
         inEveryLook(ConnectionCopy.nameTakenTitle, ConnectionCopy.nameTaken("Annie"), "Join", "Stop joining")
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Annie B")
         tap("Join")
         assertEquals(listOf("Annie B"), renamed)
 
         known = "Annie B"
-        state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joinedDetail("Riley", "Annie B"))
         composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
         // Joined after its name step, it opens the app once, as every invite does.
@@ -553,7 +620,7 @@ class JoinViewsTests {
 
     @Test
     fun testAFinalFailureAndAnOwnAppAreDone() {
-        state = JoinState(phases = mapOf("i1" to JoinPhase.Failed(JoinError.UsedOnAnotherDevice)))
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.UsedOnAnotherDevice)))
         show()
         inEveryLook(JoinError.UsedOnAnotherDevice.title("Riley", "Echo Board"), "Done")
         composeRule.onNodeWithText("Try again").assertDoesNotExist()

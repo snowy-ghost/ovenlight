@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -238,6 +239,24 @@ const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDel
 // fileDeleteChild is FILE_DELETE_CHILD. x/sys doesn't name it.
 const fileDeleteChild = 0x40
 
+// CheckParentOf is CheckFolderOf on Windows, whose sticky bit and root have no twin.
+func CheckParentOf(dir string, uid int) error { return CheckFolderOf(dir, uid) }
+
+// OpenFolderOf refuses dir as CheckFolderOf does, and a link, junction or file there with
+// ErrNotFolder, then opens it. It judges the name, not what it opens: on Windows another
+// account can't swap a name in a parent CheckParentOf passed, which it can't write into.
+func OpenFolderOf(dir string, uid int) (*os.File, error) {
+	if info, err := os.Lstat(dir); err != nil {
+		return nil, err
+	} else if !info.IsDir() { // Go reports a junction as irregular, not a folder
+		return nil, ErrNotFolder
+	}
+	if err := CheckFolderOf(dir, uid); err != nil {
+		return nil, err
+	}
+	return os.Open(dir)
+}
+
 // CheckFolderOf refuses a folder the current user doesn't own, or that anyone but them,
 // SYSTEM and the Administrators group can write into, now or in what it will hold. Windows
 // has no uid, so it takes none.
@@ -255,13 +274,13 @@ func CheckFolderOf(dir string, _ int) error {
 		return err
 	}
 	if !trusted(owner, me) {
-		return fmt.Errorf("%s is another user's folder", dir)
+		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
 	}
 	who, err := grantee(dir, sd, me, writeRights, "write into")
 	if err != nil || who == "" {
 		return err
 	}
-	return fmt.Errorf("%s is a folder %s can write into", dir, who)
+	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", dir, who))
 }
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
@@ -294,7 +313,7 @@ func trusted(sid, me *windows.SID) bool {
 func grantee(path string, sd *windows.SECURITY_DESCRIPTOR, me *windows.SID, rights windows.ACCESS_MASK, verb string) (string, error) {
 	dacl, _, err := sd.DACL()
 	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
-		return "", fmt.Errorf("%s has no access list, so anyone can %s it", path, verb)
+		return "", notPrivate(fmt.Sprintf("%s has no access list, so anyone can %s it", path, verb))
 	}
 	if err != nil {
 		return "", err
@@ -361,7 +380,8 @@ func createTemp(dir, pattern string) (*os.File, error) {
 
 // rename, remove and readFile retry for a moment, since Windows refuses to replace or
 // delete a file another process has open, as a reader or a virus scanner may for an
-// instant, and to open a file while another process replaces it. A rename is written
+// instant, and to open a file while another process replaces it. A rename over a folder
+// fails at once, as on Unix, since waiting won't move the folder. A rename is written
 // through to disk before it returns, so a power loss can't undo it.
 func rename(from, to string) error {
 	from16, err := windows.UTF16PtrFromString(from)
@@ -373,10 +393,14 @@ func rename(from, to string) error {
 		return err
 	}
 	return retry(func() error {
-		if err := windows.MoveFileEx(from16, to16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-			return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+		err := windows.MoveFileEx(from16, to16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil {
+			return nil
 		}
-		return nil
+		if info, statErr := os.Lstat(to); statErr == nil && info.IsDir() {
+			err = syscall.EISDIR
+		}
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
 	})
 }
 

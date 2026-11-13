@@ -249,12 +249,12 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				s.Record(t.Context(), "alex", path, "text/html")
 			}
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
+			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, host, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
 				if err != nil {
 					return nil, err
 				}
-				req.Host = testHost // as the node's replayAs asks
+				req.Host = host // as the node's replayAs asks
 				req.Header.Set("X-Forwarded-Proto", "https")
 				return client.Do(req)
 			})
@@ -820,25 +820,13 @@ func TestProcessNameFenced(t *testing.T) {
 		t.Errorf("port in use: %+v", c)
 	}
 	app.Run = ""
-	if note := ownCopy(app, f.wrap); !strings.Contains(note, fmt.Sprintf("(%s, pid %d)", name, os.Getpid())) {
+	if note := ownCopy(app, f.wrap); !strings.HasPrefix(note, fmt.Sprintf("%s (pid %d) already answers", name, os.Getpid())) {
 		t.Errorf("publish's note: %s", note)
 	}
 	ln.Close()
 
 	// Another program on every address beside the app, in a process group of its own.
-	helper := exec.Command(os.Args[0], "-test.run=^TestListenEverywhereHelper$")
-	helper.Env = append(os.Environ(), "OVENLIGHT_TEST_LISTEN="+strconv.Itoa(app.Port))
-	stdin, _ := helper.StdinPipe()
-	stdout, _ := helper.StdoutPipe()
-	newProcessGroup(helper)
-	if err := helper.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer helper.Wait()
-	defer stdin.Close()
-	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
-		t.Skipf("the helper didn't listen on every address: %q", line)
-	}
+	helper := listenEverywhere(t, app.Port)
 	if ln, err = net.Listen("tcp", ln.Addr().String()); err != nil {
 		t.Skipf("can't listen on 127.0.0.1 beside every address: %v", err)
 	}
@@ -854,12 +842,93 @@ func TestProcessNameFenced(t *testing.T) {
 	}
 }
 
-// TestListenEverywhereHelper is the program TestProcessNameFenced starts: it listens on
-// every address on $OVENLIGHT_TEST_LISTEN until its stdin closes.
+// Linux reports a listener another user runs with pid 0: publish's note calls it another
+// user's process, as the findings do, and doesn't ask the person to stop it.
+func TestAnotherUsersListenerInPublishsNote(t *testing.T) {
+	note := ownCopyNote(4317, &listener{addr: "127.0.0.1:4317"}, newFence(servedNotice).wrap)
+	if !strings.HasPrefix(note, "Another user's process already answers on port 4317") || !strings.Contains(note, "isn't this user's to stop") || strings.Contains(note, "pid 0") {
+		t.Errorf("note: %s", note)
+	}
+}
+
+// Another program on every address beside the app on 127.0.0.1, such as an older copy
+// of the app started in a terminal before it was made to bind 127.0.0.1, answers anyone
+// on the network around Ovenlight, so check, doctor and publish fail and name it, though
+// the app's own bind is right. macOS lets the two bind side by side; Linux doesn't.
+func TestOtherProgramOnEveryAddressBesideTheApp(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	helper := listenEverywhere(t, port)
+	if ln, err = net.Listen("tcp", ln.Addr().String()); err != nil {
+		t.Skipf("can't listen on 127.0.0.1 beside every address: %v", err)
+	}
+	defer ln.Close()
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<!doctype html><title>Coach</title>"))
+	}))
+	app := App{Name: "Coach", Slug: "coach", Port: port}
+	checks := withPortChoice(appChecks(app, "", plain), app, plain)
+	if c := findCheck(t, checks, "bind-address"); c.Status != statusOK {
+		t.Errorf("the app's own bind: %+v", c)
+	}
+	c := findCheck(t, checks, "port-choice")
+	if c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("(pid %d) listens on", helper.Process.Pid)) ||
+		!strings.Contains(c.Message, "anyone on your network") || !strings.Contains(c.Fix, "stop it by that pid") {
+		t.Errorf("%+v", c)
+	}
+	// Moving a shareable app to another port takes a terminal, so that part is the
+	// person's, and over MCP, which stops no process, so is stopping the copy.
+	shared := app
+	shared.Shareable = true
+	if c := portChoiceCheck(shared, plain); c == nil || !strings.Contains(c.Fix, "give this app a port of its own, in a terminal") {
+		t.Errorf("shareable: %+v", c)
+	}
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	for _, a := range []App{app, shared} {
+		checks := []Check{*portChoiceCheck(a, plain)}
+		personFixes(p, checks, a, "")
+		want := "(the publish tool's port)"
+		if a.Shareable {
+			want = "in a terminal: " + republish(p, "coach") + " --port <n>"
+		}
+		if checks[0].Actor != actorPerson || !strings.Contains(checks[0].Fix, want) || !strings.Contains(checks[0].Fix, "Ctrl-C") || strings.Contains(checks[0].Fix, "pid") {
+			t.Errorf("MCP, shareable %v: %+v", a.Shareable, checks[0])
+		}
+	}
+}
+
+// listenEverywhere starts TestListenEverywhereHelper on port, in a process group of its
+// own as another program would be, until the test ends.
+func listenEverywhere(t *testing.T, port int) *exec.Cmd {
+	helper := exec.Command(os.Args[0], "-test.run=^TestListenEverywhereHelper$")
+	helper.Env = append(os.Environ(), "OVENLIGHT_TEST_LISTEN="+strconv.Itoa(port))
+	stdin, _ := helper.StdinPipe()
+	stdout, _ := helper.StdoutPipe()
+	newProcessGroup(helper)
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		helper.Wait()
+	})
+	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		t.Skipf("the helper didn't listen on every address: %q", line)
+	}
+	return helper
+}
+
+// TestListenEverywhereHelper is the program listenEverywhere starts: it listens on every
+// address on $OVENLIGHT_TEST_LISTEN until the stdin it started with closes.
 func TestListenEverywhereHelper(t *testing.T) {
 	port := os.Getenv("OVENLIGHT_TEST_LISTEN")
 	if port == "" {
-		t.Skip("TestProcessNameFenced runs it")
+		t.Skip("listenEverywhere runs it")
 	}
 	ln, err := net.Listen("tcp", ":"+port)
 	if err != nil {
@@ -868,7 +937,7 @@ func TestListenEverywhereHelper(t *testing.T) {
 	}
 	defer ln.Close()
 	fmt.Println("ready")
-	io.Copy(io.Discard, os.Stdin)
+	io.Copy(io.Discard, startStdin)
 }
 
 // check_app runs through MCP. Without a connector nothing is served, so it fails, and

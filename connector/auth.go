@@ -47,6 +47,23 @@ func cmdAuth(args []string) error {
 	}
 }
 
+// loadCredentials reads the API credential beside the config, the one way every reader
+// gets it. A config folder another account can write into is refused first, with each
+// load's sentence: that account could put its own credential in place of the owner's,
+// whatever the file's mode, and the connector would mint keys and manage devices on a
+// tailnet it chose.
+func loadCredentials(configPath string) (tsapi.Credentials, error) {
+	missing, err := configFolderPrivate(configPath)
+	if err != nil {
+		return tsapi.Credentials{}, err
+	}
+	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+	if missing && !errors.Is(err, tsapi.ErrNoCredentials) {
+		return tsapi.Credentials{}, madeAfterCheck(configPath)
+	}
+	return creds, err
+}
+
 func cmdAuthSet(args []string) error {
 	fs, p := newFlags("auth set")
 	apiURL := fs.String("api-url", "", "development only: Tailscale API base URL (default "+tsapi.DefaultBaseURL+")")
@@ -56,6 +73,10 @@ func cmdAuthSet(args []string) error {
 	}
 	if *apiURL != "" && os.Getenv("OVENLIGHT_DEV") != "1" {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
+	}
+	// Before the secret is asked for, since no reader would take what it saved there.
+	if _, err := configFolderPrivate(p.config); err != nil {
+		return err
 	}
 
 	secret, err := readSecret(os.Stdin, "Paste the API access token (create one at https://console.tailscale.com/admin/settings/keys), which won't be shown: ")
@@ -160,7 +181,7 @@ func cmdAuthStatus(args []string) error {
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil && !errors.Is(err, tsapi.ErrNoCredentials) {
 		return fmt.Errorf("the stored Tailscale API credential can't be used: %w", err)
 	}

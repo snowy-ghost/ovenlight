@@ -68,7 +68,8 @@ func (c Credentials) Validate() error {
 }
 
 // LoadCredentials reads the credential file, the one way every reader gets the credential.
-// It refuses one other users could read, and an OAuth client an earlier connector stored.
+// It refuses one other users could read, an OAuth client an earlier connector stored, and
+// an http API URL without OVENLIGHT_DEV=1, the gate `auth set --api-url` has.
 func LoadCredentials(path string) (Credentials, error) {
 	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -93,6 +94,9 @@ func LoadCredentials(path string) (Credentials, error) {
 	}
 	if err := c.Validate(); err != nil {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if u, _ := url.Parse(c.BaseURL); u.Scheme == "http" && os.Getenv("OVENLIGHT_DEV") != "1" { // Validate parsed it
+		return Credentials{}, fmt.Errorf("%s: the API URL %q is plain http, which only development takes (OVENLIGHT_DEV=1): run `ovenlight auth set` to store a credential for Tailscale's API", path, c.BaseURL)
 	}
 	return c, nil
 }

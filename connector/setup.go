@@ -480,7 +480,8 @@ func (s *setupRun) checkRestore(ctx context.Context, path string, backup []byte)
 	return err
 }
 
-// restore puts the latest backup back, after the owner types yes.
+// restore puts the latest backup back, after the owner types yes. The policy it replaces
+// is kept beside the backups as <time>.hujson.replaced, a name latestBackup doesn't pick.
 func (s *setupRun) restore(parent context.Context) error {
 	path, backup, err := latestBackup(s.stateDir)
 	if err != nil {
@@ -518,12 +519,23 @@ func (s *setupRun) restore(parent context.Context) error {
 	if err := s.api.ValidatePolicy(ctx, backup); err != nil {
 		return fmt.Errorf("nothing changed: %w", err)
 	}
-	if _, err := s.api.SetPolicy(ctx, backup, cur.ETag); err != nil {
-		if tsapi.IsConflict(err) {
-			return errors.New("the policy changed while you were deciding, so nothing changed; run it again")
-		}
-		return err
+	pending, err := saveBackup(s.stateDir, cur.Body, time.Now())
+	if err != nil {
+		return fmt.Errorf("couldn't save the live policy first, so nothing changed: %w", err)
 	}
+	_, err = s.api.SetPolicy(ctx, backup, cur.ETag)
+	if tsapi.IsConflict(err) {
+		os.Remove(pending)
+		return errors.New("the policy changed while you were deciding, so nothing changed; run it again")
+	}
+	replaced := strings.TrimSuffix(pending, pendingSuffix) + ".replaced"
+	if os.Rename(pending, replaced) != nil {
+		replaced = pending
+	}
+	if err != nil { // the write may have landed
+		return fmt.Errorf("%w; the live policy it was replacing is saved in %s", err, replaced)
+	}
+	s.printf("The policy it replaced is saved in %s.\n", replaced)
 	got, err := s.api.GetPolicy(ctx)
 	if err != nil {
 		return fmt.Errorf("restored, but reading it back failed: %w", err)
@@ -640,7 +652,9 @@ func (s *setupRun) recordOwner(p *paths, owner, label string) error {
 }
 
 // chooseOwner picks the owner login and label: the flags, else the config, else the
-// user who owns the running (untagged) app nodes.
+// user who owns the running (untagged) app nodes. A new label follows the rules of every
+// name the owner types (validGuestName); a saved one is kept as it is, and doctor names one
+// that breaks them.
 func chooseOwner(ownerFlag, labelFlag string, cfg *Config, reply *controlReply) (string, string, error) {
 	owner, label := strings.TrimSpace(ownerFlag), strings.TrimSpace(labelFlag)
 	nodeUsers := map[string]string{} // login -> display name
@@ -674,6 +688,11 @@ func chooseOwner(ownerFlag, labelFlag string, cfg *Config, reply *controlReply) 
 	if label == "" {
 		label, _, _ = strings.Cut(owner, "@")
 	}
+	if label != cfg.OwnerLabel {
+		if _, err := validGuestName(label); err != nil {
+			return "", "", fmt.Errorf("guests would see you as %q, but %v: choose another with --owner-label \"Name\"", label, err)
+		}
+	}
 	return owner, label, nil
 }
 
@@ -699,7 +718,7 @@ func shareableSlugs(cfg *Config, extra ...string) []string {
 // answers from the terminal. When the connector runs, the check after a change also
 // asks it what its app nodes see.
 func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
-	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	creds, err := loadCredentials(p.config)
 	if err != nil {
 		return nil, nil, err
 	}

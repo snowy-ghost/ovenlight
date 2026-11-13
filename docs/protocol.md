@@ -115,11 +115,12 @@ When the connector's read of the app fails, the answer leaves `shareTarget` out,
 phone keeps the target it saved. In `shareTarget`, `action` is a path on the app's own
 origin, `method` is `GET` or `POST`, and `params` holds `text`, `url` or both, and may
 hold `title`. Phones drop a target whose `action`, `method`, `enctype` and `params` names
-come to more than 2,048 UTF-16 units together, counted as this answer gives them. The phone
-sends a share with
-`Ovenlight-Share: 1` where it can (Android's POST takes no headers), which keeps the request
-out of the sender's copy and doesn't reach the app. The phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
-in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
+come to more than 2,048 UTF-16 units together, counted as this answer gives them. The
+phone sends a share with `Ovenlight-Share: 1` where it can (Android's POST takes no
+headers), which keeps the request out of the sender's copy and doesn't reach the app. The
+phone cleans `name` as it does [a link's labels](#invite-links), and ignores an answer
+with `version` below 1 or a `name` that comes out missing. How the connector fills it in:
+[app-contract.md](app-contract.md#discovery-name-icon-and-color).
 
 ### `POST /__ovenlight/claim`
 
@@ -233,7 +234,7 @@ something a copy can't keep, and still does 10 minutes later, the answer is 404
 | 404 | `not_found` | no copy for this person (Keep Warm is off for them, they haven't opened the app for 30 days, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
-| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes, with nothing else answered |
+| 503 | `unavailable` | no new copy, and the phone keeps the one it has. Its message reads "\<app> is answering, but not with its start page right now" when the copy would have nothing for a start page the person has opened, not even its last answer, and the app answered another path with something a copy keeps or turned the start page away (a refusal, or an answer a copy can't keep). Otherwise it reads "\<app> isn't responding on its computer right now" |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
@@ -339,7 +340,7 @@ Before any of the above, the connector answers with plain text and the code in
 
 | Status | Code | Text | When |
 | --- | --- | --- | --- |
-| 421 | `bad_request` | Use this app's tailnet name. | `Host` isn't the node's name |
+| 421 | `bad_request` | Use this node's tailnet name. | `Host` isn't the node's name |
 | 403 | `bad_request` | Cross-site requests are refused. | see [app-contract.md](app-contract.md#cross-site-requests) |
 | 403 | `unknown_caller` | Unknown caller. | WhoIs doesn't know the device yet |
 | 403 | `not_invited` | You're not invited to this app. | a device with the app's guest tag and no claim |
@@ -369,7 +370,7 @@ a CORS preflight the API never grants.
 | `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. Each group invite still open that a removed device joined with is canceled too, with `canceledWhy` (see [security.md](security.md#invites)). The answer's `canceledInvites` lists every invite it canceled |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list`, and `status` (MCP and `--json`, `sharing.latestFeedback`) use the same view, but fence what guests wrote and every `pageUrl` in `<untrusted-...>` tags. This API sends them unfenced |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
-| `GET /v1/pilot-light` | `active` (a purchase is stored and the relay didn't turn it down at its last answer. Only the relay ends it: past `expires` it stays `true` while the relay asks the store whether it renewed, which the connector has it do once `expires` passes, or at once while there's no `expires`, and hourly after until an answer gives a later one, and a 402 from the relay turns it `false`), `refused` (present and `true` when the relay turned the stored purchase down, the last time it was asked: for a day and 15 minutes from the first refusal, which neither a failure nor a restart starts over, the connector checks in every minute while the relay may hold this computer's sleep watch, or else asks the relay about the purchase hourly, and after that, until one of the owner's phones hands a proof on, it sends nothing under it but the stop for a watch it holds, again hourly while that stop fails, and about one request after a restart, which forgets the refusal until the relay answers it again; a 402 under an older purchase than the stored one leaves all of this as it is), `expires` (when the stored purchase stops counting, as Pilot Light's relay last answered, for any store; left out before its first answer), `alerts` (whether this computer's sleep alert is on), `alertsDefault` (`true` while that's its default: on, unless the computer runs on a battery and sleeps when its lid closes, checked hourly; `false` once the owner set it), `quiet` (the alert's quiet hours, `{"from": "23:00", "to": "07:00"}` in the computer's local time, crossing midnight when `to` is earlier; absent when off), `utcOffset` (the computer's offset from UTC now, in minutes, so a phone elsewhere can label quiet hours as the computer's time), `computer` (the computer's name, as its sleep alert names it), `devices` (devices registered for any app's notifications or copies), `sleepPhoneLimit` (how many of the owner's phones the sleep alert can't reach, past the relay's 20 phones (15, and 5 more kept for the owner's, which the sleep alert can take but a notification can't; the all-clear reaches the phones the alert did), as of the last check-in; present when any), `sleepWatchedElsewhere` (present and `true` while the relay answers the check-ins 403 `not_yours`: another purchase is watching this computer, so it takes none under this one, and the connector asks again hourly), `checkedIn` (when the relay last took a check-in that watches this computer for the sleep alert, kept across restarts; present while the alert is on and the relay watches), `lastRefusal` and `lastRefusalAt` (the relay's last refusal, since the connector started, of a request from this computer under the purchase then stored, by its code (up to 40 lowercase letters and underscores), or its HTTP status for an answer with no such code, and when: `too_many_connectors` is a computer past its purchase's 10, whose every request the relay refuses while `active` stays `true`), `mailboxHeldUntil`, `mailboxHeldFor`, `mailboxCopiesOnly` and `mailboxRemovalsHeld` (while the mailbox holds back, because the relay asked for a pause or refused this computer: until when and the relay's code. A pause after an index's or a copy's 429 holds only copies and starters, while revocations go on, and sets `mailboxCopiesOnly` present and `true`. A day with none of the relay's writes left (`copies` is `waiting`) shows the same way, held until 00:00 UTC for `rate_limited`. One after a revocation's own 429, once the relay's room for revocations is spent, holds revocations too until its Retry-After, and sets `mailboxRemovalsHeld` present and `true`. A refusal holds back everything and sets neither. Each holds only under the purchase it came under), `copies` (`thinned` while a round of this 15-minute pace or the last held a copy back, the owner's or a guest's, to stay within the pace's share of the writes the relay says are left. The owner's copies go first, then guests' by the longest waiting, at least one a pace while the writes left outlast the room the share keeps back for the purchase's other computers that wrote that day, two writes a pace (a manifest and a start page) each for their owner's and guests' copies until 00:00 UTC. `waiting` once the relay said none of its day's writes are left, or answered a copy with a 429 whose wait ends at 00:00 UTC: no copy goes until then, the owner's included. Removals still go on the room the relay keeps for them, and a 429 once that's spent shows as `mailboxRemovalsHeld` instead. Absent otherwise, while the mailbox is held for another reason, and before the relay answers a write of its day), `twoOwners` (present while two people's untagged app nodes leave this computer no owner, so its notifications and sleep alert reach no phone: `{"first": "<account>", "firstApps": ["<app>"], "others": [{"slug": "<app>", "login": "<account>"}]}`, `first` the account most apps are signed in as (the earliest in the config, of a tie), `firstApps` the apps signed in as `first`, and `others` the apps signed in as anyone else; the admin API's 403 `two_owners` is the same state). `proof` is the stored proof as kept, there for the owner's phones to hand on to another of the owner's computers that lacks one: it's a bearer credential, so it appears here and nowhere else, never in `ovenlight status`, `ovenlight pilot-light` (`--json` included), the logs or the MCP server. `apps` has each app's counts over the last 7 days: `slug`, `refused` (notifications not sent for want of Pilot Light), `phoneLimit` (notifications the relay didn't deliver, to phones past the 15 a computer may send notifications to in 30 days), `waits` (claims that waited for this computer, a minute or more, for an invite a starter copy could have helped, so never a group invite's or one to an app whose Keep Warm is off: `name`, `seconds`, `at`), `missing` and `old` (openings that found no copy, or an old one, while this computer couldn't be reached), `copiesOff` (openings that found none because Keep Warm keeps no copy for that person) and `tooLarge` (present and `true` for an app whose copies pass 64 MiB, or would take the mailbox past the 155,000 objects the relay holds for a computer, which the mailbox leaves out) |
+| `GET /v1/pilot-light` | `active` (a purchase is stored and the relay didn't turn it down at its last answer. Only the relay ends it: past `expires` it stays `true` while the relay asks the store whether it renewed, which the connector has it do once `expires` passes, or at once while there's no `expires`, and hourly after until an answer gives a later one, and a 402 from the relay turns it `false`), `refused` (present and `true` when the relay turned the stored purchase down, the last time it was asked: for a day and 15 minutes from the first refusal, which neither a failure nor a restart starts over, the connector checks in every minute while the relay may hold this computer's sleep watch, or else asks the relay about the purchase hourly, and after that, until one of the owner's phones hands a proof on, it sends nothing under it but the stop for a watch it holds, again hourly while that stop fails, and about one request after a restart, which forgets the refusal until the relay answers it again; a 402 under an older purchase than the stored one leaves all of this as it is), `expires` (when the stored purchase stops counting, as Pilot Light's relay last answered, for any store, by the relay's clock; left out before its first answer), `alerts` (whether this computer's sleep alert is on), `alertsDefault` (`true` while that's its default: on, unless the computer runs on a battery and sleeps when its lid closes, checked hourly; `false` once the owner set it), `quiet` (the alert's quiet hours, `{"from": "23:00", "to": "07:00"}` in the computer's local time, crossing midnight when `to` is earlier; absent when off), `utcOffset` (the computer's offset from UTC now, in minutes, so a phone elsewhere can label quiet hours as the computer's time), `computer` (the computer's name, as its sleep alert names it), `devices` (devices registered for any app's notifications or copies), `sleepPhoneLimit` (how many of the owner's phones the sleep alert can't reach, past the relay's 20 phones (15, and 5 more kept for the owner's, which the sleep alert can take but a notification can't; the all-clear reaches the phones the alert did), as of the last check-in; present when any), `sleepWatchedElsewhere` (present and `true` while the relay answers the check-ins 403 `not_yours`: another purchase is watching this computer, so it takes none under this one, and the connector asks again hourly), `checkedIn` (when the relay last took a check-in that watches this computer for the sleep alert, by this computer's clock, kept across restarts; present while the alert is on and the relay watches), `lastRefusal` and `lastRefusalAt` (the relay's last refusal, since the connector started, of a request from this computer under the purchase then stored, by its code (up to 40 lowercase letters and underscores), or its HTTP status for an answer with no such code, and when, by this computer's clock: `too_many_connectors` is a computer past its purchase's 10, whose every request the relay refuses while `active` stays `true`, and `closed` is a purchase support closed to all but the computers it named, which refuses this computer's every request while `active` stays `true`, until support adds this computer by the computer code `ovenlight pilot-light` prints or reopens the purchase), `relayAheadSeconds` (the relay's time minus this computer's, in whole seconds, as of the relay's last answer; absent until the relay first answers after a start, and while the clocks agree to within half a second. `ovenlight pilot-light` and `status` subtract it to show `expires` and `mailboxHeldUntil` on this computer's clock, and `doctor` to show `mailboxHeldUntil`, while `pilot-light --json`, `status --json` and the MCP server's `status` give them as they are), `mailboxHeldUntil`, `mailboxHeldFor`, `mailboxCopiesOnly` and `mailboxRemovalsHeld` (while the mailbox holds back, because the relay asked for a pause or refused this computer: until when, by the relay's clock, and the relay's code. A pause after an index's or a copy's 429 holds only copies and starters, while revocations go on, and sets `mailboxCopiesOnly` present and `true`. A day with none of the relay's writes left (`copies` is `waiting`) shows the same way, held until 00:00 UTC for `rate_limited`. One after a revocation's own 429, once the relay's room for revocations is spent, holds revocations too until its Retry-After, and sets `mailboxRemovalsHeld` present and `true`. A refusal holds back everything and sets neither. Each holds only under the purchase it came under), `copies` (`thinned` while a round of this 15-minute pace or the last held a copy back, the owner's or a guest's, to stay within the pace's share of the writes the relay says are left. The owner's copies go first, then guests' by the longest waiting, at least one a pace while the writes left outlast the room the share keeps back for the purchase's other computers that wrote that day, two writes a pace (a manifest and a start page) each for their owner's and guests' copies until 00:00 UTC. `waiting` once the relay said none of its day's writes are left, or answered a copy with a 429 whose wait ends at 00:00 UTC: no copy goes until then, the owner's included. Removals still go on the room the relay keeps for them, and a 429 once that's spent shows as `mailboxRemovalsHeld` instead. Absent otherwise, while the mailbox is held for another reason, before the relay answers a write of its day, and from the connector's start until its first answer from the relay), `twoOwners` (present while two people's untagged app nodes leave this computer no owner, so its notifications and sleep alert reach no phone: `{"first": "<account>", "firstApps": ["<app>"], "others": [{"slug": "<app>", "login": "<account>"}]}`, `first` the account most apps are signed in as (the earliest in the config, of a tie), `firstApps` the apps signed in as `first`, and `others` the apps signed in as anyone else; the admin API's 403 `two_owners` is the same state). `proof` is the stored proof as kept, there for the owner's phones to hand on to another of the owner's computers that lacks one: it's a bearer credential, so it appears here and nowhere else, never in `ovenlight status`, `ovenlight pilot-light` (`--json` included), the logs or the MCP server. `apps` has each app's counts over the last 7 days: `slug`, `refused` (notifications not sent for want of Pilot Light), `phoneLimit` (notifications the relay didn't deliver, to phones past the 15 a computer may send notifications to in 30 days), `waits` (claims that waited for this computer, a minute or more, for an invite a starter copy could have helped, so never a group invite's or one to an app whose Keep Warm is off: `name`, `seconds`, `at`), `missing` and `old` (openings that found no copy, or an old one, while this computer couldn't be reached), `copiesOff` (openings that found none because Keep Warm keeps no copy for that person) and `tooLarge` (present and `true` for an app whose copies pass 64 MiB, or would take the mailbox past the 155,000 objects the relay holds for a computer, which the mailbox leaves out) |
 | `PUT /v1/pilot-light` | `{"proof": "<store>:<proof>"}`, as `apple:<StoreKit signed transaction>` or `play:<Google Play purchase token>`, which the connector keeps as given and never reads. It takes the stored proof's place when that one isn't `active` (none, or one the relay turned down), and otherwise the stored one stays. Either way the connector asks the relay about the proof it then holds at once: one it took reads `active` until the relay says otherwise, and the turned-down one sent again (a Play subscription back from account hold keeps its token) stays turned down until the relay takes it. A newer proof in any relay answer, such as a renewal or a replaced Play token, takes the stored one's place. Answers as `GET` does, kept or not, or 400 `bad_request` for a proof that isn't `<store>:<proof>` |
 | `PUT /v1/pilot-light/alerts` | any of `{"on": true}`, `false`, or `null` for the default, and `{"quiet": {"from": "23:00", "to": "07:00"}}`, or `null` for none, as `HH:MM` on a 24-hour clock. Answers as `GET` does, or 400 `bad_request` with neither, a time that isn't `HH:MM`, a window that starts as it ends or one over 23 hours, changing nothing |
 | `DELETE /v1/pilot-light` | forgets the purchase |
@@ -396,20 +397,26 @@ Where the device goes depends on whether it is the only device its person has ev
   device takes the other person's ID, or a new one for someone new, and the old person's
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
   they were made on it. Its feedback and notification registration move with it. With
-  Pilot Light the next mailbox round, whatever the pace, wipes the copy the phone holds,
-  and the phone fetches its new person's when it next reaches this computer.
+  Pilot Light the next mailbox round the relay takes, whatever the pace or the clocks,
+  wipes the copy the phone holds, unless this computer lost its mailbox ledger since
+  sending it ([security.md](security.md#invites)). The phone fetches its new person's when
+  it next reaches this computer.
 
 Each guest phone keeps, for each app, the person ID its computer last took it for: the
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
 changes it, except that with none yet the first copy taken that names a person sets it.
-Only that person's copies come in or open. A `whoami` naming someone else closes any page
-showing the copy held, deletes it and fetches the new person's at once. A mailbox copy
-for anyone else is refused and deletes the copy held, since without the computer's clock
-a copy made before a move can't be told from one made after a move back. Its `seq` isn't
-spent, so it comes in if the phone's person later agrees. Within one person, a copy
-fetched directly replaces the one held, and a mailbox copy replaces it only under a
-higher `seq` and when it wasn't made before it. The person ID is kept outside the copies,
-so a relaunch, a 404 or an `off` leaves it, and it goes only with the app.
+Only that person's copies come in or open. Each `off` names, as a copy's `whoami` does,
+the person the computer takes the phone for. One naming anyone else, or anyone at all
+while the phone has no person yet, wipes the copy held whatever its `made`, without
+setting a person. One naming the phone's person is refused if it was made before that
+copy. A `whoami` naming someone else closes any page showing the copy held, deletes it
+and fetches the new person's at once. A mailbox copy for anyone else is refused and
+deletes the copy held, since without the computer's clock a copy made before a move can't
+be told from one made after a move back. Its `seq` isn't spent, so it comes in if the
+phone's person later agrees. Within one person, a copy fetched directly replaces the one
+held, and a mailbox copy replaces it only under a higher `seq` and when it wasn't made
+before it. The person ID is kept outside the copies, so a relaunch, a 404 or an `off`
+leaves it, and it goes only with the app.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
@@ -485,8 +492,15 @@ sorts them by name.
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
-The phone trims labels (`owner`, `name`, `to`), drops control characters, and keeps at
-most 64 characters.
+The phone cleans the labels (`owner`, `name`, `to`). It drops control and format
+characters, except the zero-width non-joiner and joiner (U+200C, U+200D) and the tag
+characters in flags such as England's (U+E0020 to U+E007F). It turns line and paragraph
+separators into spaces, trims the ends and keeps at most 64 characters as people see
+them. A character of more than 16 code points keeps its first 16 and ends the label.
+A label left with no visible character ([as for names](#post-__ovenlightclaim)) counts
+as missing: the join sheet then calls the owner "Someone", names the app by `app` and
+leaves out whom the invite is for. Names in the claim's answer and in `whoami` are
+cleaned the same way, and one that comes out missing renames nothing.
 
 The key is a credential until it is used up: by one device, or by 10 for a review or group
 invite. It expires after 7 days (90 days for a review invite, 3 for a group invite).
@@ -500,18 +514,21 @@ signature first, then the manifest's JSON. The manifest is a copy's, with `kind`
 the invite it was made for. The phone opens a starter only when the link's `host` is
 among its tailnet peers, the signature checks with `sign`, and `kind`, `host` and
 `invite` are the link's. A guest's tag reaches only the owner's app nodes, so a `host`
-made up by someone relaying the link gets no starter. Anyone holding two links to one
-app could seal one's signed starter again under the other's key, and only `invite` tells
-them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one and
-one sealed again under another invite's key, which the phone refuses.
+made up by someone relaying the link gets no starter. Anyone holding two links to one app
+could seal one's signed starter again under the other's key, and only `invite` tells them
+apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one and one
+sealed again under another invite's key, which the phone refuses.
 
 Before the link exists, the connector writes an empty starter at the name, with no
 entries, which the phone opens as none. The relay gives a name to the first connector
 that writes it, and the link gets `sign` only if the relay took this one. A starter's
-`Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and at most
-92 days after the name was taken. Once the invite closes, goes to someone else or loses
-Keep Warm, the connector writes the empty starter there at its next round, and the name
-holds it until the hold ends.
+`Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and at most 92
+days after the name was taken. The hold runs by the relay's clock, so while the relay
+hasn't answered the connector since it started, the connector first sends the relay an
+empty batch of messages to learn that clock. That counts as one message against the
+purchase's 100 a minute and 2,000 a day. Once the invite closes, goes to someone else or
+loses Keep Warm, the connector writes the empty starter there at its next round, and the
+name holds it until the hold ends.
 
 ## Joining, on the phone
 
@@ -528,6 +545,10 @@ holds it until the hold ends.
    `not_found` is final, and `name_taken` is too: the phone asks for another name.
    Anything else, `unknown_caller` while the connector doesn't know the new device yet
    and any answer without a known code among them, is retried for up to 25 seconds; the invite is then kept for Try Again.
+
+The phone tells joins apart by the link's control server, network and invite ID together.
+A link with the same invite ID from another control server or network is a separate join:
+it shows none of this one's progress and can't open, retry or stop it.
 
 A second invite from the same owner (same control server and network) reuses the node
 and only claims. The node may not reach the invite's app yet: the invite's host is
