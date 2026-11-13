@@ -571,16 +571,29 @@ func (m *sim) foundNone(person string) bool {
 }
 
 // holdsOff is whether p's slot holds off, or removed for an owner's phone whose
-// registration is gone, which wipes its copy too.
+// registration is gone, which wipes its copy too, or a copy that does as an off does there.
 func (m *sim) holdsOff(p *simPhone) (string, bool) {
-	man, ok := m.open(p)
-	return man.Kind, isOff(p, man, ok)
+	sealed := m.relay.object(slotOf(m.t, p.device))
+	man, ok := m.openAs(p, sealed)
+	return man.Kind, m.isOff(p, man, ok, sealed)
 }
 
-// isOff is whether man, p's slot as it opened (ok if it held one), is a record that takes
-// the copy back (see holdsOff).
-func isOff(p *simPhone, man mailbox.Manifest, ok bool) bool {
-	return ok && (man.Kind == mailbox.KindOff || man.Kind == mailbox.KindRemoved && p.person == "")
+// isOff is whether man, p's slot as it opened from sealed (ok if it held one), is a record
+// that takes the copy back (see holdsOff): off, removed for an owner's phone, or a copy
+// without the start page the phone opens the app at that leaves it holding none, as take
+// would leave it now (rule B).
+func (m *sim) isOff(p *simPhone, man mailbox.Manifest, ok bool, sealed []byte) bool {
+	switch {
+	case !ok:
+		return false
+	case man.Kind == mailbox.KindOff || man.Kind == mailbox.KindRemoved && p.person == "":
+		return true
+	case man.Kind != mailbox.KindCopy || slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == "/" }):
+		return false
+	}
+	h := *m.heldOf(p)
+	m.takeInto(&h, p, sealed, true)
+	return h.person == ""
 }
 
 // invite opens an invite no one claims, whose starter the mailbox keeps.
@@ -1736,6 +1749,9 @@ type simHeld struct {
 	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
 	seq            int64     // the last seq taken
+	// stored is whether the ledger names the copy store for seq (its record's store): a copy
+	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
+	stored bool
 	// trail is how far the latest off it refused for its made trailed the copy, and lag how
 	// far the relay's clock has trailed real time at most since the copy came.
 	trail, lag time.Duration
@@ -1775,16 +1791,20 @@ func (m *sim) woken(token, record string) {
 	}
 }
 
-// take applies a manifest of p's slot as the phone does: one under a host other than the
-// one the phone holds the app at, or with a seq below the last taken, is refused, off or
-// removed wipes the copy (an off naming no one is refused, and one naming the person the
-// phone holds the copy as is refused if made before it), and a copy 30 days old or of
-// another person than the app last answered as is refused, the latter taking the copy held
-// with it. A copy without the start page, which every phone here opens the app at, is never
-// shown and leaves the copy held as it is, as both phones do. Only a fetch takes a copy,
-// never a wake.
-func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
-	h, now := m.heldOf(p), m.clock.now().Add(m.back)
+// take applies a manifest of p's slot as the phone does to what it holds.
+func (m *sim) take(p *simPhone, sealed []byte, fetch bool) { m.takeInto(m.heldOf(p), p, sealed, fetch) }
+
+// takeInto is Mailbox.swift's apply (Mailbox.kt's twin) on what h holds, step for step,
+// once a copy 30 days old has aged out (CopyStore.copy(for:)). A manifest under a host
+// other than the one the phone holds the app at, or with a seq below the last taken, is
+// refused, and so is an off naming no one, which MailboxManifest.decode never decodes. Off and removed wipe the copy unless untaken keeps it. A copy is taken
+// only by a fetch, never a wake: the same seq the ledger names the copy store under is
+// unchanged; one without the start page the phone opens the app at is never shown, and
+// wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
+// another person than the computer last took the phone for is refused and takes the copy
+// held with it, and one no newer than the same person's held is kept as unchanged.
+func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) {
+	now := m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
 		h.person = ""
 	}
@@ -1795,46 +1815,62 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	if !ok || man.Host != p.host || man.Seq < h.seq {
 		return
 	}
+	person := m.userID(man)
 	switch man.Kind {
 	case mailbox.KindOff, mailbox.KindRemoved:
-		if man.Kind == mailbox.KindOff {
-			// Both phones take an off only when it names someone. One for the person the
-			// computer last took them for (its whoami, or before any the copy's) is weighed
-			// against the copy's made or, if sooner, when it came. Another person's wipes the
-			// copy whatever the clocks say.
-			who, of := m.userID(man), h.whoami
-			if of == "" {
-				of = h.person
-			}
-			if who == "" {
-				return
-			}
-			if h.person != "" && who == of && h.fetched.After(man.Made) {
-				h.trail = max(h.trail, h.fetched.Sub(man.Made))
-				return
-			}
+		if man.Kind == mailbox.KindOff && person == "" {
+			return
 		}
-		h.person, h.seq, h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
+		if kept, made := m.untaken(h, man); kept {
+			if made && man.Kind == mailbox.KindOff {
+				h.trail = max(h.trail, h.fetched.Sub(man.Made))
+			}
+			return
+		}
+		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
 	case mailbox.KindCopy:
-		person := m.userID(man)
 		switch {
 		case !fetch:
+		case man.Seq == h.seq && h.stored && h.person != "":
 		case !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == "/" }):
-			h.seq = man.Seq
+			if kept, _ := m.untaken(h, man); !kept {
+				h.person = ""
+			}
+			h.seq, h.stored = man.Seq, false
 		case now.Sub(man.Made) >= copyMaxAge:
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
-		case h.person == person && !h.made.Before(man.Made):
-			h.seq = man.Seq
+		case h.person == person && h.fetched.After(man.Made):
+			h.seq, h.stored = man.Seq, true
 		default:
 			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.made, h.fetched, h.seq, h.trail, h.lag = person, man.Made, fetched, man.Seq, 0, max(-m.skew, 0)
+			h.person, h.made, h.fetched, h.seq, h.stored, h.trail, h.lag = person, man.Made, fetched, man.Seq, true, 0, max(-m.skew, 0)
 			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
+			// The first copy that came names the person before any whoami does (CopyStore.commit).
+			if h.whoami == "" {
+				h.whoami = person
+			}
 		}
 	}
+}
+
+// untaken is Mailbox.swift's untaken(_:record:for:): whether a removed or off, or a copy
+// without the phone's start page, leaves the copy held, and whether its made rule is why.
+// The same seq is taken already once the ledger names no copy store for it. Every kind but
+// removed made before the copy held (made(of:), which fetched is) is refused when it is for
+// the person the computer last took the phone for (person(of:), which whoami is), and wipes
+// it whatever the clocks when it is for anyone else.
+func (m *sim) untaken(h *simHeld, man mailbox.Manifest) (kept, made bool) {
+	switch {
+	case man.Seq < h.seq, man.Seq == h.seq && !h.stored:
+		return true, false
+	case man.Kind != mailbox.KindRemoved && h.whoami == m.userID(man) && h.person != "" && h.fetched.After(man.Made):
+		return true, true
+	}
+	return false, false
 }
 
 // lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
@@ -2384,7 +2420,7 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = "its removed record"
 			}
 		case p.had && m.keepsNone(p):
-			if !isOff(p, man, ok) {
+			if !m.isOff(p, man, ok, m.relay.object(slot)) {
 				owes[p] = "off"
 			}
 		case m.named(p) && !m.keepsNone(p) && m.refused != p.name && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
