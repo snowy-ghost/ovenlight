@@ -208,11 +208,16 @@ func cmdPilotLight(args []string) error {
 	}
 	now := time.Now()
 	fmt.Println(pilotLine(reply.PilotLight, now))
-	for _, line := range pilotRelayLines(reply.PilotLight, now, p.state) {
+	lines := pilotRelayLines(reply.PilotLight, now, p.state)
+	for _, line := range lines {
 		fmt.Println(line)
 	}
-	if code := savedCode(p.state); code != "" {
-		fmt.Printf("Computer code: %s. Support asks for it to add this computer to a purchase.\n", code)
+	// Once the owner has had Pilot Light, as status decides, and not again after a closed
+	// purchase's words gave it.
+	if v := reply.PilotLight; v != nil && (v.Active || v.Refused) {
+		if code := savedCode(p.state); code != "" && !strings.Contains(strings.Join(lines, "\n"), code) {
+			fmt.Printf("Computer code: %s. Support asks for it to add this computer to a purchase.\n", code)
+		}
 	}
 	return nil
 }

@@ -405,8 +405,8 @@ func TestConnectorIDOnlyWithTheRelay(t *testing.T) {
 			t.Errorf("%s doesn't show the computer code: %s", what, shown[what])
 		}
 	}
-	if !strings.Contains(shown["pilot-light"], "Computer code: "+code+". Support asks for it") {
-		t.Errorf("pilot-light: %s", shown["pilot-light"])
+	if got := shown["pilot-light"]; strings.Count(got, code) != 1 || strings.Contains(got, "Computer code:") { // the closed words give it
+		t.Errorf("pilot-light gives the code other than once, in the closed words: %s", got)
 	}
 }
 

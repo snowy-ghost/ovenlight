@@ -1174,6 +1174,37 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 	}
 }
 
+// ovenlight pilot-light gives the computer code once the owner has had Pilot Light, as
+// status shows it, on every run: never on a computer with no purchase.
+func TestPilotLightShowsTheComputerCode(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	state := serveCLI(t, d)
+	saved, err := os.ReadFile(pilotPath(d.stateDir)) // the commands read it where they reach the connector
+	if err != nil || os.WriteFile(pilotPath(state), saved, 0o600) != nil {
+		t.Fatal(err)
+	}
+	code := computerCode(d.pilot.st.Connector)
+	run := func() string {
+		t.Helper()
+		out, _, err := captureOutput(t, func() error { return cmdPilotLight([]string{"--config", d.configPath, "--state", state}) })
+		if err != nil || code == "" {
+			t.Fatalf("%v, code %q", err, code)
+		}
+		return out
+	}
+	if out := run(); strings.Contains(out, code) || strings.Contains(out, "Computer code:") {
+		t.Errorf("no purchase: %s", out)
+	}
+	if err := d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out := run(); strings.Count(out, code) != 1 || !strings.Contains(out, "\nComputer code: "+code+". Support asks for it to add this computer to a purchase.\n") {
+			t.Errorf("active: %s", out)
+		}
+	}
+}
+
 // The stored proof, a bearer credential, reaches the owner's phones through the admin API
 // and nothing an agent on this computer reads: status, the CLI's JSON or the MCP server.
 func TestProofOnlyInTheAdminAPI(t *testing.T) {
