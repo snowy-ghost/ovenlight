@@ -375,9 +375,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
     var gateTask: Task<Void, Never>?
-    /// Each download under way, the file it's written to once WebKit asks where, and whether
-    /// the person started it (see `isTap`), who then hears if it fails.
-    private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool)] = [:]
+    /// Each download under way, the file it's written to once WebKit asks where, whether the
+    /// person started it (see `isTap`), who then hears if it fails, and what watches its size.
+    private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool, watch: NSKeyValueObservation?)] = [:]
     /// Downloads agreed to that WebKit hasn't made yet, each holding its place under the cap.
     private var agreed = AgreedDownloads()
     /// The newest `<a download>` waiting for the page's script to finish (see `decidePolicyFor`),
@@ -480,7 +480,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        for (download, file, _) in downloads.values {
+        for (download, file, _, _) in downloads.values {
             download.cancel { _ in
                 if let file { DownloadPolicy.removeFolder(of: file) }
             }
@@ -1995,20 +1995,28 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func track(_ download: WKDownload, tapped: Bool) {
         agreed.became()
         download.delegate = self
-        downloads[ObjectIdentifier(download)] = (download, nil, tapped)
+        downloads[ObjectIdentifier(download)] = (download, nil, tapped, nil)
     }
 
     /// Each download gets a folder of its own, so the file keeps the name the page gave it.
-    /// One that asks after `stop()` cancelled it gets nowhere to write.
+    /// One that asks after `stop()` cancelled it, or whose stated size would take the phone's
+    /// free space under the floor, gets nowhere to write. One under way stops at the floor,
+    /// checked at each megabyte it writes, and its file goes with it (`cancel`).
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
-        guard !stopped else { return completionHandler(nil) }
+        guard !stopped, DownloadPolicy.leavesRoom(expected: response.expectedContentLength) else { return completionHandler(nil) }
         let folder = DownloadPolicy.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
             return completionHandler(nil)
         }
         let file = folder.appendingPathComponent(DownloadPolicy.fileName(suggestedFilename))
         downloads[ObjectIdentifier(download)]?.file = file
+        downloads[ObjectIdentifier(download)]?.watch = download.progress.observe(\.completedUnitCount, options: [.old, .new]) { [weak self, weak download] _, change in
+            guard let new = change.newValue, (change.oldValue ?? 0) >> 20 != new >> 20 else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if let download, !DownloadPolicy.leavesRoom() { self?.cancel(download) } }
+            }
+        }
         completionHandler(file)
     }
 
@@ -2032,6 +2040,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let failed = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let file = failed.file { DownloadPolicy.removeFolder(of: file) }
         if failed.tapped { downloadFailed(failed.file?.lastPathComponent ?? DownloadPolicy.name(in: download.originalRequest?.url)) }
+    }
+
+    /// Stops a download under way, and its file goes: WebKit tells the delegate nothing more
+    /// of one it was asked to cancel.
+    private func cancel(_ download: WKDownload) {
+        guard let cancelled = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        download.cancel { _ in if let file = cancelled.file { DownloadPolicy.removeFolder(of: file) } }
+        if cancelled.tapped { downloadFailed(cancelled.file?.lastPathComponent) }
     }
 
     /// Says a download the person started didn't make it, while the page is on screen.
@@ -2574,6 +2590,19 @@ enum DownloadPolicy {
     static func removeFolder(of file: URL) {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
+
+    /// The free space a download must leave on the phone, as on Android: an app's server decides
+    /// how much it sends, and nothing on screen shows a download running.
+    static let freeSpaceFloor: Int64 = 256 << 20
+
+    /// The free space where downloads go: what's free now, not what iOS could free by purging
+    /// caches, which a download in the temporary folder is. A test swaps it.
+    static var freeBytes: () -> Int64 = {
+        Int64((try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0)
+    }
+
+    /// Whether `expected` more bytes (unknown when negative) leave the floor free.
+    static func leavesRoom(expected: Int64 = 0) -> Bool { freeBytes() - max(expected, 0) >= freeSpaceFloor }
 
     /// Whether an app's page may start another download: three under way and ten for the
     /// share sheet at most, as on Android. A page that downloaded without end once filled one
