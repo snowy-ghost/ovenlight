@@ -398,7 +398,7 @@ func TestReviewInviteExpiry(t *testing.T) {
 	if code, _ := claim(t, d, samDev, link.Key); code != 200 {
 		t.Fatalf("claim: %d", code)
 	}
-	if _, err := d.cancelInvite(res.Invite.ID); err != nil {
+	if _, _, err := d.cancelInvite(res.Invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !f.Keys[1].Deleted {
@@ -507,7 +507,7 @@ func TestCancelDeletesTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv, err := d.cancelInvite(res.Invite.ID)
+	inv, _, err := d.cancelInvite(res.Invite.ID)
 	if err != nil || inv.State != inviteCanceled || !f.Keys[0].Deleted || inv.KeyID != "" || !strings.Contains(keyFate(inv), "no longer works") {
 		t.Errorf("cancel: %+v %v, key deleted %v", inv, err, f.Keys[0].Deleted)
 	}
@@ -927,7 +927,7 @@ func TestOnlyShareableAppsVouchForATailnet(t *testing.T) {
 	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), other.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
-	if inv, err := d.cancelInvite(kim.Invite.ID); err != nil || inv.KeyID == "" || !strings.Contains(keyFate(inv), "stays usable") {
+	if inv, _, err := d.cancelInvite(kim.Invite.ID); err != nil || inv.KeyID == "" || !strings.Contains(keyFate(inv), "stays usable") {
 		t.Errorf("cancel: %+v %v says %q", inv, err, keyFate(inv))
 	}
 	if msg := d.syncOnce(); !strings.Contains(msg, "another tailnet") || keyDeleted(d, kim.Invite.ID) {
@@ -1610,17 +1610,62 @@ func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
 		t.Errorf("doctor: %+v", c)
 	}
 
-	// auth set refuses before it asks for the secret, so it writes nothing there.
+	// auth set refuses before it asks for the secret, so it writes nothing there, though
+	// standard input holds one the API takes.
 	creds := credentialsPath(d.configPath)
 	if err := os.Remove(creds); err != nil {
 		t.Fatal(err)
 	}
-	err := cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(f.Token + "\n")
+	w.Close()
+	was := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = was; r.Close() })
+	_, _, err = captureOutput(t, func() error {
+		return cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	})
 	if err == nil || err.Error() != want {
 		t.Errorf("auth set: %v", err)
 	}
 	if _, err := os.Stat(creds); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("auth set saved: %v", err)
+	}
+}
+
+// share --cancel says what it couldn't change in the tailnet, in a revoke's words, when the
+// API can't be used: here the config folder is refused, so the canceled link's key stays.
+func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns every folder it makes")
+	}
+	d, f := testDaemon(t)
+	sam, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	out, _, err := captureOutput(t, func() error { return cmdShare([]string{"--cancel", sam.Invite.ID, "--state", state}) })
+	if err != nil || !strings.Contains(out, "the key stays usable") ||
+		!strings.Contains(out, "Warning: blocked here, but can't change the devices in the tailnet: "+want) {
+		t.Errorf("share --cancel (%v) said:\n%s", err, out)
+	}
+	if n := f.RequestCount("DELETE"); n != 0 {
+		t.Errorf("%d deletes reached the API", n)
 	}
 }
 
@@ -2318,7 +2363,7 @@ func TestCancelUntagsTheExistingDevice(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
 	f.Mu.Unlock()
 	res, _ = d.createInvite(guestRef{To: "Sam", Existing: true}, "notes", "terminal", false)
-	if _, err := d.cancelInvite(res.Invite.ID); err != nil {
+	if _, _, err := d.cancelInvite(res.Invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.Devices[0].Tags; !reflect.DeepEqual(got, []string{guestTag}) {
@@ -2369,7 +2414,7 @@ func TestSyncRetriesInviteKeyDeletion(t *testing.T) {
 	f.Mu.Lock()
 	f.Token = "tskey-api-other" // the stored token no longer works
 	f.Mu.Unlock()
-	inv, err := d.cancelInvite(kim.Invite.ID)
+	inv, _, err := d.cancelInvite(kim.Invite.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

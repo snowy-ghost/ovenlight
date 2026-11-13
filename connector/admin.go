@@ -65,7 +65,7 @@ func (n *appNode) adminHandler() http.Handler {
 		writeJSON(w, http.StatusOK, res.view())
 	})
 	mux.HandleFunc("DELETE /v1/invites/{id}", func(w http.ResponseWriter, r *http.Request) {
-		inv, err := d.cancelInvite(r.PathValue("id"))
+		inv, _, err := d.cancelInvite(r.PathValue("id"))
 		if errors.Is(err, errNoInvite) {
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
 			return
