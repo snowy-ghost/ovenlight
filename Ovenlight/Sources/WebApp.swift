@@ -250,7 +250,8 @@ enum NavigationPolicy {
 
     /// Schemes iOS itself confirms before opening (calls). Every other app Ovenlight asks
     /// about first: a page's script can fake a link tap, and `shortcuts://` runs shortcuts.
-    static let systemConfirms: Set<String> = ["tel", "facetime", "facetime-audio"]
+    /// Not FaceTime, which iOS may start without asking.
+    static let systemConfirms: Set<String> = ["tel"]
 
     static func asksBeforeOpening(_ url: URL) -> Bool {
         !systemConfirms.contains(url.scheme?.lowercased() ?? "")

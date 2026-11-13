@@ -408,6 +408,20 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(webView.loads.count, 1)
     }
 
+    /// A navigation with no address is refused, as one past every check that follows would be.
+    @MainActor
+    func testANavigationWithNoAddressIsRefused() {
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = LoadRecorder(frame: .zero, configuration: WKWebViewConfiguration())
+        coordinator.webView = webView
+        var request = URLRequest(url: app.startURL)
+        request.url = nil
+        var decision: WKNavigationActionPolicy?
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(request, type: .other)) { decision = $0 }
+        XCTAssertEqual(decision?.rawValue, WKNavigationActionPolicy.cancel.rawValue)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))
@@ -441,11 +455,11 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     func testOvenlightAsksBeforeOpeningAnyAppIOSDoesnt() {
-        for link in ["sms:+15550100", "shortcuts://run-shortcut?name=x", "mailto:me@example.com"] {
+        for link in ["sms:+15550100", "shortcuts://run-shortcut?name=x", "mailto:me@example.com",
+                     "FaceTime:me@example.com", "facetime-audio:me@example.com"] {
             XCTAssertTrue(NavigationPolicy.asksBeforeOpening(URL(string: link)!), link)
         }
         XCTAssertFalse(NavigationPolicy.asksBeforeOpening(URL(string: "tel:+15550100")!), "iOS asks before a call")
-        XCTAssertFalse(NavigationPolicy.asksBeforeOpening(URL(string: "FaceTime:me@example.com")!))
         let long = URL(string: "shortcuts://run-shortcut?name=" + String(repeating: "x", count: 100))!
         XCTAssertEqual(NavigationPolicy.target(of: long).count, 82, "quoted and cut short")
     }
@@ -672,6 +686,20 @@ final class PageOverSheetsTests: XCTestCase {
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
         XCTAssertEqual(ask.title, "Open in Another App?")
         ask.dismiss(animated: false)
+    }
+
+    /// A script's click on a FaceTime link meets Ovenlight's ask the first time, before iOS ever
+    /// gets the link, as any other app's does: only a call relies on iOS's own.
+    func testAFaceTimeLinkAsksFirst() async throws {
+        for link in ["facetime-audio:someone@example.com", "facetime:someone@example.com"] {
+            let (coordinator, top, _) = try pageOnTop()
+            coordinator.openExternally(URL(string: link)!, tapped: true)
+            try await Task.sleep(for: .milliseconds(500))
+            let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "\(link) went to iOS with no ask")
+            XCTAssertEqual(ask.title, "Open in Another App?")
+            XCTAssertEqual(ask.message, "Notes wants to open \u{201C}\(link)\u{201D}.")
+            await withCheckedContinuation { done in ask.dismiss(animated: false) { done.resume() } }
+        }
     }
 
     /// A link for Claude goes to Claude's app only on a tap within 10 seconds of the person's
@@ -1420,6 +1448,26 @@ final class PageLoadPathsTests: XCTestCase {
 }
 
 final class MediaCapturePolicyTests: XCTestCase {
+    /// A page the pool drops for a new view (its route changed, its process ended, its node
+    /// logged out) stops its microphone and camera as it goes, as on close and lock: WebKit may
+    /// keep the old view running.
+    @MainActor
+    func testReplacingAPageStopsItsCapture() {
+        let pool = WebViewPool.shared
+        let app = WebApp(name: "Probe", startURL: URL(string: "https://app.tail1.ts.net/")!)
+        let (webView, coordinator) = pool.webView(for: app)
+        var stopped: [WKWebView] = []
+        let saved = pool.stopsCapture
+        pool.stopsCapture = { stopped.append($0) }
+        defer {
+            pool.stopsCapture = saved
+            pool.discard(app.id)
+        }
+        pool.replace(coordinator)
+        XCTAssertEqual(stopped.count, 1, "the dropped page's capture runs on")
+        XCTAssertTrue(stopped.first === webView)
+    }
+
     /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
     @MainActor
     func testLockingSuspendsAPagesMedia() async throws {
