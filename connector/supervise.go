@@ -853,9 +853,14 @@ func strayGroup(logDir, slug string) int {
 // recordFolder opens the app log folder, whose records name process groups for the
 // connector to end, refusing it as jsonfile.OpenFolderOf does where another account could
 // write into it, inside the state folder or outside it: that account could plant a record
-// to have the connector end the owner's programs. The records are read through what it
-// returns, the folder judged.
+// to have the connector end the owner's programs. A link is followed first, as the start,
+// logs and the records' writes follow it, so the judgment falls on the folder it leads
+// to. The records are read through what it returns, the folder judged.
 func recordFolder(dir string) (*os.Root, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
 	f, err := jsonfile.OpenFolderOf(dir, os.Geteuid())
 	if err != nil {
 		return nil, err
