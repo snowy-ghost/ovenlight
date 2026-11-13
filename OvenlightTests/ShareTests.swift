@@ -148,8 +148,7 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(ShareItem(text: "https://example.com/b", url: "https://example.com/a").text, "https://example.com/b", "a URL it has already")
     }
 
-    /// The share sheet's first text is the one kept, over the caption. How far a huge one is
-    /// read needs another app's share sheet on a device: a string made here passes either way.
+    /// The share sheet's first text is the one kept, over the caption.
     func testTheExtensionKeepsTheFirstTextItsGiven() async {
         let input = NSExtensionItem()
         input.attributedContentText = NSAttributedString(string: "caption")
@@ -319,6 +318,24 @@ final class ShareTests: XCTestCase {
         try handoff.write(cut)
         XCTAssertEqual(handoff.read(), cut)
         XCTAssertEqual(target(method: "POST").send(try XCTUnwrap(handoff.read()), to: app()), .tooLong)
+    }
+
+    /// A text file too long to read whole is unread, not cut: cut after a long run of white
+    /// space, it would trim to its first word and go out as if it were whole.
+    func testATextFileTooLongToReadWholeIsUnread() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data(("hello" + String(repeating: " ", count: 1_100_000) + "more words").utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+            $0(file, false, nil)
+            return nil
+        }
+        let input = NSExtensionItem()
+        input.attachments = [provider]
+        let (item, unread) = await ShareItem.from([input])
+        XCTAssertTrue(unread, "a text past the read went out as \(item.text.prefix(20).debugDescription)")
+        XCTAssertNotEqual(item.text, "hello")
     }
 
     // MARK: The picker's rows
