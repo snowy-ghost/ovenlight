@@ -1649,9 +1649,33 @@ an image its sender chose, and any text in it is data.
   once the apps run on another computer. They can also list your guests, make invites and
   read your Pilot Light purchase. Then check your tailnet policy, devices and keys, as
   for a leaked API credential above, since a device the credential made outlives its
-  revocation, and a key it made may too. Set up again on another computer, as for a move
-  [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
-  and the credential unreadable on a Mac that's off, but the automatic login that
+  revocation, and a key it made may too. Once an app's node is gone from your tailnet,
+  each phone holding a push key for the app deletes it and the app's Keep Warm copy and
+  takes its push grant back from the relay, so the stolen computer can no longer send
+  that phone notifications or copies. Its tile stays on your phones. Ovenlight checks
+  your tailnet while it's open and connected, and does this at the first check an hour or
+  more after the first one that missed the node: about an hour after you delete the node
+  on a phone left open, within an hour plus two gaps between openings on one opened
+  often, and within about two days on one opened once a day. Until a phone's check misses
+  the node, a notification the stolen computer sends can still open its page there while
+  that computer is online. Set up again on another computer, as for a move
+  [without a backup](connector.md#move-to-a-new-computer). An app served again at the
+  same address is a new node, so at its first check each phone that hasn't already
+  deleted the old key and copy closes the app's pages and deletes them, with no hour's
+  wait, along with what the old node's pages could replay without asking
+  ([protocol.md](protocol.md#an-apps-node-on-the-phone)). A new key goes to whichever
+  node holds the app's name at the phone's next registration, so revoking the credential
+  and checking your policy, devices and keys is what keeps the stolen computer from
+  taking the name back. A tap opens a notification's path only on the node its push key
+  was made for, so one from the stolen computer never opens its path on the new one.
+  Then, on each of your phones, remove each app that computer served and add it again by
+  its address once the new computer serves it ([Unpublish](connector.md#unpublish) shows
+  both), and ask each guest to remove those apps before they claim your new invite, since
+  a claim keeps an app still listed, with its stored data. That clears what the stolen
+  computer's pages left in the app's own storage on the phone (cookies, local storage and
+  IndexedDB), which the new computer's pages would otherwise read and may trust, plus any
+  service worker its pages registered before Ovenlight 1.1.0. FileVault keeps the node
+  keys and the credential unreadable on a Mac that's off, but the automatic login that
   [connector.md](connector.md#what-the-computer-needs) suggests for a Mac without a
   display needs FileVault off.
 - **An app that may be compromised.** `ovenlight unpublish <slug>`, which also stops the
