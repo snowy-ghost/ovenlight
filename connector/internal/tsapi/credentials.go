@@ -79,7 +79,7 @@ func LoadCredentials(path string) (Credentials, error) {
 		return Credentials{}, err
 	}
 	if err := jsonfile.CheckPrivate(path); err != nil {
-		return Credentials{}, fmt.Errorf("%w; replace the credential and store the new one with `ovenlight auth set`, which saves it readable only by you", err)
+		return Credentials{}, fmt.Errorf("%w. Replace the credential and store the new one with `ovenlight auth set`, which saves it readable only by you", err)
 	}
 	data, err := jsonfile.ReadFile(path)
 	if err != nil {
