@@ -46,6 +46,37 @@ private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(
     return id
 }
 
+/// Runs `work` with the lock `CopyStore.shared` counts its fetches under held by another thread,
+/// as a delete elsewhere can hold it, so a copy opening meanwhile stays in its read. The lock goes
+/// when `work` ends, or earlier when `work` calls the `release` it's given. The thread lets go
+/// after 10 seconds all the same, which fails the test, so a hold that blocks `work` can't hang it.
+@MainActor
+func holdingTheStoresLock<T>(_ work: (_ release: () -> Void) async throws -> T) async rethrows -> T {
+    let held = DispatchSemaphore(value: 0), letGo = DispatchSemaphore(value: 0), gone = DispatchSemaphore(value: 0)
+    let timedOut = OSAllocatedUnfairLock(initialState: false)
+    let holder = Thread {
+        CopyStore.shared.holdingFetchCount {
+            held.signal()
+            if letGo.wait(timeout: .now() + 10) == .timedOut { timedOut.withLock { $0 = true } }
+        }
+        gone.signal()
+    }
+    // As the main thread, which waits for it.
+    holder.qualityOfService = .userInteractive
+    holder.start()
+    held.wait()
+    var holding = true
+    func release() {
+        guard holding else { return }
+        holding = false
+        letGo.signal()
+        gone.wait()
+        XCTAssertFalse(timedOut.withLock { $0 }, "the store's lock went before the test let it go")
+    }
+    defer { release() }
+    return try await work(release)
+}
+
 /// Runs `body` on a thread with the 512 KB stack of the threads Swift concurrency runs tasks on.
 private func onSmallStack(_ body: @escaping () -> Void) {
     let done = DispatchSemaphore(value: 0)
@@ -3829,11 +3860,15 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(started)
         defer { node.front.stop() }
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let first = Task { await session.open(appName: app.name) }
-        await Task.yield()
-        // An hour on, when a new copy is due.
-        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
-        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+        // The store's lock keeps the open reading the copy while the fetch is tried.
+        let first = await holdingTheStoresLock { _ in
+            let first = Task { await session.open(appName: app.name) }
+            await Task.yield()
+            // An hour on, when a new copy is due.
+            KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
+            XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+            return first
+        }
         let opened = await first.value
         XCTAssertNotNil(opened)
         session.close()
@@ -3843,8 +3878,10 @@ final class KeepWarmSessionTests: XCTestCase {
     /// front deletes no copy a page is showing.
     func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
         let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        let now = Date.now
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: now.addingTimeInterval(1 - CopyStore.maxAge))
+        // A minute short of its age as the open reads it, by the clock: the copy file keeps
+        // whole seconds, so a second short could be past it by then. Past it a minute on.
+        let aged = Date.now.addingTimeInterval(61)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: aged.addingTimeInterval(-1 - CopyStore.maxAge))
         defer { CopyStore.shared.remove(app.dataStoreID) }
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
         let started = await node.front.ensureRunning()
@@ -3853,13 +3890,13 @@ final class KeepWarmSessionTests: XCTestCase {
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened)
-        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        CopyStore.shared.warm(now: aged)
         XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
         session.close()
         // The count of fetches falls off the main actor (see `stopShowing`).
         var gone = false
         for _ in 0..<50 where !gone {
-            CopyStore.shared.warm(now: now.addingTimeInterval(2))
+            CopyStore.shared.warm(now: aged)
             gone = !CopyStore.shared.exists(app.dataStoreID)
             if !gone { try await Task.sleep(for: .milliseconds(100)) }
         }
@@ -4399,14 +4436,18 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { node.front.stop() }
         let dropped = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         let replacement = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opening = Task { await dropped.open(appName: app.name) }
-        await Task.yield()
-        dropped.close()
+        // The store's lock keeps the first open reading the copy until its view is dropped.
+        let opening = await holdingTheStoresLock { _ in
+            let opening = Task { await dropped.open(appName: app.name) }
+            await Task.yield()
+            dropped.close()
+            return opening
+        }
         let made = await replacement.open(appName: app.name)
         XCTAssertNotNil(made)
         replacement.route()
-        // As the dropped view's coordinator does with an open that ends after it stopped.
-        if await opening.value != nil { dropped.close() }
+        let droppedMade = await opening.value
+        XCTAssertNil(droppedMade, "the dropped view's open came to something")
         KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
         let browser = Browser(proxy: try XCTUnwrap(node.front.configuration(for: app.id)))
