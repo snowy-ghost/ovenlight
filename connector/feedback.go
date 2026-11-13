@@ -244,6 +244,13 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 	}
 
 	d.sh.mu.Lock()
+	// A guest's phone moved while it sent this is its new person's, as a move makes the
+	// feedback it already sent; removed, it stays as sent, as a removal leaves the rest.
+	if c.Guest != nil {
+		if g := d.sh.st.activeGuest(c.DeviceID, app.Slug); g != nil {
+			fb.From, fb.UserID = g.Name, g.UserID()
+		}
+	}
 	dropped := d.sh.st.makeRoomLocked(fb)
 	d.sh.st.Feedback = append(d.sh.st.Feedback, fb)
 	if err := d.sh.saveLocked(); err != nil {

@@ -12658,6 +12658,72 @@ func TestMailboxACrashDuringAMoveLeavesTheOldPersonsPathsGone(t *testing.T) {
 	}
 }
 
+// A request the moved phone made as Sam, answered once Sam's paths are forgotten but
+// before the move is saved, is never recorded as Sam's: the move ends it first.
+func TestMailboxAMovedPhonesRequestInFlightIsNotTheOldPersons(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	a := s.apps["coach"]
+	hang := make(chan struct{})
+	a.mu.Lock()
+	a.hang, a.hangFor = hang, "Sam"
+	asked := len(a.live)
+	a.mu.Unlock()
+	served := make(chan struct{})
+	go func() { s.send("coach", kimDev, http.MethodGet, "/app.js", ""); close(served) }()
+	waitFor(t, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.live) > asked }, "the app to hold the request")
+	t.Cleanup(func() { saveSharing = jsonfile.Save })
+	saveSharing = func(path string, v any) error {
+		saveSharing = jsonfile.Save
+		close(hang)
+		<-served
+		return jsonfile.Save(path, v)
+	}
+	if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, opened := s.d.nodes["coach"].copies.Requests(Guest{Person: sam}.UserID()); len(rs) != 1 || !opened.IsZero() {
+		t.Errorf("after the move, Sam has %d paths, opened at %v, want only / and not opened since", len(rs), opened)
+	}
+}
+
+// Feedback the moved phone was still sending as Sam lands as its new person's, as the
+// feedback it sent before the move does.
+func TestMailboxAMovedPhonesFeedbackInFlightIsItsNewPersons(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	n := s.d.node("coach")
+	whoIsAs(n, kimDev)
+	body, upload := io.Pipe()
+	served := make(chan struct{})
+	go func() {
+		n.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://"+cmp.Or(n.DNSName(), "coach.tail1.ts.net")+feedbackPath, body))
+		close(served)
+	}()
+	upload.Write([]byte(`{"note": `)) // returns once the handler, past deciding who calls, reads it
+	res, err := s.d.moveDevice("nKim", guestRef{To: "Max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload.Write([]byte(`"hi"}`))
+	upload.Close()
+	<-served
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	if fb := s.d.sh.st.Feedback; len(fb) != 1 || fb[0].UserID != "guest:"+res.Person || fb[0].From != "Max" {
+		t.Errorf("the feedback is %+v, want Max's", fb)
+	}
+}
+
 // relayPace and relayDayEnd are paceOf and dayEnd on the fake relay's own clock, the Date
 // it serves.
 func relayPace(t time.Time) time.Time   { return mailbox.Wire(paceOf(mailbox.RelayDate(t))) }

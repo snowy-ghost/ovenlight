@@ -415,6 +415,7 @@ func TestMain(m *testing.M) {
 	}
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
+	noPortMapping()
 	os.Exit(m.Run())
 }
 

@@ -878,6 +878,14 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		d.sh.mu.Unlock()
 		return moveResult{}, err
 	}
+	// Its requests end before Forget, under sh.mu: each one is tracked before it takes its
+	// person under sh.mu (see ServeHTTP), so none taken as the old person records after
+	// Forget (copies.Store.Record checks its context).
+	for _, g := range m.Guests {
+		if n := d.node(g.App); n != nil {
+			n.dropGuest(deviceID)
+		}
+	}
 	// Each app's store is reached by its folder, so a node that's down or being replaced
 	// doesn't keep the old copy.
 	old := Guest{Person: m.FromPerson}.UserID()
@@ -898,11 +906,6 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 		res.Errors = append(res.Errors, "moved, but saving that failed; a restart before the next successful save would undo it: "+saveErr.Error())
 	}
 	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
-	for _, g := range m.Guests {
-		if n := d.node(g.App); n != nil {
-			n.dropGuest(deviceID)
-		}
-	}
 	for _, inv := range m.Rekeyed {
 		copies.Open(copiesDir(d.stateDir, inv.App)).Keep(func(userID string) bool { return userID != starterMember(inv.ID) })
 	}
