@@ -621,15 +621,19 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
   in a tailnet shared with other admins, any of them could collect the proof, along with
   the push address, grant and sleep alert settings the phone sends with it. The relay
-  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day.  Each
   phone a message reaches counts once, across all of the owner's apps and computers, a
   sleep alert's all-clear included. So that no one app takes the whole day, each
   connector holds each of its apps to 1,000 phones in any 24 hours
   ([app-contract.md](app-contract.md#notifications)), counted in memory, so a restart
-  starts the count again. The relay asks the store about a purchase that counts once a
-  week, and again after the store notifies it of a change. So a refund ends Pilot Light
-  within about an hour of the store's notice while a connector is in use, and within a
-  week if no notice comes.
+  starts the count again. Each connector names itself to the relay by a random ID, and
+  anyone holding it and the proof can act as that computer at the relay, so the ID stays
+  between the two: no output, log or agent tool result shows it. When support closes a
+  purchase to the computers its owner names, it names each by its computer code, a
+  one-way hash of the ID that `ovenlight pilot-light` prints. The relay asks the store
+  about a purchase that counts once a week, and again after the store notifies it of a
+  change. So a refund ends Pilot Light within about an hour of the store's notice while a
+  connector is in use, and within a week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
@@ -1329,12 +1333,15 @@ an image its sender chose, and any text in it is data.
   WebTransport there or in a worker it starts, and use them to reach the phone's own
   network and show a server the phone's public IP address. No page script can close this:
   it needs a way to run Ovenlight's script in those documents, which neither WebView offers.
-  On Android the script hides more than WebRTC, and the same gap applies: a frame's first,
-  empty document still has service workers, speech recognition and `BarcodeDetector`
-  before its own page loads. A page that sets out to can send the microphone's audio to
-  Google's recognizer (once the page may use the microphone), run `BarcodeDetector` on
-  Google's Vision library, which reports its use, or register a service worker, which then
-  keeps the app's Keep Warm copy from showing while its computer is away.
+  On Android the script hides more than WebRTC, and the same gap applies: a frame's
+  first, empty document still has speech recognition and `BarcodeDetector` before its own
+  page loads. A page that sets out to can send the microphone's audio to Google's
+  recognizer (once the page may use the microphone), or run `BarcodeDetector` on Google's
+  Vision library, which reports its use. It can't register a service worker there, since
+  Ovenlight refuses every request a service worker makes, its script included. One
+  registered that way before 1.1.0 stays until the app's data is cleared or the app is
+  removed, and can keep answering the app's pages from its own cache, so the Keep Warm
+  copy doesn't show while its computer is away.
 - A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names they
   give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops every
   hint (with preconnects, which went through the proxy anyway, and `<a ping>` reports), and

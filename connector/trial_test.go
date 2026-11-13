@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1166,15 +1165,7 @@ func TestBackstopOvertakesRollbackStuckRecording(t *testing.T) {
 	d.upd.mu.Lock() // the release's updater hung holding its lock
 	ticked := make(chan bool, 1)
 	go func() { ticked <- tr.pass(10 * time.Minute) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		buf := make([]byte, 1<<20)
-		if strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*trial).record") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the tick never reached record")
-		}
-	}
+	waitingOnLock(t, "(*trial).record")
 	gave := tr.giveUp()
 	d.upd.mu.Unlock()
 	<-ticked

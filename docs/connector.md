@@ -593,6 +593,13 @@ uninstall the connector from frees its place a month later. A reinstall that kee
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
 turns a computer away for this, `ovenlight pilot-light` says so.
 
+While a purchase is stored, on or turned down, `ovenlight pilot-light` shows this
+computer's code, such as `ae2a-bc68-ccda-3440-9116`, which support needs to add the
+computer to a purchase. `--json` leaves it out. When support has closed your purchase to
+the computers it named and the relay turns another computer away, `status` and
+`ovenlight pilot-light` say so and what to send to add it, as `doctor` does while the
+close holds that computer's mailbox back.
+
 ## Update
 
 The connector updates itself. Releases up to 1.0.9 don't: run the

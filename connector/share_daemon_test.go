@@ -1777,18 +1777,29 @@ func TestReloadMintHoldsOnlyOpMu(t *testing.T) {
 	}
 }
 
-// waitingOnLock waits, bounded, until a goroutine running fn is blocked on a mutex.
+// waitingOnLock waits, bounded, until a goroutine running fn is blocked on a mutex. Each
+// look stops the world, so it looks every 10 ms, and it waits long enough for a loaded run.
 func waitingOnLock(t *testing.T, fn string) {
 	t.Helper()
-	buf := make([]byte, 1<<20)
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for _, g := range strings.Split(goroutineStacks(), "\n\n") {
 			if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, fn) {
 				return
 			}
 		}
 	}
 	t.Fatalf("%s never waited on a lock", fn)
+}
+
+// goroutineStacks is every goroutine's stack, whole however many a busy run has.
+func goroutineStacks() string {
+	buf := make([]byte, 1<<20)
+	for {
+		if n := runtime.Stack(buf, true); n < len(buf) {
+			return string(buf[:n])
+		}
+		buf = make([]byte, 2*len(buf))
+	}
 }
 
 // Making an app shareable while its node waits to log in with the owner's untagged key
