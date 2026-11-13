@@ -1789,6 +1789,12 @@ func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	if err := d.reload(); err != nil || !slices.ContainsFunc(d.config().Apps, func(a App) bool { return a.Slug == "plants" }) {
 		t.Errorf("first publish's load: %v, apps %+v", err, d.config().Apps)
 	}
+	// That load started a real node, which holds its backend.log open until it closes, and
+	// Windows can't remove an open file with the test's folder. This runs before testDaemon's
+	// cleanups, so the node's copies store is still deleted after it.
+	if n := d.node("plants"); n != nil {
+		t.Cleanup(n.close)
+	}
 }
 
 // The default config folder is made the owner's alone at each load where only its mode
