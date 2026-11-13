@@ -200,7 +200,12 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 // logFolderAdvice is the refusal of the installed connector's app log folder, logs, for
 // an entry that lets other accounts verb it.
 func logFolderAdvice(logs, verb, why string) string {
-	return logs + " has an access list that lets other accounts " + verb + " it, so " + why + `: make the folder yours alone. ls -led "` + logs +
+	if verb == "write into" {
+		why += ": make the folder yours alone" + openedUp
+	} else {
+		why += ": make the folder yours alone"
+	}
+	return logs + " has an access list that lets other accounts " + verb + " it, so " + why + `. ls -led "` + logs +
 		`" shows the list, and chmod -RN "` + logs + `" removes the folder's list and every list in it`
 }
 
@@ -414,7 +419,7 @@ func TestTrialEndsWhenItsStateFolderIsRefused(t *testing.T) {
 	serviceTrial = tr.trial
 	t.Cleanup(func() { serviceTrial = was })
 	addEntry(t, dir, "everyone allow add_file,delete_child")
-	want := dir + ` has an access list that lets other accounts write into it, so another program could stand in for the connector: make the folder yours alone, or choose another with --state. ` +
+	want := dir + ` has an access list that lets other accounts write into it, so another program could stand in for the connector: make the folder yours alone, or choose another with --state` + openedUp + `. ` +
 		`ls -led "` + dir + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
 	if err := runDaemon(filepath.Join(dir, "config.json"), dir, devOptions{}, false); err == nil || err.Error() != want {
 		t.Fatalf("the start: %v, want %s", err, want)
@@ -457,11 +462,15 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), c.dir+" has an access list") {
 				t.Fatalf("%s with %q: %v", c.dir, entry, err)
 			}
+			if write := strings.HasPrefix(entry, "everyone allow add_file"); write != strings.Contains(err.Error(), openedUp+". ls -led ") {
+				t.Errorf("%s with %q: %v, want the sentence after the advice for a write entry alone", c.dir, entry, err)
+			}
 			if s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32)); len([]rune(s)) > len([]rune(longest)) {
 				longest = s
 			}
 		}
 	}
+	t.Logf("the longest folder refusal: %d characters", len([]rune(longest)))
 	if got := errorText(errors.New(longest)); got != longest {
 		t.Errorf("errorText cuts the longest folder refusal (%d characters) to %q", len([]rune(longest)), got)
 	}

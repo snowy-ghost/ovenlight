@@ -951,7 +951,7 @@ func stateFolderPrivate(stateDir string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := folderPrivate(appLogDir(stateDir), ", so another account could have the connector end your programs: make the folder yours alone",
+	if err := folderPrivate(appLogDir(stateDir), ", so another account could have the connector end your programs: make the folder yours alone"+changedAdvice,
 		", so another account could read what your apps print, which can include their secrets: make the folder yours alone"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -961,7 +961,7 @@ func stateFolderPrivate(stateDir string) error {
 // stateFolderAlone is stateFolderPrivate's judgment of the state folder without its log
 // folder.
 func stateFolderAlone(stateDir string) error {
-	return folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
+	return folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"+changedAdvice,
 		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
 }
 

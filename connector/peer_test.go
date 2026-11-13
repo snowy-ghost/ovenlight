@@ -36,6 +36,10 @@ func TestSandboxKind(t *testing.T) {
 	}
 }
 
+// openedUp is the sentence after the advice in each refusal of a folder others can write
+// into.
+const openedUp = ". If you didn't open it up, another account may have changed its files: remove it and set up again"
+
 // A command refuses a state folder others can write into, and leaves it as it is: there
 // another account or a sandboxed program could put a socket of its own in the connector's
 // place. The connector refuses it too, makes nothing in it, and on Windows doesn't label
@@ -46,7 +50,7 @@ func TestStateFolderOthersCanWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
 	if _, err := callDaemon(state, "status", time.Second); err == nil || err.Error() != want {
 		t.Errorf("the CLI's call: %v, want %s", err, want)
 	}

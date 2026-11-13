@@ -1070,7 +1070,7 @@ func TestRecordsInAFolderOthersCanWriteAreIgnored(t *testing.T) {
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	want := openToOthers(t, logs) + ", so another account could have the connector end your programs: make the folder yours alone"
+	want := openToOthers(t, logs) + ", so another account could have the connector end your programs: make the folder yours alone" + openedUp
 	if err := stateFolderAlone(state); err != nil {
 		t.Fatalf("the state folder: %v", err)
 	}
@@ -2273,7 +2273,7 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(open) })
 	p = &paths{config: filepath.Join(open, "config.json"), state: open}
-	refused := openToOthers(t, open) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	refused := openToOthers(t, open) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
 	if _, err := collectStatus(p, nil); err == nil || err.Error() != refused {
 		t.Errorf("status, folder refused: %v", err)
 	}

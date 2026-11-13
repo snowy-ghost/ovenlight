@@ -163,7 +163,7 @@ func TestSwapInChecksTheStateFolder(t *testing.T) {
 		t.Skip("root leaves the folder alone")
 	}
 	d, installed, next := swapRig(t)
-	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
 	u := &updater{d: d, now: time.Now, swap: d.swapIn}
 	u.apply(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest})
 	if f := u.st.Failed; f == nil || f.Version != "1.2.0" || f.Error != want {

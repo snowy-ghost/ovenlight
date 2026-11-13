@@ -110,7 +110,7 @@ func TestDaemonLeavesAnotherUsersFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "/ is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	want := "/ is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
 	if err := runDaemon("/config.json", "/", devOptions{}, false); err == nil || err.Error() != want {
 		t.Errorf("the connector: %v, want %s", err, want)
 	}

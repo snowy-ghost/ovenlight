@@ -487,7 +487,7 @@ func errorText(err error) string { return clip(err.Error(), maxErrorText) }
 
 // maxErrorText has to hold the longest refusal a start or an update records whole: a
 // folder's on macOS, whose advice names the folder twice more, under a home folder whose
-// account name is 32 characters, 516 in all (TestFolderRefusalsFitAnUpdateFailure). The
+// account name is 32 characters, 593 in all (TestFolderRefusalsFitAnUpdateFailure). The
 // command that removes the list comes last, and it is the part the owner can't guess.
 const maxErrorText = 600
 

@@ -1632,7 +1632,7 @@ func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
 	if err := cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	want := openToOthers(t, filepath.Dir(d.configPath)) + ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + openedUp
 	if err := d.reload(); err == nil || err.Error() != want {
 		t.Fatalf("reload: %v, want %s", err, want)
 	}
