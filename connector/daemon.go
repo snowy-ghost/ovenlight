@@ -179,18 +179,13 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	}
 	// Reloads run beside the signal loop, so SIGTERM never waits for one to finish
 	// starting every node; opMu keeps them in order.
-	reload := func(what string) {
-		if err := d.reload(); err != nil {
-			log.Printf("%s: %v", what, err)
-		}
-	}
-	go reload("config")
+	go d.reloadLogged("config")
 	for {
 		restart := false
 		select {
 		case sig := <-signals:
 			if sig == syscall.SIGHUP {
-				go reload("reload")
+				go d.reloadLogged("reload")
 				continue
 			}
 			log.Printf("%v: shutting down", sig)
@@ -339,7 +334,7 @@ func (d *daemon) reload() error {
 	if d.isStopping() {
 		return nil
 	}
-	if err := configFolderPrivate(d.configPath); err != nil {
+	if err := readyConfigFolder(d.configPath); err != nil {
 		return err
 	}
 	cfg, found, err := loadConfigFile(d.configPath)
@@ -430,6 +425,20 @@ func (d *daemon) reload() error {
 	d.sweepPush(nil)
 	d.pilot.pokeMailbox() // an app published or unpublished, or its Keep Warm changed
 	return nil
+}
+
+// reloadLogged is the start's reload, and SIGHUP's, which log what fails. A release on
+// trial that is refused its config folder serves nothing, so it rolls back at once, with
+// the folder's sentence as the reason, rather than at the trial's end blaming the apps.
+func (d *daemon) reloadLogged(what string) {
+	err := d.reload()
+	if err == nil {
+		return
+	}
+	log.Printf("%s: %v", what, err)
+	if t := d.trial; t != nil && t.running() && errors.As(err, new(configFolderError)) && t.rollback(err, d) {
+		t.exit("rolled back to " + t.rec.From)
+	}
 }
 
 // firstLoginKey gives a node that never logged in a key for its first login, when the
@@ -869,33 +878,34 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
 
-// ownStateFolder makes the owner's state folder theirs alone, as install.sh and
-// MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as they are. The
-// folder holds the credentials, and no one else can then reach the control socket in the
-// moment between its bind and its chmod. Only the connector does: a command changes
-// nothing. Another user's folder refuses the change, and stateFolderPrivate refuses the
-// folder. Root, who could change it, and Windows, whose modes mean nothing, leave it alone.
-func ownStateFolder(stateDir string) {
+// ownFolder makes the owner's state folder, or default config folder, theirs alone, as
+// install.sh and MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as
+// they are. The folders hold the credentials, and no one else can then reach the control
+// socket in the moment between its bind and its chmod. Only the connector does: a command
+// changes nothing. Another user's folder refuses the change, and the check after it
+// refuses the folder. Root, who could change it, and Windows, whose modes mean nothing,
+// leave it alone.
+func ownFolder(dir string) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		return
 	}
-	info, err := os.Stat(stateDir)
+	info, err := os.Stat(dir)
 	if err != nil || info.Mode().Perm()&0o077 == 0 {
 		return
 	}
 	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o077
-	if os.Chmod(stateDir, mode) == nil {
-		log.Printf("made %s yours alone (mode was %v)", stateDir, info.Mode().Perm())
+	if os.Chmod(dir, mode) == nil {
+		log.Printf("made %s yours alone (mode was %v)", dir, info.Mode().Perm())
 	}
 }
 
 // readyStateFolder is each start's check of its state folder: made the owner's alone where
-// ownStateFolder can, and refused where stateFolderPrivate still finds others can write.
+// ownFolder can, and refused where stateFolderPrivate still finds others can write.
 // An update runs it before its swap, since a release refused here would only roll back.
 // That is the running release's check, so a swap refuses only where this release couldn't
 // restart either.
 func readyStateFolder(stateDir string) error {
-	ownStateFolder(stateDir)
+	ownFolder(stateDir)
 	return stateFolderPrivate(stateDir)
 }
 

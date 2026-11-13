@@ -42,7 +42,7 @@ func (d *daemon) swapIn(p pendingSwap) error {
 	if err := readyStateFolder(d.stateDir); err != nil {
 		return err
 	}
-	if err := configFolderPrivate(d.configPath); err != nil {
+	if err := readyConfigFolder(d.configPath); err != nil {
 		return err
 	}
 	if err := checkNext(p.Next, p.Version); err != nil {

@@ -1497,6 +1497,37 @@ func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
 	if len(d.config().Apps) != 1 || d.node("notes") != nil {
 		t.Errorf("the refused config was applied: %+v", d.config().Apps)
 	}
+	// A folder named with --config is only checked, never changed.
+	if info, err := os.Stat(filepath.Dir(d.configPath)); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o777) {
+		t.Errorf("the --config folder was changed: %v %v", info.Mode(), err)
+	}
+}
+
+// The default config folder is made the owner's alone at each load, as the state folder is
+// at each start, so a default install is never refused, whatever made its folder.
+func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root and Windows leave the folder alone")
+	}
+	d, _ := testDaemon(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	d.configPath = defaultConfigPath()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(d.configPath)
+	for _, mode := range []os.FileMode{0o775, 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.reload(); err != nil {
+			t.Errorf("%v: %v", mode, err)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
+		}
+	}
 }
 
 // While a reload waits on the API for a new node's key, readers still answer, and a

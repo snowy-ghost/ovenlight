@@ -124,10 +124,26 @@ func besideConfig(configPath, file string) string {
 func configFolderPrivate(configPath string) error {
 	err := jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w%s", err, configFolderAdvice)
+		return configFolderError{fmt.Errorf("%w%s", err, configFolderAdvice)}
 	}
 	return nil
 }
+
+// readyConfigFolder is each load's check of the config folder. The default one is made the
+// owner's alone first, as the state folder is, so no folder a default install has can be
+// refused. One named with --config may be a folder the person keeps open to others on
+// purpose, such as a project's, so it is only checked.
+func readyConfigFolder(configPath string) error {
+	if filepath.Clean(configPath) == filepath.Clean(defaultConfigPath()) {
+		ownFolder(filepath.Dir(configPath))
+	}
+	return configFolderPrivate(configPath)
+}
+
+// configFolderError is configFolderPrivate's refusal, which a release on trial rolls back on.
+type configFolderError struct{ error }
+
+func (e configFolderError) Unwrap() error { return e.error }
 
 const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
 
