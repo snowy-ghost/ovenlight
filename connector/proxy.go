@@ -204,10 +204,18 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		textError(rec, http.StatusForbidden, codeOwnerOnly, "This app is private to its owner.")
 		return
 	}
-	// An own ID not known yet names no node.
-	if node, ok := r.Header[nodeHeader]; ok && (len(node) != 1 || node[0] == "" || node[0] != n.deviceID()) {
-		textError(rec, http.StatusConflict, codeOtherNode, "This request is for another app node.")
-		return
+	// Until the node has read its own ID it can't tell another's, and answers as an app still
+	// starting: a 409 would have the phone wipe the app's data for nothing.
+	if node, ok := r.Header[nodeHeader]; ok {
+		self := n.deviceID()
+		switch {
+		case len(node) != 1 || node[0] == "" || self != "" && node[0] != self:
+			textError(rec, http.StatusConflict, codeOtherNode, "This request is for another app node.")
+			return
+		case self == "":
+			textError(rec, http.StatusServiceUnavailable, codeUnavailable, "This app's computer is still starting.")
+			return
+		}
 	}
 
 	switch r.URL.Path {

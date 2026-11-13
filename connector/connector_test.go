@@ -347,8 +347,10 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 
 // A request that names an app node other than this one, as a notification's tap does with
 // the node its key was pinned to, is 409 other_node, and neither the app nor the guest list
-// sees it. An own ID not known yet names no node. The one that names this node goes on
-// without the header, and a request without it is as before.
+// sees it. Until the connector has read its own ID, one that names a node is 503
+// unavailable, as an app still starting is, never another node's. A header that names none,
+// or more than one, is 409 still. The one that names this node goes on without the header,
+// and a request without it is as before.
 func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
 	seen := make(chan http.Header, 10)
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -367,16 +369,19 @@ func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
 		name, self string
 		who        Identity
 		node       []string // the request's Ovenlight-Node values, none for nil
-		reached    bool
+		refused    string   // the error code, or "" for a request that reaches the app
 	}{
-		{"another node", "ncoach", ownerID, []string{"nold"}, false},
-		{"another node, from a guest's page", "ncoach", samDev, []string{"nold"}, false},
-		{"this node", "ncoach", ownerID, []string{"ncoach"}, true},
-		{"this node and another", "ncoach", ownerID, []string{"ncoach", "nold"}, false},
-		{"own ID not known yet", "", ownerID, []string{""}, false},
-		{"own ID not known yet, another node", "", ownerID, []string{"nold"}, false},
-		{"no header", "ncoach", ownerID, nil, true},
-		{"no header, own ID not known yet", "", ownerID, nil, true},
+		{"another node", "ncoach", ownerID, []string{"nold"}, codeOtherNode},
+		{"another node, from a guest's page", "ncoach", samDev, []string{"nold"}, codeOtherNode},
+		{"this node", "ncoach", ownerID, []string{"ncoach"}, ""},
+		{"this node and another", "ncoach", ownerID, []string{"ncoach", "nold"}, codeOtherNode},
+		{"no node", "ncoach", ownerID, []string{""}, codeOtherNode},
+		{"own ID not known yet, this node", "", ownerID, []string{"ncoach"}, codeUnavailable},
+		{"own ID not known yet, another node", "", samDev, []string{"nold"}, codeUnavailable},
+		{"own ID not known yet, no node", "", ownerID, []string{""}, codeOtherNode},
+		{"own ID not known yet, two nodes", "", ownerID, []string{"ncoach", "nold"}, codeOtherNode},
+		{"no header", "ncoach", ownerID, nil, ""},
+		{"no header, own ID not known yet", "", ownerID, nil, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n.mu.Lock()
@@ -395,14 +400,15 @@ func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
 			case got = <-seen:
 			default:
 			}
-			if c.reached {
+			if c.refused == "" {
 				if rec.Code != http.StatusOK || got == nil || got.Get(nodeHeader) != "" {
 					t.Fatalf("%d %q, the app saw Ovenlight-Node %q (reached %v)", rec.Code, rec.Body, got.Get(nodeHeader), got != nil)
 				}
 				return
 			}
-			if rec.Code != http.StatusConflict || rec.Header().Get(errorHeader) != codeOtherNode || got != nil {
-				t.Fatalf("%d %q, %s %q, reached the app = %v; want 409 other_node, unreached", rec.Code, rec.Body, errorHeader, rec.Header().Get(errorHeader), got != nil)
+			want := map[string]int{codeOtherNode: http.StatusConflict, codeUnavailable: http.StatusServiceUnavailable}[c.refused]
+			if rec.Code != want || rec.Header().Get(errorHeader) != c.refused || got != nil {
+				t.Fatalf("%d %q, %s %q, reached the app = %v; want %d %s, unreached", rec.Code, rec.Body, errorHeader, rec.Header().Get(errorHeader), got != nil, want, c.refused)
 			}
 			if g := d.sh.st.activeGuest(samDev.DeviceID, "coach"); g.LastOpened != "" {
 				t.Fatalf("the guest list noted an opening on %s", g.LastOpened)
