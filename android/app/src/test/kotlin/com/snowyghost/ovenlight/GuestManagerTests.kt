@@ -258,6 +258,25 @@ class GuestManagerTests {
         assertNull(s.guests.phase(echoInvite))
     }
 
+    /**
+     * Android only: a starter app's owner is only its link's word, and a share being left is
+     * going, so neither lends a name the join screen warns about; an app joined does, under its
+     * membership's owner name.
+     */
+    @Test
+    fun testAStarterAppOrAShareBeingLeftLendsNoName() = runTest {
+        val s = setup()
+        val riley = Membership(echoInvite)
+        s.nodes.memberships.upsert(riley)
+        val borrowed = guideInvite.copy(host = "house-guide.tailevil99.ts.net")
+        s.registry.addShared("Echo Board", echoInvite.host, "echo-board", riley.id, "Riley", starterExpires = Instant.now().plusSeconds(3600), starterInvite = echoInvite.invite)!!
+        assertFalse("a starter app's owner", s.guests.borrowsAName(borrowed))
+        s.registry.addShared("House Guide", guideInvite.host, "house-guide", riley.id, "Riley")!!
+        assertTrue("an app joined", s.guests.borrowsAName(borrowed))
+        s.nodes.memberships.upsert(riley.copy(leaving = true))
+        assertFalse("a share being left", s.guests.borrowsAName(borrowed))
+    }
+
     @Test
     fun testANetworkFailureKeepsTheInviteForTryAgain() = runTest {
         val s = setup()
