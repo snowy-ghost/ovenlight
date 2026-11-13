@@ -219,7 +219,11 @@ type sim struct {
 	reading  simReading    // the day's writes left, as the connector last heard
 	// unsaved is whether mailbox.json failed a save since reading was last heard, so a start
 	// may find it without the reading (see reread).
-	unsaved  bool
+	unsaved bool
+	// oldSave is whether mailbox.json failed a save since a round last settled with it saving
+	// (see live), so a start reads a ledger older than what landed: the landings Ledger.Edit
+	// kept in memory go again.
+	oldSave  bool
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
 	restarts []simRestart       // each start that forgets what landed: without the ledger, or with the round before its settle lost
 	wiped    map[time.Time]int  // the starts each relay day without the day's word saved, with the ledger or without
@@ -1342,6 +1346,7 @@ func (m *sim) disk(name string) {
 	}
 	m.note("%s can't be saved", name)
 	m.unsaved = m.unsaved || name == "mailbox.json"
+	m.oldSave = m.oldSave || name == "mailbox.json"
 	saved, _ := os.ReadFile(path)
 	m.failing[name] = saved
 	m.unsave(path)
@@ -1403,11 +1408,16 @@ func (m *sim) restart(lost, crash bool) {
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
 	m.mu.Unlock()
-	// A ledger lost, or one that fails to save and so starts from its last save, takes what
-	// only it kept with it (the day's word of its writes goes by what reread finds).
+	// A ledger lost, or one that fails to save or saves again with no round settled since, and
+	// so starts from its last save, takes what only it kept with it (the day's word of its
+	// writes goes by what reread finds).
 	ledger := filepath.Join(m.d.stateDir, "mailbox.json")
-	if _, failing := m.failing["mailbox.json"]; lost || failing {
-		m.note("restart without mailbox.json")
+	if _, failing := m.failing["mailbox.json"]; lost || failing || m.oldSave {
+		if lost || failing {
+			m.note("restart without mailbox.json")
+		} else {
+			m.note("restart from a mailbox.json saved before what landed since")
+		}
 		m.restarts = append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 		m.unsaved = true
 		// Its slots go with it: the relay keeps what a slot held until the index drops it, and
@@ -1416,6 +1426,8 @@ func (m *sim) restart(lost, crash bool) {
 		// it was keeps its phone owed.
 		var saved mailbox.Record
 		if data, failing := m.failing["mailbox.json"]; failing && !lost {
+			json.Unmarshal(data, &saved)
+		} else if data, err := os.ReadFile(ledger); err == nil && !lost {
 			json.Unmarshal(data, &saved)
 		}
 		for _, p := range m.phones {
@@ -1488,7 +1500,8 @@ func (m *sim) restart(lost, crash bool) {
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
-	m.d.sweepPush(nil) // as the daemon's load does
+	_, m.oldSave = m.failing["mailbox.json"] // the new start's ledger is what it read
+	m.d.sweepPush(nil)                       // as the daemon's load does
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -1574,6 +1587,9 @@ func (m *sim) cut() {
 	delete(m.failing, "mailbox.json")
 	reading := m.atProbe
 	m.loseSeqs(m.cutSeqs)
+	// The probe's answer saved the ledger whole, as the cut comes only while it saves, so
+	// what's lost is the settle's, which unsettled and unlearned note.
+	m.oldSave = false
 	m.restart(false, true)
 	m.reading, m.restarts = reading, append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 }
@@ -1593,7 +1609,14 @@ func (m *sim) live(d time.Duration) {
 		m.relay.mu.Lock()
 		m.fresh = true
 		m.relay.mu.Unlock()
-		m.tick(time.Minute)
+		round := m.tick(time.Minute)
+		// A round the relay answers ends at its settle, whose Ledger.Edit saves the whole
+		// ledger when the file takes it. One whose builds ran past its timeout ends before
+		// its settle, so clearing here can only count a later start more strictly. In the
+		// other modes an index that fails ends the round before its settle.
+		if _, failing := m.failing["mailbox.json"]; round && !failing && (m.mode == "" || m.mode == "full" || m.mode == "spent") {
+			m.oldSave = false
+		}
 		ran := m.indexes() > indexes
 		if ran {
 			m.rounds++
@@ -3737,6 +3760,39 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 	m.live(mailboxPace)
 	if man, ok := m.open(g); !ok || man.Kind != mailbox.KindRemoved {
 		t.Errorf("the guest's slot holds %q a pace after the removal, want removed: %v", man.Kind, m.did)
+	}
+}
+
+// Revocations that land while mailbox.json can't be saved stay in memory (Ledger.Edit), and
+// once the file saves again the next round's settle saves them. A crash between the two
+// starts from the last save, so the connector sends them again, as the redesign doc's
+// failure table has it: that start forgets what landed, as one without the file does, and
+// the cost property counts from it (seed 1013378). The guest's device has a slot at each of
+// the node's names, so the one start sends it two offs again.
+func TestMailboxSimulatorRestartBeforeASaveCatchesUp(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.rename()
+	m.newKey(g)
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.disk("mailbox.json")
+	m.setKeepWarm(keepWarmOwner)
+	m.live(65 * time.Minute)
+	m.restart(false, true)
+	m.live(5 * time.Minute)
+	m.disk("mailbox.json")
+	puts := len(m.puts)
+	m.restart(false, true)
+	m.live(10 * time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == g.dev.DeviceID && w.kind == mailbox.KindOff }) {
+		t.Fatalf("setup: no off went again after the start from the old save: %v", m.did)
 	}
 }
 
