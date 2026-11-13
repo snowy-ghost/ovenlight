@@ -86,7 +86,7 @@ port guests will reach. While no owner is recorded, it then asks one line:
 Owner: you@example.com, guests see you as "You". Type yes to record:
 ```
 
-The owner is the login behind your app nodes, taken from the running connector; `--owner`
+The owner is the login behind your app nodes, taken from the running connector. `--owner`
 and `--owner-label` set it instead, and `--owner` is needed when the connector isn't
 running. The label follows the [name rules](#invites) a guest's name does, whether you
 type it or it comes from your Tailscale display name or login. `doctor` warns about a
@@ -231,9 +231,9 @@ key, and no client can mint both kinds.
 The credential is checked against the API, and refused if its tailnet has none of the
 running connector's shareable apps (with none shareable, none of its apps), then stored
 in `credentials.json` beside the app list, readable only by you
-([On the computer](#on-the-computer)); the connector refuses to use one anyone else can
+([On the computer](#on-the-computer)). The connector refuses to use one anyone else can
 read. `auth status` shows its type, a fingerprint, the tailnet and the API URL, never the
-secret; `auth status --check` also tries it against the API. `auth remove` deletes it.
+secret. `auth status --check` also tries it against the API. `auth remove` deletes it.
 `auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored credential
 the connector can't use, such as an OAuth client from an earlier connector or a file
 anyone else can read, is refused wherever it's read, and `status`, `auth status` and
@@ -348,10 +348,11 @@ within 30 days.
 - **The names on the join sheet** (who sent the invite, for which app, and for whom) come
   from the link, so whoever sends it can write anything there. Once a guest joins,
   Ovenlight shows the owner's, the app's and the guest's own names as the owner's
-  computer gives them, so those are the ones to trust. When the owner's name is that of
-  someone who already shares apps with this phone, and none of those apps are on the
-  invite's network, the sheet also says the invite comes from a different network and
-  shows the app's address.
+  computer gives them, so those are the ones to trust. An invite to an app the phone
+  already has shows that app's own names instead, though a failed Join Again names the
+  link's. When the owner's name is that of someone who already shares apps with this
+  phone, and none of those apps are on the invite's network, the sheet also says the
+  invite comes from a different network and shows the app's address.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
