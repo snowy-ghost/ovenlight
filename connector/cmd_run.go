@@ -569,6 +569,9 @@ const (
 // appOutput returns the last n lines of a supervised app's output. mcp names the MCP
 // server's tools rather than the CLI's commands.
 func appOutput(p *paths, slug string, n int, mcp bool) (string, error) {
+	if err := stateFolderPrivate(p.state); err != nil && !errors.Is(err, fs.ErrNotExist) { // which judges the log folder
+		return "", err
+	}
 	if slugPattern.MatchString(slug) { // else it isn't a slug, and it names a file
 		out, err := tailLog(appLogPath(p.state, slug), n)
 		if !errors.Is(err, fs.ErrNotExist) {

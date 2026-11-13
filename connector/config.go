@@ -120,15 +120,32 @@ func besideConfig(configPath, file string) string {
 // configFolderPrivate refuses a config folder that anyone but the owner (and on Windows,
 // SYSTEM and the Administrators) can write into, as stateFolderPrivate refuses the state
 // folder: they could rename commands.json away and put their own in its place, which the
-// connector runs as the owner. A folder not made yet holds nothing to run, so it passes
-// with missing set, and the caller refuses whatever it then reads there (madeAfterCheck).
+// connector runs as the owner. Like the state folder, it also refuses one whose access
+// list lets others read the API credential saved there (see jsonfile.CheckUnreadable). A
+// folder not made yet holds nothing to run, so it passes with missing set, and the caller
+// refuses whatever it then reads there (madeAfterCheck).
 func configFolderPrivate(configPath string) (missing bool, err error) {
-	err = jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
+	dir := filepath.Dir(configPath)
+	err = jsonfile.CheckFolderOf(dir, os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, configFolderError{fmt.Errorf("%w%s", err, configFolderAdvice)}
+		return false, configFolderError{refused(err, configFolderAdvice, dir, "-RN")}
+	} else if err == nil {
+		if err := jsonfile.CheckUnreadable(dir); err != nil {
+			return false, configFolderError{refused(err, ", so another account could read your API credential: make the folder yours alone, or choose another with --config", dir, "-RN")}
+		}
 	}
 	afterConfigCheck()
 	return err != nil, nil
+}
+
+// makeConfigFolder makes the config folder, then judges it before anything is saved there:
+// a new folder takes its parent's inheritable access list entries whatever its mode.
+func makeConfigFolder(configPath string) error {
+	if err := jsonfile.MkdirPrivate(filepath.Dir(configPath)); err != nil {
+		return err
+	}
+	_, err := configFolderPrivate(configPath)
+	return err
 }
 
 // afterConfigCheck runs once configFolderPrivate has passed a folder, for a test to make
@@ -160,6 +177,36 @@ type configFolderError struct{ error }
 func (e configFolderError) Unwrap() error { return e.error }
 
 const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
+
+// refused ends err, a folder check's refusal, with advice, which starts ", so", and for
+// an access list (see jsonfile.AccessListError) the command that shows the list and the
+// one that removes what err refused from dir. chmod's flags are -RN for dir's list and
+// every one in it, since files made there keep what they inherited, -N for dir's alone, or
+// "" for the one entry err names. Linux takes chmod g-w alone, since the group bits mask
+// every named entry and the tools that show a list aren't always installed. A list the
+// connector is refused reading takes no advice, since what it lets others do is unknown,
+// only, on macOS, the command that removes it, which its owner can run.
+func refused(err error, advice, dir, flags string) error {
+	var e *jsonfile.AccessListError
+	switch {
+	case !errors.As(err, &e):
+		return fmt.Errorf("%w%s", err, advice)
+	case e.Hidden && runtime.GOOS == "darwin":
+		return fmt.Errorf("%w. chmod -N %s removes the list", err, shellQuote(e.Path))
+	case e.Hidden:
+		return err
+	case runtime.GOOS == "linux": // only a named entry the group bits let write
+		return fmt.Errorf("%w%s. chmod g-w %s takes write from every named entry", err, advice, shellQuote(e.Path))
+	}
+	fix := fmt.Sprintf("chmod %s %s removes the folder's list", flags, shellQuote(dir))
+	switch flags {
+	case "-RN":
+		fix += " and every list in it"
+	case "":
+		fix = fmt.Sprintf("chmod '-a#' %d %s removes entry %d", e.Entry, shellQuote(dir), e.Entry)
+	}
+	return fmt.Errorf("%w%s. ls -led %s shows the list, and %s", err, advice, shellQuote(e.Path), fix)
+}
 
 // appCommand is an app's command and the directory it runs in, as the commands file
 // keeps them by slug.
@@ -376,10 +423,14 @@ func UpdateConfig(path string, change func(*Config) error) error {
 	})
 }
 
-// lockConfig runs f holding the config's lock.
+// lockConfig runs f holding the config's lock. A config folder it makes is judged first
+// (see makeConfigFolder). One already there is judged at the next load, so publish still
+// saves into it.
 func lockConfig(path string, f func() error) error {
-	if err := jsonfile.MkdirPrivate(filepath.Dir(path)); err != nil {
-		return err
+	if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+		if err := makeConfigFolder(path); err != nil {
+			return err
+		}
 	}
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

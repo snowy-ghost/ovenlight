@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +62,9 @@ func loadCredentials(configPath string) (tsapi.Credentials, error) {
 	if missing && !errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Credentials{}, madeAfterCheck(configPath)
 	}
+	if errors.As(err, new(*jsonfile.AccessListError)) {
+		err = refused(err, "", filepath.Dir(configPath), "-RN") // the folder's list too, which a new credential would take
+	}
 	return creds, err
 }
 
@@ -75,7 +79,7 @@ func cmdAuthSet(args []string) error {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
 	}
 	// Before the secret is asked for, since no reader would take what it saved there.
-	if _, err := configFolderPrivate(p.config); err != nil {
+	if err := makeConfigFolder(p.config); err != nil {
 		return err
 	}
 
