@@ -541,6 +541,10 @@ struct SharedByCaption: View {
     }
 }
 
+private extension InviteLink {
+    var joinKey: GuestManager.JoinKey { GuestManager.JoinKey(self) }
+}
+
 /// Above the apps: invites still joining.
 struct PendingInvitesBanner: View {
     @EnvironmentObject private var node: NodeManager
@@ -549,11 +553,18 @@ struct PendingInvitesBanner: View {
     var shown = true
     let open: (InviteLink) -> Void
 
+    /// One row per join, known as the join is (`JoinKey`): an invite ID is the sender's to
+    /// choose, so two networks' invites can carry the same one.
+    private var pending: [InviteLink] {
+        var joins = Set<GuestManager.JoinKey>()
+        return node.memberships.memberships.flatMap { $0.pendingClaims.map(\.invite) }.filter { joins.insert(GuestManager.JoinKey($0)).inserted }
+    }
+
     var body: some View {
-        let pending = node.memberships.memberships.flatMap { $0.pendingClaims.map(\.invite) }
+        let pending = self.pending
         if !pending.isEmpty {
             VStack(spacing: 8) {
-                ForEach(pending, id: \.invite) { invite in
+                ForEach(pending, id: \.joinKey) { invite in
                     Button { open(invite) } label: { row(invite) }
                         .buttonStyle(.plain)
                 }
