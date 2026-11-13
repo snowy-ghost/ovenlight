@@ -1740,6 +1740,7 @@ func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
 // publish is there for the check, so a first run loads as before.
 func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	d, f := testDaemon(t)
+	d.dev.ControlURL = "http://127.0.0.1:9" // the last load starts a real node, which never reaches Tailscale's control server
 	parent := t.TempDir()
 	d.configPath = filepath.Join(parent, "later", "config.json")
 	want := filepath.Dir(d.configPath) + " appeared after the connector checked it" + configFolderAdvice
