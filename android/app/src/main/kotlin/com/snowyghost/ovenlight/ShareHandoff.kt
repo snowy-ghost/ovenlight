@@ -8,20 +8,7 @@ import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** What a share sheet gave Ovenlight: text and links only. */
-class ShareItem(title: String = "", text: String = "", url: String = "") {
-    val title: String = cleaned(title)
-    val text: String
-    val url: String
-
-    init {
-        // A text that is exactly one web URL is that URL, as many apps share a link.
-        val cleanText = cleaned(text)
-        val cleanURL = cleaned(url)
-        val moves = cleanURL.isEmpty() && isWebURL(cleanText)
-        this.text = if (moves) "" else cleanText
-        this.url = if (moves) cleanText else cleanURL
-    }
-
+class ShareItem private constructor(val title: String, val text: String, val url: String) {
     /** Whether there's anything to send: a title alone only labels text or a link. */
     val hasContent: Boolean get() = text.isNotEmpty() || url.isNotEmpty()
 
@@ -38,6 +25,17 @@ class ShareItem(title: String = "", text: String = "", url: String = "") {
 
         // The prefix first: OkHttp reads "http:example.com" as a host too.
         private val webPrefix = Regex("^https?://[^/]", RegexOption.IGNORE_CASE)
+
+        operator fun invoke(title: String = "", text: String = "", url: String = ""): ShareItem {
+            // A text that is exactly one web URL is that URL, as many apps share a link.
+            val cleanText = cleaned(text)
+            val cleanURL = cleaned(url)
+            val moves = cleanURL.isEmpty() && isWebURL(cleanText)
+            return ShareItem(cleaned(title), if (moves) "" else cleanText, if (moves) cleanText else cleanURL)
+        }
+
+        /** An item as [ShareHandoff.write] stored it: cleaning it again would trim white space at a cut, and a cut text would read as whole. */
+        fun stored(title: String, text: String, url: String) = ShareItem(title, text, url)
 
         fun isWebURL(text: String): Boolean =
             text.none(Char::isWhitespaceOrNewline) && webPrefix.containsMatchIn(text) && text.toHttpUrlOrNull() != null
@@ -72,7 +70,7 @@ class ShareHandoff(val directory: File) {
 
     fun read(): ShareItem? = runCatching {
         val json = ovenlightJSON.parseToJsonElement(file.readText()) as JsonObject
-        ShareItem(json.string("title") ?: "", json.string("text") ?: "", json.string("url") ?: "")
+        ShareItem.stored(json.string("title") ?: "", json.string("text") ?: "", json.string("url") ?: "")
     }.getOrNull()
 
     /** The item and anything a write cut short left beside it. */

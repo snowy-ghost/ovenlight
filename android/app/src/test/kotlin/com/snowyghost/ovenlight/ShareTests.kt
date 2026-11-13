@@ -263,6 +263,17 @@ class ShareTests {
         assertEquals(ShareTarget.Send.TooLong, target().send(huge, app()))
     }
 
+    /** A cut that ends in white space stays too long once the hand-off reads it back. */
+    @Test
+    fun testAnItemCutToSizeIsStillTooLongOnceReadBack() {
+        val handoff = handoff()
+        val cut = ShareItem(text = "a".repeat(65_000) + " ".repeat(2_000) + "b".repeat(1_000))
+        assertEquals(ShareItem.maxFieldBytes, cut.text.encodeToByteArray().size)
+        handoff.write(cut)
+        assertEquals(cut, handoff.read())
+        assertEquals(ShareTarget.Send.TooLong, target(method = "POST").send(handoff.read()!!, app()))
+    }
+
     // The picker's rows
 
     @Test

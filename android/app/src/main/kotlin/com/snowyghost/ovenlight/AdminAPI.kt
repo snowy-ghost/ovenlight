@@ -1002,7 +1002,12 @@ class OwnerSharing(
         mutableMachines.value = found + kept
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if (found.isNotEmpty() || failures.isEmpty()) lastRefresh = now()
-        mutableProblem.value = if (found.isEmpty()) failures.firstOrNull() else null
+        mutableProblem.value = when {
+            found.isNotEmpty() -> null
+            // On a node Tailnet Lock keeps out, the lock is why nothing answered, asked or not.
+            nodes.owner.isLockedOut -> ConnectionCopy.lockedOutDetail
+            else -> failures.firstOrNull()
+        }
     }
 
     /** Sends one request to each host at once; a failure is always an [AdminError]. */
