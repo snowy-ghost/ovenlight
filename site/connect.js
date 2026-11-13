@@ -38,7 +38,7 @@
   // or format characters except the joiners and flag tags, line and paragraph separators as
   // spaces, trimmed, at most 64 characters of at most 16 scalars each, and "" unless one shows.
   function label(text) {
-    var scalars = Array.from((text || "").replace(/(?![‌‍\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").replace(/[\p{Zl}\p{Zp}]/gu, " "));
+    var scalars = Array.from((text || "").replace(/(?![\u200C\u200D\u{E0020}-\u{E007F}])[\p{Cc}\p{Cf}]/gu, "").replace(/[\p{Zl}\p{Zp}]/gu, " "));
     var clean = scalars.slice(0, 64 * 16).join("").trim();
     // Without Intl.Segmenter, each code point counts as a character.
     var chars = typeof Intl.Segmenter === "function"
@@ -51,7 +51,7 @@
       // Cut short, a character can end in a joiner that would take in the next one.
       if (marks.length > 16) break;
     }
-    return /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}⠀]/u.test(kept) ? kept : "";
+    return /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}\u2800]/u.test(kept) ? kept : "";
   }
 
   // Only an address shaped like a box's, as the phones take it to hand Claude's

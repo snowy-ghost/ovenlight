@@ -23,30 +23,30 @@ for (const file of ["join.js", "connect.js"]) {
   });
 
   test(`${file}: labels keep the joiners emoji and scripts need`, () => {
-    const family = "\u{1F468}‍\u{1F469}‍\u{1F467} Family";
+    const family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} Family";
     assert.equal(label(family), family);
-    assert.equal(label("می‌خواهم"), "می‌خواهم", "Persian keeps its zero-width non-joiner");
+    assert.equal(label("می\u{200C}خواهم"), "می\u{200C}خواهم", "Persian keeps its zero-width non-joiner");
     const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} Club";
     assert.equal(label(england), england);
-    assert.equal(label("Bank‮nigoL‬ ⁦Pay⁩‏​﻿"), "BanknigoL Pay", "bidi controls and invisible characters go");
+    assert.equal(label("Bank\u{202E}nigoL\u{202C} \u{2066}Pay\u{2069}\u{200F}\u{200B}\u{FEFF}"), "BanknigoL Pay", "bidi controls and invisible characters go");
     assert.equal(characters(label(family.repeat(30))).length, 64, "counted as people see them");
-    assert.equal(scalars(label("G" + "́".repeat(100_000) + "arden")), 16, "a character's marks are read only so far");
-    assert.equal(label("G" + "́".repeat(1_000) + "arden"), "G" + "́".repeat(15), "each character keeps 16 scalars, and one cut ends the label");
-    const joined = "\u{1F44D}" + "́".repeat(14) + "‍\u{1F44D}";
+    assert.equal(scalars(label("G" + "\u{301}".repeat(100_000) + "arden")), 16, "a character's marks are read only so far");
+    assert.equal(label("G" + "\u{301}".repeat(1_000) + "arden"), "G" + "\u{301}".repeat(15), "each character keeps 16 scalars, and one cut ends the label");
+    const joined = "\u{1F44D}" + "\u{301}".repeat(14) + "\u{200D}\u{1F44D}";
     const cut = label(joined + "\u{1F44D}".repeat(10));
     assert.ok(cut);
     assert.ok(characters(cut).every((character) => scalars(character) <= 16), "a cut character ending in a joiner took in the next");
   });
 
   test(`${file}: a label with no visible character is missing`, () => {
-    for (const invisible of ["ㅤ", "⠀", "ᅟ", "️", "‍", "\u{E0067}\u{E007F}", "​ ㅤ"]) {
+    for (const invisible of ["\u{3164}", "\u{2800}", "\u{115F}", "\u{FE0F}", "\u{200D}", "\u{E0067}\u{E007F}", "\u{200B} \u{3164}"]) {
       assert.equal(label(invisible), "", "no visible character: " + Array.from(invisible, (c) => c.codePointAt(0).toString(16)));
     }
   });
 
   test(`${file}: line and paragraph separators read as spaces`, () => {
-    assert.equal(label("Sam Lee"), "Sam Lee");
-    assert.equal(label("Book Club"), "Book Club");
-    assert.equal(label(" Sam Lee "), "Sam Lee", "trimmed at the ends");
+    assert.equal(label("Sam\u{2028}Lee"), "Sam Lee");
+    assert.equal(label("Book\u{2029}Club"), "Book Club");
+    assert.equal(label("\u{2028}Sam\u{2029}Lee\u{2029}"), "Sam Lee", "trimmed at the ends");
   });
 }
