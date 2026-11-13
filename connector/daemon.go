@@ -930,7 +930,7 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // own in the connector's place and answer the CLI and the agent as it.
 func stateFolderPrivate(stateDir string) error {
 	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
-		return stateFolderError{fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state", err)}
+		return stateFolderError{fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state%s", err, accessListFix(err, stateDir, "-RN"))}
 	}
 	return nil
 }

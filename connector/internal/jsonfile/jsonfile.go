@@ -23,6 +23,21 @@ type notPrivate string
 func (e notPrivate) Error() string      { return string(e) }
 func (notPrivate) Is(target error) bool { return target == ErrNotPrivate }
 
+// AccessListError is a check's refusal of Path for what its access list lets other
+// accounts do, which its mode bits don't show. On macOS, Entry is the number ls -le gives
+// the first entry it refused for, and on Linux -1.
+type AccessListError struct {
+	Path  string
+	Entry int
+	verb  string
+}
+
+func (e *AccessListError) Error() string {
+	return e.Path + " has an access list that lets other accounts " + e.verb + " it"
+}
+
+func (*AccessListError) Is(target error) bool { return target == ErrNotPrivate }
+
 // syncFile flushes a file or folder to disk: F_FULLFSYNC on macOS.
 var syncFile = (*os.File).Sync
 

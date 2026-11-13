@@ -1,0 +1,43 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// addEntry puts entry first in path's access list, as Finder's Sharing & Permissions adds
+// one, and removes the list when the test ends.
+func addEntry(t *testing.T, path, entry string) {
+	t.Helper()
+	if out, err := exec.Command("/bin/chmod", "+a", entry, path).CombinedOutput(); err != nil {
+		t.Fatalf("chmod +a %q: %v: %s", entry, err, out)
+	}
+	t.Cleanup(func() { exec.Command("/bin/chmod", "-N", path).Run() })
+}
+
+// A parent whose access list lets other accounts delete what it holds is refused before
+// anything is made, though it is sticky, since the entry overrides the sticky bit: that
+// account could rename the app's folder away and put its own in its place. The refusal
+// says how to see the entry and remove it alone, since the rest of the list may be a share
+// the owner wants.
+func TestWriteStarterRefusesAParentWithAWriteEntry(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o777|fs.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, parent, "everyone allow delete_child")
+	addEntry(t, parent, "staff allow list,search")
+	want := parent + ` has an access list that lets other accounts write into it, so they could change the app's code: choose another folder with --dir. ` +
+		`ls -led "` + parent + `" shows the list, and chmod '-a#' 1 "` + parent + `" removes entry 1`
+	for _, dir := range []string{filepath.Join(parent, "list"), filepath.Join(parent, "apps", "list")} {
+		if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001}); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %s", dir, err, want)
+		}
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Errorf("made %d entries in the parent (%v)", len(entries), err)
+	}
+}

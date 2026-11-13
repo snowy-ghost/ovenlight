@@ -249,19 +249,19 @@ func portFree(port int) bool {
 // write into.
 func starterFolderPrivate(dir string) error {
 	if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
-		return starterFolderRefused(err)
+		return starterFolderRefused(err, dir)
 	}
 	return nil
 }
 
-// starterFolderRefused is the refusal of the starter's folder for err, a folder check's
-// refusal (see jsonfile.ErrNotPrivate). Any other error, such as a folder that can't be
-// opened, comes back as it is.
-func starterFolderRefused(err error) error {
+// starterFolderRefused is the refusal of the starter's folder dir for err, a folder
+// check's refusal (see jsonfile.ErrNotPrivate). Any other error, such as a folder that
+// can't be opened, comes back as it is.
+func starterFolderRefused(err error, dir string) error {
 	if !errors.Is(err, jsonfile.ErrNotPrivate) {
 		return err
 	}
-	return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
+	return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir%s", err, accessListFix(err, dir, "-N"))
 }
 
 // makeStarterParent makes the starter's parent folder and any missing above it, after
@@ -284,7 +284,7 @@ func makeStarterParent(parent string) error {
 		missing, parent = append(missing, parent), up
 	}
 	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); errors.Is(err, jsonfile.ErrNotPrivate) {
-		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
+		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir%s", err, accessListFix(err, parent, ""))
 	} else if err != nil {
 		return err
 	}
@@ -326,7 +326,7 @@ func writeStarter(dir string, app starterApp) (err error) {
 		if errors.Is(err, jsonfile.ErrNotFolder) {
 			return fmt.Errorf("%s already exists as a link or a file, not a folder: choose another name, or another folder with --dir", dir)
 		} else if err != nil {
-			return starterFolderRefused(err)
+			return starterFolderRefused(err, dir)
 		}
 		afterFolderLook()
 		names, err := f.Readdirnames(1)

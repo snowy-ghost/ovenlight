@@ -36,14 +36,15 @@ func CheckPrivate(path string) error {
 	return nil
 }
 
-// CheckFolderOf refuses a folder uid doesn't own or other users can write into. Its group
-// may write when that's uid's private group: their primary group, named after them, as
-// Linux makes for each account, while a Mac's staff is shared.
+// CheckFolderOf refuses a folder uid doesn't own or other users can write into, by its
+// mode or, on macOS, its access list (an AccessListError). Its group may write when that's
+// uid's private group: their primary group, named after them, as Linux makes for each
+// account, while a Mac's staff is shared.
 func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, false) }
 
 // CheckParentOf refuses a folder where another account could rename what uid makes in it:
-// as CheckFolderOf, but root may own it and others may write into it with the sticky bit
-// set, as in /tmp, where only an entry's owner can rename it. On the path of an absolute
+// as CheckFolderOf, but root may own it, and its mode may let others write into it with
+// the sticky bit set, as in /tmp, where only an entry's owner can rename it. On the path of an absolute
 // dir, it also refuses a link in a folder others can write into unless uid or root owns the
 // link, as in a sticky folder, where only the link's owner can replace it. Linux's
 // fs.protected_symlinks, where it's on, stops uid following such a link there, and macOS has
@@ -78,7 +79,7 @@ func OpenFolderOf(dir string, uid int) (*os.File, error) {
 	}
 	info, err := f.Stat()
 	if err == nil {
-		err = checkFolderInfo(dir, info, uid, false)
+		err = checkFolderInfo(dir, f, info, uid, false)
 	}
 	if err != nil {
 		f.Close()
@@ -92,13 +93,19 @@ func checkFolder(dir string, uid int, parent bool) error {
 	if err != nil {
 		return err
 	}
-	return checkFolderInfo(dir, info, uid, parent)
+	return checkFolderInfo(dir, nil, info, uid, parent)
 }
 
-func checkFolderInfo(dir string, info os.FileInfo, uid int, parent bool) error {
+// checkFolderInfo judges dir, opened as f when f isn't nil, by info. On macOS an access
+// list entry that lets another account write into the folder counts whatever the mode
+// says, and before the sticky bit, which such an entry overrides.
+func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent bool) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if ok && int(st.Uid) != uid && !(parent && st.Uid == 0) {
 		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
+	}
+	if i := listEntry(dir, f); i >= 0 {
+		return &AccessListError{Path: dir, Entry: i, verb: "write into"}
 	}
 	if parent && info.Mode()&os.ModeSticky != 0 {
 		return nil

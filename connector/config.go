@@ -125,7 +125,7 @@ func besideConfig(configPath, file string) string {
 func configFolderPrivate(configPath string) (missing bool, err error) {
 	err = jsonfile.CheckFolderOf(filepath.Dir(configPath), os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, configFolderError{fmt.Errorf("%w%s", err, configFolderAdvice)}
+		return false, configFolderError{fmt.Errorf("%w%s%s", err, configFolderAdvice, accessListFix(err, filepath.Dir(configPath), "-RN"))}
 	}
 	afterConfigCheck()
 	return err != nil, nil
@@ -160,6 +160,26 @@ type configFolderError struct{ error }
 func (e configFolderError) Unwrap() error { return e.error }
 
 const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config"
+
+// accessListFix ends err, a refusal for what an access list lets other accounts do (see
+// jsonfile.AccessListError), with the command that shows the list and the one that
+// removes what err refused from dir. chmod's flags are -RN for dir's list and every one in
+// it, since files made there keep what they inherited, -N for dir's alone, or "" for the
+// one entry err names. It's "" for any other err.
+func accessListFix(err error, dir, flags string) string {
+	var e *jsonfile.AccessListError
+	if !errors.As(err, &e) {
+		return ""
+	}
+	fix := fmt.Sprintf("chmod %s %s removes the folder's list", flags, shellQuote(dir))
+	switch flags {
+	case "-RN":
+		fix += " and every list in it"
+	case "":
+		fix = fmt.Sprintf("chmod '-a#' %d %s removes entry %d", e.Entry, shellQuote(dir), e.Entry)
+	}
+	return fmt.Sprintf(". ls -led %s shows the list, and %s", shellQuote(e.Path), fix)
+}
 
 // appCommand is an app's command and the directory it runs in, as the commands file
 // keeps them by slug.
