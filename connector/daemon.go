@@ -909,13 +909,18 @@ func ownFolder(dir string) {
 	}
 }
 
-// readyStateFolder is each start's check of its state folder: made the owner's alone where
-// ownFolder can, and refused where stateFolderPrivate still finds others can write.
+// readyStateFolder is each start's check of its state folder, and of an app log folder of
+// its own, which it makes first: made the owner's alone where ownFolder can, and refused
+// where stateFolderPrivate still finds others can write or read.
 // An update runs it before its swap, since a release refused here would only roll back.
 // That is the running release's check, so a swap refuses only where this release couldn't
 // restart either.
 func readyStateFolder(stateDir string) error {
 	ownFolder(stateDir)
+	if logs := separateLogDir(stateDir); logs != "" {
+		os.MkdirAll(logs, 0o700) // a failure leaves it to the app's start to log
+		ownFolder(logs)
+	}
 	return stateFolderPrivate(stateDir)
 }
 
@@ -930,12 +935,35 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // own in the connector's place and answer the CLI and the agent as it. On macOS it also
 // refuses one whose access list lets them read it, since the node keys and the store proof
 // in its files would take an inheritable entry whatever their modes.
+//
+// It judges an app log folder of its own the same way, the state folder missing or not,
+// since status and doctor read it either way: an account that could write into it could
+// plant a record of a process group for the connector to end (endOrphans), and what the
+// apps print there can include their secrets. Inside the state folder, the state folder's
+// judgment covers it.
 func stateFolderPrivate(stateDir string) error {
-	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
-		return stateFolderError{refused(err, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state", stateDir, "-RN")}
+	err := folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state",
+		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	if err := jsonfile.CheckUnreadable(stateDir); err != nil {
-		return stateFolderError{refused(err, ", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state", stateDir, "-RN")}
+	if logs := separateLogDir(stateDir); logs != "" {
+		if err := folderPrivate(logs, ", so another account could have the connector end your programs: make the folder yours alone",
+			", so another account could read what your apps print, which can include their secrets: make the folder yours alone"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return err
+}
+
+// folderPrivate is stateFolderPrivate's refusal of dir, with what to add for an account
+// that can write into it and one that can read it.
+func folderPrivate(dir, write, read string) error {
+	if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
+		return stateFolderError{refused(err, write, dir, "-RN")}
+	}
+	if err := jsonfile.CheckUnreadable(dir); err != nil {
+		return stateFolderError{refused(err, read, dir, "-RN")}
 	}
 	return nil
 }

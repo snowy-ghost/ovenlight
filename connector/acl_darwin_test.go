@@ -7,12 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
-
-	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // addEntry puts entry first in path's access list, as Finder's Sharing & Permissions adds
@@ -184,26 +182,6 @@ func TestFoldersMadeForSecretsAreJudged(t *testing.T) {
 			t.Error(err)
 		}
 	})
-
-	t.Run("app log", func(t *testing.T) {
-		logs, appDir := filepath.Join(parent, "logs"), t.TempDir() // goes after the app stops
-		s := newSupervisors(logs)
-		s.timings = quick
-		s.findEnv = func() ([]string, error) { return os.Environ(), nil }
-		t.Cleanup(s.close)
-		app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo token=hunter2; sleep 30", Dir: appDir}
-		s.apply([]App{app})
-		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app to start")
-		if entries, err := os.ReadDir(logs); err != nil || slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == "coach.log" }) {
-			t.Errorf("kept the output in a folder others can read (%v)", err)
-		}
-		runAdvice(t, "-RN", logs)
-		s.restart(app)
-		waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "token=hunter2") }, "the app's output")
-		if err := jsonfile.CheckPrivate(filepath.Join(logs, "coach.log")); err != nil {
-			t.Error(err)
-		}
-	})
 }
 
 // A state folder whose access list lets other accounts read it is refused, though it is
@@ -216,6 +194,156 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
 	if err := stateFolderPrivate(state); err == nil || err.Error() != want {
 		t.Errorf("%v, want %s", err, want)
+	}
+}
+
+// logFolderAdvice is the refusal of the installed connector's app log folder, logs, for
+// an entry that lets other accounts verb it.
+func logFolderAdvice(logs, verb, why string) string {
+	return logs + " has an access list that lets other accounts " + verb + " it, so " + why + `: make the folder yours alone. ls -led "` + logs +
+		`" shows the list, and chmod -RN "` + logs + `" removes the folder's list and every list in it`
+}
+
+// The installed connector's app log folder, outside its state folder, is judged at its
+// start before anything is read from it or written into it: an account that can write
+// into it could plant a record of a process group for the connector to end, as if a
+// connector that didn't stop cleanly had left it. The start refuses and the planted group
+// runs on, and so do the CLI's calls and logs. Made under a folder whose list passes
+// reading on, it took the entry, and the start refuses that too, before an app prints into
+// it. The command each refusal names clears it.
+func TestStartJudgesTheAppLogFolder(t *testing.T) {
+	short, err := os.MkdirTemp("", "ol") // the state folder's socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	t.Chdir(short)
+	t.Setenv("HOME", "h")
+	state, logs := defaultStateDir(), filepath.Join("h", "Library", "Logs", "ovenlight")
+	if appLogDir(state) != logs {
+		t.Fatalf("the app log folder is %s, want %s", appLogDir(state), logs)
+	}
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := exec.Command("sleep", "60")
+	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { victim.Wait(); close(ended) }()
+	t.Cleanup(func() { victim.Process.Kill(); <-ended })
+	record := filepath.Join(logs, "coach.pid")
+	if err := writeGroupRecord(record, victim.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, logs, "everyone allow add_file,delete_child")
+	want := logFolderAdvice(logs, "write into", "another account could have the connector end your programs")
+	stopped := make(chan error, 1)
+	go func() { stopped <- runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false) }()
+	select {
+	case err := <-stopped:
+		if err == nil || err.Error() != want {
+			t.Errorf("the start: %v, want %s", err, want)
+		}
+	case <-ended:
+		t.Fatal("the connector ended the planted group")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connector started")
+	}
+	select {
+	case <-ended:
+		t.Error("the connector ended the planted group")
+	default:
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Errorf("the record: %v", err)
+	}
+	if _, err := callDaemon(state, "status", time.Second); err == nil || err.Error() != want {
+		t.Errorf("the CLI's call: %v, want %s", err, want)
+	}
+	if _, err := appOutput(&paths{state: state, config: filepath.Join("h", "config.json")}, "coach", 10, false); err == nil || err.Error() != want {
+		t.Errorf("logs: %v, want %s", err, want)
+	}
+	runAdvice(t, "-RN", logs)
+	if err := readyStateFolder(state); err != nil {
+		t.Errorf("after the advice: %v", err)
+	}
+
+	for _, p := range []string{record, logs} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addEntry(t, filepath.Dir(logs), "everyone allow read,file_inherit,directory_inherit")
+	want = logFolderAdvice(logs, "read", "another account could read what your apps print, which can include their secrets")
+	if err := readyStateFolder(state); err == nil || err.Error() != want {
+		t.Errorf("a new folder: %v, want %s", err, want)
+	}
+	if entries, err := os.ReadDir(logs); err != nil || len(entries) != 0 {
+		t.Errorf("the new folder holds %d entries (%v)", len(entries), err)
+	}
+	runAdvice(t, "-RN", logs)
+	if err := readyStateFolder(state); err != nil {
+		t.Errorf("after the advice: %v", err)
+	}
+}
+
+// An update's ready check judges the installed connector's app log folder beside its state
+// and config folders, so a release that would refuse to start isn't swapped in.
+func TestSwapInChecksTheAppLogFolder(t *testing.T) {
+	d, _ := testDaemon(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	d.stateDir = defaultStateDir() // the installed connector's, whose app log folder is its own
+	state, logs := d.stateDir, filepath.Join(home, "Library", "Logs", "ovenlight")
+	installed := installedBinary(state)
+	for _, dir := range []string{filepath.Dir(installed), logs} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, installed, "old")
+	next := filepath.Join(filepath.Dir(installed), "ovenlight.next")
+	copyTestBinary(t, next)
+	t.Setenv(testVersionVar, "1.2.0")
+	addEntry(t, logs, "everyone allow add_file,delete_child")
+	want := logFolderAdvice(logs, "write into", "another account could have the connector end your programs")
+	if err := d.swapIn(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest}); err == nil || err.Error() != want {
+		t.Errorf("%v, want %s", err, want)
+	}
+	if readFile(t, installed) != "old" || exists(prevBinary(installed)) || exists(filepath.Join(state, updateTrialFile)) {
+		t.Error("something was swapped or left behind")
+	}
+	select {
+	case <-d.exits:
+		t.Error("an exit")
+	default:
+	}
+}
+
+// A log folder inside the state folder, as with --state, on Linux and for the development
+// connector, is judged with the state folder and no further: the answer is the state
+// folder's, as it was, since no other account reaches into a state folder that passes.
+func TestLogFolderInsideTheStateFolder(t *testing.T) {
+	state := t.TempDir()
+	logs := appLogDir(state)
+	if logs != filepath.Join(state, "logs") {
+		t.Fatalf("the app log folder is %s", logs)
+	}
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, logs, "everyone allow add_file,delete_child")
+	if err := readyStateFolder(state); err != nil {
+		t.Errorf("a state folder that passes: %v", err)
+	}
+	addEntry(t, state, "everyone allow read,file_inherit,directory_inherit")
+	want := state + ` has an access list that lets other accounts read it, so another account could read what the connector keeps there, such as its keys: ` +
+		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
+	if err := readyStateFolder(state); err == nil || err.Error() != want {
+		t.Errorf("a state folder refused: %v, want %s", err, want)
 	}
 }
 
