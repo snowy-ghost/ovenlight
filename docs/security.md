@@ -86,9 +86,12 @@ port guests will reach. While no owner is recorded, it then asks one line:
 Owner: you@example.com, guests see you as "You". Type yes to record:
 ```
 
-The owner is the login behind your app nodes, taken from the running connector;
-`--owner` and `--owner-label` set it instead, and `--owner` is needed when the connector
-isn't running. The owner is recorded only once the policy change is applied.
+The owner is the login behind your app nodes, taken from the running connector. `--owner`
+and `--owner-label` set it instead, and `--owner` is needed when the connector isn't
+running. The label follows the [name rules](#invites) a guest's name does, whether you
+type it or it comes from your Tailscale display name or login. `doctor` warns about a
+label an earlier connector saved that breaks them, and says how to change it. The owner
+is recorded only once the policy change is applied.
 
 It then reads your policy file and devices, prints the exact diff and a safety report,
 and changes nothing until you type `yes`. It asks in a terminal only; there is no
@@ -134,6 +137,9 @@ narrows no other rule on its own.
 
 It stops, and prints the edit to make by hand, when:
 
+- the policy has neither `acls` nor `grants`, which Tailscale reads as every device
+  reaching every other: the edit spells that default out as a rule
+  (`"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]`) for Ovenlight to narrow;
 - narrowing the allow-all rule would cut off something you have: tagged devices, rules
   with tag sources, subnet routes or exit nodes;
 - any other rule has a `"*"` source;
@@ -162,13 +168,17 @@ leaves their edit alone.
 
 ### Later changes
 
-- `setup-sharing --rollback` restores the last backup, unless the backup would let guest
-  devices reach more than their apps while a guest device or an open invite exists.
+- `setup-sharing --rollback` restores the last backup, unless, while a guest device or an
+  open invite exists, the backup would let guest devices reach more than their apps or
+  has neither `acls` nor `grants`. It saves the policy it replaces in `policy-backups/`
+  as `<time>.hujson.replaced`, and names that file.
 - The connector rechecks the live policy on its first guest sync, then hourly while an
   app is shareable or a guest device or an invite key that may still join is in the
-  tailnet, and before every new invite. While a rule lets guest devices reach more than
-  their apps, `status`, `guests` and `doctor` warn, and it refuses new invites. It never
-  edits the policy for this: `doctor` says what to change.
+  tailnet, and before every new invite. `status`, `guests` and `doctor` warn, and it
+  refuses new invites, while a rule lets guest devices reach more than their apps or the
+  policy has neither `acls` nor `grants`. It never edits the policy for this: `doctor`
+  says what to change (for a policy with no rules, the allow-all grant above, then
+  `ovenlight setup-sharing`), and a refused invite on the phone points to it.
 - `setup-sharing --owner <login>` changes the recorded owner. The new owner gets a rule
   of their own letting them reach the app nodes, and the earlier owner's rule stays as
   it is, with a note in the plan; remove it in the admin console when they no longer
@@ -220,14 +230,15 @@ key, and no client can mint both kinds.
 
 The credential is checked against the API, and refused if its tailnet has none of the
 running connector's shareable apps (with none shareable, none of its apps), then stored
-in `credentials.json` beside the app list,
-readable only by you ([On the computer](#on-the-computer)); the connector
-refuses to use one anyone else can read. `auth status` shows its type, a fingerprint, the
-tailnet and the API URL, never the secret; `auth status --check` also tries it against the
-API. `auth remove` deletes it. A stored credential the connector can't use, such as an
-OAuth client from an earlier connector or a file anyone else can read, is refused wherever
-it's read, and `status`, `auth status` and `doctor` say why (`sharing.credentialError` in
-`status --json`) until you store a token or remove it.
+in `credentials.json` beside the app list, readable only by you
+([On the computer](#on-the-computer)). The connector refuses to use one anyone else can
+read. `auth status` shows its type, a fingerprint, the tailnet and the API URL, never the
+secret. `auth status --check` also tries it against the API. `auth remove` deletes it.
+`auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored credential
+the connector can't use, such as an OAuth client from an earlier connector or a file
+anyone else can read, is refused wherever it's read, and `status`, `auth status` and
+`doctor` say why (`sharing.credentialError` in `status --json`) until you store a token
+or remove it.
 
 With an API access token whose user is the owner, a new app that isn't shareable logs in
 as you with a single-use, 10-minute key instead of the browser (the first app on a fresh
@@ -241,7 +252,11 @@ within 30 days.
 
 - `share` mints a single-use key tagged `tag:ovenlight-guest-<slug>` that expires in 7
   days. The key is preauthorized, whatever the tailnet's device approval setting, so a
-  guest's phone never waits for you.
+  guest's phone never waits for you. The connector refuses and deletes any key Tailscale
+  returns, for an invite or an app node, that isn't tagged, reusable or preauthorized as
+  asked, lasts longer than asked or never expires. If the delete fails, the refusal names
+  the key to delete by hand. On Headscale, a key that never expires is refused and
+  expired rather than deleted, and if expiring it fails, the refusal says so.
 - A review invite, for an app store's review (`share --review`, terminal only;
   [development.md](development.md#app-review-invites)), has a reusable key instead, valid
   for 90 days, and up to 10 devices can claim it. Its key is deleted once the tenth has,
@@ -250,19 +265,20 @@ within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
-- A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight), has
-  a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group link is
-  a credential that admits up to 10 devices for 3 days, so anyone who sees the chat, or a
-  message forwarded from it, can join until it's full, expires or you cancel it. A phone
-  that already belongs to someone joins as that person, and any other as whoever types
-  their name on it. The connector refuses a name that reads the same as one a current
-  guest goes by or an open invite was made out to, as your Tailscale display name (or
-  login, without one) or the name invites show for you, or as a device, invite or person
-  ID here. It compares the names composed (Unicode NFC), without case, without invisible
-  characters (format characters, variation selectors and the other default-ignorable ones,
-  such as the Hangul fillers), with every run of spaces as one (U+2800, the blank Braille
-  pattern, counts as a space) and trimmed, and never changes the name it keeps. Any name,
-  yours included, is refused with a line or paragraph separator, with no visible
+- A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight),
+  has a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group
+  link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
+  chat, or a message forwarded from it, can join until it's full, expires or you cancel
+  it. A phone that already belongs to someone joins as that person, and any other as
+  whoever types their name on it. The connector refuses a name that reads the same as one
+  a current guest goes by or an open invite was made out to, as your Tailscale display
+  name (or login, without one) or the name invites show for you, or as a device, invite
+  or person ID here. It compares the names composed (Unicode NFC), without case, without
+  invisible characters (format characters, variation selectors and the other
+  default-ignorable ones, such as the Hangul fillers), with every run of spaces as one
+  (U+2800, the blank Braille pattern, counts as a space) and trimmed, and never changes
+  the name it keeps. Any name, yours included, is refused when it's longer than 64
+  characters, or with a control character, a line or paragraph separator, with no visible
   character, with any Unicode direction mark (U+200E, U+200F and U+061C included), with
   `=?`, which apps would read as an encoded name, or with a leading `-`. A name that
   merely looks like another isn't refused, so apps tell you apart from guests by role,
@@ -272,15 +288,15 @@ within 30 days.
   whatever name they type: only a phone that already belongs to someone you share with
   still joins, as that person, which tells no name. The counts live in the connector's
   memory, so a restart starts them again. When you remove someone who joined with a group
-  link, from any phone or your computer, Ovenlight cancels the link: from a reset phone or
-  any other, they could join with it again as someone new, and nothing they bring tells
-  them apart. Deleting their device in the Tailscale admin console doesn't cancel it,
-  since a device can leave the tailnet for reasons other than a removal. Everyone else who
-  joined keeps the app, and the link stays listed as canceled, with the reason, until it
-  would have expired. The invite itself belongs to no one: it never tags a phone ahead of
-  its claim and has no starter copy. Its key is deleted once the tenth device has claimed,
-  when it's canceled, or by the sync once it expires. Revoking the invite's ID removes
-  every device that joined with it.
+  link, from any phone or your computer, Ovenlight cancels the link: from a reset phone
+  or any other, they could join with it again as someone new, and nothing they bring
+  tells them apart. Deleting their device in the Tailscale admin console doesn't cancel
+  it, since a device can leave the tailnet for reasons other than a removal. Everyone
+  else who joined keeps the app, and the link stays listed as canceled, with the reason,
+  until it would have expired. The invite itself belongs to no one: it never tags a phone
+  ahead of its claim and has no starter copy. Its key is deleted once the tenth device
+  has claimed, when it's canceled, or by the sync once it expires. Revoking the invite's
+  ID removes every device that joined with it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while its
   key works, any number of devices can join your tailnet with it without claiming, each a
   tagged device the connector refuses. So the sync cancels a group link, deleting its key,
@@ -329,6 +345,14 @@ within 30 days.
   network, since only Tailscale's control server does, but that check covers only
   Tailscale's names: two custom control servers can still claim each other's app hosts,
   and the phone refuses the later invite as the same app.
+- **The names on the join sheet** (who sent the invite, for which app, and for whom) come
+  from the link, so whoever sends it can write anything there. Once a guest joins,
+  Ovenlight shows the owner's, the app's and the guest's own names as the owner's
+  computer gives them, so those are the ones to trust. An invite to an app the phone
+  already has shows that app's own names instead, though a failed Join Again names the
+  link's. When the owner's name is that of someone who already shares apps with this
+  phone, and none of those apps are on the invite's network, the sheet also says the
+  invite comes from a different network and shows the app's address.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
@@ -390,7 +414,9 @@ be moved at all.
 `ovenlight revoke` stops serving the guest at once, open requests and streams included.
 It then takes this app's tag off the device if it still holds another of your apps, and
 otherwise deletes it from the tailnet, even when an open invite to that person for
-another app lists it. That invite still works: the phone joins again to claim it.
+another app lists it. That invite still works: the phone joins again to claim it. When
+the API doesn't find the device (it may be gone, or the credential may be another
+tailnet's), `revoke` and a removal on the phone say so instead of reporting it deleted.
 
 Every 3 minutes, and on `guests --sync`, the connector compares its guests with the
 tailnet's devices:
