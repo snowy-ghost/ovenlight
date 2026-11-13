@@ -344,12 +344,16 @@ What a copy keeps:
   path the app answers for a new copy also counts as used when the person last opened the
   app. So a path stays while the person keeps opening the app and the app keeps answering
   it, and drops out 30 days after either stops. Once the person hasn't opened the app for
-  30 days, they have no copy at all, and their phone deletes the one it has. A copy holds
-  one answer for each path and query, asked with the `Accept` the person sent last, and
-  answers only those. With Pilot Light, the mailbox also holds at most 64 MiB of one
-  app's copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves
-  out an app whose copies pass 64 MiB or would fill the 155,000 files, and
-  `ovenlight status` says so.
+  30 days, they have no copy at all, and their phone deletes the one it has. The computer
+  saves an opening up to 30 seconds after it happens, or when the connector stops
+  cleanly, so a crash or power loss in between forgets it. If that was the person's only
+  opening in 30 days, such as a new guest's first, their phones get no copy until they
+  next open the app with the computer reachable. The copy then comes as after any first
+  opening, usually within a minute. A copy holds one answer for each path and query,
+  asked with the `Accept` the person sent last, and answers only those. With Pilot Light,
+  the mailbox also holds at most 64 MiB of one app's copies, and a computer's is full at
+  1 GiB or 155,000 files. The mailbox leaves out an app whose copies pass 64 MiB or would
+  fill the 155,000 files, and `ovenlight status` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
