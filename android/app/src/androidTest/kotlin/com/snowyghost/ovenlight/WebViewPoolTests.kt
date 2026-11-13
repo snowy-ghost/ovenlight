@@ -16,6 +16,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedDispatcher
@@ -38,6 +39,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewCompat
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -57,6 +59,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -480,7 +483,7 @@ class WebViewPoolTests {
             waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
             onMain { page.share(shareTo(app)) }
             waitFor("the first share's page") { evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare == null } }
-            onMain { page.open("${app.startURL}slow") }
+            onMain { page.open("${app.startURL}slow", "n1") }
             assertTrue(asked.await(20, TimeUnit.SECONDS))
             reachable.set(false)
             val later = ShareRequest("${app.startURL}share?text=Stew", headers = mapOf(ShareTarget.header to "1"))
@@ -525,7 +528,7 @@ class WebViewPoolTests {
             waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
             onMain { page.share(shareTo(app)) }
             waitFor("the first share's page") { evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare == null } }
-            onMain { page.open("${app.startURL}busy") }
+            onMain { page.open("${app.startURL}busy", "n1") }
             waitFor("the busy page finishing") { onMain { page.view.url == "${app.startURL}busy" && page.view.progress == 100 } }
             onMain { page.share(ShareRequest("${app.startURL}share?text=Stew", headers = mapOf(ShareTarget.header to "1"))) }
             assertTrue(later.await(20, TimeUnit.SECONDS))
@@ -1035,6 +1038,382 @@ class WebViewPoolTests {
             onMain { view.destroy() }
             useProxy("http://${TailnetCore.proxyAddress}")
             server.close()
+        }
+    }
+
+    // A tapped page's node.
+
+    /**
+     * A plain HTTP server on loopback, for WebView's own part through the proxy as above: each
+     * path's status line's end and headers, else an uncached 200, and each GET's path with the
+     * node it named.
+     */
+    private class NodeServer(private val heads: Map<String, String>) : AutoCloseable {
+        private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        private val asked = CopyOnWriteArrayList<Pair<String, String?>>()
+        val port get() = socket.localPort
+
+        init {
+            thread(isDaemon = true) {
+                runCatching {
+                    while (true) socket.accept().use { client ->
+                        val reader = client.getInputStream().bufferedReader()
+                        val path = URI(reader.readLine().orEmpty().split(" ")[1]).path
+                        val lines = generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
+                        asked += path to lines.firstOrNull { it.startsWith("${AppPage.NODE_HEADER}:", ignoreCase = true) }?.substringAfter(':')?.trim()
+                        val head = heads[path] ?: "200 OK\r\nCache-Control: no-store"
+                        client.getOutputStream().write("HTTP/1.1 $head\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    }
+                }
+            }
+        }
+
+        fun url(path: String) = "http://localhost:$port$path"
+        fun gets(path: String) = asked.count { it.first == path }
+        fun node(path: String) = asked.lastOrNull { it.first == path }?.second
+        override fun close() = socket.close()
+    }
+
+    /** A bare view, in [profile] if one is named, and the pages it finished. */
+    private fun bareView(profile: String? = null): Pair<WebView, CopyOnWriteArrayList<String>> {
+        val finished = CopyOnWriteArrayList<String>()
+        val view = onMain {
+            WebView(context).apply {
+                profile?.let { WebViewCompat.setProfile(this, it) }
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                webViewClient = object : TestWebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        finished += url
+                    }
+                }
+            }
+        }
+        return view to finished
+    }
+
+    private fun load(view: WebView, finished: List<String>, url: String, headers: Map<String, String> = emptyMap()) {
+        val before = finished.size
+        onMain { view.loadUrl(url, headers) }
+        waitFor(url) { finished.size > before }
+    }
+
+    /**
+     * A tapped notification's page loads from the app node its message was posted for, named in
+     * Ovenlight-Node, and never from WebView's cache, where another node's page could wait; once
+     * it loaded, loads go as ever. WebView's own part through a test server: its cache serves a
+     * plain load, and the tap's LOAD_NO_CACHE skips it.
+     */
+    @Test
+    fun testATapLoadsItsPageFromItsNodeAndNeverFromTheCache() {
+        val app = recipes()
+        val asked = CopyOnWriteArrayList<String?>()
+        val page = open(app) { request ->
+            if (request.url.path == "/today") asked += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            live()
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        val skipping = onMain {
+            page.open("${app.startURL}today", "n1")
+            page.view.settings.cacheMode
+        }
+        assertEquals(WebSettings.LOAD_NO_CACHE, skipping)
+        waitFor("the tapped page") { onMain { page.view.url == "${app.startURL}today" && page.view.progress == 100 } }
+        assertEquals(listOf("n1"), asked)
+        assertEquals("as ever once it loaded", WebSettings.LOAD_DEFAULT, onMain { page.view.settings.cacheMode })
+        NodeServer(mapOf("/today" to "200 OK\r\nCache-Control: max-age=600")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView()
+            try {
+                for (path in listOf("/today", "/", "/today", "/")) load(view, finished, server.url(path))
+                assertEquals("a plain load comes from the cache", 1, server.gets("/today"))
+                onMain { view.settings.cacheMode = WebSettings.LOAD_NO_CACHE }
+                load(view, finished, server.url("/today"), mapOf(AppPage.NODE_HEADER to "n1"))
+                assertEquals("the tap loaded from the cache", 2, server.gets("/today"))
+                assertEquals("n1", server.node("/today"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
+     * The loads whose answer names the node to onReceivedHttpError, which AppPage counts an
+     * other_node on (namedNode): a load with the header, its reload and its same-origin
+     * redirect, never a page's own location change. WebView's own part, through a test server
+     * on the network path, since a page's answers come from shouldInterceptRequest.
+     */
+    @Test
+    fun testOnlyALoadThatNamedTheNodeNamesItToItsAnswer() {
+        val otherNode = "409 Conflict\r\n${ConnectorError.header}: ${ConnectorError.OtherNode.code}\r\nCache-Control: no-store"
+        NodeServer(mapOf("/today" to otherNode, "/hop" to "302 Found\r\nLocation: /today")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val finished = CopyOnWriteArrayList<String>()
+            val answered = CopyOnWriteArrayList<String?>()
+            val view = onMain {
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : TestWebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            finished += url
+                        }
+
+                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                            if (request.isForMainFrame) answered += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+                        }
+                    }
+                }
+            }
+            try {
+                val named = mapOf(AppPage.NODE_HEADER to "n1")
+                load(view, finished, server.url("/today"), named)
+                waitFor("the tap's answer") { answered.size == 1 }
+                onMain { view.reload() }
+                waitFor("the reload's answer") { answered.size == 2 }
+                load(view, finished, server.url("/hop"), named)
+                waitFor("the redirect's answer") { answered.size == 3 }
+                assertEquals("n1", server.node("/today"))
+                load(view, finished, server.url("/"))
+                evaluate(view, "location.href = '/today'; 1")
+                waitFor("the page's own load's answer") { answered.size == 4 }
+                assertEquals(listOf("n1", "n1", "n1", null), answered.toList())
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
+     * A tapped page's redirect, on its own origin, names the node too: WebView keeps the header.
+     * WebView's own part alone, through a test server, since a page's answers come from
+     * shouldInterceptRequest, which can't redirect.
+     */
+    @Test
+    fun testATapsRedirectKeepsItsNode() {
+        NodeServer(mapOf("/hop" to "303 See Other\r\nLocation: /next")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView()
+            try {
+                onMain { view.settings.cacheMode = WebSettings.LOAD_NO_CACHE }
+                load(view, finished, server.url("/hop"), mapOf(AppPage.NODE_HEADER to "n1"))
+                assertEquals("n1", server.node("/hop"))
+                assertEquals(1, server.gets("/next"))
+                assertEquals("the redirect went without it", "n1", server.node("/next"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /** Every load of a tapped page names its node until one loads: the tries again of an app that's down, and Try Again after them. */
+    @Test
+    fun testATapsRetryAndReloadKeepItsNode() {
+        val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))
+        val asked = CopyOnWriteArrayList<String?>()
+        // As the first load.
+        val page = open(app, then = { this.open("${app.startURL}today", "n1") }) { request ->
+            if (request.url.path != "/today") return@open live()
+            asked += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            appDown()
+        }
+        waitFor("the error", 30_000) { onMain { page.loadError.value != null } }
+        val tries = AppLoadGate.appDownRetries.size + 1
+        assertEquals("a try again went without it", List(tries) { "n1" }, asked.toList())
+        onMain { page.reload() }
+        waitFor("Try Again") { asked.size > tries }
+        assertEquals("Try Again went without it", "n1", asked.last())
+    }
+
+    /**
+     * A tapped page whose node answers that it's another (a 409 other_node, as a stale map's tap
+     * gets) is stopped and isn't tried again: the host's node changed (AppModel.otherNode, which
+     * renews and opens the start page).
+     */
+    @Test
+    fun testAStaleMapsTapRenewsAndOpensTheStartPage() {
+        val changed = CopyOnWriteArrayList<String>()
+        onMain { pool.otherNode = { changed += it.host } }
+        val app = recipes()
+        val asked = AtomicInteger()
+        val page = open(app) { request ->
+            if (request.url.path != "/today") return@open live()
+            asked.incrementAndGet()
+            WebResourceResponse("text/plain", "utf-8", 409, "Conflict", mapOf(ConnectorError.header to ConnectorError.OtherNode.code, "Cache-Control" to "no-store"), "other node".byteInputStream())
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.open("${app.startURL}today", "n1") }
+        waitFor("the change of node") { changed.isNotEmpty() }
+        assertEquals(listOf(app.host), changed.toList())
+        Thread.sleep(1_000)
+        assertEquals(1, asked.get())
+    }
+
+    /**
+     * Only the tapped page skips the cache: with its load still pinned (a 204, which never commits),
+     * the page's own load of another page goes as ever.
+     */
+    @Test
+    fun testOnlyTheTappedPageSkipsTheCache() {
+        val app = recipes()
+        val page = open(app) { request -> if (request.url.path == "/today") noContent() else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.open("${app.startURL}today", "n1") }
+        waitFor("the tapped load") { onMain { page.view.settings.cacheMode } == WebSettings.LOAD_NO_CACHE }
+        Thread.sleep(1_000)
+        evaluate(page.view, "location.href = '/other'; 1")
+        waitFor("the page's own load") { onMain { page.view.url }?.endsWith("/other") == true }
+        assertEquals(WebSettings.LOAD_DEFAULT, onMain { page.view.settings.cacheMode })
+    }
+
+    /**
+     * Back from a page while the tapped one is still pinned (a 204, which never commits) goes as
+     * ever: WebView never asks shouldOverrideUrlLoading about it.
+     */
+    @Test
+    fun testBackDuringATapGoesAsEver() {
+        val app = recipes()
+        val page = open(app) { request -> if (request.url.path == "/today") noContent() else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "location.href = '/other'; 1")
+        waitFor("the page's own load") { onMain { page.view.url }?.endsWith("/other") == true && onMain { page.view.progress } == 100 }
+        onMain { page.open("${app.startURL}today", "n1") }
+        waitFor("the tapped load") { onMain { page.view.settings.cacheMode } == WebSettings.LOAD_NO_CACHE }
+        Thread.sleep(1_000)
+        evaluate(page.view, "history.back(); 1")
+        waitFor("Back") { onMain { page.view.url }?.endsWith("/other") == false }
+        assertEquals(WebSettings.LOAD_DEFAULT, onMain { page.view.settings.cacheMode })
+    }
+
+    /**
+     * An app's own 409 other_node, on loads that named no node (a link's, a reload), changes
+     * nothing: no close, no wipe, no renewal. An older connector lets an app's answer through as
+     * it was sent.
+     */
+    @Test
+    fun testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing() {
+        val changed = CopyOnWriteArrayList<String>()
+        onMain { pool.otherNode = { changed += it.host } }
+        val app = recipes()
+        val named = CopyOnWriteArrayList<String?>()
+        val page = open(app) { request ->
+            if (request.url.path != "/today") return@open live()
+            named += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            WebResourceResponse("text/plain", "utf-8", 409, "Conflict", mapOf(ConnectorError.header to ConnectorError.OtherNode.code, "Cache-Control" to "no-store"), "other node".byteInputStream())
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "location.href = '/today'; 1")
+        waitFor("the link's load") { named.size == 1 && onMain { page.view.progress } == 100 }
+        onMain { page.reload() }
+        waitFor("the reload") { named.size == 2 }
+        Thread.sleep(1_000)
+        assertEquals(listOf<String>(), changed.toList())
+        assertEquals(listOf<String?>(null, null), named.toList())
+    }
+
+    /**
+     * A page whose first load starts while its host's node changes waits for what the phone kept
+     * from the old node to go (WebViewPool.afterNodeChange, which PushRegistration.afterNodeChange
+     * answers: PushTests' testAChangeOfNodeHoldsLoadsUntilItsWipeEnds).
+     */
+    @Test
+    fun testALoadAtTheVerdictSeesNoOldData() {
+        val wiped = CompletableDeferred<Unit>()
+        onMain { pool.afterNodeChange = { wiped.await() } }
+        val asked = AtomicInteger()
+        val page = open(WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))) {
+            asked.incrementAndGet()
+            live()
+        }
+        Thread.sleep(1_000)
+        assertEquals("loaded before the wipe ended", 0, asked.get())
+        wiped.complete(Unit)
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * What a change of node costs an honest owner, as at the first share, in the app's store: its
+     * page's own data stays (cookies, localStorage, IndexedDB) while its cache goes
+     * (WebProfiles.clearReplayed). Through a test server, in the store's profile.
+     */
+    @Test
+    fun testAFirstShareCostsOnePageCloseAndKeepsCookiesAndStorage() {
+        val app = recipes()
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, CopyStore.shared, MailboxLedger(File(temp.root, "mailbox.json")), File(temp.root, "staged"), Sealing.GoCore)
+        val webData = WebProfiles(context, discard = {}, mailbox = mailbox, forgetPush = {})
+        NodeServer(mapOf("/" to "200 OK\r\nCache-Control: max-age=600")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView(WebProfiles.profileName(app.dataStoreID))
+            try {
+                for (path in listOf("/", "/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("a plain load comes from the cache", 1, server.gets("/"))
+                evaluate(
+                    view,
+                    """
+                    document.cookie = 'a=1; max-age=3600'
+                    localStorage.setItem('a', '1')
+                    const open = indexedDB.open('kept', 1)
+                    open.onupgradeneeded = () => open.result.createObjectStore('s')
+                    open.onsuccess = () => {
+                        const put = open.result.transaction('s', 'readwrite')
+                        put.objectStore('s').put('1', 'a')
+                        put.oncomplete = () => { open.result.close(); window.kept = true }
+                    }
+                    1
+                    """.trimIndent(),
+                )
+                waitFor("IndexedDB") { evaluate(view, "window.kept === true") == "true" }
+                runBlocking { webData.clearReplayed(app.dataStoreID) }
+                for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("the cache stayed", 2, server.gets("/"))
+                evaluate(
+                    view,
+                    """
+                    const open = indexedDB.open('kept', 1)
+                    open.onsuccess = () => {
+                        const get = open.result.transaction('s').objectStore('s').get('a')
+                        get.onsuccess = () => { open.result.close(); window.kept = [document.cookie, localStorage.getItem('a'), get.result].join(' ') }
+                    }
+                    1
+                    """.trimIndent(),
+                )
+                waitFor("the read") { evaluate(view, "typeof window.kept") == "string" }
+                assertEquals("cookies, localStorage and IndexedDB stay", "a=1 1 1", evaluate(view, "window.kept"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
+        }
+    }
+
+    /**
+     * A change of node while WebView isn't started clears the store's cache at its next start,
+     * before any page loads (WebProfiles.clearReplayed queues it, and the start runs the queue).
+     */
+    @Test
+    fun testACacheClearQueuedBeforeWebViewStartsRunsAtItsStart() {
+        val app = recipes()
+        val profile = WebProfiles.profileName(app.dataStoreID)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, CopyStore.shared, MailboxLedger(File(temp.root, "mailbox.json")), File(temp.root, "staged"), Sealing.GoCore)
+        val notStarted = WebProfiles(context, discard = {}, mailbox = mailbox, forgetPush = {}, ready = { false })
+        NodeServer(mapOf("/" to "200 OK\r\nCache-Control: max-age=600")).use { server ->
+            useProxy("http://127.0.0.1:${server.port}")
+            val (view, finished) = bareView(profile)
+            try {
+                for (path in listOf("/", "/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("a plain load comes from the cache", 1, server.gets("/"))
+                runBlocking { notStarted.clearReplayed(app.dataStoreID) }
+                for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("cleared before the start", 1, server.gets("/"))
+                onMain { WebViewSetup.runQueued(context) }
+                for (path in listOf("/blank", "/")) load(view, finished, server.url(path))
+                assertEquals("the cache stayed", 2, server.gets("/"))
+            } finally {
+                onMain { view.destroy() }
+                useProxy("http://${TailnetCore.proxyAddress}")
+            }
         }
     }
 
@@ -1879,13 +2258,13 @@ class WebViewPoolTests {
             // Listed offline, so the copy shows at once.
             val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
             onMain {
-                if (tappedFirst) page.open(plans)
+                if (tappedFirst) page.open(plans, "n1")
                 pool.onScreen = app.id
             }
             waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
             if (!tappedFirst) {
                 assertEquals(app.startURL.toString(), onMain { page.view.url })
-                onMain { page.open(plans) }
+                onMain { page.open(plans, "n1") }
                 waitFor("the page, in the copy") { onMain { page.view.url == plans && page.hasLoadedOnce.value } }
             }
             assertEquals("tapped first: $tappedFirst", plans, onMain { page.view.url })
@@ -1924,6 +2303,35 @@ class WebViewPoolTests {
     }
 
     /**
+     * A notification's tap over the copy, which holds its page: the copy shows the page, and once
+     * the app is live it picks up there from the tapped node alone. The copy's page doesn't end
+     * the tap.
+     */
+    @Test
+    fun testATapOverACopyNamesItsNodeOnceLive() {
+        val app = recipes(recipeBox + Answer("/plans", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = "<h1>Plans</h1>"))
+        val reachable = AtomicBoolean(true)
+        val named = CopyOnWriteArrayList<String?>()
+        val page = open(app, reachable = reachable::get) { request ->
+            if (copyMade.value != null) return@open null
+            if (request.url.path == "/plans") named += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            live()
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain { page.reload() }
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val plans = "${app.startURL}plans"
+        onMain { page.open(plans, "n1") }
+        waitFor("the copy's page") { onMain { page.view.url == plans && page.view.progress == 100 } }
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live page", 20_000) { named.isNotEmpty() }
+        assertEquals(listOf<String?>("n1"), named.toList())
+    }
+
+    /**
      * A notification's page opened over a live page whose computer has gone: the load that fails
      * shows the copy, or the Can't Reach screen with no copy, never WebView's error page. Off
      * screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen), so only the
@@ -1940,7 +2348,7 @@ class WebViewPoolTests {
             val page = open(app, reachable = reachable::get) { if (copyMade.value == null && reachable.get()) live() else null }
             waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
             reachable.set(false)
-            onMain { page.open("${app.startURL}plans") }
+            onMain { page.open("${app.startURL}plans", "n1") }
             if (withCopy) {
                 waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
             } else {

@@ -1631,21 +1631,35 @@ final class PageServer: @unchecked Sendable {
         var noContent = false
         /// Read, then closed with no answer at all.
         var hangUp = false
+        /// Answered with this status line's end, and the headers after it.
+        var status: String?
         /// Read, then answered as a connector whose app is down answers: a 502 marked unavailable.
         var appDown = false
+        /// Served by this app node: a request naming another (`WebCoordinator.nodeHeader`) is
+        /// answered as its connector answers, a 409 marked other_node.
+        var node: String?
+        /// Kept by WebKit's cache for a while, where a load that may use it doesn't ask again.
+        var cacheable = false
         /// Sent as a download that never ends: 64 KB every 10 ms until the client goes.
         var endless = false
     }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "page-server")
-    private let pages: [String: Page]
+    private var pages: [String: Page]
     private var requests: [String: Int] = [:]
+    private var gets: [String: Int] = [:]
     private var heads: [String: [String: String]] = [:]
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
     /// How many requests have reached `path`.
     func requests(to path: String) -> Int { queue.sync { requests[path] ?? 0 } }
+
+    /// How many of them were GETs: a page's loads, not the gate's HEAD probes.
+    func gets(to path: String) -> Int { queue.sync { gets[path] ?? 0 } }
+
+    /// Answers `path` with `page` from now on.
+    func serve(_ path: String, _ page: Page) { queue.sync { pages[path] = page } }
 
     /// A header (named in lowercase) of the last request that reached `path`.
     func header(_ name: String, on path: String) -> String? { queue.sync { heads[path]?[name] } }
@@ -1684,9 +1698,13 @@ final class PageServer: @unchecked Sendable {
     private func answer(_ request: HTTPHead?, on connection: NWConnection) {
         let path = request.map { String($0.target.split(separator: "?")[0]) } ?? ""
         requests[path, default: 0] += 1
+        if request?.method == "GET" { gets[path, default: 0] += 1 }
         heads[path] = request?.headers
-        let page = pages[path]
+        var page = pages[path]
         if page?.hangUp == true { return connection.cancel() }
+        if let node = page?.node, let asked = request?.headers["ovenlight-node"], asked != node {
+            page = Page(delay: page?.delay ?? 0, body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
+        }
         if page?.endless == true {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"export.csv\"\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8), completion: .idempotent)
@@ -1694,9 +1712,10 @@ final class PageServer: @unchecked Sendable {
         }
         let body = Data((page?.body ?? "not found").utf8)
         let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
-        let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
+        let status = page == nil ? "404 Not Found" : page?.status ?? page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
             ?? (page?.noContent == true ? "204 No Content" : page?.appDown == true ? "502 Bad Gateway\r\nOvenlight-Error: unavailable" : "200 OK")
-        let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+        let cache = page?.cacheable == true ? "Cache-Control: max-age=600\r\n" : ""
+        let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)\(cache)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
         if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
         queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
             connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
@@ -1788,12 +1807,12 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// The coordinator of a page at `server`, in a window, with its first load started.
-    /// A new coordinator and view for `app`, or for a new app.
-    private func open(_ server: PageServer, as app: WebApp? = nil) -> (WebCoordinator, WKWebView) {
+    /// A new coordinator and view for `app`, or for a new app, in `store`, or a store of its own.
+    private func open(_ server: PageServer, as app: WebApp? = nil, store: WKWebsiteDataStore = .nonPersistent()) -> (WebCoordinator, WKWebView) {
         let app = app ?? WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
         let coordinator = WebCoordinator(app: app, node: nil)
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = store
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         webView.navigationDelegate = coordinator
         coordinator.webView = webView
@@ -3055,6 +3074,253 @@ final class CoordinatorLoadTests: XCTestCase {
         for _ in 0..<100 where log.decisions.last?.hasPrefix("data:") != true { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(log.decisions.last, "data:text/html,%3Cp%3EOther%3C/p%3E cancel")
         XCTAssertEqual(webView.url?.scheme, "http")
+    }
+
+    // MARK: A tapped page's node
+
+    private func url(_ server: PageServer, _ path: String) -> URL { URL(string: "http://localhost:\(server.port)\(path)")! }
+
+    /// A tapped notification's page loads from the app node its message was shown for, named in
+    /// `Ovenlight-Node`, and never from WebKit's cache, where another node's page could wait.
+    func testATapLoadsItsPageFromItsNodeAndNeverFromTheCache() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": .init(body: "<h1>Today</h1>", cacheable: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        // In the cache, as an old node's page would be, and served from it.
+        for path in ["/today", "/", "/today", "/"] {
+            webView.load(URLRequest(url: url(server, path)))
+            let shown = await within { webView.url?.path == path && !webView.isLoading }
+            XCTAssertTrue(shown, path)
+        }
+        XCTAssertEqual(server.gets(to: "/today"), 1, "a plain load comes from the cache")
+        coordinator.open(url(server, "/today"), node: "n1")
+        let asked = await within { server.gets(to: "/today") == 2 }
+        XCTAssertTrue(asked, "the tap loaded from the cache")
+        XCTAssertEqual(server.header("ovenlight-node", on: "/today"), "n1")
+        let shown = await within { webView.url?.path == "/today" && !webView.isLoading }
+        XCTAssertTrue(shown)
+        // Once it commits the tap is over: the page reached again by a link reloads as ever.
+        for path in ["/", "/today"] {
+            webView.load(URLRequest(url: url(server, path)))
+            let shown = await within { webView.url?.path == path && !webView.isLoading }
+            XCTAssertTrue(shown, path)
+        }
+        let before = server.gets(to: "/today")
+        coordinator.reload()
+        let again = await within { server.gets(to: "/today") > before }
+        XCTAssertTrue(again)
+        XCTAssertNil(server.header("ovenlight-node", on: "/today"), "named after the tap's page committed")
+    }
+
+    /// A tapped page's redirect, on its own origin, names the node too: WebKit keeps the header.
+    func testATapsRedirectKeepsItsNode() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/hop": .init(body: "", redirect: "/next"),
+                                           "/next": .init(body: "<h1>Next</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.open(url(server, "/hop"), node: "n1")
+        let shown = await within { webView.url?.path == "/next" && !webView.isLoading }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(server.header("ovenlight-node", on: "/hop"), "n1")
+        XCTAssertEqual(server.header("ovenlight-node", on: "/next"), "n1", "the redirect went without it")
+    }
+
+    /// Every load of a tapped page names its node until one commits: the tries again of an app
+    /// that's down and Try Again after them, as the first load, and over the page it names,
+    /// Try Again after a load that failed.
+    func testATapsRetryAndReloadKeepItsNode() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": .init(body: "Notes isn’t running", appDown: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        coordinator.open(url(server, "/today"), node: "n1")
+        let gaveUp = await within(20) { coordinator.loadError != nil }
+        XCTAssertTrue(gaveUp)
+        let tries = AppLoadGate.appDownRetries.count + 1
+        XCTAssertEqual(server.gets(to: "/today"), tries)
+        XCTAssertEqual(server.header("ovenlight-node", on: "/today"), "n1", "a try again went without it")
+        server.serve("/today", .init(body: "<h1>Today</h1>"))
+        coordinator.reload()
+        let shown = await within { webView.url?.path == "/today" && coordinator.hasLoadedOnce }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(server.gets(to: "/today"), tries + 1)
+        XCTAssertEqual(server.header("ovenlight-node", on: "/today"), "n1", "Try Again went without it")
+        server.serve("/today", .init(body: "", hangUp: true))
+        coordinator.open(url(server, "/today"), node: "n2")
+        let failed = await within { server.gets(to: "/today") > tries + 1 }
+        XCTAssertTrue(failed)
+        _ = await within { !webView.isLoading }
+        let before = server.gets(to: "/today")
+        coordinator.reload()
+        let again = await within { server.gets(to: "/today") > before }
+        XCTAssertTrue(again)
+        XCTAssertEqual(server.header("ovenlight-node", on: "/today"), "n2", "Try Again over the page went without it")
+    }
+
+    /// A tapped page whose node answers that it's another (a 409 other_node, as a stale map's
+    /// tap gets) shows nothing of the answer and isn't tried again: the host's node changed
+    /// (`NodeManager.otherNode`, whose renewal and start page the next test follows).
+    func testAStaleMapsTapRenewsAndOpensTheStartPage() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": .init(body: "<h1>Today</h1>", node: "n2")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var changed: [String] = []
+        coordinator.otherNode = { changed.append($0.host) }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.open(url(server, "/today"), node: "n1")
+        let told = await within { !changed.isEmpty }
+        XCTAssertTrue(told)
+        XCTAssertEqual(changed, [coordinator.app.host])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(webView.url?.path, "/", "the other node's answer showed")
+        XCTAssertEqual(server.gets(to: "/today"), 1)
+    }
+
+    /// A tapped page's 409 other_node counts even when the old page, while the tap's load waits
+    /// for its answer, has a link open a new window: that action has no target frame, named no
+    /// node, and leaves the tap's load under way.
+    func testANewWindowDuringATapLeavesItsOtherNodeCounted() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": .init(delay: 1, body: "<h1>Today</h1>", node: "n2")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var changed: [String] = []
+        coordinator.otherNode = { changed.append($0.host) }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.open(url(server, "/today"), node: "n1")
+        let asked = await within { server.gets(to: "/today") == 1 }
+        XCTAssertTrue(asked)
+        _ = try await webView.evaluateJavaScript("""
+            const a = document.createElement('a'); a.href = '/elsewhere'; a.target = '_blank'
+            document.body.append(a); a.click(); 1
+            """)
+        let told = await within { !changed.isEmpty }
+        XCTAssertTrue(told, "the new window's missing header hid the tapped page's other_node")
+        XCTAssertEqual(changed, [coordinator.app.host])
+    }
+
+    /// An app's own 409 other_node, on loads that named no node (a link's, an open without one,
+    /// a reload), changes nothing: no close, no wipe, no renewal. An older connector lets an
+    /// app's answer through as it was sent.
+    func testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing() async throws {
+        let forged = PageServer.Page(body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": forged])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var changed: [String] = []
+        coordinator.otherNode = { changed.append($0.host) }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("location.href = '/today'; 1")
+        let followed = await within { server.gets(to: "/today") == 1 && !webView.isLoading }
+        XCTAssertTrue(followed)
+        coordinator.open(url(server, "/today"), node: nil)
+        let opened = await within { server.gets(to: "/today") == 2 && !webView.isLoading }
+        XCTAssertTrue(opened)
+        coordinator.reload()
+        let reloaded = await within { server.gets(to: "/today") == 3 }
+        XCTAssertTrue(reloaded)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(changed, [])
+        XCTAssertNil(server.header("ovenlight-node", on: "/today"))
+    }
+
+    /// A load that starts right at a change of its host's node, before what the phone kept from
+    /// the old node has gone, waits for it to go: the old node's cached page never shows.
+    func testALoadAtTheVerdictSeesNoOldData() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>", cacheable: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: url(server, "/"))
+        let store = WKWebsiteDataStore(forIdentifier: app.dataStoreID)
+        addTeardownBlock { try? await WKWebsiteDataStore.remove(forIdentifier: app.dataStoreID) }
+        for _ in 0..<2 {
+            let (coordinator, _) = open(server, as: app, store: store)
+            let done = await loaded(coordinator)
+            coordinator.stop()
+            XCTAssertTrue(done)
+        }
+        XCTAssertEqual(server.gets(to: "/"), 1, "a plain load in the store comes from its cache")
+        var fresh: WebCoordinator?
+        await PushRegistration.shared.nodeChanged(app, to: nil) { app, _ in
+            // At the verdict, before the old node's data goes.
+            fresh = self.open(server, as: app, store: store).0
+            try? await Task.sleep(for: .seconds(1))
+            await store.removeData(ofTypes: NodeManager.replayable, modifiedSince: .distantPast)
+        }
+        let coordinator = try XCTUnwrap(fresh)
+        defer { coordinator.stop() }
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        XCTAssertEqual(server.gets(to: "/"), 2, "loaded the old node's page from the cache")
+    }
+
+    /// What a change of node costs an honest owner, as at the first share: the app's page
+    /// closes, once, and opens at its start page, and the page's own data stays (cookies,
+    /// localStorage, IndexedDB) while its cache goes.
+    func testAFirstShareCostsOnePageCloseAndKeepsCookiesAndStorage() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>", cacheable: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: url(server, "/"), discovered: true)
+        let pool = WebViewPool.shared, nodes = NodeManager.shared, push = PushRegistration.shared
+        let (apps, router) = (nodes.appsForCopies, push.router)
+        let opening = Router(apps: { [app] })
+        nodes.appsForCopies = { [app] }
+        push.router = opening
+        addTeardownBlock { @MainActor in
+            nodes.appsForCopies = apps
+            push.router = router
+            pool.discard(app.id)
+            try? await WKWebsiteDataStore.remove(forIdentifier: app.dataStoreID)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.callAsyncJavaScript("""
+            document.cookie = 'a=1; max-age=3600'
+            localStorage.setItem('a', '1')
+            await new Promise((done, failed) => {
+                const open = indexedDB.open('kept', 1)
+                open.onupgradeneeded = () => open.result.createObjectStore('s')
+                open.onerror = failed
+                open.onsuccess = () => {
+                    const put = open.result.transaction('s', 'readwrite')
+                    put.objectStore('s').put('1', 'a')
+                    put.oncomplete = () => { open.result.close(); done() }
+                }
+            })
+            """, contentWorld: .page)
+        XCTAssertTrue(pool.hasOpened(app.id))
+        await nodes.otherNode(of: app)
+        XCTAssertFalse(pool.hasOpened(app.id), "the page stayed")
+        XCTAssertEqual(opening.openApp?.id, app.id, "the start page didn't open")
+        let (again, reopened) = pool.webView(for: app)
+        inWindow(again)
+        let second = await loaded(reopened)
+        XCTAssertTrue(second)
+        XCTAssertEqual(server.gets(to: "/"), 2, "the cache stayed")
+        let kept = try await again.callAsyncJavaScript("""
+            const stored = await new Promise((done, failed) => {
+                const open = indexedDB.open('kept', 1)
+                open.onerror = failed
+                open.onsuccess = () => {
+                    const get = open.result.transaction('s').objectStore('s').get('a')
+                    get.onsuccess = () => { open.result.close(); done(get.result) }
+                }
+            })
+            return [document.cookie, localStorage.getItem('a'), stored].join(' ')
+            """, contentWorld: .page) as? String
+        XCTAssertEqual(kept, "a=1 1 1", "cookies, localStorage and IndexedDB stay")
     }
 }
 
@@ -4958,6 +5224,27 @@ final class KeepWarmSessionTests: XCTestCase {
         try await stepGoesNowhere(in: webView, { webView.goBack() }, "the live page came back into the copy")
     }
 
+    /// A notification's tap over the copy, which holds its page: the copy shows the page, and
+    /// once the app is live it picks up there from the tapped node alone, named and past the
+    /// cache. The copy's page doesn't end the tap.
+    func testATapOverACopyNamesItsNodeOnceLive() async throws {
+        let (coordinator, webView, node) = try await downAppsCopy()
+        coordinator.open(URL(string: "https://\(appHost)/list")!, node: "n1")
+        try await waitForPage(in: webView) { $0.path == "/list" }
+        let loads = MainFrameRequests(coordinator)
+        webView.navigationDelegate = loads
+        defer { webView.navigationDelegate = coordinator }
+        try await goLive(coordinator, through: node)
+        func named() -> Bool {
+            loads.requests.contains {
+                $0.url?.path == "/list" && $0.value(forHTTPHeaderField: WebCoordinator.nodeHeader) == "n1"
+                    && $0.cachePolicy == .reloadIgnoringLocalCacheData
+            }
+        }
+        for _ in 0..<50 where !named() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(named(), "the live app's page went without its node: \(loads.requests.map { $0.allHTTPHeaderFields ?? [:] })")
+    }
+
     /// The live app picked up at /list after its copy, whose start page stays in the history.
     /// Later, Back from /notes goes to the live start page, at the copy's start page's address.
     func testBackGoesBetweenLivePagesAfterACopy() async throws {
@@ -5211,6 +5498,30 @@ final class BackAtCommit: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Passes a page's navigation callbacks on to its coordinator, noting each main-frame request.
+@MainActor
+final class MainFrameRequests: NSObject, WKNavigationDelegate {
+    private weak var coordinator: WebCoordinator?
+    private(set) var requests: [URLRequest] = []
+
+    init(_ coordinator: WebCoordinator) { self.coordinator = coordinator }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || coordinator?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        coordinator?.responds(to: selector) == true ? coordinator : super.forwardingTarget(for: selector)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame != false { requests.append(action.request) }
+        guard let coordinator else { return decisionHandler(.allow) }
+        coordinator.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
+    }
+}
+
 /// Passes a page's navigation callbacks on to its coordinator, and runs `script` in the page
 /// as WebKit asks about, or starts, the next load, noting whether the copy's pill was up, and
 /// `act` with it. With `holdingFinish`, each finish reaches the coordinator that much later.
@@ -5428,13 +5739,15 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertTrue(before.contains(storeID))
         await registry.remove(app.id)
         XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
-        // WebKit may still list a store for a moment after removing it.
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
         var after = await stores()
-        for _ in 0..<100 where after.contains(storeID) {
+        while after.contains(storeID), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
-        XCTAssertFalse(after.contains(storeID), "its data store outlived it")
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it by a minute")
     }
 
     /// Clear App Data keeps the app and its notification key, so the computer takes this

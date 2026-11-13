@@ -345,6 +345,159 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 	}
 }
 
+// A request that names an app node other than this one, as a notification's tap does with
+// the node its key was pinned to, is 409 other_node, and neither the app nor the guest list
+// sees it. Until the connector has read its own ID, one that names a node is 503
+// unavailable, as an app still starting is, never another node's. A header that names none,
+// or more than one, is 409 still. The one that names this node goes on without the header,
+// and a request without it is as before.
+func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
+	seen := make(chan http.Header, 10)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notes/7" && r.Header.Get(copyHeader) == "" { // not the connector's own reads
+			seen <- r.Header
+		}
+		io.WriteString(w, "app")
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	for _, c := range []struct {
+		name, self string
+		who        Identity
+		node       []string // the request's Ovenlight-Node values, none for nil
+		refused    string   // the error code, or "" for a request that reaches the app
+	}{
+		{"another node", "ncoach", ownerID, []string{"nold"}, codeOtherNode},
+		{"another node, from a guest's page", "ncoach", samDev, []string{"nold"}, codeOtherNode},
+		{"this node", "ncoach", ownerID, []string{"ncoach"}, ""},
+		{"this node and another", "ncoach", ownerID, []string{"ncoach", "nold"}, codeOtherNode},
+		{"no node", "ncoach", ownerID, []string{""}, codeOtherNode},
+		{"own ID not known yet, this node", "", ownerID, []string{"ncoach"}, codeUnavailable},
+		{"own ID not known yet, another node", "", samDev, []string{"nold"}, codeUnavailable},
+		{"own ID not known yet, no node", "", ownerID, []string{""}, codeOtherNode},
+		{"own ID not known yet, two nodes", "", ownerID, []string{"ncoach", "nold"}, codeOtherNode},
+		{"no header", "ncoach", ownerID, nil, ""},
+		{"no header, own ID not known yet", "", ownerID, nil, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n.mu.Lock()
+			n.selfID = c.self
+			n.mu.Unlock()
+			whoIsAs(n, c.who)
+			req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/notes/7", nil)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			for _, v := range c.node {
+				req.Header.Add(nodeHeader, v)
+			}
+			rec := httptest.NewRecorder()
+			n.ServeHTTP(rec, req)
+			var got http.Header
+			select {
+			case got = <-seen:
+			default:
+			}
+			if c.refused == "" {
+				if rec.Code != http.StatusOK || got == nil || got.Get(nodeHeader) != "" {
+					t.Fatalf("%d %q, the app saw Ovenlight-Node %q (reached %v)", rec.Code, rec.Body, got.Get(nodeHeader), got != nil)
+				}
+				return
+			}
+			want := map[string]int{codeOtherNode: http.StatusConflict, codeUnavailable: http.StatusServiceUnavailable}[c.refused]
+			if rec.Code != want || rec.Header().Get(errorHeader) != c.refused || got != nil {
+				t.Fatalf("%d %q, %s %q, reached the app = %v; want %d %s, unreached", rec.Code, rec.Body, errorHeader, rec.Header().Get(errorHeader), got != nil, want, c.refused)
+			}
+			if g := d.sh.st.activeGuest(samDev.DeviceID, "coach"); g.LastOpened != "" {
+				t.Fatalf("the guest list noted an opening on %s", g.LastOpened)
+			}
+		})
+	}
+}
+
+// No answer of the app's carries the connector's own names to the phone, which takes an
+// Ovenlight-Error on one for the connector's: a forged 409 other_node would have the phone
+// wipe the app's data and start over, at every load. A WebSocket upgrade's answer neither,
+// nor an informational answer before the final one, nor a trailer after its body. The
+// app's other headers go through.
+func TestProxyKeepsTheConnectorsNamesFromTheAppsAnswers(t *testing.T) {
+	forged := "Ovenlight-Error: other_node\r\nOvenlight-Copy: 1\r\nX-Ovenlight-Request: 1\r\nOvenlight_Role: owner\r\nX-App: kept\r\n"
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		switch {
+		case r.Header.Get("Upgrade") != "":
+			buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + forged + "\r\n")
+		case r.URL.Path == "/hints":
+			buf.WriteString("HTTP/1.1 103 Early Hints\r\n" + forged + "\r\n")
+			// Two trailers announced, the third not.
+			buf.WriteString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: Ovenlight-Error, X-Ovenlight-Request\r\n" +
+				"Connection: close\r\nX-App: kept\r\n\r\n4\r\nbody\r\n0\r\n" + forged + "\r\n")
+		default:
+			buf.WriteString("HTTP/1.1 409 Conflict\r\nContent-Length: 10\r\nConnection: close\r\n" + forged + "\r\nother node")
+		}
+		buf.Flush()
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	whoIsAs(n, ownerID)
+	front := httptest.NewServer(n)
+	t.Cleanup(front.Close)
+	reserved := func(what string, h http.Header) {
+		t.Helper()
+		for name := range h {
+			if k := headerKey(name); strings.HasPrefix(k, "ovenlight-") || strings.HasPrefix(k, "x-ovenlight-") {
+				t.Errorf("%s: the app's %s: %s reached the phone", what, name, h.Get(name))
+			}
+		}
+	}
+	for _, c := range []struct{ name, request string }{
+		{"a page", "GET / HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n"},
+		{"early hints", "GET /hints HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n"},
+		{"a WebSocket", "GET /ws HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"},
+	} {
+		conn, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, c.request)
+		br := bufio.NewReader(conn)
+		res, err := http.ReadResponse(br, nil)
+		if err == nil && res.StatusCode == http.StatusEarlyHints {
+			if res.Header.Get("X-App") != "kept" {
+				t.Fatalf("%s: the 103 isn't the app's: %v", c.name, res.Header)
+			}
+			reserved(c.name+", its 103", res.Header)
+			res, err = http.ReadResponse(br, nil)
+		}
+		if err != nil {
+			conn.Close()
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if res.Header.Get("X-App") != "kept" {
+			t.Fatalf("%s: %d, not the app's answer: %v", c.name, res.StatusCode, res.Header)
+		}
+		reserved(c.name, res.Header)
+		if res.StatusCode != http.StatusSwitchingProtocols {
+			io.ReadAll(res.Body)
+			if c.name == "early hints" && res.Trailer.Get("X-App") != "kept" {
+				t.Fatalf("%s: no trailers came through: %v", c.name, res.Trailer)
+			}
+			reserved(c.name+", its trailer", res.Trailer)
+		}
+		conn.Close()
+	}
+}
+
 // A target that isn't a path gets 400 and never reaches the app: an opaque one, or one
 // that starts with //, would go on as another host's absolute URL, which an app server
 // may take for its Host.

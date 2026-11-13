@@ -331,6 +331,64 @@ func TestInstallRefusesHomeTheServiceCantName(t *testing.T) {
 	}
 }
 
+// install.sh makes a state folder it doesn't find yours alone, and leaves one it finds as
+// it is, open to everyone here, for the connector to judge and refuse at its start. Either
+// way the service is installed.
+func TestInstallLeavesTheStateFolderItFinds(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs bash, and a Mac or Linux")
+	}
+	for _, system := range []string{"Darwin", "Linux"} {
+		for _, found := range []bool{false, true} {
+			dir := t.TempDir()
+			home, release, stubs, calls := filepath.Join(dir, "home"), filepath.Join(dir, "release"), filepath.Join(dir, "stubs"), filepath.Join(dir, "calls")
+			for _, d := range []string{home, filepath.Join(release, "launchd"), filepath.Join(release, "systemd")} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range []string{"install.sh", "launchd/com.snowyghost.ovenlight.connector.plist", "systemd/ovenlight.service"} {
+				copyFile(t, f, filepath.Join(release, f))
+			}
+			writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\nexit 0\n")
+			state := map[string]string{"Darwin": filepath.Join(home, "Library/Application Support/ovenlight"), "Linux": filepath.Join(home, ".local/state/ovenlight")}[system]
+			if found {
+				if err := os.MkdirAll(state, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(state, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
+			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+			stubID(t, stubs, "1000")
+			writeExec(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\n"+log+"[ \"$1\" = print ] && exit 113\nexit 0\n")
+			writeExec(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\n"+log+"[ \"$2\" = show-environment ] && echo "+sq("HOME="+home)+"\nexit 0\n")
+			for _, name := range []string{"loginctl", "plutil", "xattr"} {
+				writeExec(t, filepath.Join(stubs, name), "#!/bin/sh\nexit 0\n")
+			}
+			cmd := exec.Command("bash", filepath.Join(release, "install.sh"))
+			cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s, folder found %v: %v\n%s", system, found, err, out)
+			}
+			start := map[string]string{"Darwin": "launchctl bootstrap ", "Linux": "systemctl --user enable "}[system]
+			if got, _ := os.ReadFile(calls); !strings.Contains(string(got), start) {
+				t.Errorf("%s, folder found %v: the service wasn't installed with %q:\n%s", system, found, start, got)
+			}
+			fi, err := os.Stat(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]os.FileMode{false: 0o700, true: 0o777}[found]; fi.Mode().Perm() != want {
+				t.Errorf("%s, folder found %v: the state folder is %v, want %v", system, found, fi.Mode().Perm(), want)
+			}
+		}
+	}
+}
+
 // Where ssh-keygen can't check the release index's signature, or there is none, the site's
 // install.sh installs nothing, on a Mac as on Linux: it downloads nothing past the index,
 // unpacks nothing and runs nothing, and says where installing by hand is. curl serves a

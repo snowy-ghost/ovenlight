@@ -14,7 +14,7 @@ import UserNotifications
 /// asked for full authorization after buying Pilot Light.
 @MainActor
 final class PushRegistration: NSObject, ObservableObject {
-    static let shared = PushRegistration()
+    static let shared = PushRegistration(pinStore: PushRendering.pinStore)
 
     /// The APNs token, in lowercase hex, once iOS gives one.
     @Published private(set) var token: String?
@@ -44,8 +44,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
     /// trial's reminder.
     enum Tap: Equatable {
-        /// `sealed`: the message, opened again once its node is read (`open(host:path:sealed:trusts:opening:)`).
-        case app(host: String, path: String?, sealed: String)
+        /// `sealed`: the message, opened again as it's tapped, and `node` the app node it was
+        /// shown for (`open(host:path:sealed:node:opening:)`).
+        case app(host: String, path: String?, sealed: String, node: String?)
         case pilotLight
     }
 
@@ -53,27 +54,31 @@ final class PushRegistration: NSObject, ObservableObject {
     /// one opens only what an app's key opens, as every other push.
     nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
         if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
-        return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path, sealed: userInfo["s"] as? String ?? "") }
+        return PushRendering.target(of: userInfo, keys: keys).map {
+            .app(host: $0.host, path: $0.path, sealed: userInfo["s"] as? String ?? "", node: userInfo["n"] as? String)
+        }
     }
 
     func open(_ tap: Tap, with router: Router) {
         switch tap {
-        case .app(let host, let path, let sealed):
-            Task { await open(host: host, path: path, sealed: sealed, trusts: { await NodeManager.shared.trusts(tapOf: $0) }, opening: router.openNotification) }
+        case .app(let host, let path, let sealed, let node):
+            open(host: host, path: path, sealed: sealed, node: node, opening: router.openNotification)
         case .pilotLight: router.openPilotLight()
         }
     }
 
-    /// A tapped app notification opens at the page it names only once a loaded read made
-    /// after the tap keeps its host's key (`trusts`), with no renewal of the host under way,
-    /// and its `sealed` message still opens, with the keys of that moment, to the same page.
-    /// Else at its start page, and not at all once a later tap came.
-    func open(host: String, path: String?, sealed: String, trusts: (String) async -> Bool, opening: (String, String?) -> Void) async {
-        latestTap += 1
-        let tap = latestTap, host = PushKeys.normalized(host)
-        let trusted = await trusts(host)
+    /// A tapped app notification opens at the page it names only for the app node it was
+    /// shown for (`node`, the host's pin as its key opened it), still the host's pin, with no
+    /// change of the host's node under way, and once its `sealed` message still opens, with
+    /// the keys of that moment, to the same page. The page then loads only from that node
+    /// (`WebCoordinator.open`). Else at its start page. The relay could leave out the
+    /// extension and choose `node`, so it counts only as the pin.
+    func open(host: String, path: String?, sealed: String, node: String?, opening: (String, String?, String?) -> Void) {
+        let host = PushKeys.normalized(host)
+        let pinned = node.flatMap { $0 == pinnedNode(of: host) && !following.contains(host) ? $0 : nil }
+        let trusted = pinned != nil
             && PushRendering.target(of: ["s": sealed], keys: PushKeys.all() ?? []).map { PushKeys.normalized($0.host) == host && $0.path == path } == true
-        if tap == latestTap { opening(host, trusted ? path : nil) }
+        opening(host, trusted ? path : nil, trusted ? pinned : nil)
     }
 
     /// Debug builds come from Xcode, whose tokens are for APNs' sandbox.
@@ -85,12 +90,14 @@ final class PushRegistration: NSObject, ObservableObject {
     static let offKey = "pilotLight.off"
     static let notifiesKey = "pilotLight.notifies"
     static let registeredKey = "pilotLight.registered"
-    static let pinsKey = "pilotLight.nodePins"
+    static let pinsKey = PushRendering.pinsKey
     static let pendingKey = "pilotLight.pendingOff"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
 
     private let defaults: UserDefaults
+    /// Where the pins are saved: the app group, for the extension (`PushRendering.pinnedNode`).
+    private let pinStore: UserDefaults
     /// What each connector took since Ovenlight last came to the front. Each return sends
     /// every registration once more, so a connector that lost them, or was updated to take
     /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
@@ -108,13 +115,12 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Hosts whose renewal or drop is under way or waits its turn (`followNodes`): no read
     /// judges them, and no tap opens their page, until it ends.
     private var following: Set<String> = []
-    /// The latest tap's count (`open(host:path:sealed:trusts:opening:)`).
-    private var latestTap = 0
     /// Where the binding's mark is kept (`binding`).
     private let directory: URL
 
-    init(defaults: UserDefaults = .standard, directory: URL = SavedJSON.directory) {
+    init(defaults: UserDefaults = .standard, pinStore: UserDefaults? = nil, directory: URL = SavedJSON.directory) {
         self.defaults = defaults
+        self.pinStore = pinStore ?? defaults
         self.directory = directory
         off = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         super.init()
@@ -263,11 +269,14 @@ final class PushRegistration: NSObject, ObservableObject {
         syncRelay()
     }
 
-    /// A read of the node `apps` go through, against the node each of their keys was made for
-    /// (`NodePins`): a key made for another node is made anew, and one whose node has been
-    /// gone the hold goes, each through `wipe`. The hosts a tap may open the page of.
+    /// A read of the node `apps` go through, against the node each of their hosts was pinned
+    /// to (`NodePins`): a host listed under another node goes through `nodeChanged`, and a key
+    /// whose node has been gone the hold goes, its copies through `wipe`. The pages at every
+    /// changed host close at the read (`close`), not at the host's turn. The hosts a tap may
+    /// open the page of.
     func followNodes(_ status: TailnetStatus, apps: [WebApp], now: Date = .now,
-                     wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async -> Set<String> {
+                     wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void,
+                     close: (_ hosts: Set<String>) -> Void = { _ in }) async -> Set<String> {
         guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
         let hosts = Set(apps.map { PushKeys.normalized($0.host) }).subtracting(following)
         let saved = pins
@@ -276,21 +285,79 @@ final class PushRegistration: NSObject, ObservableObject {
         if read.pins != saved { pins = read.pins }
         // Each host given a verdict, at once, so no other read renews a host this one will.
         following.formUnion(verdicts.keys)
+        // And each changed host's loads wait from the read on, not from its turn.
+        let changed = Set(verdicts.filter { $0.value != .drop }.keys)
+        changing.formUnion(changed)
+        if !changed.isEmpty { close(changed) }
         for (host, verdict) in verdicts {
-            defer { following.remove(host) }
+            defer {
+                following.remove(host)
+                endChange(of: host)
+            }
             guard let app = apps.first(where: { PushKeys.normalized($0.host) == host }) else { continue }
-            await renewKey(of: app, dropping: verdict == .drop) { await wipe(app, $0) }
-            // Only now, so a renewal cut short (iOS ending Ovenlight, say) comes again.
-            if case .renew(let id) = verdict { pins[host] = NodePins.Pin(id: id) } else { pins[host] = nil }
+            if case .replaced(let id) = verdict {
+                await change(app, to: id, wipe: wipe)
+                continue
+            }
+            await renewKey(of: app, dropping: true) { await wipe(app, $0) }
+            // Only now, so a drop cut short (iOS ending Ovenlight, say) comes again.
+            pins[host] = nil
         }
         // Listed under the node pinned, with no hold running, and kept as it was.
         return seen.filter { read.pins[$0]?.id != nil && read.pins[$0]?.absentSince == nil && verdicts[$0] == nil && !following.contains($0) }
     }
 
-    /// The app node each host's key was made for (`NodePins`), saved.
+    /// `app`'s host is served by another app node than the one it was pinned to: listed under
+    /// `id` (`followNodes`), or unknown, as a tapped page's node answers it's another (`id`
+    /// nil, and the next read pins the host at first sight). What the phone kept from the old
+    /// node goes in `wipe`, which closes every page at the host first, and its key, if it has
+    /// one, is made anew inside it (`renewKey`). Until then no tap opens a page at the host,
+    /// and no page loads from it (`afterNodeChange`).
+    func nodeChanged(_ app: WebApp, to id: String?, wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async {
+        let host = PushKeys.normalized(app.host)
+        // One under way, or waiting its turn, does it all.
+        if changing.contains(host) { return await afterNodeChange(of: host) }
+        changing.insert(host)
+        following.insert(host)
+        defer {
+            following.remove(host)
+            endChange(of: host)
+        }
+        await change(app, to: id, wipe: wipe)
+    }
+
+    private func change(_ app: WebApp, to id: String?, wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async {
+        let host = PushKeys.normalized(app.host)
+        if PushKeys.saved(host: host) { await renewKey(of: app) { await wipe(app, $0) } } else { await wipe(app, {}) }
+        // Only now, so a change cut short (iOS ending Ovenlight, say) comes again.
+        pins[host] = id.map { NodePins.Pin(id: $0) }
+    }
+
+    /// Each host whose `nodeChanged` is under way or waits its turn, and what waits it out.
+    private var changing: Set<String> = []
+    private var afterChange: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    /// Waits out a change of `host`'s node under way (`nodeChanged`): no page loads from the
+    /// new node while the old one's data is still kept.
+    func afterNodeChange(of host: String) async {
+        let host = PushKeys.normalized(host)
+        guard changing.contains(host) else { return }
+        await withCheckedContinuation { afterChange[host, default: []].append($0) }
+    }
+
+    private func endChange(of host: String) {
+        changing.remove(host)
+        afterChange.removeValue(forKey: host)?.forEach { $0.resume() }
+    }
+
+    /// The app node `host` is pinned to (`NodePins`), by its stable ID, as a notification is
+    /// shown and tapped.
+    func pinnedNode(of host: String) -> String? { pins[PushKeys.normalized(host)]?.id }
+
+    /// The app node each host was pinned to (`NodePins`), saved where the extension reads it.
     private var pins: [String: NodePins.Pin] {
-        get { defaults.data(forKey: Self.pinsKey).flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) } ?? [:] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pinsKey) }
+        get { pinStore.data(forKey: Self.pinsKey).flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) } ?? [:] }
+        set { pinStore.set(try? JSONEncoder().encode(newValue), forKey: Self.pinsKey) }
     }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its

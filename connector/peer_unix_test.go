@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // openToOthers lets every account write into dir, and returns how CheckFolderOf says so.
@@ -31,46 +33,68 @@ func ownerCantRead(t *testing.T, dir string) {
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 }
 
-// The connector makes its own state folder owner-only, as one made under umask 022 or 002
-// isn't, and keeps its sticky and setgid bits. Then it starts: here as far as the state
-// lock, which the test holds.
+// The connector makes its own state folder and app log folder owner-only where only their
+// modes let others read or enter them, as one made under umask 022 or 002 isn't, and keeps
+// their sticky and setgid bits. Then it starts: here as far as the state lock, which the
+// test holds. One others could write into is refused as found and left as it was: what it
+// holds may not be the owner's. Linux's private group may write, as CheckFolderOf allows.
 func TestDaemonMakesItsFolderPrivate(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root leaves the folder alone")
 	}
-	for _, c := range []struct{ was, want fs.FileMode }{
-		{0o755, 0o700},
-		{0o775, 0o700},
-		{0o777, 0o700},
-		{0o770, 0o700},
-		{0o750, 0o700},
-		{0o700, 0o700},
-		{0o777 | fs.ModeSticky, 0o700 | fs.ModeSticky},
-		{0o775 | fs.ModeSetgid, 0o700 | fs.ModeSetgid},
-	} {
-		state, err := os.MkdirTemp("", "ol") // a socket path has to be short
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer os.RemoveAll(state)
-		if err := os.Chmod(state, c.was); err != nil {
-			t.Fatal(err)
-		}
-		lock, err := lockStateDir(state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false)
-		lock.Close()
-		if err == nil || !strings.Contains(err.Error(), "already running") {
-			t.Errorf("%v: the connector stopped with %v, want it at the state lock", c.was, err)
-		}
-		info, err := os.Stat(state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode() & (fs.ModePerm | fs.ModeSticky | fs.ModeSetgid); got != c.want {
-			t.Errorf("%v: mode %v, want %v", c.was, got, c.want)
+	for _, logs := range []bool{false, true} {
+		for _, c := range []struct{ was, want fs.FileMode }{
+			{0o755, 0o700},
+			{0o750, 0o700},
+			{0o711, 0o700},
+			{0o700, 0o700},
+			{0o755 | fs.ModeSticky, 0o700 | fs.ModeSticky},
+			{0o775 | fs.ModeSetgid, 0o700 | fs.ModeSetgid}, // where the group is private
+			{0o770, 0o700},
+			{0o777, 0},
+			{0o777 | fs.ModeSticky, 0},
+		} {
+			state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(state)
+			dir := state
+			if logs {
+				dir = appLogDir(state)
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(dir, c.was); err != nil {
+				t.Fatal(err)
+			}
+			// What another account could write into, by CheckFolderOf, isn't mended.
+			loose := jsonfile.CheckFolderOf(dir, os.Geteuid()) != nil
+			if c.want == 0 && !loose {
+				t.Fatalf("%v: CheckFolderOf passes it", c.was)
+			}
+			lock, err := lockStateDir(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false)
+			lock.Close()
+			info, statErr := os.Stat(dir)
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			got := info.Mode() & (fs.ModePerm | fs.ModeSticky | fs.ModeSetgid)
+			switch {
+			case loose && (err == nil || !strings.Contains(err.Error(), dir+" is a folder other users can write into")):
+				t.Errorf("logs %v, %v: the connector stopped with %v, want the folder refused", logs, c.was, err)
+			case loose && got != c.was:
+				t.Errorf("logs %v, %v: mode %v, want it left as it was", logs, c.was, got)
+			case !loose && (err == nil || !strings.Contains(err.Error(), "already running")):
+				t.Errorf("logs %v, %v: the connector stopped with %v, want it at the state lock", logs, c.was, err)
+			case !loose && got != c.want:
+				t.Errorf("logs %v, %v: mode %v, want %v", logs, c.was, got, c.want)
+			}
 		}
 	}
 }
@@ -86,7 +110,7 @@ func TestDaemonLeavesAnotherUsersFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "/ is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	want := "/ is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
 	if err := runDaemon("/config.json", "/", devOptions{}, false); err == nil || err.Error() != want {
 		t.Errorf("the connector: %v, want %s", err, want)
 	}

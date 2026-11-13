@@ -29,6 +29,7 @@ const (
 	codeInternal      = "internal"
 	codeUnavailable   = "unavailable"
 	codeNotSubscribed = "not_subscribed" // notifications need Pilot Light
+	codeOtherNode     = "other_node"     // the request names another app node (nodeHeader)
 )
 
 const errorHeader = "Ovenlight-Error"

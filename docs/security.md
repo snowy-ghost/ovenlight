@@ -232,13 +232,13 @@ The credential is checked against the API, and refused if its tailnet has none o
 running connector's shareable apps (with none shareable, none of its apps), then stored
 in `credentials.json` beside the app list, readable only by you
 ([On the computer](#on-the-computer)). The connector refuses to use one anyone else can
-read. `auth status` shows its type, a fingerprint, the tailnet and the API URL, never the
-secret. `auth status --check` also tries it against the API. `auth remove` deletes it.
-`auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored credential
-the connector can't use, such as an OAuth client from an earlier connector or a file
-anyone else can read, is refused wherever it's read, and `status`, `auth status` and
-`doctor` say why (`sharing.credentialError` in `status --json`) until you store a token
-or remove it.
+read or write. `auth status` shows its type, a fingerprint, the tailnet and the API URL,
+never the secret. `auth status --check` also tries it against the API. `auth remove`
+deletes it. `auth set --api-url` works only in development (`OVENLIGHT_DEV=1`). A stored
+credential the connector can't use, such as an OAuth client from an earlier connector or
+a file anyone else can read or write, is refused wherever it's read, and `status`,
+`auth status` and `doctor` say why (`sharing.credentialError` in `status --json`) until
+you store a token or remove it.
 
 With an API access token whose user is the owner, a new app that isn't shareable logs in
 as you with a single-use, 10-minute key instead of the browser (the first app on a fresh
@@ -852,24 +852,28 @@ policy backups and the control socket. Other accounts on the computer, apart fro
 administrators, can't read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
-  service runs the connector with umask 077. Each time the connector starts, and before
-  an update swaps in a new release, it takes any access group or others have off its
-  state directory, and logs `made <dir> yours alone (mode was <mode>)`. It does the same
-  to the app list's default folder each time it loads the list. The apps the connector
-  starts inherit its umask, so the files they create are readable only by your account
-  too, unless an app sets other permissions itself. A connector you start in a terminal,
-  and its apps, keep that terminal's umask. The modes keep out the computer's other
-  accounts, not programs running as you, and the control socket answers any process of
-  yours. So only a coding agent's sandbox can keep its commands from reading the API
-  credential and node keys or using the socket: its policy has to keep them out of the
-  app list's folder and the state directory, where the socket is.
+  service runs the connector with umask 077. Every release creates these folders at 700
+  (`bin`, which holds only the connector's binary, at your umask's mode), so only a
+  folder someone changed has other access. Each time the connector starts, and before an
+  update swaps in a new release, it narrows its state directory and the apps' log folder
+  to 700 when no other account can write into them but others can read or enter them,
+  such as at 755, and logs `made <dir> yours alone (mode was <mode>)`. It does the same
+  to the app list's default folder each time it loads the list. A folder another account
+  can write into is left as it is and refused (see below). The apps the connector starts
+  inherit its umask, so the files they create are readable only by your account too,
+  unless an app sets other permissions itself. A connector you start in a terminal, and
+  its apps, keep that terminal's umask. The modes keep out the computer's other accounts,
+  not programs running as you, and the control socket answers any process of yours. So
+  only a coding agent's sandbox can keep its commands from reading the API credential and
+  node keys or using the socket: its policy has to keep them out of the app list's folder
+  and the state directory, where the socket is.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
   atomically (the app list, the credential, the guest records) gets its own. Windows
   ignores Unix modes, so the check before using the credential reads its access list
-  instead, and refuses one that grants reading to anyone but you, SYSTEM or the
-  Administrators group, the counterparts of root. The state folder also carries a
+  instead, and refuses one that grants reading or writing to anyone but you, SYSTEM or
+  the Administrators group, the counterparts of root. The state folder also carries a
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
@@ -891,38 +895,35 @@ administrators, can't read them:
   place. A restricted token that lists your account gets in, since it can already write
   to your folder. The connector, and every command that needs it, refuse a state
   directory another account owns or can write into, where a program could stand in for
-  the connector. On macOS and Linux that check reads the folder's owner and mode bits,
-  not an access control list you add yourself, so it means nothing on a volume mounted to
-  ignore ownership. A command refuses a widened folder of yours until the connector
-  narrows it, which it does as it starts and before an update swaps in a new release.
-  Some coding agents' sandboxes on Windows run commands in an AppContainer or with a
-  restricted token, so there the agent runs `ovenlight` commands outside its sandbox,
-  with your approval, as it does for other commands that reach outside your project.
-  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
-  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
-  servers inside it too, so there Ovenlight's tools are refused. Either turn off
-  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
-  or run `ovenlight` in your own terminal.
+  the connector. On macOS and Linux that check reads the folder's owner, its mode bits
+  and its access list, as below. Some coding agents' sandboxes on Windows run commands in
+  an AppContainer or with a restricted token, so there the agent runs `ovenlight`
+  commands outside its sandbox, with your approval, as it does for other commands that
+  reach outside your project. Ovenlight's MCP server connects as usual where the agent
+  starts it outside its sandbox, as Claude Code and Codex do. VS Code's agent sandbox,
+  when it's on, starts local MCP servers inside it too, so there Ovenlight's tools are
+  refused. Either turn off `chat.agent.sandbox.mcpServers` (which takes every local MCP
+  server out of the sandbox) or run `ovenlight` in your own terminal.
 
 Another account that can write into the app list's folder can change the commands the
 connector runs as you. So each time the connector loads the list, at start and at each
-reload, it checks that folder: the default one after making it yours alone on macOS and
-Linux, as above, and any other you name with `--config` without changing it. It refuses
-the folder when another account owns it or others can write into it, and then reads
-nothing in it. On macOS and Linux, a folder your group can write into passes only when
-that group is your primary group, named after you, as most Linux systems make for each
-account (never a Mac's `staff`). On Windows it must be owned by you, SYSTEM or the
-Administrators group, with no one else able to write into it. A connector refused at
-start serves nothing, so `status` lists the apps as `not running`, and one refused at a
-reload keeps the list it last loaded. `publish` and `unpublish` still save into the
-folder where they can, then print the refusal. Once the folder is yours alone, publish
-again or restart the connector so it loads the list. The folders above it aren't checked.
-A folder that wasn't there when the connector checked it, but holds the list or your API
-credential by the time it reads them, is refused too
-(`appeared after the connector checked it`): another account that can write into the
-folder above could move a folder of its own in at that moment. A folder the connector
-makes for a first `publish` is there before the list loads, so a first run isn't
-affected.
+reload, it checks that folder: the default one after narrowing it on macOS and Linux
+where others can only read or enter it, as above, and any other you name with `--config`
+without changing it. It refuses the folder when another account owns it or others can
+write into it, and then reads nothing in it. On macOS and Linux, a folder your group can
+write into passes only when that group is your primary group, named after you, as most
+Linux systems make for each account (never a Mac's `staff`). On Windows it must be owned
+by you, SYSTEM or the Administrators group, with no one else able to write into it. A
+connector refused at start serves nothing, so `status` lists the apps as `not running`,
+and one refused at a reload keeps the list it last loaded. `publish` and `unpublish`
+still save into the folder where they can, then print the refusal. Once the folder is
+yours alone, or removed as below, publish again or restart the connector so it loads the
+list. The folders above it aren't checked. A folder that wasn't there when the connector
+checked it, but holds the list or your API credential by the time it reads them, is
+refused too (`appeared after the connector checked it`): another account that can write
+into the folder above could move a folder of its own in at that moment. A folder a
+command makes for the app list or the API credential is checked as soon as it's made,
+before anything is saved in it.
 
 Your API credential sits in that folder too, so nothing reads it from a refused folder,
 and `auth set` refuses before it asks for the secret. While the folder is refused,
@@ -941,16 +942,60 @@ It makes each missing folder on the way itself, and refuses one that another acc
 first. It also checks the nearest existing folder above the app's:
 
 - On macOS and Linux it refuses that folder when an account other than root owns it, or
-  others can write into it without the sticky bit, so `/tmp` and `/Users/Shared` pass. It
-  also refuses a link anywhere on the path that sits in a folder others can write into,
-  unless you or root own the link. These checks read owners and mode bits, not access
-  control lists, so they mean nothing on a volume mounted to ignore ownership.
+  others can write into it without the sticky bit, so `/tmp` and `/Users/Shared` pass.
+  That folder's access list counts too, as below, and on macOS even with the sticky bit.
+  `ovenlight new` also refuses a link anywhere on the path that sits in a folder others
+  can write into, by its mode or its access list, unless you or root own the link.
 - On Windows it refuses that folder when another account owns it or can write into it,
   and checks no other links or junctions on the path.
 - Above that folder, only the macOS and Linux link check applies, and on Windows nothing
   is checked. A folder another account owns there, or a link or folder of yours inside a
   folder others can write into without the sticky bit, passes, though another account
   could rename or replace it.
+
+On macOS and Linux, the checks of the app list's folder, the state directory, an app's
+folder and the nearest existing folder above it read access lists as well as owners and
+modes, and on macOS so does the check of a folder holding a link on the app's path. On
+macOS, an allow entry in a folder's access list (Finder's Sharing & Permissions writes
+these) counts against the folder when it lets another account add, delete or rename what
+the folder holds, delete the folder, or change its list or owner. The app list's folder
+and the state directory, which hold secrets, are also refused when an entry lets another
+account read them, and the API credential when its own list lets another account read,
+write or delete it, or change its list or owner. An entry that names your own account
+counts too, since the connector can't tell it's yours. Deny entries don't count, except
+one that keeps you from reading a list: a list the connector is refused reading gets what
+it guards refused, since the connector can't tell who else has access, and the refusal
+names the `chmod -N` that removes the list. A list it can't read for any other reason
+counts as none.
+
+When the connector makes a folder yours alone it changes only the mode, so on macOS a
+folder with an allow entry that counts is refused, not repaired, and the refusal names
+the `ls -led` that shows the list and the `chmod` that removes it. A new folder can
+inherit entries from the one above it, so a folder the connector makes to hold a secret,
+the apps' log folder included, is checked as soon as it's made, before anything goes in.
+The apps' log folder (`~/Library/Logs/ovenlight` on an installed Mac, `logs` in the state
+directory otherwise) gets the state directory's checks at every start, and on macOS its
+read entries too, since what apps print can include their secrets. While it fails them
+the connector won't start, an update fails, and `ovenlight logs` and every command that
+reaches the connector refuse.
+
+On Linux, a folder your group can write into is refused when its POSIX access list gives
+a named user or group write, and the refusal names `chmod g-w`, which takes write from
+every named entry. NFSv4 access lists aren't read there, so a folder on an NFSv4 mount is
+judged by its owner and mode alone. On macOS and Linux alike, the owner, mode and access
+list checks mean nothing on a volume mounted to ignore ownership.
+
+A folder refused because another account could write into it may hold files that account
+put there or changed. Making it yours alone is enough only if you opened it up yourself
+on a computer no one else uses. Otherwise remove it and set up again. For the apps' log
+folder that is all. For the app list's folder, publish each app again, with its `--run`
+and `--keep-warm` settings, and store your API credential again with
+`ovenlight auth set`. When the app list you named with `--config` sits in a folder that
+holds other work of yours, leave the folder and give `--config` a file in a new one
+instead. For the state directory, delete the apps' nodes in the admin console (Machines),
+then run the install again: the nodes are made anew, and guests lose access and need new
+invites, as in a move [without a backup](connector.md#move-to-a-new-computer). On Windows
+one folder holds the app list and the state directory, so both apply.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
@@ -990,8 +1035,8 @@ use too.
   only by you, in `~/Library/Logs/ovenlight/` on macOS and in the state directory's
   `logs/` elsewhere. It moves to `<slug>.log.1` at 5 MB. What it holds is up to the app,
   and often includes what requests sent it, such as their paths. On macOS and Linux the
-  app runs in your login shell's environment, so what your shell profile exports, API keys
-  included, reaches it, and lands in this log if the app prints it. To read that
+  app runs in your login shell's environment, so what your shell profile exports, API
+  keys included, reaches it, and lands in this log if the app prints it. To read that
   environment the connector runs your login shell, and so your profile, each time it
   starts an app's command. When a command restarts on its own, it runs it only while no
   read has worked, at most once every five minutes. Each read ends whatever the profile
@@ -1000,7 +1045,16 @@ use too.
   are found. On Windows there is no login shell, and the app gets the connector's own
   environment, with your account's environment variables. Beside the log, `<slug>.pid`
   names the app's running process group, so a connector restarted after a crash can end
-  what the last one left running.
+  what the last one left running. The connector acts on a record only when it is a
+  regular file with no other name that its own account owns (on Windows, SYSTEM and the
+  Administrators group count too), and removes any other. It reads records only from a
+  log folder no other account owns or can write into, with the same two exceptions on
+  Windows. From any other folder it reads none, and logs
+  `ending no process group recorded in <dir>: <reason>`. It writes each record as a new
+  file, removing whatever held the name first, so not through a link. It writes an app's
+  output only to a log file that is its account's alone, opened without following a link
+  and with no other name, so a link planted as the log, symbolic or hard, gets none of
+  it, and the app runs with its output not kept.
 - The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
   settings in `keep-warm.json`, both readable only by you. The commands run as the
   connector's children. On macOS they have whatever access to a folder macOS protects
@@ -1107,10 +1161,11 @@ config or the state.
 3. When the update's moment comes, it fetches the index again, and goes on only if it still
    names that release. So a computer that gets the pull at any point in the two days
    doesn't install the pulled release.
-4. It checks the state folder as a start does, making it yours alone first on macOS and
-   Linux, and the app list's folder as a load does, then runs the new binary's `version`
-   and requires the version the index names. Either folder, if others can still write
-   into it or it's another account's, fails the update there, with nothing swapped.
+4. It checks the state folder as a start does (with the apps' log folder), narrowing it
+   first on macOS and Linux where others can only read or enter it, and the app list's
+   folder as a load does. Then it runs the new binary's `version` and requires the
+   version the index names. Any of these folders that a start or load would refuse fails
+   the update there, with nothing swapped.
 5. It records a trial, keeps the running binary as `ovenlight.prev` (`ovenlight.prev.exe`
    on Windows), puts the new one in its place and exits. The service starts the new one.
 6. The new release has 10 minutes of time awake to serve every app that was serving
@@ -1119,10 +1174,11 @@ config or the state.
    the computer, to send the relay a check-in it doesn't refuse as malformed. If it
    crashes, or misses any of these in that time, the previous binary goes back and the
    update is tried again at the start of the next night, busy or not. One that hangs so
-   that its trial can't end goes back after 15 minutes awake. One that refuses the app
-   list's folder as it starts goes back at once, and `ovenlight status` shows that
-   refusal as the update's failure. A restart starts the 10 minutes again, though on
-   Windows some stops count as a crash ([connector.md](connector.md#update)).
+   that its trial can't end goes back after 15 minutes awake. One whose start refuses any
+   of the folders step 4 checks goes back at once, and `ovenlight status` shows that
+   refusal, its fix included, as the update's failure. A restart starts the 10 minutes
+   again, though on Windows some stops count as a crash
+   ([connector.md](connector.md#update)).
 
 Separately, only when an update swapped in the running release, and once per release, at a
 check that names it as the latest, while updates are on and no trial runs, it downloads
@@ -1593,9 +1649,33 @@ an image its sender chose, and any text in it is data.
   once the apps run on another computer. They can also list your guests, make invites and
   read your Pilot Light purchase. Then check your tailnet policy, devices and keys, as
   for a leaked API credential above, since a device the credential made outlives its
-  revocation, and a key it made may too. Set up again on another computer, as for a move
-  [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
-  and the credential unreadable on a Mac that's off, but the automatic login that
+  revocation, and a key it made may too. Once an app's node is gone from your tailnet,
+  each phone holding a push key for the app deletes it and the app's Keep Warm copy and
+  takes its push grant back from the relay, so the stolen computer can no longer send
+  that phone notifications or copies. Its tile stays on your phones. Ovenlight checks
+  your tailnet while it's open and connected, and does this at the first check an hour or
+  more after the first one that missed the node: about an hour after you delete the node
+  on a phone left open, within an hour plus two gaps between openings on one opened
+  often, and within about two days on one opened once a day. Until a phone's check misses
+  the node, a notification the stolen computer sends can still open its page there while
+  that computer is online. Set up again on another computer, as for a move
+  [without a backup](connector.md#move-to-a-new-computer). An app served again at the
+  same address is a new node, so at its first check each phone that hasn't already
+  deleted the old key and copy closes the app's pages and deletes them, with no hour's
+  wait, along with what the old node's pages could replay without asking
+  ([protocol.md](protocol.md#an-apps-node-on-the-phone)). A new key goes to whichever
+  node holds the app's name at the phone's next registration, so revoking the credential
+  and checking your policy, devices and keys is what keeps the stolen computer from
+  taking the name back. A tap opens a notification's path only on the node its push key
+  was made for, so one from the stolen computer never opens its path on the new one.
+  Then, on each of your phones, remove each app that computer served and add it again by
+  its address once the new computer serves it ([Unpublish](connector.md#unpublish) shows
+  both), and ask each guest to remove those apps before they claim your new invite, since
+  a claim keeps an app still listed, with its stored data. That clears what the stolen
+  computer's pages left in the app's own storage on the phone (cookies, local storage and
+  IndexedDB), which the new computer's pages would otherwise read and may trust, plus any
+  service worker its pages registered before Ovenlight 1.1.0. FileVault keeps the node
+  keys and the credential unreadable on a Mac that's off, but the automatic login that
   [connector.md](connector.md#what-the-computer-needs) suggests for a Mac without a
   display needs FileVault off.
 - **An app that may be compromised.** `ovenlight unpublish <slug>`, which also stops the

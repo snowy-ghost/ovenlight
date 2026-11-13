@@ -50,6 +50,8 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
 	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	// A node a test starts never reaches Tailscale's control server, and d.dev stays a release's.
+	t.Setenv("TS_CONTROL_URL", "http://127.0.0.1:9")
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
@@ -1349,7 +1351,6 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 	whoIsAs(n, kimDev)
 	d.sh.st.Guests = []Guest{{DeviceID: "nKim", Person: "nKim", Name: "Kim", App: "coach"}}
 	defer func(old time.Duration) { feedbackReadTimeout = old }(feedbackReadTimeout)
-	feedbackReadTimeout = 300 * time.Millisecond
 	srv := httptest.NewTLSServer(n)
 	defer srv.Close()
 	post := func(body io.Reader) int {
@@ -1362,14 +1363,29 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
+	busy := func() bool { limiter.mu.Lock(); defer limiter.mu.Unlock(); return limiter.busy["guest:nKim"] }
+	// An upload's deadline is set as it starts, so the slot is held under the default one,
+	// which no new connection outlasts however busy the run, and the short deadline is
+	// tried on an upload of its own.
 	slow, stall := io.Pipe()
 	defer stall.Close()
 	first := make(chan int, 1)
-	go func() { first <- post(slow) }() // the body never comes
-	waitFor(t, func() bool { limiter.mu.Lock(); defer limiter.mu.Unlock(); return limiter.busy["guest:nKim"] }, "the first upload to start")
+	go func() { first <- post(slow) }()
+	waitFor(t, busy, "the first upload to start")
 	if code := post(strings.NewReader(`{"note": "hi"}`)); code != http.StatusTooManyRequests {
 		t.Errorf("second upload while one is open: %d", code)
 	}
+	io.WriteString(stall, `{"note": "held"}`)
+	stall.Close()
+	if code := <-first; code != 200 {
+		t.Errorf("the held upload: %d", code)
+	}
+	waitFor(t, func() bool { return !busy() }, "the held upload's slot to be freed")
+
+	feedbackReadTimeout = 300 * time.Millisecond
+	slow, stall = io.Pipe()
+	defer stall.Close()
+	go func() { first <- post(slow) }() // the body never comes
 	select {
 	case code := <-first:
 		if code != http.StatusBadRequest && code != 0 {
@@ -1378,6 +1394,7 @@ func TestFeedbackUploadSlotAndDeadline(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stalled upload outlived its read deadline")
 	}
+	waitFor(t, func() bool { return !busy() }, "the deadline to free the slot") // its answer goes before the handler returns
 	if code := post(strings.NewReader(`{"note": "hi"}`)); code != 200 {
 		t.Errorf("upload after the slot was freed: %d", code)
 	}
@@ -1632,7 +1649,7 @@ func TestReloadRefusesAConfigFolderOthersCanWrite(t *testing.T) {
 	if err := cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	want := openToOthers(t, filepath.Dir(d.configPath)) + ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + openedUp
 	if err := d.reload(); err == nil || err.Error() != want {
 		t.Fatalf("reload: %v, want %s", err, want)
 	}
@@ -1789,10 +1806,18 @@ func TestAConfigFolderMadeAfterItsCheckIsRefused(t *testing.T) {
 	if err := d.reload(); err != nil || !slices.ContainsFunc(d.config().Apps, func(a App) bool { return a.Slug == "plants" }) {
 		t.Errorf("first publish's load: %v, apps %+v", err, d.config().Apps)
 	}
+	// That load started a real node, which holds its backend.log open until it closes, and
+	// Windows can't remove an open file with the test's folder. This runs before testDaemon's
+	// cleanups, so the node's copies store is still deleted after it.
+	if n := d.node("plants"); n != nil {
+		t.Cleanup(n.close)
+	}
 }
 
-// The default config folder is made the owner's alone at each load, as the state folder is
-// at each start, so a default install is never refused, whatever made its folder.
+// The default config folder is made the owner's alone at each load where only its mode
+// lets others read or enter it, as the state folder is at each start. One others could
+// write into is refused as found and left as it was: the commands in it may not be the
+// owner's.
 func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root and Windows leave the folder alone")
@@ -1805,7 +1830,7 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(d.configPath)
-	for _, mode := range []os.FileMode{0o775, 0o777} {
+	for _, mode := range []os.FileMode{0o755, 0o750} {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
@@ -1815,6 +1840,13 @@ func TestReloadMakesTheDefaultConfigFolderPrivate(t *testing.T) {
 		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
 			t.Errorf("%v: the folder is %v (%v), want it the owner's alone", mode, info.Mode(), err)
 		}
+	}
+	want := openToOthers(t, dir) + configFolderAdvice
+	if err := d.reload(); err == nil || err.Error() != want {
+		t.Errorf("0777: %v, want %s", err, want)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o777 {
+		t.Errorf("0777: the folder is %v (%v), want it left as it was", info.Mode(), err)
 	}
 }
 
@@ -3155,6 +3187,33 @@ func TestBackendLogStartsOverWhileRunning(t *testing.T) {
 	}
 	if err := jsonfile.CheckPrivate(path); err != nil {
 		t.Error(err)
+	}
+}
+
+// A link planted as an app's log, to a file of the owner's with no other name, is refused
+// before it is opened, on Windows too, whose open follows it: the app's output never
+// reaches the file, and a start over never empties it.
+func TestAppLogRefusesALink(t *testing.T) {
+	dir := t.TempDir()
+	kept, planted := filepath.Join(dir, "kept"), filepath.Join(dir, "coach.log")
+	writeFile(t, kept, "the owner's")
+	if err := os.Symlink(kept, planted); err != nil {
+		t.Skipf("this account can't make a link: %v", err)
+	}
+	want := planted + " is another account's file or also has another name, so what the app prints could reach another account"
+	for _, flag := range []int{0, os.O_TRUNC} {
+		f := &restartingFile{path: planted, max: maxAppLog, alone: true}
+		err := f.open(flag)
+		if err == nil {
+			f.Write([]byte("the app's secret\n"))
+			f.Close()
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("open(%d) = %v, want %q", flag, err, want)
+		}
+	}
+	if got := readFile(t, kept); got != "the owner's" {
+		t.Errorf("written or emptied through the planted link: %q", got)
 	}
 }
 

@@ -1571,16 +1571,17 @@ class PeerAbsence {
 /**
  * The app node each push key was made for, by the Tailscale stable node ID its host was listed
  * under, from a loaded read of the node the app goes through. Every listed host is pinned, keyed or
- * not, so a key made later holds to the node listed before it. A keyed host listed under another ID
- * is a node made anew, and the old one's saved state (a stolen computer's, say) may still hold the
- * key's grant, so the key is made anew ([Verdict.Renew]). A keyed host missing from every loaded
+ * not, so a key made later holds to the node listed before it. A pinned host listed under another
+ * ID, keyed or not, is a node made anew ([Verdict.Replaced]): the old one's saved state (a stolen
+ * computer's, say) may still hold the key's grant, and what the phone kept from the old node has
+ * no place on the new one (PushRegistration.nodeChanged). A keyed host missing from every loaded
  * read for [HOLD] loses its key at the next one ([Verdict.Drop]), and a false drop heals as a fresh
  * key: listed again, the host is pinned at first sight and its next registration makes the key. A
  * host with a verdict keeps its pin until the caller has acted on it. Pins are saved.
  */
 class NodePins(val pins: MutableMap<String, Pin>) {
     sealed interface Verdict {
-        data class Renew(val id: String) : Verdict
+        data class Replaced(val id: String) : Verdict
         data object Drop : Verdict
     }
 
@@ -1603,7 +1604,7 @@ class NodePins(val pins: MutableMap<String, Pin>) {
                 // No ID tells nothing of which node it is.
                 if (id.isEmpty()) continue
                 val pinned = pins[host]?.id
-                if (host in keyed && pinned != null && pinned != id) verdicts[host] = Verdict.Renew(id) else pins[host] = Pin(id)
+                if (pinned != null && pinned != id) verdicts[host] = Verdict.Replaced(id) else pins[host] = Pin(id)
                 continue
             }
             if (host !in keyed) continue
@@ -1620,15 +1621,5 @@ class NodePins(val pins: MutableMap<String, Pin>) {
 
         /** The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap), each map poll's first is whole, and Online says the node is in its poll. */
         fun isLoaded(status: TailnetStatus): Boolean = status.backendState == "Running" && status.selfNode?.online == true
-
-        /** The first loaded read from now on, null if none comes within 15 seconds, as a node a cold launch starts takes a few to load. */
-        suspend fun loadedRead(now: () -> Long, read: suspend () -> TailnetStatus?): TailnetStatus? {
-            val end = now() + 15_000
-            do {
-                read()?.takeIf(::isLoaded)?.let { return it }
-                delay(500)
-            } while (now() < end)
-            return null
-        }
     }
 }

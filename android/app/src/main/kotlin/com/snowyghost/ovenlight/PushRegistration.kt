@@ -10,6 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -70,6 +71,8 @@ class PushRegistration(
     private val relaySession: Send = { null },
     /** Leaves a tapped notification for the host, not open yet, at its app's start page (Router.forgetPage). */
     private val forgetPage: (host: String) -> Unit = {},
+    /** Closes every page at the hosts, as their app node changes ([followNodes]). */
+    private val closePages: (hosts: Set<String>) -> Unit = {},
 ) {
     /**
      * What each connector took since Ovenlight last came to the front. Each launch and return
@@ -750,9 +753,11 @@ class PushRegistration(
     private var latestTap = 0
 
     /**
-     * A read of the node [apps] go through, against the node each of their keys was made for
-     * ([NodePins]): a key made for another node is made anew, and one whose node has been gone the
-     * hold goes, each through [wipe]. The hosts a tap may open the page of.
+     * A read of the node [apps] go through, against the node each of their hosts was pinned to
+     * ([NodePins]): a host listed under another node goes through [nodeChanged], and a key whose
+     * node has been gone the hold goes, its copies through [wipe]. The pages at every changed host
+     * close at the read ([closePages]), not at the host's turn. The hosts a tap may open the page
+     * of.
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
         val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
@@ -764,37 +769,87 @@ class PushRegistration(
         if (pins.pins != saved) nodePins = pins.pins
         val waiting = verdicts.keys.toMutableSet()
         following += waiting
+        // And each changed host's loads wait from the read on, not from its turn.
+        val changed = verdicts.filterValues { it is NodePins.Verdict.Replaced }.keys.toSet()
+        for (host in changed) changing[host] = CompletableDeferred()
+        if (changed.isNotEmpty()) closePages(changed)
         try {
             for ((host, verdict) in verdicts) {
                 waiting -= host
                 val app = apps.first { Discovery.normalizedHost(it.host) == host }
+                if (verdict is NodePins.Verdict.Replaced) {
+                    change(app, verdict.id, wipe)
+                    continue
+                }
                 try {
-                    renew(app, dropping = verdict == NodePins.Verdict.Drop) { wipe(app, it) }
+                    renew(app, dropping = true) { wipe(app, it) }
                 } finally {
                     following -= host
                 }
-                // Only now, so a renewal cut short (a poll cancelled, say) comes again.
-                nodePins = if (verdict is NodePins.Verdict.Renew) nodePins + (host to NodePins.Pin(verdict.id)) else nodePins - host
+                // Only now, so a drop cut short (a poll cancelled, say) comes again.
+                nodePins = nodePins - host
             }
         } finally {
             // Those a cancellation kept from their turn.
             following -= waiting
+            for (host in waiting) changing.remove(host)?.complete(Unit)
         }
         // Listed under the node pinned, with no hold running, and kept as it was.
         return seen.filter { pins.pins[it]?.id != null && pins.pins[it]?.absentSince == null && it !in verdicts && it !in following }.toSet()
     }
 
     /**
-     * A tapped notification's app opens at the page its sealed message names only once a loaded read
-     * made after the tap keeps its host's key ([trusts]), with no renewal of the host under way, and
-     * the message still opens ([target], with the keys of that moment) to the same page. Else at its
-     * start page, and not at all once a later tap came.
+     * [app]'s host is served by another app node than the one it was pinned to: listed under [id]
+     * ([followNodes]), or unknown, as a tapped page's node answers it's another ([id] null, and
+     * the next read pins the host at first sight). What the phone kept from the old node goes in
+     * [wipe], which closes every page at the host first, and its key, if it has one, is made anew
+     * inside it ([renew]). Until then no tap opens a page at the host, and no page loads from it
+     * ([afterNodeChange]).
      */
-    suspend fun openTap(target: suspend () -> Pair<String, String?>?, trusts: suspend (String) -> Boolean, opening: (host: String, path: String?) -> Unit) {
+    suspend fun nodeChanged(app: WebApp, id: String?, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit) {
+        val host = Discovery.normalizedHost(app.host)
+        // One under way, or waiting its turn, does it all.
+        changing[host]?.let { return it.await() }
+        changing[host] = CompletableDeferred()
+        following += host
+        change(app, id, wipe)
+    }
+
+    private suspend fun change(app: WebApp, id: String?, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit) {
+        val host = Discovery.normalizedHost(app.host)
+        try {
+            if (withContext(io) { keys.has(host) }) renew(app) { wipe(app, it) } else wipe(app) {}
+            // Only now, so a change cut short (a poll cancelled, say) comes again.
+            nodePins = if (id != null) nodePins + (host to NodePins.Pin(id)) else nodePins - host
+        } finally {
+            following -= host
+            changing.remove(host)?.complete(Unit)
+        }
+    }
+
+    /** Each host whose [nodeChanged] is under way or waits its turn, and its end. */
+    private val changing = mutableMapOf<String, CompletableDeferred<Unit>>()
+
+    /** Waits out a change of [host]'s node under way ([nodeChanged]): no page loads from the new node while the old one's data is still kept. */
+    suspend fun afterNodeChange(host: String) {
+        changing[Discovery.normalizedHost(host)]?.await()
+    }
+
+    /** The app node [host] is pinned to ([NodePins]), by its stable ID, as a notification is posted and tapped. */
+    fun pinnedNode(host: String): String? = nodePins[Discovery.normalizedHost(host)]?.id
+
+    /**
+     * A tapped notification's app opens at the page its sealed message names only for the app node
+     * it was posted for ([node], the host's pin then), still the host's pin, with no change of the
+     * host's node under way, and once the message still opens ([target], with the keys of that
+     * moment). Its page then loads only from that node (AppPage.open). Else at its start page, and
+     * not at all once a later tap came.
+     */
+    suspend fun openTap(target: suspend () -> Pair<String, String?>?, node: String?, opening: (host: String, path: String?, node: String?) -> Unit) {
         val tap = ++latestTap
         val (host, path) = target() ?: return
-        val trusted = trusts(Discovery.normalizedHost(host)) && target() == host to path && Discovery.normalizedHost(host) !in following
-        if (tap == latestTap) opening(host, path.takeIf { trusted })
+        val pinned = node?.takeIf { it == pinnedNode(host) && Discovery.normalizedHost(host) !in following }
+        if (tap == latestTap) opening(host, path.takeIf { pinned != null }, pinned)
     }
 
     /** What's on its way to [host] says something out of date: it goes again once it's done. */

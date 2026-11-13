@@ -113,9 +113,10 @@ final class WebViewPool: ObservableObject {
         coordinator.called(reached: reached)
     }
 
-    /// Opens a page of the app in its view, a notification's (see `WebCoordinator.open`).
-    func open(_ app: WebApp, at url: URL) {
-        webView(for: app).1.open(url)
+    /// Opens a page of the app in its view from the app node `node`, a notification's (see
+    /// `WebCoordinator.open`).
+    func open(_ app: WebApp, at url: URL, node: String?) {
+        webView(for: app).1.open(url, node: node)
     }
 
     /// Sends a share into the app's page, for the picker that just saw its computer answer. A
@@ -449,6 +450,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// of the start page, a copy opens there when it holds it, and the live app picks up
     /// there after a copy unless the person moved on in it.
     private var firstPage: URL?
+    /// The page a notification's tap asked for and the app node it was shown for: each load of
+    /// the page names the node (`nodeHeader`) and skips WebKit's cache, so it comes only from
+    /// that node, until one commits (`tapNavigation`).
+    private var pinnedTap: (page: URL, node: String)?
+    private var tapNavigation: WKNavigation?
+    /// Whether the page's latest load named a node (`nodeHeader`): only then is a 409
+    /// other_node the connector's, since an app's own answer carries one through an older
+    /// connector.
+    private var loadNamedNode = false
+    /// Opens the start page once the host's node changed, as a tapped page's node answers it's
+    /// another (`NodeManager.otherNode`).
+    var otherNode: @MainActor (WebApp) async -> Void = { await NodeManager.shared.otherNode(of: $0) }
+    static let nodeHeader = "Ovenlight-Node"
     /// That page as its live load starts, so the load counts as the person's own (`tapped`):
     /// one that can't reach the computer says so, or brings the copy.
     private var opening: URL?
@@ -510,7 +524,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Handed on, not failed.
             pendingShare = nil
             WebViewPool.shared.replace(self)
-            if let firstPage { WebViewPool.shared.open(app, at: firstPage) }
+            if let firstPage { WebViewPool.shared.open(app, at: firstPage, node: pinnedTap?.node) }
             if let share { WebViewPool.shared.share(share, to: app) }
             return
         }
@@ -563,6 +577,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Waits for the node, then probes this app's host until it answers or time runs out.
     private func runGate() async {
+        // Nothing from the host's new node while what the phone kept from the old one is still there.
+        await PushRegistration.shared.afterNodeChange(of: app.host)
+        guard !Task.isCancelled else { return }
         // Without its rules no page loads in the view, the copy's neither.
         if let webView, !(await ContentRules.install(in: webView)) { return await giveUp(copy: false) }
         // A shared app always goes through its owner's node; without one it has no way in.
@@ -788,10 +805,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// Opens a page of the app, as a notification's tap asks: at once over a live page, or
-    /// as the first load when none has loaded. Over a copy, the copy shows the page when it
-    /// holds it, and the live app picks up there, unless the person moves on from there.
-    func open(_ url: URL) {
+    /// Opens a page of the app from the app node `node`, as a notification's tap asks: at once
+    /// over a live page, or as the first load when none has loaded. Over a copy, the copy shows
+    /// the page when it holds it, and the live app picks up there, unless the person moves on
+    /// from there.
+    func open(_ url: URL, node: String?) {
+        pinnedTap = node.map { (Self.withoutFragment(url), $0) }
         guard let webView, hasLoadedOnce else {
             firstPage = url
             return
@@ -906,11 +925,38 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             givenUp = nil
         }
         switch load {
-        case .page(let url): return webView.load(URLRequest(url: url))
+        case .page(let url): return loadPage(url, in: webView)
         case .request(let request): return webView.load(request)
-        case .again: return webView.reload()
+        // A reload would go without the node's name.
+        case .again:
+            if let url = webView.backForwardList.currentItem?.url, Self.withoutFragment(url) == pinnedTap?.page {
+                return loadPage(url, in: webView)
+            }
+            return webView.reload()
         case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())
         }
+    }
+
+    /// A load of `url`: the tapped page's names its node and skips the cache (`pinnedTap`).
+    private func request(for url: URL) -> URLRequest {
+        guard let tap = pinnedTap, Self.withoutFragment(url) == tap.page else { return URLRequest(url: url) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(tap.node, forHTTPHeaderField: Self.nodeHeader)
+        return request
+    }
+
+    private func loadPage(_ url: URL, in webView: WKWebView) -> WKNavigation? {
+        let request = request(for: url)
+        let navigation = webView.load(request)
+        // Only a live load ends the tap: a copy's leaves the live app to name the node.
+        if copyMade == nil, request.value(forHTTPHeaderField: Self.nodeHeader) != nil { tapNavigation = navigation }
+        return navigation
+    }
+
+    static func withoutFragment(_ url: URL) -> URL {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        return components?.url ?? url
     }
 
     /// Whether a navigation's callback is about the page now loading: not one that
@@ -1469,6 +1515,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 newest?(true)
             }
         case .allow:
+            // Only a load that goes ahead in this view: one refused, or a new window's, leaves
+            // the load under way to its answer.
+            if action.targetFrame?.isMainFrame == true {
+                loadNamedNode = action.request.value(forHTTPHeaderField: Self.nodeHeader) != nil
+            }
             decisionHandler(.allow)
         case .openExternally(let external):
             decisionHandler(.cancel)
@@ -1498,6 +1549,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard response.isForMainFrame else { return decisionHandler(.allow) }
         let http = response.response as? HTTPURLResponse
+        // The tapped page's node is another: the host's node changed, and its start page opens once
+        // the old node's data is gone. Its reload too, which WebKit sends with the tap's header.
+        if loadNamedNode, http?.statusCode == 409,
+           ConnectorError(header: http?.value(forHTTPHeaderField: ConnectorError.header), body: Data()) == .otherNode {
+            decisionHandler(.cancel)
+            pinnedTap = nil
+            tapNavigation = nil
+            firstPage = nil
+            let app = app
+            Task { await otherNode(app) }
+            return
+        }
         let down = AppLoadGate.appIsDown(status: http?.statusCode, header: http?.value(forHTTPHeaderField: ConnectorError.header))
         // The app answered a share, in words of its own whatever they are. Its connector saying
         // it's down is no answer, and can come after the app read the share: the share goes no
@@ -1568,6 +1631,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let tapNavigation, tapNavigation === navigation {
+            pinnedTap = nil
+            self.tapNavigation = nil
+        }
         // A load that replaced the entry at its own address is on this side now, and the
         // crossing's first page, if one was on its way, has come (see `noteCrossing`).
         beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }

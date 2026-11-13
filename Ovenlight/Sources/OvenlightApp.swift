@@ -123,17 +123,18 @@ final class Router: ObservableObject {
     /// then, so a link for an app that never comes doesn't open it whenever it turns up.
     private var pendingSince: ContinuousClock.Instant?
     static let linkWait: Duration = .seconds(60)
-    /// A tapped notification's app (by host) and page, waiting as `pendingName` does.
-    private var pendingPage: (host: String, path: String?)?
-    /// A tapped notification's app (by host) and page while a sheet holds it (`held`).
-    private var heldPage: (host: String, path: String?)?
+    /// A tapped notification's app (by host), page and the app node it's from, waiting as
+    /// `pendingName` does.
+    private var pendingPage: (host: String, path: String?, node: String?)?
+    /// A tapped notification's app (by host), page and node while a sheet holds it (`held`).
+    private var heldPage: (host: String, path: String?, node: String?)?
     private let isLocked: @MainActor () -> Bool
     /// The apps listed now, read as a link or notification goes: one held behind a sheet
     /// can't open an app removed meanwhile.
     private let apps: @MainActor () -> [WebApp]
     private let now: () -> ContinuousClock.Instant
-    /// Opens a page of the app's, as a notification's tap asks (`openNotification`).
-    private let openPage: @MainActor (WebApp, URL) -> Void
+    /// Opens a page of the app's from the app node a notification's tap names (`openNotification`).
+    private let openPage: @MainActor (WebApp, URL, String) -> Void
     /// True from the moment a cover or sheet shows until its `onDismiss`, which comes after
     /// the dismissal animation; `openApp` and `sheet` are already nil by then.
     private var appOnScreen = false
@@ -149,7 +150,7 @@ final class Router: ObservableObject {
 
     init(isLocked: @escaping @MainActor () -> Bool = { false }, apps: @escaping @MainActor () -> [WebApp] = { [] },
          now: @escaping () -> ContinuousClock.Instant = { .now },
-         openPage: @escaping @MainActor (WebApp, URL) -> Void = { WebViewPool.shared.open($0, at: $1) }) {
+         openPage: @escaping @MainActor (WebApp, URL, String) -> Void = { WebViewPool.shared.open($0, at: $1, node: $2) }) {
         self.isLocked = isLocked
         self.apps = apps
         self.now = now
@@ -333,22 +334,22 @@ final class Router: ObservableObject {
         present(.share)
     }
 
-    /// A tapped notification: its app, at its page. One for an app no longer listed opens
-    /// nothing, then or if the app comes back.
-    func openNotification(host: String, path: String?) {
+    /// A tapped notification: its app, at its page from the app node `node`. One for an app no
+    /// longer listed opens nothing, then or if the app comes back.
+    func openNotification(host: String, path: String?, node: String?) {
         guard holds.isEmpty else {
-            heldPage = (Discovery.normalizedHost(host), path)
+            heldPage = (Discovery.normalizedHost(host), path, node)
             held = { [weak self] in
                 guard let self, let page = heldPage else { return }
                 heldPage = nil
-                openNotification(host: page.host, path: page.path)
+                openNotification(host: page.host, path: page.path, node: page.node)
             }
             return
         }
         let host = Discovery.normalizedHost(host)
         let apps = self.apps()
         guard apps.contains(where: { Discovery.normalizedHost($0.host) == host }) else { return }
-        pendingPage = (host, path)
+        pendingPage = (host, path, node)
         pendingName = nil
         appsChanged(apps)
     }
@@ -367,7 +368,7 @@ final class Router: ObservableObject {
     func appsChanged(_ apps: [WebApp]) -> Bool {
         if !isLocked(), let page = pendingPage, let app = apps.first(where: { Discovery.normalizedHost($0.host) == page.host }) {
             pendingPage = nil
-            if let url = Self.page(page.path, of: app) { openPage(app, url) }
+            if let url = Self.page(page.path, of: app), let node = page.node { openPage(app, url, node) }
             defer { open(app) }
             return openApp?.id != app.id
         }

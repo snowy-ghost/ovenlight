@@ -65,7 +65,7 @@ class RouterTests {
         val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
         var listed = listOf(notes)
         val router = Router(apps = { listed })
-        router.heldLink = { router.openNotification(notes.host, null) }
+        router.heldLink = { router.openNotification(notes.host, null, null) }
         listed = emptyList()
         assertTrue(router.holdEnded())
         assertNull(router.openApp.value)
@@ -247,10 +247,10 @@ class RouterTests {
     fun testANotificationOpensItsAppAtItsPage() {
         val opened = mutableListOf<Pair<String, String>>()
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        val router = Router(apps = { listOf(app) }, openPage = { shown, url -> opened += shown.name to url })
-        router.openNotification("other.example.ts.net", "/today")
+        val router = Router(apps = { listOf(app) }, openPage = { shown, url, _ -> opened += shown.name to url })
+        router.openNotification("other.example.ts.net", "/today", "n1")
         assertNull(router.openApp.value)
-        router.openNotification("Chores.Example.ts.net.", "/today")
+        router.openNotification("Chores.Example.ts.net.", "/today", "n1")
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
     }
@@ -261,8 +261,8 @@ class RouterTests {
         var ready = false
         val opened = mutableListOf<Pair<String, String>>()
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url })
-        router.openNotification("chores.example.ts.net", "/today")
+        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url, _ -> opened += shown.name to url })
+        router.openNotification("chores.example.ts.net", "/today", "n1")
         assertNull(router.openApp.value)
         ready = true
         router.appsChanged(listOf(app))
@@ -279,8 +279,8 @@ class RouterTests {
         var ready = false
         val opened = mutableListOf<Pair<String, String>>()
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url }, opensByName = false)
-        router.openNotification("chores.example.ts.net", "/today")
+        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url, _ -> opened += shown.name to url }, opensByName = false)
+        router.openNotification("chores.example.ts.net", "/today", "n1")
         router.handle(URI("ovenlight://open?app=Chores"))
         router.handle(URI("ovenlight://open?page=1"))
         ready = true

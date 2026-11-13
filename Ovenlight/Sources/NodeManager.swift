@@ -1258,15 +1258,16 @@ struct PeerAbsence {
 
 /// The app node each push key was made for, by the Tailscale stable node ID its host was
 /// listed under, from a loaded read of the node the app goes through. Every listed host is
-/// pinned, keyed or not, so a key made later holds to the node listed before it. A keyed host
-/// listed under another ID is a node made anew, and the old one's saved state (a stolen
-/// computer's, say) may still hold the key's grant, so the key is made anew (`renew`). A keyed
-/// host missing from every loaded read for `hold` loses its key at the next one (`drop`), and a
-/// false drop heals as a fresh key: listed again, the host is pinned at first sight and its next
-/// registration makes the key. A host with a verdict keeps its pin until the caller has acted
-/// on it. Pins are saved.
+/// pinned, keyed or not, so a key made later holds to the node listed before it. A pinned host
+/// listed under another ID, keyed or not, is a node made anew (`replaced`): the old one's saved
+/// state (a stolen computer's, say) may still hold the key's grant, and what the phone kept
+/// from the old node may hold what that node served, so both go. A keyed host missing from
+/// every loaded read for `hold` loses its key at the next one (`drop`), and a false drop heals
+/// as a fresh key: listed again, the host is pinned at first sight and its next registration
+/// makes the key. A host with a verdict keeps its pin until the caller has acted on it. Pins
+/// are saved.
 struct NodePins {
-    enum Verdict: Equatable { case renew(String), drop }
+    enum Verdict: Equatable { case replaced(String), drop }
     struct Pin: Codable, Equatable {
         var id: String?
         var absentSince: Date?
@@ -1291,7 +1292,7 @@ struct NodePins {
             if let id = listed[host] {
                 // No ID tells nothing of which node it is.
                 if id.isEmpty { continue }
-                if keyed.contains(host), let pinned = pins[host]?.id, pinned != id { verdicts[host] = .renew(id) } else { pins[host] = Pin(id: id) }
+                if let pinned = pins[host]?.id, pinned != id { verdicts[host] = .replaced(id) } else { pins[host] = Pin(id: id) }
                 continue
             }
             guard keyed.contains(host) else { continue }
@@ -1301,17 +1302,6 @@ struct NodePins {
             if now.timeIntervalSince(since) >= Self.hold { verdicts[host] = .drop }
         }
         return (seen, verdicts)
-    }
-
-    /// The first loaded read from now on, nil if none comes within `limit`, as a node a cold
-    /// launch starts takes a few seconds to load.
-    static func loadedRead(limit: Duration = .seconds(15), _ read: () async -> TailnetStatus?) async -> TailnetStatus? {
-        let end = ContinuousClock.now + limit
-        repeat {
-            if let status = await read(), isLoaded(status) { return status }
-            try? await Task.sleep(for: .milliseconds(500))
-        } while ContinuousClock.now < end
-        return nil
     }
 }
 
@@ -1788,27 +1778,51 @@ final class NodeManager: ObservableObject {
         { [weak self] in self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession() }
     }
 
-    /// Holds the push key of each app `node` serves to the app node it was made for, at a read
-    /// of its `status` (`NodePins`). The hosts a tapped notification may open the page of.
+    /// Holds each app `node` serves to the app node its host was pinned to, at a read of its
+    /// `status` (`NodePins`). The hosts a tapped notification may open the page of.
     @discardableResult
     func followNodes(of node: MembershipNode, _ status: TailnetStatus) async -> Set<String> {
         let apps = appsForCopies().filter { !$0.isStarter && self.node(for: $0) === node }
-        return await PushRegistration.shared.followNodes(status, apps: apps) { app, rekey in
-            // The key is the host's: every app's copy at the host goes.
-            let host = Discovery.normalizedHost(app.host)
-            let sharing = self.appsForCopies().filter { !$0.isStarter && Discovery.normalizedHost($0.host) == host }
-            await KeepWarmSession.wipe(sharing, in: Mailbox.shared, close: { _ = GuestManager.shared.closePages(of: $0) },
-                                       makeSession: self.copySession(for:), rekey: rekey)
+        return await PushRegistration.shared.followNodes(status, apps: apps, wipe: wipeForNode) {
+            _ = GuestManager.shared.closePages(of: self.apps(at: $0))
         }
     }
 
-    /// Whether a loaded read of the node of `host`'s app, made from now on, keeps the host's
-    /// key (`followNodes`): a tapped notification's page opens only then.
-    func trusts(tapOf host: String) async -> Bool {
-        guard let app = appsForCopies().first(where: { !$0.isStarter && Discovery.normalizedHost($0.host) == host }),
-              let status = await NodePins.loadedRead({ await self.node(for: app)?.currentStatus() }),
-              let node = node(for: app) else { return false }
-        return await followNodes(of: node, status).contains(host)
+    /// A tapped page's node answered that it's another (`WebCoordinator`): the host's node
+    /// changed, and the app opens at its start page once what the phone kept from the old
+    /// node is gone.
+    func otherNode(of app: WebApp) async {
+        await PushRegistration.shared.nodeChanged(app, to: nil, wipe: wipeForNode)
+        PushRegistration.shared.router?.openNotification(host: app.host, path: nil, node: nil)
+    }
+
+    /// What the phone kept from `app`'s host's old app node goes (`PushRegistration.nodeChanged`):
+    /// every page at the host closes, each app's store loses all but the page's own data
+    /// (`replayable`), and the copies go, coming back from the new node at the next look, with
+    /// the host's key made anew in between (`rekey`).
+    private func wipeForNode(_ app: WebApp, rekey: () -> Void) async {
+        let sharing = apps(at: [Discovery.normalizedHost(app.host)])
+        _ = GuestManager.shared.closePages(of: sharing)
+        for each in sharing {
+            await WKWebsiteDataStore(forIdentifier: each.dataStoreID).removeData(ofTypes: Self.replayable, modifiedSince: .distantPast)
+        }
+        await KeepWarmSession.wipe(sharing, in: Mailbox.shared, close: { _ = GuestManager.shared.closePages(of: $0) },
+                                   makeSession: copySession(for:), rekey: rekey)
+    }
+
+    /// Every app at `hosts`, each with pages of its own.
+    private func apps(at hosts: Set<String>) -> [WebApp] {
+        appsForCopies().filter { !$0.isStarter && hosts.contains(Discovery.normalizedHost($0.host)) }
+    }
+
+    /// What an app's store holds that an old node's pages could replay: everything but the
+    /// page's own data, which its new node's pages read as before. A type a later iOS adds goes
+    /// too.
+    static var replayable: Set<String> {
+        WKWebsiteDataStore.allWebsiteDataTypes().subtracting([
+            WKWebsiteDataTypeCookies, WKWebsiteDataTypeSessionStorage, WKWebsiteDataTypeLocalStorage,
+            WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeWebSQLDatabases, WKWebsiteDataTypeFileSystem,
+        ])
     }
 
     /// Registers this iPhone for the notifications of each app whose computer answered the

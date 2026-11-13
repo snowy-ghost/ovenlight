@@ -276,9 +276,10 @@ interface Notices {
     /**
      * Shows [shown] on [channel], under the tag [id] (with id 0) so the same message replaces
      * itself, and a computer's all-clear its alert. [tap]: the sealed message, for a tap to open
-     * again (see [PushRendering.target]).
+     * again (see [PushRendering.target]), and [node] the app node its key was made for, whose
+     * page alone the tap opens (PushRegistration.openTap).
      */
-    fun post(channel: String, id: String, shown: PushPresentation, tap: String?)
+    fun post(channel: String, id: String, shown: PushPresentation, tap: String?, node: String?)
 
     /** Takes the notifications of [thread] (an app's host) out of the shade. */
     fun removeShown(thread: String)
@@ -314,6 +315,8 @@ class PushDelivery(
     private val isOn: (host: String) -> Boolean,
     /** Answers the relay's challenge for this phone's claim (PushRegistration.answerClaim). */
     private val answerClaim: suspend (challenge: String) -> Unit = {},
+    /** The app node a host's key was made for (PushRegistration.pinnedNode), as its message opens. */
+    private val node: (host: String) -> String? = { null },
     private val wake: suspend (record: ByteArray?) -> Unit,
 ) {
     suspend fun receive(data: Map<String, String>, now: Instant = Instant.now()) {
@@ -341,7 +344,8 @@ class PushDelivery(
         // Another's message under the same ID neither replaces it nor comes quietly as seen: an app's is under its host.
         val id = "${message.host?.let(Discovery::normalizedHost) ?: message.kind} ${message.id}"
         val shown = PushPresentation.of(message, now, seen.note(id, message.at, message.until, now)) ?: return
-        notices.post(channel, key ?: id, shown, sealed.takeIf { message.kind == "app" })
+        val app = message.kind == "app"
+        notices.post(channel, key ?: id, shown, sealed.takeIf { app }, message.host?.takeIf { app }?.let(node))
         key?.let { seen.shown(it, message.at, now) }
     }
 }

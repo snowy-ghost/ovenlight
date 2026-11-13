@@ -1088,7 +1088,7 @@ final class SafariClearTests: XCTestCase {
     }
 
     func testATappedNotificationForAnotherAppTakesThePagesSafariViewAway() async throws {
-        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil) }
+        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil, node: nil) }
     }
 
     func testAnOvenlightLinkTakesThePagesSafariViewAway() async throws {
@@ -1639,11 +1639,11 @@ final class PageLoadPathsTests: XCTestCase {
     private static let loads = try! NSRegularExpression(
         pattern: #"\b\w*[vV]iews?(\[[^\]]*\])?\??\.(load|loadHTMLString|loadFileURL|loadData|loadSimulatedRequest|reload|reloadFromOrigin|goBack|goForward|go)\("#)
 
-    /// The loads in `start`, each line as written.
+    /// The loads in `start`, and in `loadPage`, which only `start` calls, each line as written.
     private static let allowed: Set<String> = [
-        "case .page(let url): return webView.load(URLRequest(url: url))",
+        "let navigation = webView.load(request)",
         "case .request(let request): return webView.load(request)",
-        "case .again: return webView.reload()",
+        "return webView.reload()",
         "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())",
     ]
 
@@ -2414,13 +2414,15 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
-        // WebKit may still list a store for a moment after removing it.
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
         var after = await stores()
-        for _ in 0..<100 where after.contains(found.dataStoreID) {
+        while after.contains(found.dataStoreID), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
-        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted")
+        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted within a minute")
 
         await registry.mergeDiscovered([coach, recipes])
         XCTAssertEqual(registry.apps.filter(\.discovered).map(\.name), ["Interview Coach", "Recipe Box"],

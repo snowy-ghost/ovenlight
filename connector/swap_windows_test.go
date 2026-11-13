@@ -23,6 +23,7 @@ func TestMain(m *testing.M) {
 	runAsRelease()
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // as on Unix (see supervise_test.go's TestMain)
+	noPortMapping()
 	os.Exit(m.Run())
 }
 
