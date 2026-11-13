@@ -1402,7 +1402,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { return decisionHandler(.allow) }
+        // One with no address would skip every check below.
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): refused Back or Forward across its copy")

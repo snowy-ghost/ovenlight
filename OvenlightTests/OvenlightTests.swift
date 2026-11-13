@@ -408,6 +408,20 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(webView.loads.count, 1)
     }
 
+    /// A navigation with no address is refused, as one past every check that follows would be.
+    @MainActor
+    func testANavigationWithNoAddressIsRefused() {
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = LoadRecorder(frame: .zero, configuration: WKWebViewConfiguration())
+        coordinator.webView = webView
+        var request = URLRequest(url: app.startURL)
+        request.url = nil
+        var decision: WKNavigationActionPolicy?
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(request, type: .other)) { decision = $0 }
+        XCTAssertEqual(decision, .cancel)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))
