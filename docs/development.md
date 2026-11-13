@@ -315,10 +315,10 @@ gh release edit connector-v1.2.0 --latest
 
 The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 after it:
 
-1. On the Air, make the Touch ID key with the two commands under [Changing a release
-   key](#changing-a-release-key), if it isn't made yet. Then run key setup,
-   `scripts/release-key-setup.sh`, in Terminal there, not over ssh: it makes and prints the
-   paper key, and files both public keys and a test signature by each in
+1. On the Air, make the Touch ID key with the two commands under
+   [Changing a release key](#changing-a-release-key), if it isn't made yet. Then run
+   [key setup](#key-setup), `scripts/release-key-setup.sh`: it makes and prints the paper
+   key, and files both public keys and a test signature by each in
    `~/.ssh/ovenlight-release-keys/`.
 2. Before the updater reaches master, swap the mock release keys for the real ones, in
    one commit:
@@ -354,6 +354,25 @@ The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 aft
    `SHA256SUMS`, since master's `allowed_signers` no longer lists 1.0.9's key. So promote
    soon after the merge. Promote 1.1.1 a day later, the owners'
    first automatic update.
+
+#### Key setup
+
+Key setup, `scripts/release-key-setup.sh`, runs on the Air in Terminal, never over ssh,
+with Terminal's default terminal type (xterm-256color). On a new Air, read the script
+before running it, since on a fresh clone the signing gate has shown you no diff of it.
+Print on a printer that keeps no copy or job history, or clear it there.
+
+The script prints two copies of the paper key. If it says it couldn't delete the print
+system's copy, run the `cancel -x` it prints. Then type the private key block back from
+one of them a line at a time, from `-----BEGIN` as line 1 to `-----END`. Each line shows
+as you type it and is checked when you press Return, and a wrong one is asked for again
+by its number. Spaces don't matter, and a pasted or scanned block works too (delete the
+scan afterwards). Once the block is in, the screen and Terminal's scrollback are cleared
+before the passphrase is asked for, and a wrong passphrase is asked for again without
+retyping the block. Once you've begun typing the block, the clipboard is emptied when the
+script ends. Under a terminal type other than the default, the scrollback may keep the
+block, so close the window afterwards. A run that stops after printing says to shred its
+pages: shred both copies before running it again, since a rerun's pages look the same.
 
 #### Changing a release key
 
@@ -419,8 +438,8 @@ run sends the newest index in it to the mini.
    Keep `history` only if it came from a disk only the lost Air used and
    `scripts/sign-connector.sh --check` finds `latest.json` in it. Otherwise
    `rm -r history`, then write into a new file each key the `release_keys` in
-   `~/Sync/ovenlight/releases/` list whose fingerprint is on the current paper key's page,
-   printed or written on, except a paper key that was lost.
+   `~/Sync/ovenlight/releases/` list whose fingerprint is on the current paper key's
+   page, printed or written on, except a paper key that was lost.
    `cat ~/Sync/ovenlight/releases/*/release_keys | sort -u` lists those keys, and
    `ssh-keygen -lf -` on that list prints their fingerprints in the same order. Fetch
    tags first (`git fetch --tags origin`). Then
@@ -429,10 +448,10 @@ run sends the newest index in it to the mini.
    `connector-v<version>` tag is missing or names another commit, checks `latest.json`
    against it and prints it with the commit each release was built from: check the list,
    commits included, against the releases you published. If it's wrong, find out who
-   changed the records before you delete `history` and import again. Then run key setup
-   (`scripts/release-key-setup.sh`). It makes a new paper key, files both new public keys
-   and a test signature by each in `~/.ssh/ovenlight-release-keys/`. Its page also lists
-   the fingerprints of the keys earlier releases list.
+   changed the records before you delete `history` and import again. Then run
+   [key setup](#key-setup). It makes a new paper key, files both new public keys and a
+   test signature by each in `~/.ssh/ovenlight-release-keys/`. Its page also lists the
+   fingerprints of the keys earlier releases list.
 2. R lists the two new keys and the old paper key, and drops the lost key and its
    signature. Copy key setup's `index.json.release-1.sig` and `index.json.release-2.sig`
    in under the next two free numbers.
