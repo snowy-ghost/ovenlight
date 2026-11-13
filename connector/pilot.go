@@ -1035,10 +1035,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			people = append(people, person)
 		}
 	}
-	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
-		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
-			fmt.Sprintf("%s has sent as many notifications as it may for now; try again in %s", app.Name, humanDuration(wholeMinutes(wait))), wait}
-	}
 	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
 	outs := make([]push.Outgoing, 0, len(devices))
@@ -1050,10 +1046,28 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 		outs = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed})
 	}
+	// The day counts the phones sealed for, each of which the relay counts as one message.
+	now := p.now()
+	if ok, wait, day := p.limit.Allow(slug, people, len(outs), now); !ok {
+		when, in := "for now", humanDuration(wholeMinutes(wait))
+		if day {
+			when = "in a day"
+		}
+		if wait > 90*time.Minute {
+			in = "about " + humanDuration(wait.Round(time.Hour))
+		}
+		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
+			fmt.Sprintf("%s has sent as many notifications as it may %s; try again in %s", app.Name, when, in), wait}
+	}
 	if len(outs) == 0 {
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
+	if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
+		// A 4xx comes before the relay counts anything: the batch it refused, and those
+		// after it it never saw, go back to the app's day.
+		p.limit.Return(slug, len(outs)-len(results), now)
+	}
 	sent, failed := p.settle(slug, outs, results)
 	if err != nil {
 		err = relayRefusal(err)
