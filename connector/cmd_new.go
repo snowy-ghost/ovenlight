@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"io/fs"
 	"math"
 	"net"
@@ -248,9 +249,19 @@ func portFree(port int) bool {
 // write into.
 func starterFolderPrivate(dir string) error {
 	if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
-		return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
+		return starterFolderRefused(err)
 	}
 	return nil
+}
+
+// starterFolderRefused is the refusal of the starter's folder for err, a folder check's
+// refusal (see jsonfile.ErrNotPrivate). Any other error, such as a folder that can't be
+// opened, comes back as it is.
+func starterFolderRefused(err error) error {
+	if !errors.Is(err, jsonfile.ErrNotPrivate) {
+		return err
+	}
+	return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
 }
 
 // makeStarterParent makes the starter's parent folder and any missing above it, after
@@ -272,8 +283,10 @@ func makeStarterParent(parent string) error {
 		}
 		missing, parent = append(missing, parent), up
 	}
-	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); err != nil {
+	if err := jsonfile.CheckParentOf(parent, os.Geteuid()); errors.Is(err, jsonfile.ErrNotPrivate) {
 		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
+	} else if err != nil {
+		return err
 	}
 	afterParentCheck()
 	for i := len(missing) - 1; i >= 0; i-- {
@@ -290,6 +303,10 @@ func makeStarterParent(parent string) error {
 // make a folder there as another account could.
 var afterParentCheck = func() {}
 
+// afterFolderLook runs once writeStarter has first looked at a folder that was already
+// there, for a test to swap it as another account could in a sticky parent.
+var afterFolderLook = func() {}
+
 // writeStarter writes the starter app into dir, which must be missing, or empty and the
 // owner's alone: another account that can write into it could change the app's code, which
 // the connector runs as the owner. When it fails, it removes what it wrote, so the same
@@ -303,21 +320,22 @@ func writeStarter(dir string, app starterApp) (err error) {
 	made := true
 	if err := os.Mkdir(dir, 0o755); errors.Is(err, fs.ErrExist) {
 		made = false
-		// Not a link, which could lead to the owner's folder now and another's later.
-		if info, err := os.Lstat(dir); err != nil {
-			return err
-		} else if !info.IsDir() {
+		// Not a link, which could lead to the owner's folder now and another's later, and
+		// every check of the one folder opened.
+		f, err := jsonfile.OpenFolderOf(dir, os.Geteuid())
+		if errors.Is(err, jsonfile.ErrNotFolder) {
 			return fmt.Errorf("%s already exists as a link or a file, not a folder: choose another name, or another folder with --dir", dir)
+		} else if err != nil {
+			return starterFolderRefused(err)
 		}
-		if err := starterFolderPrivate(dir); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(dir)
+		afterFolderLook()
+		names, err := f.Readdirnames(1)
+		f.Close()
 		switch {
-		case err != nil:
-			return err
-		case len(entries) > 0:
+		case len(names) > 0:
 			return fmt.Errorf("%s already exists and isn't empty: choose another name, or another folder with --dir", dir)
+		case err != io.EOF:
+			return err
 		}
 	} else if err != nil {
 		return err

@@ -13,7 +13,11 @@ resolve to `::1`, which the connector doesn't reach. Never bind to `0.0.0.0` or 
 address: anyone who can reach the port directly can send any identity headers they like.
 That includes the computer's other accounts even on `127.0.0.1`
 ([security.md](security.md#threat-model)). `check` fails when the app listens on anything
-other than loopback.
+other than loopback, and when another program listens on its port on an address the
+network reaches, as a copy started with `--host 0.0.0.0` can on a Mac beside the app on
+`127.0.0.1`. On a Mac it sees only your own programs, so one another account or root runs
+(a copy started with `sudo`) goes unnoticed. On Linux it names another user's as
+`another user's process`.
 
 ### Guard requests that come straight to the port
 
@@ -291,10 +295,17 @@ What a copy keeps:
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
-  out. The start page (`/`), once the person has opened it, is the exception: when the
-  app refuses it, or answers it with something a copy can't keep, and still does 10
-  minutes later, the person has no copy, and their phone deletes the one it has. Until
-  then it keeps its last answer, and so does every path the app refuses meanwhile.
+  out. With Pilot Light, the person's phones lose a path that drops out at the mailbox's
+  pace, about 15 minutes, even while the app fails its builds. Once the day's writes are
+  spent, they lose it at the relay's next 00:00 UTC.
+- **The start page (`/`):** once the person has opened it, it doesn't drop out when the
+  app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
+  206), a redirect or a 304, `no-store` or not, even one a copy can't keep, so opening a
+  start page the app refuses doesn't count. When the app refuses it, or answers it with
+  something a copy can't keep or too large for any copy, and still does 10 minutes later,
+  the person has no copy, and their phone deletes the one it has. Until then it keeps its
+  last answer, and so does every path the app refuses meanwhile. With no last answer to
+  keep, there's no new copy, and the last one stands.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
@@ -308,22 +319,22 @@ What a copy keeps:
 - **Limits:** each person's start page (`/`) and their 256 most recently used other
   paths, at most 8 queries of one path, up to 8 MB an answer and 32 MB a copy, its kept
   headers included, and about 1 MiB of paths and kept headers, the least recently used
-  dropped first, with the start page kept first. A path counts as used each time the person's devices ask for
-  it. Since a browser takes cached answers without asking, a path the app answers for a
-  new copy also counts as used when the person last opened the app. So a path stays
-  while the person keeps opening the app and the app keeps answering it, and drops out
-  30 days after either stops. Once the person hasn't opened the app for 30 days, they
-  have no copy at all, and their phone deletes the one it has. A copy holds one answer
-  for each path and query, asked with the `Accept` the person sent last, and answers
-  only those. With Pilot Light, the mailbox also holds at most 64 MiB of one app's
-  copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves out an
-  app whose copies pass 64 MiB or would fill the 155,000 files, and `ovenlight
-  status` says so.
+  dropped first, with the start page kept first. A path counts as used each time the
+  person's devices ask for it. Since a browser takes cached answers without asking, a
+  path the app answers for a new copy also counts as used when the person last opened the
+  app. So a path stays while the person keeps opening the app and the app keeps answering
+  it, and drops out 30 days after either stops. Once the person hasn't opened the app for
+  30 days, they have no copy at all, and their phone deletes the one it has. A copy holds
+  one answer for each path and query, asked with the `Accept` the person sent last, and
+  answers only those. With Pilot Light, the mailbox also holds at most 64 MiB of one
+  app's copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves
+  out an app whose copies pass 64 MiB or would fill the 155,000 files, and
+  `ovenlight status` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
-counts visits. They carry none of the person's cookies, user agent or `Accept-Language`,
-and no `X-Forwarded-For`.
+counts visits. They carry `User-Agent: Ovenlight` in place of the person's, none of the
+person's cookies or `Accept-Language`, and no `X-Forwarded-For`.
 
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
