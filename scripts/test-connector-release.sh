@@ -1695,6 +1695,24 @@ scenario_quoted() {
   pass "the Air took the head and signed"
 }
 
+scenario_tmpleft() {
+  planting tmpleft "an update through the gate leaves no temporary folder behind"
+  # mktemp takes no TMPDIR here, so a hook finds the first run's folder by a path only this
+  # scenario's head holds, in the list the path rule left there.
+  local u="docs/left-$$-$RANDOM" d
+  echo note > "$dry/other/$u"
+  elsewhere "a change the Air's clone takes"
+  # shellcheck disable=SC2016 # the hook expands it
+  printf '#!/bin/sh\ngrep -lF "%s" "$(getconf DARWIN_USER_TEMP_DIR)"tmp.*/paths > "%s" 2> /dev/null\nexit 0\n' "$u" "$dry/first" > "$repo/.git/hooks/post-merge"
+  chmod +x "$repo/.git/hooks/post-merge"
+  run sign air1 1.1.0 <<< yes
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$dry/other" rev-parse HEAD)" ] || fail "the Air's clone didn't take origin's head"
+  d="$(cat "$dry/first")"
+  [ -n "$d" ] || fail "the hook didn't find the first run's temporary folder"
+  [ ! -e "${d%/paths}" ] || fail "the update left ${d%/paths} behind"
+  pass "the update took the head and left no temporary folder"
+}
+
 scenario_nonascii() {
   planting nonascii "the Air takes no head with a path holding a byte other than printable ASCII"
   echo "echo another" > "$dry/x"

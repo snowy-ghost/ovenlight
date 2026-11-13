@@ -202,7 +202,9 @@ if [ "$here" != "$there" ]; then
       refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
     refuse "$w, so this clone is back at $here: find what changed it on this Air, then sign again"
   fi
-  # git writes each changed file anew, so this shell's open script is still the old one.
+  # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
+  # anew, so this shell's open script is still the old one.
+  /bin/rm -r "${tmp:?}"
   exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
 fi
 
