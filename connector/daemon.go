@@ -292,10 +292,10 @@ func lockStateDir(stateDir string) (*os.File, error) {
 
 // shutdown stops the apps' processes and closes every node. It stops the processes first,
 // without waiting for the last check-in or opMu: launchd kills the connector 5 seconds
-// after its SIGTERM, and the apps, in process groups of their own, would outlive it. The
-// supervisors' own lock keeps a reload from starting any after that. It takes opMu for the
-// nodes, as the other mutators do, so it waits for a reload or conversion that is still
-// starting a node.
+// after its SIGTERM, and the apps, in process groups of their own, would outlive it (see
+// stopGrace). The supervisors' own lock keeps a reload from starting any after that. It
+// takes opMu for the nodes, as the other mutators do, so it waits for a reload or
+// conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
 	d.procs.halt()

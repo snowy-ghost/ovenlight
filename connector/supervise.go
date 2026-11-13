@@ -55,7 +55,13 @@ type superviseTimings struct {
 	envRetry time.Duration
 }
 
-var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: 5 * time.Second,
+// stopGrace is how long a stop, a restart or an unpublish gives an app's process group
+// after SIGTERM before SIGKILL. It stays under the 5 seconds launchd gives the connector
+// after its own SIGTERM before it kills the connector, so an app that ignores SIGTERM
+// is ended first: in a process group of its own, it would outlive the connector.
+const stopGrace = 4 * time.Second
+
+var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: stopGrace,
 	envRetry: 5 * time.Minute}
 
 // maxAppLog is where an app's log moves to <slug>.log.1, so an app keeps at most twice it.
