@@ -285,9 +285,13 @@ func ownCopyNote(port int, l *listener, quote func(string) string) string {
 
 // personFixes makes the person's the findings this server, which runs no commands, can't
 // act on: starting an app without a command (how says how the connector comes to run
-// it), stopping a copy that holds the port or listens beside the connector's, and moving
-// the app out of a temporary folder.
+// it), stopping a copy that holds the port, listens beside the connector's or on an
+// address the network reaches, and moving the app out of a temporary folder.
 func personFixes(p *paths, checks []Check, app App, how string) {
+	other := "publish the app on a port of its own (the publish tool's port)"
+	if app.Shareable {
+		other = "the person gives the app a port of its own, in a terminal: " + republish(p, app.Slug) + " --port <n>"
+	}
 	for i, c := range checks {
 		if c.App != app.Slug || c.Status == statusOK {
 			continue
@@ -300,11 +304,12 @@ func personFixes(p *paths, checks []Check, app App, how string) {
 			}
 			checks[i].Fix = fmt.Sprintf("Nothing runs %s: the person starts it, or has the connector run it. If it listens on another port, publish that port. %s", app.Name, how)
 		case "port-in-use":
-			other := "publish the app on a port of its own (the publish tool's port)"
-			if app.Shareable {
-				other = "the person gives the app a port of its own, in a terminal: " + republish(p, app.Slug) + " --port <n>"
-			}
 			checks[i].Fix = "If it's the person's own copy, they stop it (Ctrl-C in its terminal), and the connector starts its own. If it's another program, " + other + ". Otherwise the logs tool says why the connector's copy isn't staying up."
+		case "port-choice":
+			if c.Status != statusFail { // AirPlay Receiver, fixed by publishing another port
+				continue
+			}
+			checks[i].Fix = "If it's the person's own older copy, they stop it (Ctrl-C in its terminal). If it's another program, " + other + "."
 		case "port-beside-copy":
 			checks[i].Fix = "If it's the person's own copy, they stop it (Ctrl-C in its terminal), since two copies share the data file."
 		case "temporary-folder":

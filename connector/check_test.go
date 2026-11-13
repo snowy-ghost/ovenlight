@@ -880,6 +880,26 @@ func TestOtherProgramOnEveryAddressBesideTheApp(t *testing.T) {
 		!strings.Contains(c.Message, "anyone on your network") || !strings.Contains(c.Fix, "stop it by that pid") {
 		t.Errorf("%+v", c)
 	}
+	// Moving a shareable app to another port takes a terminal, so that part is the
+	// person's, and over MCP, which stops no process, so is stopping the copy.
+	shared := app
+	shared.Shareable = true
+	if c := portChoiceCheck(shared, plain); c == nil || !strings.Contains(c.Fix, "give this app a port of its own, in a terminal") {
+		t.Errorf("shareable: %+v", c)
+	}
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	for _, a := range []App{app, shared} {
+		checks := []Check{*portChoiceCheck(a, plain)}
+		personFixes(p, checks, a, "")
+		want := "(the publish tool's port)"
+		if a.Shareable {
+			want = "in a terminal: " + republish(p, "coach") + " --port <n>"
+		}
+		if checks[0].Actor != actorPerson || !strings.Contains(checks[0].Fix, want) || !strings.Contains(checks[0].Fix, "Ctrl-C") || strings.Contains(checks[0].Fix, "pid") {
+			t.Errorf("MCP, shareable %v: %+v", a.Shareable, checks[0])
+		}
+	}
 }
 
 // listenEverywhere starts TestListenEverywhereHelper on port, in a process group of its

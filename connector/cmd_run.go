@@ -365,9 +365,9 @@ func portChoiceCheck(app App, quote func(string) string) *Check {
 	_, others := appListeners(all)
 	if i := slices.IndexFunc(others, func(l listener) bool { return !l.loopback() && !airPlay(l) }); i >= 0 {
 		l := others[i]
-		fix := "If it's an older copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal); if it's another program, move this app. "
+		fix := "If it's an older copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal). Otherwise this app needs a port of its own. "
 		if l.pid == 0 {
-			fix = "It isn't this user's to stop: ask the person who runs it to, or move this app. "
+			fix = "It isn't this user's to stop: ask the person who runs it to. Otherwise this app needs a port of its own. "
 		}
 		return &Check{ID: "port-choice", App: app.Slug, Status: statusFail, Actor: actorAgent, Fix: fix + otherPortFix(app),
 			Message: fmt.Sprintf("%s listens on %s too, which anyone on your network can reach without going through Ovenlight: if it's an older copy of %s, they can forge the identity headers (Ovenlight-User-Id, Ovenlight-Role) to it and reach the app's data",
@@ -380,9 +380,13 @@ func portChoiceCheck(app App, quote func(string) string) *Check {
 		Message: fmt.Sprintf("on port %d, macOS's AirPlay Receiver (ControlCenter) listens on every address while it is on, so an app that binds every address can't start there, and while the app is down the phone reaches that program instead", app.Port)}
 }
 
-// otherPortFix moves the app to a port of its own.
+// otherPortFix moves the app to a port of its own, which takes a terminal for a shareable
+// app (see publish).
 func otherPortFix(app App) string {
 	fix := fmt.Sprintf("Pick another port, such as one from 20000 to 29999 as ovenlight new does, and publish with it: ovenlight publish --slug %s --port <n>", app.Slug)
+	if app.Shareable {
+		fix = fmt.Sprintf("Ask the person to give this app a port of its own, in a terminal, since an agent can't move a shareable app: ovenlight publish --slug %s --port <n>", app.Slug)
+	}
 	if app.Run == "" {
 		fix += ", with the app listening there"
 	}
