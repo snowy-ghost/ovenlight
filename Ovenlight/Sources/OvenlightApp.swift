@@ -534,6 +534,8 @@ struct RootView: View {
         }
         .onChange(of: lock.isLocked) { _, locked in
             overlay.update(isLocked: locked, isActive: Self.countsAsActive(scenePhase))
+            // Again after the overlay locks: a grant that landed before it knew is stopped here.
+            if locked { WebViewPool.shared.stopCapture() }
             WebViewPool.shared.setMediaSuspended(locked)
             // Only the page on top shows its files. One a pending link opens shows them as it
             // appears; the page it replaces is going, and its files wait for it.
