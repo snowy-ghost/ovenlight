@@ -1712,7 +1712,21 @@ scenario_writtengate() {
   elsewhere "a change the Air's clone takes"
   changing scripts/sign-connector.sh > "$repo/.git/hooks/post-merge"
   chmod +x "$repo/.git/hooks/post-merge"
-  refused "scripts/sign-connector.sh in $repo isn't what" sign air1 1.1.0 <<< yes
+  # The next run, as anyone runs it after a refusal, refuses again.
+  for _ in 1 2; do
+    refused "scripts/sign-connector.sh in $repo isn't what $(git -C "$dry/other" rev-parse HEAD) holds there, so this clone is back at $old" sign air1 1.1.0 <<< yes
+    [ ! -e "$dry/after-ran" ] || fail "the Air ran the script as changed after git wrote it"
+    unchanged
+  done
+}
+
+scenario_writtenreset() {
+  planting writtenreset "when the Air can't put its clone back after a write it refused, it says to run nothing there again"
+  echo >> "$dry/other/LICENSE"
+  elsewhere "a change the Air's clone takes"
+  { changing scripts/sign-connector.sh && echo "touch .git/index.lock"; } > "$repo/.git/hooks/post-merge"
+  chmod +x "$repo/.git/hooks/post-merge"
+  refused "nothing in this clone can be trusted now: don't run this script again, and tell the lead" sign air1 1.1.0 <<< yes
   [ ! -e "$dry/after-ran" ] || fail "the Air ran the script as changed after git wrote it"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "the script changed after git wrote it never ran, and nothing was signed"

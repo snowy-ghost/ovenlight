@@ -118,30 +118,35 @@ $(LC_ALL=C /usr/bin/tr '\n\0' '\001\n' < "$tmp/paths" | LC_ALL=C /usr/bin/grep '
 $(/bin/cat "$tmp/same")"
 }
 
-# written <clone> <commit> <what to do>: refuses a clone whose files aren't the blobs of the
-# commit it's at, or that isn't clean, so whatever wrote them, nothing runs here but what was
-# shown. Each file's raw bytes, through no filter, hash to its blob's id, the id every check
-# here already trusts, in one git for the whole tree.
+# written <clone> <commit>: whether the clone's files are the blobs of the commit it's at and
+# it's clean, so whatever wrote them, nothing runs here but what was shown. Each file's raw
+# bytes, through no filter, hash to its blob's id, the id every check here already trusts, in
+# one git for the whole tree. When not, $wrong says what isn't.
 written() {
   local e m o f
-  /usr/bin/git -C "$1" ls-tree -r -z "$2" > "$tmp/tree"
+  wrong="couldn't list $2 in $1"
+  /usr/bin/git -C "$1" ls-tree -r -z "$2" > "$tmp/tree" || return 1
   : > "$tmp/want"
   : > "$tmp/files"
   while IFS= read -r -d '' e; do
     m="${e%% *}" o="${e%%$'\t'*}" f="${e#*$'\t'}"
     o="${o##* }"
+    wrong="$f in $1 isn't what $2 holds there"
     case "$m" in
     100644 | 100755) [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && printf '%s\n' "$o" >> "$tmp/want" && printf '%s\n' "$f" >> "$tmp/files" ;;
     120000) [ -L "$1/$f" ] && [ "$(/usr/bin/readlink "$1/$f")" = "$(/usr/bin/git -C "$1" cat-file blob "$o")" ] ;;
     *) false ;;
-    esac || refuse "$f in $1 isn't what $2 holds there: $3"
+    esac || return 1
   done < "$tmp/tree"
-  /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || refuse "couldn't read the files in $1: $3"
+  wrong="couldn't read the files in $1"
+  /usr/bin/git -C "$1" hash-object --no-filters --stdin-paths < "$tmp/files" > "$tmp/got" || return 1
   if ! /usr/bin/cmp -s "$tmp/want" "$tmp/got"; then
     f="$(/usr/bin/paste -d ' ' "$tmp/want" "$tmp/got" "$tmp/files" | LC_ALL=C /usr/bin/awk '$1 != $2 { sub(/^[^ ]* [^ ]* /, ""); print }')"
-    refuse "${f%%$'\n'*} in $1 isn't what $2 holds there: $3"
+    wrong="${f%%$'\n'*} in $1 isn't what $2 holds there"
+    return 1
   fi
-  [ -z "$(/usr/bin/git -C "$1" status --porcelain --untracked-files=no)" ] || refuse "$1 has changes git didn't make from $2: $3"
+  wrong="$1 has changes git didn't make from $2"
+  [ -z "$(/usr/bin/git -C "$1" status --porcelain --untracked-files=no)" ]
 }
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
@@ -184,7 +189,14 @@ if [ "$here" != "$there" ]; then
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
   /usr/bin/git -C "$root" merge -q --ff-only "$there"
-  written "$root" "$there" "this clone is at $there now, so put it right by hand"
+  # A refused write goes back, so no later run, with here and there the same, runs what was
+  # refused.
+  if ! written "$root" "$there"; then
+    w="$wrong" wrong="git couldn't reset it"
+    { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
+      refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
+    refuse "$w, so this clone is back at $here: find what changed it on this Air, then sign again"
+  fi
   # git writes each changed file anew, so this shell's open script is still the old one.
   exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
 fi
@@ -515,7 +527,7 @@ checkbuild() {
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
-  written "$s" "$commit" "find what changed it on this Air, then sign again"
+  written "$s" "$commit" || refuse "$wrong: find what changed it on this Air, then sign again"
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
     refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"
