@@ -826,6 +826,18 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		stoppedOnce(t, relay)
 	})
 
+	t.Run("an end from before the swap", func(t *testing.T) {
+		// A watch ended before the swap, then armed again, still owes its check-in.
+		tr, d, dir, installed := start(t, down)
+		d.pilot.st.Ended = &sentCheckIn{Proof: "proof1", At: at(0, 1, 30)}
+		if !tr.pass(11 * time.Minute) {
+			t.Fatal("not over")
+		}
+		if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "check in") {
+			t.Errorf("%+v", f)
+		}
+	})
+
 	// The relay down, or refusing the purchase, keeps the release.
 	for name, refuse := range map[string]*push.Error{
 		"the relay down": down,

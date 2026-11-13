@@ -889,6 +889,8 @@ func ownStateFolder(stateDir string) {
 // readyStateFolder is each start's check of its state folder: made the owner's alone where
 // ownStateFolder can, and refused where stateFolderPrivate still finds others can write.
 // An update runs it before its swap, since a release refused here would only roll back.
+// That is the running release's check, so a swap refuses only where this release couldn't
+// restart either.
 func readyStateFolder(stateDir string) error {
 	ownStateFolder(stateDir)
 	return stateFolderPrivate(stateDir)

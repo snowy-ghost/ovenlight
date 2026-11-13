@@ -159,6 +159,9 @@ func TestSwapIn(t *testing.T) {
 // release isn't swapped in and rolled back each night. On macOS and Linux the swap makes
 // the folder the owner's alone, as the start would, and goes ahead.
 func TestSwapInChecksTheStateFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root leaves the folder alone")
+	}
 	d, installed, next := swapRig(t)
 	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
 	u := &updater{d: d, now: time.Now, swap: d.swapIn}
