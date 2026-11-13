@@ -2627,40 +2627,68 @@ extension PushGrantTests {
         XCTAssertEqual(relay.requests.last?.method, "DELETE", "its grant was the phone's last, so its row goes")
     }
 
-    /// Sampled as a phone reads: Ovenlight open for two minutes with the node gone, then away
-    /// for two hours with no reads, and back. The map the node held while away can say the
-    /// node is still gone for a while, so no drop comes before three minutes of reads in a
-    /// row, and a gap of more than 30 seconds starts them again.
-    func testADropWaitsForReadsInARowAsAPhoneSamples() async throws {
+    /// Two short sessions an hour apart, as a phone opened for a minute or two: the second's
+    /// first loaded read drops the key of a node missing from both.
+    func testTwoShortSessionsAnHourApartDrop() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
         _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        await reads(registration, gone, [chores], clock, seconds: 120)
-        clock.pass(2 * 3_600)
-        await reads(registration, gone, [chores], clock, seconds: 120)
-        clock.pass(40)
+        clock.pass(60)
         await reads(registration, gone, [chores], clock, seconds: 170)
-        XCTAssertNotNil(key(chores.host), "a run broken by a gap")
-        await reads(registration, gone, [chores], clock, seconds: 10)
-        XCTAssertNil(key(chores.host))
+        XCTAssertNotNil(key(chores.host), "in the hold")
+        clock.pass(3_600 - 170)
+        await follow(registration, gone, [chores], clock)
+        XCTAssertNil(key(chores.host), "the second session's first read")
+        XCTAssertEqual(clock.wiped, [chores.host])
     }
 
-    /// A read before the map loaded breaks an absent host's reads in a row: the next ones start
-    /// a run anew.
-    func testAnUnloadedReadBreaksTheRun() async throws {
-        let registration = try registration(), clock = PinClock(), chores = Self.chores, gone = try pinStatus()
+    /// Past the hold, a read before the map loaded never drops: only the next loaded read does.
+    func testAnUnloadedReadPastTheHoldNeverDrops() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
         _ = PushKeys.key(for: chores.host, owner: true, create: true)
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
-        await reads(registration, gone, [chores], clock, seconds: 120)
-        clock.pass(2 * 3_600)
-        await reads(registration, gone, [chores], clock, seconds: 120)
-        clock.pass(10)
-        await follow(registration, try pinStatus(backend: "Starting"), [chores], clock)
-        clock.pass(10)
-        await reads(registration, gone, [chores], clock, seconds: 170)
-        XCTAssertNotNil(key(chores.host), "a run broken by a read before the map loaded")
-        await reads(registration, gone, [chores], clock, seconds: 10)
-        XCTAssertNil(key(chores.host))
+        await follow(registration, try pinStatus(), [chores], clock)
+        clock.pass(3_600)
+        for status in [try pinStatus(backend: "Starting"), try pinStatus(inPoll: false), try pinStatus(suffix: "")] {
+            await follow(registration, status, [chores], clock)
+            clock.pass(10)
+        }
+        XCTAssertNotNil(key(chores.host))
+        XCTAssertEqual(clock.wiped, [])
+        await follow(registration, try pinStatus(), [chores], clock)
+        XCTAssertNil(key(chores.host), "the next loaded read")
+    }
+
+    /// A false drop, its node listed again under the pinned ID, heals with no word to the
+    /// person. The read that lists it pins the node again, and a tap opens its page from then
+    /// on. The next registration, due at once, makes a fresh key and takes it to the
+    /// connector. Once the connector answers that its computer has Pilot Light, the relay's
+    /// set takes the fresh key's grant and the app's copies are asked for again, sealed to the
+    /// fresh key. Nothing is shown, and the app's switch stays as it was.
+    func testAFalseDropHealsUnseen() async throws {
+        let registration = try registration(), clock = PinClock(), chores = Self.chores
+        try await bind(registration)
+        try await hearPilotLight(Self.guide, at: registration)
+        let old = try XCTUnwrap(key(chores.host)), other = try grantHash(Self.guide.host, at: registration)
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        await follow(registration, try pinStatus(), [chores], clock)
+        clock.pass(3_600)
+        await follow(registration, try pinStatus(), [chores], clock)
+        await settle(registration)
+        XCTAssertNil(key(chores.host), "the false drop")
+        XCTAssertFalse(registration.hasPilotLight(chores.host))
+        let healed = await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
+        XCTAssertEqual(healed, [chores.host], "a tap opens its page from the read that lists it")
+        let pins = try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(UserDefaults(suiteName: #function)?.data(forKey: PushRegistration.pinsKey)))
+        XCTAssertEqual(pins[chores.host], NodePins.Pin(id: "n1"))
+        XCTAssertEqual(clock.wiped, [chores.host], "wiped once, by the drop")
+        XCTAssertNil(key(chores.host), "no key until its registration")
+        try await hearPilotLight(chores, at: registration)
+        let fresh = try XCTUnwrap(key(chores.host))
+        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
+        XCTAssertTrue(registration.hasPilotLight(chores.host), "its copies are asked for again")
+        XCTAssertEqual(Set(puts.last?.body["grants"] as? [String] ?? []), [try grantHash(fresh, at: registration), other])
+        XCTAssertEqual(registration.off, [], "its switch as it was")
     }
 
     /// An app whose key went comes back with a fresh one: its node is pinned anew and its

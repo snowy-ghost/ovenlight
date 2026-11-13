@@ -1841,44 +1841,84 @@ class PushTests {
     }
 
     /**
-     * Sampled as a phone reads: Ovenlight open for two minutes with the node gone, then away for
-     * two hours with no reads, and back. The map the node held while away can say the node is
-     * still gone for a while, so no drop comes before three minutes of reads in a row, and a gap of
-     * more than 30 seconds starts them again.
+     * Two short sessions an hour apart, as a phone opened for a minute or two: the second's first
+     * loaded read drops the key of a node missing from both.
      */
     @Test
-    fun testADropWaitsForReadsInARowAsAPhoneSamples() = runTest {
+    fun testTwoShortSessionsAnHourApartDrop() = runTest {
         val clock = PinClock()
         val push = pinning(clock)
         keys.key(chores.host, owner = true, create = true)
         push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
-        clock.pass(2 * 3_600)
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
-        clock.pass(40)
+        clock.pass(60)
         push.reads(pinStatus(), listOf(chores), clock, seconds = 170)
-        assertTrue("a run broken by a gap", keys.has(chores.host))
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 10)
-        assertFalse(keys.has(chores.host))
+        assertTrue("in the hold", keys.has(chores.host))
+        clock.pass(3_600 - 170)
+        push.followNodes(pinStatus(), listOf(chores), clock.wipe)
+        assertFalse("the second session's first read", keys.has(chores.host))
+        assertEquals(listOf(chores.host), clock.wiped)
     }
 
-    /** A read before the map loaded breaks an absent host's reads in a row: the next ones start a run anew. */
+    /** Past the hold, a read before the map loaded never drops: only the next loaded read does. */
     @Test
-    fun testAnUnloadedReadBreaksTheRun() = runTest {
+    fun testAnUnloadedReadPastTheHoldNeverDrops() = runTest {
         val clock = PinClock()
         val push = pinning(clock)
         keys.key(chores.host, owner = true, create = true)
         push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
-        clock.pass(2 * 3_600)
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 120)
-        clock.pass(10)
-        push.followNodes(pinStatus(backend = "Starting"), listOf(chores), clock.wipe)
-        clock.pass(10)
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 170)
-        assertTrue("a run broken by a read before the map loaded", keys.has(chores.host))
-        push.reads(pinStatus(), listOf(chores), clock, seconds = 10)
-        assertFalse(keys.has(chores.host))
+        push.followNodes(pinStatus(), listOf(chores), clock.wipe)
+        clock.pass(3_600)
+        for (status in listOf(pinStatus(backend = "Starting"), pinStatus(inPoll = false), pinStatus(suffix = ""))) {
+            push.followNodes(status, listOf(chores), clock.wipe)
+            clock.pass(10)
+        }
+        assertTrue(keys.has(chores.host))
+        assertEquals(emptyList<String>(), clock.wiped)
+        push.followNodes(pinStatus(), listOf(chores), clock.wipe)
+        assertFalse("the next loaded read", keys.has(chores.host))
+    }
+
+    /**
+     * A false drop, its node listed again under the pinned ID, heals with no word to the person.
+     * The read that lists it pins the node again, and a tap opens its page from then on. The next
+     * registration, due at once, makes a fresh key and takes it to the connector, and the relay's
+     * set takes the fresh key's grant. Once the connector answers that its computer has Pilot
+     * Light, the app's copies are asked for again, sealed to the fresh key. Nothing is shown, and
+     * the app's switch stays as it was.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAFalseDropHealsUnseen() = runTest {
+        val relay = FakeRelay()
+        val clock = PinClock()
+        val preferences = MemoryStore()
+        val push = granting(relay, preferences, now = { clock.now })
+        val old = keys.key(chores.host, owner = true, create = true)!!
+        val other = keys.key(guide.host, owner = false, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+        push.followNodes(pinStatus(), listOf(chores), clock.wipe)
+        clock.pass(3_600)
+        push.followNodes(pinStatus(), listOf(chores), clock.wipe)
+        runCurrent()
+        assertFalse("the false drop", keys.has(chores.host))
+        assertFalse(push.hasPilotLight(chores.host))
+        assertEquals("a tap opens its page from the read that lists it", setOf(chores.host), push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe))
+        assertEquals(NodePins.Pin("n1"), Json.decodeFromString<Map<String, NodePins.Pin>>(preferences.getString(PushRegistration.PINS_KEY)!!)[chores.host])
+        assertEquals("wiped once, by the drop", listOf(chores.host), clock.wiped)
+        assertFalse("no key until its registration", keys.has(chores.host))
+        assertNotNull("due at once", push.due(chores))
+        runCurrent()
+        val fresh = keys.key(chores.host, owner = true, create = false)!!
+        assertFalse(fresh.contentEquals(old))
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertTrue("its copies are asked for again", push.hasPilotLight(chores.host))
+        assertEquals(relay.grants(fresh, other), relay.puts.last()["grants"])
+        assertEquals("nothing shown", emptyList<FakeNotices.Posted>(), notices.posted)
+        assertTrue("its switch as it was", push.isOn(chores))
     }
 
     /** An app whose key went comes back with a fresh one: its node is pinned anew and its next registration makes the key. */
@@ -2127,6 +2167,30 @@ class PushTests {
         cut.cancelAndJoin()
         pinning(clock, preferences).followNodes(renewed, listOf(chores), clock.wipe)
         assertEquals("the next read renews", listOf(chores.host), clock.wiped)
+    }
+
+    /** Android only: a read cancelled during its first renewal lets go of the hosts it never reached, so the next read renews them. */
+    @Test
+    fun testACancelledReadLetsGoOfTheHostsItNeverReached() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
+        val apps = listOf(chores, notes)
+        keys.key(chores.host, owner = true, create = true)
+        keys.key(notes.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
+        val renewed = pinStatus("chores" to "n2", "notes" to "m2")
+        val entered = CompletableDeferred<Unit>()
+        val cut = launch {
+            push.followNodes(renewed, apps) { _, _ ->
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        entered.await()
+        cut.cancelAndJoin()
+        push.followNodes(renewed, apps, clock.wipe)
+        assertEquals("both renewed by the next read", listOf(chores.host, notes.host), clock.wiped.sorted())
     }
 
     /** A host with no key yet is pinned all the same, so the key it makes later holds to the node listed before it: a node made anew in between renews it. */

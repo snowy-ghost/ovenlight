@@ -1574,11 +1574,11 @@ class PeerAbsence {
  * not, so a key made later holds to the node listed before it. A keyed host listed under another ID
  * is a node made anew, and the old one's saved state (a stolen computer's, say) may still hold the
  * key's grant, so the key is made anew ([Verdict.Renew]). A keyed host missing from every loaded
- * read for [HOLD], and from each in a row for the last [CONFIRM], loses its key ([Verdict.Drop]). A
- * host with a verdict keeps its pin until the caller has acted on it. Pins are saved; the reads in
- * a row ([runs]) are this process's own.
+ * read for [HOLD] loses its key at the next one ([Verdict.Drop]), and a false drop heals as a fresh
+ * key: listed again, the host is pinned at first sight and its next registration makes the key. A
+ * host with a verdict keeps its pin until the caller has acted on it. Pins are saved.
  */
-class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, Run>) {
+class NodePins(val pins: MutableMap<String, Pin>) {
     sealed interface Verdict {
         data class Renew(val id: String) : Verdict
         data object Drop : Verdict
@@ -1587,16 +1587,13 @@ class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, R
     @Serializable
     data class Pin(val id: String? = null, val absentSince: Long? = null)
 
-    /** An absent host's first and last read of its run, in milliseconds. */
-    data class Run(val since: Long, val last: Long)
-
     /** A read's hosts on the node's tailnet, and what each keyed one needs. */
     data class Read(val seen: Set<String>, val verdicts: Map<String, Verdict>)
 
     /** One read of the node the apps at [hosts] go through, at [now] in milliseconds. */
     fun read(status: TailnetStatus, hosts: Set<String>, keyed: Set<String>, now: Long): Read {
         val suffix = status.tailnet?.magicDNSSuffix
-        if (!isLoaded(status) || suffix == null) return Read(emptySet(), emptyMap()).also { hosts.forEach { runs.remove(it) } }
+        if (!isLoaded(status) || suffix == null) return Read(emptySet(), emptyMap())
         val listed = status.peers.associate { Discovery.normalizedHost(it.dnsName) to it.id }
         val seen = hosts.filter { it.endsWith(".$suffix") }.toSet()
         val verdicts = mutableMapOf<String, Verdict>()
@@ -1605,7 +1602,6 @@ class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, R
             if (id != null) {
                 // No ID tells nothing of which node it is.
                 if (id.isEmpty()) continue
-                runs.remove(host)
                 val pinned = pins[host]?.id
                 if (host in keyed && pinned != null && pinned != id) verdicts[host] = Verdict.Renew(id) else pins[host] = Pin(id)
                 continue
@@ -1613,24 +1609,13 @@ class NodePins(val pins: MutableMap<String, Pin>, val runs: MutableMap<String, R
             if (host !in keyed) continue
             val since = pins[host]?.absentSince ?: now
             pins[host] = (pins[host] ?: Pin()).copy(absentSince = since)
-            val run = runs[host]?.takeIf { now - it.last <= GAP }?.since ?: now
-            runs[host] = Run(run, now)
-            if (now - since >= HOLD && now - run >= CONFIRM) {
-                verdicts[host] = Verdict.Drop
-                runs.remove(host)
-            }
+            if (now - since >= HOLD) verdicts[host] = Verdict.Drop
         }
         return Read(seen, verdicts)
     }
 
     companion object {
         const val HOLD = 3_600_000L
-
-        /** Past Tailscale's 2-minute map-poll watchdog, so a map left from before a pause runs out before it can drop. */
-        const val CONFIRM = 180_000L
-
-        /** Reads further apart start the run again: three of the ready node's 10-second polls. */
-        const val GAP = 30_000L
 
         /** The netmap has loaded: Running needs one, Ovenlight saves none (ts_omit_cachenetmap), each map poll's first is whole, and Online says the node is in its poll. */
         fun isLoaded(status: TailnetStatus): Boolean = status.backendState == "Running" && status.selfNode?.online == true
