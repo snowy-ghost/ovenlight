@@ -61,6 +61,11 @@ const (
 	whoamiPath   = "/__ovenlight/whoami"
 )
 
+// nodeHeader names the app node, by its stable ID, that a phone's request is only for: a
+// notification's tap, whose path only the node its push key was made for may serve. Like
+// every Ovenlight-* header it stops here.
+const nodeHeader = "Ovenlight-Node"
+
 // identify asks the tailnet who is calling and decides their role for this app.
 func (n *appNode) identify(r *http.Request) (caller, bool) {
 	c, ok := n.whois(r)
@@ -191,6 +196,11 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case c.Role == RoleDenied:
 		textError(rec, http.StatusForbidden, codeOwnerOnly, "This app is private to its owner.")
+		return
+	}
+	// An own ID not known yet names no node.
+	if node, ok := r.Header[nodeHeader]; ok && (len(node) != 1 || node[0] == "" || node[0] != n.deviceID()) {
+		textError(rec, http.StatusConflict, codeOtherNode, "This request is for another app node.")
 		return
 	}
 

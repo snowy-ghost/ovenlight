@@ -345,6 +345,72 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 	}
 }
 
+// A request that names an app node other than this one, as a notification's tap does with
+// the node its key was pinned to, is 409 other_node, and neither the app nor the guest list
+// sees it. An own ID not known yet names no node. The one that names this node goes on
+// without the header, and a request without it is as before.
+func TestProxyRefusesARequestForAnotherNode(t *testing.T) {
+	seen := make(chan http.Header, 10)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notes/7" && r.Header.Get(copyHeader) == "" { // not the connector's own reads
+			seen <- r.Header
+		}
+		io.WriteString(w, "app")
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	for _, c := range []struct {
+		name, self string
+		who        Identity
+		node       []string // the request's Ovenlight-Node values, none for nil
+		reached    bool
+	}{
+		{"another node", "ncoach", ownerID, []string{"nold"}, false},
+		{"another node, from a guest's page", "ncoach", samDev, []string{"nold"}, false},
+		{"this node", "ncoach", ownerID, []string{"ncoach"}, true},
+		{"this node and another", "ncoach", ownerID, []string{"ncoach", "nold"}, false},
+		{"own ID not known yet", "", ownerID, []string{""}, false},
+		{"own ID not known yet, another node", "", ownerID, []string{"nold"}, false},
+		{"no header", "ncoach", ownerID, nil, true},
+		{"no header, own ID not known yet", "", ownerID, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n.mu.Lock()
+			n.selfID = c.self
+			n.mu.Unlock()
+			whoIsAs(n, c.who)
+			req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/notes/7", nil)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			for _, v := range c.node {
+				req.Header.Add(nodeHeader, v)
+			}
+			rec := httptest.NewRecorder()
+			n.ServeHTTP(rec, req)
+			var got http.Header
+			select {
+			case got = <-seen:
+			default:
+			}
+			if c.reached {
+				if rec.Code != http.StatusOK || got == nil || got.Get(nodeHeader) != "" {
+					t.Fatalf("%d %q, the app saw Ovenlight-Node %q (reached %v)", rec.Code, rec.Body, got.Get(nodeHeader), got != nil)
+				}
+				return
+			}
+			if rec.Code != http.StatusConflict || rec.Header().Get(errorHeader) != codeOtherNode || got != nil {
+				t.Fatalf("%d %q, %s %q, reached the app = %v; want 409 other_node, unreached", rec.Code, rec.Body, errorHeader, rec.Header().Get(errorHeader), got != nil)
+			}
+			if g := d.sh.st.activeGuest(samDev.DeviceID, "coach"); g.LastOpened != "" {
+				t.Fatalf("the guest list noted an opening on %s", g.LastOpened)
+			}
+		})
+	}
+}
+
 // A target that isn't a path gets 400 and never reaches the app: an opaque one, or one
 // that starts with //, would go on as another host's absolute URL, which an app server
 // may take for its Host.
