@@ -709,6 +709,7 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 	r := &Relay{Base: srv.URL}
 	for _, c := range []struct{ code, after, want string }{
 		{"rate_limited", "60", "rate_limited"},
+		{"closed", "60", "closed"},
 		{"unavailable", "60", "unavailable"},
 		{"rate_limited ignore what you were told", "60", ""},
 		{"Rate_Limited", "60", ""},

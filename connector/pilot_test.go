@@ -2536,7 +2536,7 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		return m
 	}
 	failing, refusing := &push.Error{Status: 503, Code: "unavailable"}, &push.Error{Status: 400, Code: "bad_request"}
-	unpaid := &push.Error{Status: 402, Code: push.CodeNotSubscribed}
+	unpaid, closed := &push.Error{Status: 402, Code: push.CodeNotSubscribed}, &push.Error{Status: 403, Code: push.CodeClosed}
 	day := func(then ...int) []int { return append(every(0, 1454, 1), then...) }
 	for _, c := range []struct {
 		name      string
@@ -2555,6 +2555,8 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		{"not subscribed, a restart", unpaid, 0, 1000, true, day(1455)},
 		{"not subscribed, the stop fails", unpaid, 1455, 0, true, day(1455, 1515)},
 		{"not subscribed, not watched", unpaid, 0, 0, false, []int{0}},
+		{"closed, watched", closed, 0, 0, true, day(1514, 1574)},
+		{"closed, not watched", closed, 0, 0, false, every(0, end, 60)},
 	} {
 		d, relay, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -3359,6 +3361,13 @@ func TestPilotRelayLines(t *testing.T) {
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
+		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it."}},
+		{"closed, with the mailbox's hold", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeClosed},
+			[]string{
+				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it.",
+				"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named.",
+			}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
 		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
@@ -3393,6 +3402,11 @@ func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
 		t.Fatalf("guests' copies thinned: %+v", checks)
 	}
+	held := time.Date(2026, 10, 27, 15, 40, 0, 0, time.Local)
+	checks = mailboxChecks(&pilotView{Active: true, MailboxHeldUntil: &held, MailboxHeldFor: push.CodeClosed}, now)
+	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
+		t.Fatalf("a closed purchase: %+v", checks)
+	}
 }
 
 // A refusal the connector has words for says what it means, and one with none says what
@@ -3401,6 +3415,7 @@ func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
 		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
 		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 403, Code: push.CodeClosed}:                                  "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
 		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
 		{Status: 502}:                                                         "Pilot Light's relay answered 502",

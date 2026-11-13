@@ -284,6 +284,43 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	}
 }
 
+// A purchase support closed to all but the computers it named refuses this one 403 closed.
+// Unlike a 402 it leaves the purchase standing: the view stays active and says why, notify
+// says what the owner does, the mailbox holds for an hour as for any refusal of this
+// computer, and once support names it everything goes again with no phone handing anything on.
+func TestMailboxThroughAClosedPurchase(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeClosed})
+	d.mailboxRound()
+	_, err := d.notify(t.Context(), "coach", nil, true, "Closed", "", "")
+	if ne := (*notifyError)(nil); !errors.As(err, &ne) || !strings.HasPrefix(ne.Error(), "Support closed this Pilot Light purchase") {
+		t.Fatalf("notify: %v", err)
+	}
+	if v := d.pilotView(); !v.Active || v.Refused || v.LastRefusal != push.CodeClosed || v.MailboxHeldFor != push.CodeClosed {
+		t.Fatalf("the view: %+v", v)
+	}
+	clock.add(59 * time.Minute)
+	d.mailboxRound()
+	if got := len(relay.calls("/v1/box/index")); got != 1 {
+		t.Fatalf("indexes within the hour: %d", got)
+	}
+
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if relay.object(slotOf(t, phone)) == nil {
+		t.Fatal("nothing went up an hour on, once support named this computer")
+	}
+	if v := d.pilotView(); !v.Active || v.MailboxHeldUntil != nil {
+		t.Errorf("the view once the relay took it again: %+v", v)
+	}
+}
+
 // The view says what the relay last said, the one record of a computer whose requests it
 // refuses while active stays true: when it last took a check-in, its last refusal, and
 // the mailbox's hold.

@@ -303,6 +303,7 @@ func upperFirst(s string) string {
 // lines. relayRefusal words its errors from the same facts.
 var relayReasons = map[string]string{
 	push.CodeTooManyConnectors: "this purchase is " + connectorLimit,
+	push.CodeClosed:            "support closed this purchase to all but the computers it named",
 	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
 	push.CodeRateLimited:       "it asked for a pause",
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
@@ -310,6 +311,11 @@ var relayReasons = map[string]string{
 
 // connectorLimit is the relay's limit on the computers one purchase covers.
 const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
+
+// closedFix is what the owner does about a purchase support closed (push.CodeClosed):
+// support names a connector by the ID its state keeps.
+const closedFix = "To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. " +
+	"Pilot Light starts again on its own once support adds it."
 
 // clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
 // today at now.
@@ -349,6 +355,8 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 		return fmt.Sprintf("Your copies and guests' stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts.", day), fewer
 	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
 		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts.", clockAt(*v.MailboxHeldUntil, now)), fewer
+	case v.MailboxHeldUntil != nil && v.MailboxHeldFor == push.CodeClosed:
+		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), relayReasons[push.CodeClosed]), closedFix
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
 	case v.Copies == copiesThinned:
@@ -365,7 +373,8 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 		return nil
 	}
 	var lines []string
-	if line, fix := mailboxLine(v, now); line != "" {
+	line, fix := mailboxLine(v, now)
+	if line != "" {
 		lines = append(lines, strings.TrimSpace(line+" "+fix))
 	}
 	if v.LastRefusal != "" && v.LastRefusalAt != nil {
@@ -373,7 +382,11 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
-		lines = append(lines, fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why))
+		refused := fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why)
+		if v.LastRefusal == push.CodeClosed && fix != closedFix {
+			refused += " " + closedFix // said once, by the mailbox's line when it holds for the same
+		}
+		lines = append(lines, refused)
 	}
 	if v.CheckedIn != nil {
 		lines = append(lines, fmt.Sprintf("Pilot Light's relay last took a sleep-alert check-in at %s.", clockAt(*v.CheckedIn, now)))
