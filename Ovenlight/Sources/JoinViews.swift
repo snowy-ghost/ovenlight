@@ -211,7 +211,7 @@ private struct JoinInviteView: View {
     }
 
     var body: some View {
-        let phase = guests.phases[invite.invite]
+        let phase = guests.phase(for: invite)
         // One layout that scrolls when it doesn't fit, so the keyboard coming up never swaps
         // the name field for another one and drops its focus.
         GeometryReader { geo in
@@ -222,10 +222,10 @@ private struct JoinInviteView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
         .onAppear {
-            guests.shownJoins.insert(invite.invite)
+            guests.shownJoins.insert(.init(invite))
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
         }
-        .onDisappear { guests.shownJoins.remove(invite.invite) }
+        .onDisappear { guests.shownJoins.remove(.init(invite)) }
         // The join landing while the sheet shows opens the app. One already joined when the
         // sheet came up keeps its Open button.
         .onChange(of: phase) { old, new in
@@ -301,7 +301,7 @@ private struct JoinInviteView: View {
                 detail(ConnectionCopy.nameTaken(taken))
                 nameField
             // The copy's line waits for the computer, where a locked-out phone waits to be signed.
-            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite.invite) != nil:
+            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):
@@ -374,23 +374,23 @@ private struct JoinInviteView: View {
                 }
             case (.failed(let error), _) where error.isRetryable:
                 // A starter copy opens while the claim waits for the computer.
-                if let starter = guests.starterApp(for: invite.invite) {
+                if let starter = guests.starterApp(for: invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
-                    Button { Task { await guests.retry(invite.invite) } } label: { Text("Try Again").minimumHitArea() }
+                    Button { Task { await guests.retry(invite) } } label: { Text("Try Again").minimumHitArea() }
                 } else {
-                    primary("Try Again") { Task { await guests.retry(invite.invite) } }
+                    primary("Try Again") { Task { await guests.retry(invite) } }
                 }
-                Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (.failed, _), (nil, .refused):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
-                if let starter = guests.starterApp(for: invite.invite) {
+                if let starter = guests.starterApp(for: invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
                 }
             case (.nameTaken, _):
                 primary("Join", action: join)
                     .disabled(InviteLink.guestName(name) == nil)
-                Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
                     .disabled(invite.isGroup && InviteLink.guestName(name) == nil)
@@ -411,8 +411,8 @@ private struct JoinInviteView: View {
     private func join() {
         let typed = InviteLink.guestName(name)
         guard !invite.isGroup || typed != nil else { return }
-        if case .nameTaken = guests.phases[invite.invite], let typed {
-            Task { await guests.rename(invite.invite, to: typed) }
+        if case .nameTaken = guests.phase(for: invite), let typed {
+            Task { await guests.rename(invite, to: typed) }
         } else {
             Task { await guests.accept(invite, name: invite.isGroup ? typed : nil) }
         }
@@ -560,7 +560,7 @@ struct PendingInvitesBanner: View {
                 Text(status(invite)).font(.footnote)
             }
             Spacer(minLength: 8)
-            switch guests.phases[invite.invite] {
+            switch guests.phase(for: invite) {
             case .failed, .nameTaken:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
             default:
@@ -572,18 +572,18 @@ struct PendingInvitesBanner: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         // Why a join stopped, as it shows. The join's own screen says it while it shows.
-        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(.init(invite)))
     }
 
     /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it. A relaunch
     /// brings it back on the row with no alert, and it isn't said again.
     private func said(_ invite: InviteLink) -> String? {
-        if case .nameTaken? = guests.phases[invite.invite] { return nil }
+        if case .nameTaken? = guests.phase(for: invite) { return nil }
         return stopReason(invite)
     }
 
     private func stopReason(_ invite: InviteLink) -> String? {
-        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
+        guests.phase(for: invite)?.stopReason(owner: invite.owner, app: invite.name)
     }
 
     private func status(_ invite: InviteLink) -> String {

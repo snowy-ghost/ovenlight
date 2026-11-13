@@ -2759,14 +2759,14 @@ final class MembershipStoreLoadTests: XCTestCase {
         }
         let first = invite("notes", to: "Sam"), trial = invite("box", to: "", trial: true), later = invite("chores", to: "Sam")
         await guests.accept(first)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first))
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, false)
         await guests.accept(trial)
-        XCTAssertEqual(guests.membershipID(for: trial.invite), membershipID, "the same network's membership")
+        XCTAssertEqual(guests.membershipID(for: trial), membershipID, "the same network's membership")
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the trial invite didn't mark it")
         await guests.accept(later)
         XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the plain invite cleared the mark")
-        for invite in [first, trial, later] { await guests.cancel(invite.invite) }
+        for invite in [first, trial, later] { await guests.cancel(invite) }
         await NodeManager.shared.removeGuest(membershipID)
     }
 

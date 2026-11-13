@@ -189,14 +189,21 @@ struct InviteLink: Codable, Equatable, Hashable {
         return try parse(url, allowLocalHTTP: allowLocalHTTP)
     }
 
-    /// A display label: trimmed, without control characters, on one line, at most 64 characters.
-    /// A character can carry any number of combining marks, so only 16 scalars a character are read.
+    /// A display label: trimmed, without control characters, on one line, at most 64 characters,
+    /// and nil unless one shows, as for a typed name (`isVisibleInName`). A character can carry
+    /// any number of combining marks, so only 16 scalars a character are kept.
     static func label(_ text: String?) -> String? {
         guard let text else { return nil }
         let visible = text.unicodeScalars.lazy.filter { !isHidden($0) }
             .map { [.lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? " " : $0 }.prefix(maxLabel * 16)
         let cleaned = String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : String(cleaned.prefix(maxLabel))
+        var kept = String.UnicodeScalarView()
+        for character in cleaned.prefix(maxLabel) {
+            kept.append(contentsOf: character.unicodeScalars.prefix(16))
+            // Cut short, a character can end in a joiner that would take in the next one.
+            if character.unicodeScalars.count > 16 { break }
+        }
+        return kept.contains(where: isVisibleInName) ? String(kept) : nil
     }
 
     /// A name typed for the connector, for a person, a group link or a group invite's guest,
