@@ -163,6 +163,21 @@ class PageSheetsTests {
         assertEquals(listOf(true, false), answers)
     }
 
+    /** Android only: below 12, another app's window over the question's words but away from Allow drops the tap too, since it could hide what Allow allows. */
+    @Test
+    @Config(sdk = [30])
+    fun testAllowDropsATapWithAnOverlayElsewhereOnAndroid11() {
+        val answers = mutableListOf<Boolean>()
+        val window = showPrompt { PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }) }
+        composeRule.focus(window(), true)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        composeRule.tap(window(), "Allow", obscured = true, overlay = MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertEquals("a tap with an overlay elsewhere doesn't allow", emptyList<Boolean>(), answers)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.tap(window(), "Allow", obscured = false)
+        assertEquals(listOf(true), answers)
+    }
+
     /** A tap outside the capture question, where a double tap's second can land, leaves it up and unanswered. */
     @Test
     fun testATapOutsideTheCaptureQuestionLeavesItUp() {
@@ -238,8 +253,12 @@ internal fun ComposeTestRule.focus(window: View, focused: Boolean) {
     waitForIdle()
 }
 
-/** A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's overlay when [obscured]. */
-internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean) {
+/**
+ * A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's
+ * overlay when [obscured], or with one elsewhere on the screen when [overlay] is
+ * FLAG_WINDOW_IS_PARTIALLY_OBSCURED.
+ */
+internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean, overlay: Int = MotionEvent.FLAG_WINDOW_IS_OBSCURED) {
     val at = onNodeWithText(label).fetchSemanticsNode().boundsInWindow.center
     val start = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -247,7 +266,7 @@ internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean) {
         val coords = MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f }
         val event = MotionEvent.obtain(
             start, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
-            InputDevice.SOURCE_TOUCHSCREEN, if (obscured) MotionEvent.FLAG_WINDOW_IS_OBSCURED else 0,
+            InputDevice.SOURCE_TOUCHSCREEN, if (obscured) overlay else 0,
         )
         runOnUiThread { root.dispatchTouchEvent(event) }
         event.recycle()

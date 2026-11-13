@@ -1192,13 +1192,18 @@ internal fun rememberGoAhead(prompt: Any): () -> Boolean {
 /**
  * A prompt's go-ahead, which below Android 12, where its window takes taps through another
  * app's overlay (see [GuardedFromOverlays]), drops such a tap and says why, as Android's own
- * permission prompts did. Everything else on the screen still takes taps under a screen dimmer.
+ * permission prompts did, and a tap while another app's window covers any part of the screen
+ * ([OVERLAID]), which could hide the words above the button. Everything else on the screen
+ * still takes taps under a screen dimmer.
  */
 @Composable
 internal fun UnobscuredButton(label: String, onClick: () -> Unit) {
     val guard = rememberOverlayGuard()
     TextButton(onClick = guard.tap(onClick), modifier = guard.modifier) { Text(label) }
 }
+
+/** A touch through another app's window, or with one over another part of the screen. */
+private const val OVERLAID = MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
 
 /** What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, and its click through [tap]. */
 internal class OverlayGuard(private val context: Context) {
@@ -1209,7 +1214,7 @@ internal class OverlayGuard(private val context: Context) {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press) {
-                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 } == true
+                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and OVERLAID != 0 } == true
                 }
             }
         }
