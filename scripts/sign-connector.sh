@@ -75,14 +75,23 @@ done
 version=
 case "$mode" in release | promote | pull) version="${1:?$usage}" ;; esac
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck disable=SC2034 # the lib reads it
-air=1
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+# The lib reads it, here and in the check build's release-connector.sh, so both read this
+# Air's history.
+export air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
 # shown: only printable ASCII, tab and newline reach the terminal, so no byte from a commit or the mini moves its cursor.
 shown() { LC_ALL=C /usr/bin/tr -c '\n\t -~' '?'; }
 refuse() { echo "$*" | shown >&2; exit 1; }
+# frommini <command>...: runs a command that reaches the mini, whose stderr, which the mini's
+# shell can write anything to, reaches the terminal only as printable text.
+frommini() {
+  local s=0
+  "$@" 2> "$tmp/mini.err" || s=$?
+  shown < "$tmp/mini.err" >&2
+  return $s
+}
 # A dry run's Go is in its folder, after the system's, so it stands in for none of their tools,
 # and so are its Command Line Tools, which xcrun knows by their folder's name.
 if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" clt="$dry/${clt##*/}" DEVELOPER_DIR="$dry/${DEVELOPER_DIR##*/}"; fi
@@ -156,7 +165,12 @@ written() {
 
 # This clone runs only what its owner has seen: origin's master, once he has read what changes
 # in what runs or is trusted here and typed yes. Only a pull that can't reach origin skips the
-# question, and it runs the scripts already here.
+# question, and it runs the scripts already here. In every account, $clone is a link to a
+# tree in $trees, and a yes checks the commit out into a new tree, checks it, and moves the
+# link there in one rename, so the link names only a tree checked whole.
+c="$(cd "$clone" 2> /dev/null && pwd -P)" || refuse "signing runs from $clone, which isn't there: the Air guide's setup makes it"
+[ "$root" = "$c" ] || refuse "signing runs from $clone, and this copy of the script is in $root: cd $clone, then run it"
+[ "${root%/*}" = "$trees" ] || refuse "$clone leads to $root, which isn't a tree in $trees: the Air guide's setup makes one"
 here="$(/usr/bin/git -C "$root" rev-parse HEAD)"
 if /usr/bin/git -C "$root" fetch -q origin master; then
   there="$(/usr/bin/git -C "$root" rev-parse FETCH_HEAD)"
@@ -167,12 +181,12 @@ elif [ "$mode" = pull ]; then
 else
   refuse "couldn't fetch origin's master"
 fi
-[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: put it right by hand"
+[ -z "$(/usr/bin/git -C "$root" status --porcelain --untracked-files=no)" ] || refuse "this clone has uncommitted changes: tell the lead"
 gated=(scripts/sign-connector.sh scripts/connector-release-lib.sh scripts/release-connector.sh scripts/third-party-notices.sh
-  connector/go.mod docs/allowed_signers connector/release_keys)
+  scripts/release-key-setup.sh connector/go.mod docs/allowed_signers connector/release_keys)
 if [ "$here" != "$there" ]; then
   /usr/bin/git -C "$root" merge-base --is-ancestor "$here" "$there" ||
-    refuse "this clone's HEAD, $here, isn't on origin's master: put it right by hand"
+    refuse "this clone's HEAD, $here, isn't on origin's master: tell the lead"
   f="$(/usr/bin/git -C "$root" ls-tree "$there" -- "${gated[@]}" | /usr/bin/awk '$1 != "100644" && $1 != "100755" { print $4; exit }')"
   [ -z "$f" ] || refuse "$f at $there isn't a regular file, so no diff shows what it runs: put it right on master"
   for f in "${gated[@]}"; do
@@ -193,19 +207,25 @@ if [ "$here" != "$there" ]; then
   a=
   read -r a || true
   [ "$a" = yes ] || refuse "this clone stays at $here"
-  # A refused write goes back, and so does a merge that failed after writing some files, so no
-  # later run executes what git wrote.
-  wrong="git couldn't update this clone to $there"
-  if ! /usr/bin/git -C "$root" merge -q --ff-only "$there" || ! written "$root" "$there"; then
-    w="$wrong" wrong="git couldn't reset it"
-    { /usr/bin/git -C "$root" reset -q --hard "$here" && written "$root" "$here"; } ||
-      refuse "$w, and putting this clone back at $here didn't leave it as $here holds it either ($wrong), so nothing in this clone can be trusted now: don't run this script again, and tell the lead"
-    refuse "$w, so this clone is back at $here: find out why on this Air, then sign again"
+  # A run that moved the link while this one waited may be running from the tree it names.
+  [ "$root" = "$(cd "$clone" 2> /dev/null && pwd -P)" ] ||
+    refuse "another run moved $clone since this one began, so this clone stays at $here: cd $clone again, then run it"
+  # Every other entry in $trees goes, a link as itself and never what it names.
+  for f in "${trees:?}"/* "$trees"/.[!.]*; do
+    [ "$f" = "$root" ] || /bin/rm -r "$f" || refuse "couldn't remove $f, so this clone stays at $here"
+  done
+  /usr/bin/git -C "$root" worktree prune
+  wrong="git couldn't check out $there in $trees"
+  if ! /usr/bin/git -C "$root" worktree add -q --detach "$trees/$there" "$there" || ! written "$trees/$there" "$there"; then
+    [ "$trees/$there" = "$root" ] || [ ! -e "$trees/$there" ] || /bin/rm -r "${trees:?}/$there"
+    refuse "$wrong, so this clone stays at $here: find out why on this Air, then sign again"
   fi
-  # exec skips the EXIT trap, so this run's folder goes first. git writes each changed file
-  # anew, so this shell's open script is still the old one.
+  # mv -h renames the new link over the old in one rename(2), so the link names one whole tree
+  # or the other. exec skips the EXIT trap, so this run's folder goes first.
+  /bin/ln -s "$trees/$there" "$trees/.next"
+  /bin/mv -h "$trees/.next" "$clone"
   /bin/rm -r "${tmp:?}"
-  exec /bin/bash "$root/scripts/sign-connector.sh" "${args[@]}"
+  exec /bin/bash "$clone/scripts/sign-connector.sh" "${args[@]}"
 fi
 
 # fetchlive: latest.json, in $tmp/live.json.
@@ -226,7 +246,7 @@ send() {
     mkdir -p "$s/releases/$v"
     cp -f "$f" "$s/releases/$v/"
   done
-  "$rsync" -rcq "$s/releases/" "$minisync/releases/"
+  frommini "$rsync" -rcq "$s/releases/" "$minisync/releases/"
 }
 
 # books: in files, the books the mini needs: every index published and the newest signed,
@@ -384,7 +404,7 @@ trusted "$tmp/signer"
 # checked against the mini's. The mini's answer must be a number before any arithmetic,
 # since bash runs commands in an array subscript there.
 now="$(date +%s)"
-if [ -n "$dry" ]; then mini="$now"; else mini="$(ssh mini date +%s)"; fi
+if [ -n "$dry" ]; then mini="$now"; else mini="$(frommini ssh mini date +%s)"; fi
 [[ "$mini" =~ ^[0-9]+$ ]] || refuse "the mini's clock answered \"$mini\", not a number of seconds"
 [ "$now" -le $((mini + 3600)) ] || refuse "this clock is more than an hour ahead of the mini's"
 
@@ -544,7 +564,7 @@ couldn't build $commit to check the mini's build against"
   /usr/bin/awk '{ print $2 }' "$own/SHA256SUMS" > "$tmp/built"
   /usr/bin/cmp -s "$tmp/built" "$tmp/named" || refuse "the mini's SHA256SUMS doesn't name the archives this Air built of $commit:
 $(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s/^>/  extra/p')"
-  /usr/bin/scp -q "${got[@]}" "$b/"
+  frommini /usr/bin/scp -q "${got[@]}" "$b/"
   (cd "$b" && /usr/bin/shasum -a 256 "${names[@]}") > "$tmp/SHA256SUMS"
   /usr/bin/cmp -s "$tmp/SHA256SUMS" "$b/SHA256SUMS" || refuse "the archives copied from the mini don't match its SHA256SUMS"
   /bin/mkdir "$c"
@@ -601,7 +621,7 @@ case "$mode" in
 release)
   b="$tmp/build"
   mkdir "$b"
-  scp -q "$minirelease/SHA256SUMS" "$minirelease/index.json" "$minirelease/commit" "$b/"
+  frommini scp -q "$minirelease/SHA256SUMS" "$minirelease/index.json" "$minirelease/commit" "$b/"
   read -r commit tag < "$b/commit"
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || refuse "the build's commit file names $commit, not a commit's full hash"
   if [ -n "$dry" ]; then
@@ -622,6 +642,9 @@ release)
   fi
 
   git -C "$root" merge-base --is-ancestor "$commit" "$master" || refuse "$commit isn't on $master"
+  # A tag's id passes every check above, and the history and the tag would carry it.
+  [ "$(git -C "$root" rev-parse -q --verify "$commit^{commit}")" = "$commit" ] ||
+    refuse "the build's commit file names $commit, which isn't a commit: build again on the mini"
   git -C "$root" show "$commit:connector/release_keys" > "$b/release_keys"
   folderkeys "$b/release_keys" "connector/release_keys at $commit"
   # The paper key, the one ssh-ed25519 key, signs only the release that replaces it.
@@ -644,6 +667,9 @@ release)
   checkbuild
 
   echo "connector $version, built from $commit"
+  # The mini picks the commit, so one behind the head approved at the gate says so.
+  n="$(/usr/bin/git -C "$root" rev-list --count "$commit..HEAD")"
+  [ "$n" = 0 ] || echo "  $n commit$([ "$n" = 1 ] || echo s) behind master's head, $(/usr/bin/git -C "$root" rev-parse HEAD)"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /' | shown

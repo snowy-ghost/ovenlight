@@ -1341,6 +1341,17 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		if c := findCheck(t, restarted.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) {
 			t.Errorf("restart %q: %+v", tc.run, c)
 		}
+		if tc.id != "port-in-use" {
+			continue
+		}
+		// Over MCP, which runs no commands, stopping the other copy is the person's.
+		out, err := callTool("restart_app", json.RawMessage(`{"slug": "coach"}`), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := findCheck(t, out.(*restartResult).Problems, tc.id); c.Actor != actorPerson || strings.Contains(c.Fix, "pid") || !strings.Contains(c.Fix, "Ctrl-C") {
+			t.Errorf("restart_app %q: %+v", tc.run, c)
+		}
 	}
 	// This connector reports no command; status shows the config's.
 	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {

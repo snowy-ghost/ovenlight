@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1171,6 +1170,37 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 	whoIsAs(n, samDev)
 	if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest read Pilot Light: %d", rec.Code)
+	}
+}
+
+// ovenlight pilot-light gives the computer code once the owner has had Pilot Light, as
+// status shows it, on every run: never on a computer with no purchase.
+func TestPilotLightShowsTheComputerCode(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	state := serveCLI(t, d)
+	saved, err := os.ReadFile(pilotPath(d.stateDir)) // the commands read it where they reach the connector
+	if err != nil || os.WriteFile(pilotPath(state), saved, 0o600) != nil {
+		t.Fatal(err)
+	}
+	code := computerCode(d.pilot.st.Connector)
+	run := func() string {
+		t.Helper()
+		out, _, err := captureOutput(t, func() error { return cmdPilotLight([]string{"--config", d.configPath, "--state", state}) })
+		if err != nil || code == "" {
+			t.Fatalf("%v, code %q", err, code)
+		}
+		return out
+	}
+	if out := run(); strings.Contains(out, code) || strings.Contains(out, "Computer code:") {
+		t.Errorf("no purchase: %s", out)
+	}
+	if err := d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out := run(); strings.Count(out, code) != 1 || !strings.Contains(out, "\nComputer code: "+code+". Support asks for it to add this computer to a purchase.\n") {
+			t.Errorf("active: %s", out)
+		}
 	}
 }
 
@@ -3336,6 +3366,7 @@ func TestPilotRelayLines(t *testing.T) {
 	}
 	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
 	dayEnd := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // as this computer's clock says 00:00 UTC
+	dir, code := savedConnector(t)
 	for _, c := range []struct {
 		name string
 		v    *pilotView
@@ -3359,6 +3390,13 @@ func TestPilotRelayLines(t *testing.T) {
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
+		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it."}},
+		{"closed, with the mailbox's hold", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeClosed},
+			[]string{
+				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it.",
+				"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named.",
+			}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
 		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
@@ -3376,22 +3414,80 @@ func TestPilotRelayLines(t *testing.T) {
 				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
 			}},
 	} {
-		if got := pilotRelayLines(c.v, now); !slices.Equal(got, c.want) {
+		got := pilotRelayLines(c.v, now, dir)
+		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: pilotRelayLines = %q, want %q", c.name, got, c.want)
 		}
+		if strings.Contains(strings.Join(got, " "), "pilot-light.json") {
+			t.Errorf("%s: the words send the owner into the file that holds the proof: %q", c.name, got)
+		}
 	}
+
+	// With no connector ID saved, or one that isn't one, the line still says what to send.
+	closed := &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)}
+	want := "Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. " +
+		"To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt, and say this computer shows no code. " +
+		"Pilot Light starts again on its own once support adds it."
+	for _, saved := range []string{"", `{"connector": "c1"}`, `{"connector": "q83vEjRWeJCrze8SNFZ4kB"}`, "{"} {
+		dir := t.TempDir()
+		if saved != "" {
+			if err := os.WriteFile(pilotPath(dir), []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := pilotRelayLines(closed, now, dir); !slices.Equal(got, []string{want}) {
+			t.Errorf("saved %q: %q", saved, got)
+		}
+	}
+}
+
+// A computer code is the relay's: these vectors are the relay's test's, word for word. An
+// ID base64url wouldn't write, a non-zero last bit among them, has none.
+func TestComputerCode(t *testing.T) {
+	for id, want := range map[string]string{
+		"AAAAAAAAAAAAAAAAAAAAAA": "ae2a-bc68-ccda-3440-9116",
+		"q83vEjRWeJCrze8SNFZ4kA": "2f2f-2baf-bb93-e395-b346",
+		"q83vEjRWeJCrze8SNFZ4kB": "",
+		"q83vEjRWeJCrze8SNFZ4":   "",
+		"":                       "",
+	} {
+		if got := computerCode(id); got != want {
+			t.Errorf("computerCode(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// savedConnector is a state folder whose Pilot Light state is saved, and the computer code
+// of the connector ID saved there.
+func savedConnector(t *testing.T) (dir, code string) {
+	t.Helper()
+	dir = t.TempDir()
+	p, err := openPilot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code = computerCode(p.st.Connector); code == "" {
+		t.Fatalf("no computer code for the saved ID %q", p.st.Connector)
+	}
+	return dir, code
 }
 
 // Doctor warns of a paused mailbox, or guests' copies paced, in status's words.
 func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
-	if checks := mailboxChecks(&pilotView{Active: true}, now); checks != nil {
+	dir, code := savedConnector(t)
+	if checks := mailboxChecks(&pilotView{Active: true}, now, dir); checks != nil {
 		t.Fatalf("nothing held: %+v", checks)
 	}
-	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now)
-	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now)
+	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now, dir)
+	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now, dir)
 	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
 		t.Fatalf("guests' copies thinned: %+v", checks)
+	}
+	held := time.Date(2026, 10, 27, 15, 40, 0, 0, time.Local)
+	checks = mailboxChecks(&pilotView{Active: true, MailboxHeldUntil: &held, MailboxHeldFor: push.CodeClosed}, now, dir)
+	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, "+code+". Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
+		t.Fatalf("a closed purchase: %+v", checks)
 	}
 }
 
@@ -3401,6 +3497,7 @@ func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
 		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
 		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 403, Code: push.CodeClosed}:                                  "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
 		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
 		{Status: 502}:                                                         "Pilot Light's relay answered 502",
@@ -4138,14 +4235,7 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 // netstackProcessors counts the gVisor TCP processor goroutines running, one set per
 // tsnet netstack that hasn't been closed.
 func netstackProcessors() int {
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Count(string(buf[:n]), "tcpip/transport/tcp.(*processor).start")
-		}
-		buf = make([]byte, 2*len(buf))
-	}
+	return strings.Count(goroutineStacks(), "tcpip/transport/tcp.(*processor).start")
 }
 
 // A node that fails to start after tsnet made its netstack closes it, so a reload that

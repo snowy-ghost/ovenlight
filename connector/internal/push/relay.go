@@ -58,6 +58,7 @@ const (
 const (
 	CodeNotSubscribed     = "not_subscribed"
 	CodeTooManyConnectors = "too_many_connectors"
+	CodeClosed            = "closed" // support closed the purchase to every connector but those it named
 	CodeRateLimited       = "rate_limited"
 	CodeStale             = "stale"
 	CodeOverQuota         = "over_quota"
@@ -67,7 +68,7 @@ const (
 )
 
 // relayCodes are every code the relay sends: those above, and those the connector only shows.
-var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
+var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeClosed, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
 	"bad_request", "not_found", "unavailable"}
 
 // Error is the relay's refusal.

@@ -294,6 +294,13 @@ func TestCheckFolderOf(t *testing.T) {
 			t.Errorf("%s: %v, want %s", sddl, err, want)
 		}
 	}
+	// No access list at all lets anyone do anything.
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckFolderOf(dir, -1); err == nil || err.Error() != dir+" has no access list, so anyone can write into it" || !errors.Is(err, ErrNotPrivate) {
+		t.Errorf("no access list: %v", err)
+	}
 	// Its owner can give themselves write at any time, so a folder another account owns is
 	// refused whatever its access list says.
 	t.Run("another account's", func(t *testing.T) {
