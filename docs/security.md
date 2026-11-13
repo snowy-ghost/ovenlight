@@ -34,28 +34,28 @@ Ovenlight is built so that:
   ([Update](connector.md#update) has what that means).
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
-included, can do what you can. On Windows, that includes administrator rights ([On the
-computer](#on-the-computer)). An app a sandboxed agent writes is no exception: the
-connector runs an app's code as you, outside any sandbox. Run the connector as root only
-from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by `sudo`,
-or by `su` without `-`, can keep another account's environment (a Mac's `sudo` keeps its
-HOME), so that account may already control what runs there. A tailnet admin can change
-the policy (the connector warns: [Later changes](#later-changes)), and an app that
+included, can do what you can. On Windows, that includes administrator rights
+([On the computer](#on-the-computer)). An app a sandboxed agent writes is no exception:
+the connector runs an app's code as you, outside any sandbox. Run the connector as root
+only from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by
+`sudo`, or by `su` without `-`, can keep another account's environment (a Mac's `sudo`
+keeps its HOME), so that account may already control what runs there. A tailnet admin can
+change the policy (the connector warns: [Later changes](#later-changes)), and an app that
 listens on a LAN address can be reached around the connector. The computer's other
 accounts can reach an app on `127.0.0.1` directly too, and while an app is down, one can
 listen on its port and get the requests the connector forwards there, identity headers
 included. One that can change an app's folder, or a tool it runs, can change the code the
 connector runs as you (on Windows, a folder made at a drive root, such as `C:\dev`, is
 one every account can change). An app's folder is only as private as the folders above
-it: `ovenlight new` refuses a link at the folder's name and a folder another account owns
-or can write into, and on Windows such a parent too, but nothing checks a folder you
-publish with `ovenlight publish`, or a folder or parent that changes later. So the
-computer's other accounts must belong to people you trust, and any service running under
-an account of its own, such as a database server, must be one you trust.
-And every device signed in to Tailscale as you, such as a server you keep on or a NAS,
-reaches your apps as you, along with everything on it: its other accounts and its
-containers included. Their other accounts must belong to people you trust too, and run
-only containers you trust on those devices.
+it. `ovenlight new` refuses an app folder, or the nearest folder above it, that another
+account could change ([On the computer](#on-the-computer) has each check and what it
+misses), but nothing checks a folder you publish with `ovenlight publish`, or a folder or
+parent that changes later. So the computer's other accounts must belong to people you
+trust, and any service running under an account of its own, such as a database server,
+must be one you trust. And every device signed in to Tailscale as you, such as a server
+you keep on or a NAS, reaches your apps as you, along with everything on it: its other
+accounts and its containers included. Their other accounts must belong to people you
+trust too, and run only containers you trust on those devices.
 
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
@@ -602,10 +602,15 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
   in a tailnet shared with other admins, any of them could collect the proof, along with
   the push address, grant and sleep alert settings the phone sends with it. The relay
-  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. The
-  relay asks the store about a purchase that counts once a week, and again after the
-  store notifies it of a change. So a refund ends Pilot Light within about an hour of the
-  store's notice while a connector is in use, and within a week if no notice comes.
+  limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
+  phone a message reaches counts once, across all of the owner's apps and computers, a
+  sleep alert's all-clear included. So that no one app takes the whole day, each
+  connector holds each of its apps to 1,000 phones in any 24 hours
+  ([app-contract.md](app-contract.md#notifications)), counted in memory, so a restart
+  starts the count again. The relay asks the store about a purchase that counts once a
+  week, and again after the store notifies it of a change. So a refund ends Pilot Light
+  within about an hour of the store's notice while a connector is in use, and within a
+  week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
@@ -782,16 +787,16 @@ policy backups and the control socket. Other accounts on the computer, apart fro
 administrators, can't read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
-  service runs the connector with umask 077. Each time the connector starts, it takes any
-  access group or others have off its state directory, and logs
-  `made <dir> yours alone (mode was <mode>)`. The apps the connector starts inherit its
-  umask, so the files they create are readable only by your account too, unless an app
-  sets other permissions itself. A connector you start in a terminal, and its apps, keep
-  that terminal's umask. The modes keep out the computer's other accounts, not programs
-  running as you, and the control socket answers any process of yours. So only a coding
-  agent's sandbox can keep its commands from reading the API credential and node keys or
-  using the socket: its policy has to keep them out of the app list's folder and the
-  state directory, where the socket is.
+  service runs the connector with umask 077. Each time the connector starts, and before
+  an update swaps in a new release, it takes any access group or others have off its
+  state directory, and logs `made <dir> yours alone (mode was <mode>)`. The apps the
+  connector starts inherit its umask, so the files they create are readable only by your
+  account too, unless an app sets other permissions itself. A connector you start in a
+  terminal, and its apps, keep that terminal's umask. The modes keep out the computer's
+  other accounts, not programs running as you, and the control socket answers any process
+  of yours. So only a coding agent's sandbox can keep its commands from reading the API
+  credential and node keys or using the socket: its policy has to keep them out of the
+  app list's folder and the state directory, where the socket is.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
@@ -821,16 +826,34 @@ administrators, can't read them:
   to your folder. The connector, and every command that needs it, refuse a state
   directory another account owns or can write into, where a program could stand in for
   the connector. On macOS and Linux that check reads the folder's owner and mode bits,
-  not an access control list you add yourself, and a command refuses a widened folder of
-  yours until the connector next starts and narrows it. Some coding agents' sandboxes on
-  Windows run commands in an AppContainer or with a restricted token, so there the agent
-  runs `ovenlight` commands outside its sandbox, with your approval, as it does for other
-  commands that reach outside your project. Ovenlight's MCP server connects as usual
-  where the agent starts it outside its sandbox, as Claude Code and Codex do. VS Code's
-  agent sandbox, when it's on, starts local MCP servers inside it too, so there
-  Ovenlight's tools are refused. Either turn off `chat.agent.sandbox.mcpServers` (which
-  takes every local MCP server out of the sandbox) or run `ovenlight` in your own
-  terminal.
+  not an access control list you add yourself, so it means nothing on a volume mounted to
+  ignore ownership. A command refuses a widened folder of yours until the connector
+  narrows it, which it does as it starts and before an update swaps in a new release.
+  Some coding agents' sandboxes on Windows run commands in an AppContainer or with a
+  restricted token, so there the agent runs `ovenlight` commands outside its sandbox,
+  with your approval, as it does for other commands that reach outside your project.
+  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
+  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
+  servers inside it too, so there Ovenlight's tools are refused. Either turn off
+  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
+  or run `ovenlight` in your own terminal.
+
+`ovenlight new` also checks an app's folder before it writes a starter app. It refuses a
+link at the app folder's name and an app folder another account owns or can write into.
+It makes each missing folder on the way itself, and refuses one that another account made
+first. It also checks the nearest existing folder above the app's:
+
+- On macOS and Linux it refuses that folder when an account other than root owns it, or
+  others can write into it without the sticky bit, so `/tmp` and `/Users/Shared` pass. It
+  also refuses a link anywhere on the path that sits in a folder others can write into,
+  unless you or root own the link. These checks read owners and mode bits, not access
+  control lists, so they mean nothing on a volume mounted to ignore ownership.
+- On Windows it refuses that folder when another account owns it or can write into it,
+  and checks no other links or junctions on the path.
+- Above that folder, only the macOS and Linux link check applies, and on Windows nothing
+  is checked. A folder another account owns there, or a link or folder of yours inside a
+  folder others can write into without the sticky bit, passes, though another account
+  could rename or replace it.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
@@ -980,7 +1003,10 @@ config or the state.
 3. When the update's moment comes, it fetches the index again, and goes on only if it still
    names that release. So a computer that gets the pull at any point in the two days
    doesn't install the pulled release.
-4. It runs the new binary's `version` and requires the version the index names.
+4. It checks the state folder as a start does, making it yours alone first on macOS and
+   Linux, then runs the new binary's `version` and requires the version the index names.
+   A state folder others can still write into, or another account's, fails the update
+   there, with nothing swapped.
 5. It records a trial, keeps the running binary as `ovenlight.prev` (`ovenlight.prev.exe`
    on Windows), puts the new one in its place and exits. The service starts the new one.
 6. The new release has 10 minutes of time awake to serve every app that was serving before,

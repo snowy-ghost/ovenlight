@@ -339,7 +339,7 @@ Before any of the above, the connector answers with plain text and the code in
 
 | Status | Code | Text | When |
 | --- | --- | --- | --- |
-| 421 | `bad_request` | Use this app's tailnet name. | `Host` isn't the node's name |
+| 421 | `bad_request` | Use this node's tailnet name. | `Host` isn't the node's name |
 | 403 | `bad_request` | Cross-site requests are refused. | see [app-contract.md](app-contract.md#cross-site-requests) |
 | 403 | `unknown_caller` | Unknown caller. | WhoIs doesn't know the device yet |
 | 403 | `not_invited` | You're not invited to this app. | a device with the app's guest tag and no claim |
