@@ -686,8 +686,8 @@ class Router(
         }
     }
 
-    /** Whether the join screen shows the invite with this ID. */
-    fun showsInvite(id: String): Boolean = (sheet.value as? RootSheet.Join)?.request?.invite?.getOrNull()?.invite == id
+    /** Whether the join screen shows this invite. */
+    fun showsInvite(key: JoinKey): Boolean = (sheet.value as? RootSheet.Join)?.request?.invite?.getOrNull()?.let { JoinKey(it) } == key
 
     /** Shows a sheet, closing the open app first. */
     fun present(sheet: RootSheet) {

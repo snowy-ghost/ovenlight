@@ -1245,7 +1245,7 @@ class WebViewPoolTests {
             allowLocalHTTP = false,
         )
         runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
-        waitFor("joined") { onMain { pool.guests.phases.value[invite.invite] is JoinPhase.Joined } }
+        waitFor("joined") { onMain { pool.guests.phase(invite) is JoinPhase.Joined } }
         val app = onMain { registry.apps.single() }
         val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
@@ -1312,7 +1312,7 @@ class WebViewPoolTests {
             allowLocalHTTP = false,
         )
         runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
-        waitFor("joined") { onMain { pool.guests.phases.value[invite.invite] is JoinPhase.Joined } }
+        waitFor("joined") { onMain { pool.guests.phase(invite) is JoinPhase.Joined } }
         val app = onMain { registry.apps.single() }
         // The app's host has a claim pending, as a starter copy's does.
         claimed.set(false)

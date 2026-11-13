@@ -122,6 +122,15 @@ enum class JoinError {
     }
 }
 
+/**
+ * An invite's join: its ID within the network it joins, as a membership matches an invite
+ * ([Membership.matches]). The ID is the sender's to choose, so another network's link can carry it too.
+ */
+data class JoinKey(val control: String, val network: String, val invite: String) {
+    constructor(invite: InviteLink) : this(invite.control.toString(), invite.networkDomain, invite.invite)
+    constructor(invite: String, membership: Membership) : this(membership.controlURL.toString(), membership.networkDomain, invite)
+}
+
 /** Where accepting one invite is. */
 sealed class JoinPhase {
     data object Joining : JoinPhase()

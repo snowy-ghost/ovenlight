@@ -145,8 +145,8 @@ class JoinRequest(invite: Result<InviteLink>? = null) {
 
 /** What the join screen shows and what its buttons do, made from the model (see [JoinFlowView]), so tests can give it their own. */
 data class JoinState(
-    /** Invites being accepted this session, by invite ID. */
-    val phases: Map<String, JoinPhase> = emptyMap(),
+    /** Invites being accepted this session. */
+    val phases: Map<JoinKey, JoinPhase> = emptyMap(),
     /** What accepting an invite would do ([GuestManager.preflight]). */
     val preflight: (InviteLink) -> Preflight = { Preflight.Ready },
     val apps: List<WebApp> = emptyList(),
@@ -162,6 +162,8 @@ data class JoinState(
     /** What this phone is called in the invite's network ([GuestManager.knownName]). */
     val knownName: (InviteLink) -> String? = { null },
     val retry: (InviteLink) -> Unit = {},
+    /** The app the invite's starter copy added, while its claim waits ([GuestManager.starterApp]). */
+    val starterApp: (InviteLink) -> WebApp? = { null },
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
     val open: (WebApp) -> Unit = {},
@@ -191,12 +193,13 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             canScan = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) },
             // The join goes on in the model's scope when the screen closes; the launcher shows it.
             accept = { invite, name -> scope.launch { guests.accept(invite, name) } },
-            rename = { invite, name -> scope.launch { guests.rename(invite.invite, name) } },
+            rename = { invite, name -> scope.launch { guests.rename(invite, name) } },
             knownName = guests::knownName,
-            retry = { scope.launch { guests.retry(it.invite) } },
+            retry = { scope.launch { guests.retry(it) } },
+            starterApp = guests::starterApp,
             cancel = { invite, done ->
                 scope.launch {
-                    guests.cancel(invite.invite)
+                    guests.cancel(invite)
                     done()
                 }
             },
@@ -377,7 +380,7 @@ private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScr
 private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Joined, but the app went since (removed, or its access ended): the invite asks again.
-    val phase = state.phases[invite.invite]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
+    val phase = state.phases[JoinKey(invite)]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
     // Any app can send the link, so while the question asks, an overlay can't tap Join.
     if (phase == null || phase is JoinPhase.NameTaken) GuardedFromOverlays()
     val guard = rememberOverlayGuard()
@@ -389,10 +392,10 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
         ?: (preflight as? Preflight.AlreadyAdded)?.app
     val preview = remember(invite) { WebApp(name = invite.name, startURL = invite.appURL) }
     // The app this invite's starter copy added, which opens while the claim waits for the computer.
-    val starter = state.apps.firstOrNull { it.starterInvite == invite.invite }
+    val starter = state.starterApp(invite)
     val image = added?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
     // The name typed for a group invite, which starts as the one this phone has with its owner.
-    val name = rememberSaveable(invite.invite, saver = TextFieldState.Saver) {
+    val name = rememberSaveable(JoinKey(invite), saver = TextFieldState.Saver) {
         TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
     }
     val typed = InviteLink.guestName(name.text.toString())
@@ -770,13 +773,13 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
 
 /** Above the apps: invites still joining, or stopped by a failure. Tapping one reopens it in the join screen. */
 @Composable
-fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier) {
+fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<JoinKey, JoinPhase>, open: (InviteLink) -> Unit, modifier: Modifier = Modifier) {
     if (invites.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (invite in invites.distinctBy { it.invite }) {
-            key(invite.invite) {
-                val phase = phases[invite.invite]
+        for (invite in invites.distinctBy { JoinKey(it) }) {
+            key(JoinKey(invite)) {
+                val phase = phases[JoinKey(invite)]
                 val stopped = phase?.stopReason(invite.owner, invite.name)
                 val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
