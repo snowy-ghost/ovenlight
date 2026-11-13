@@ -137,6 +137,13 @@ func (h headscaleAPI) CreateAuthKey(ctx context.Context, r tsapi.KeyRequest) (ts
 	if k.Reusable != r.Reusable {
 		return tsapi.Key{}, fmt.Errorf("headscale made a key with reusable %v, asked for %v", k.Reusable, r.Reusable)
 	}
+	if k.Expiration.Seconds == 0 { // time.Unix would read it as 1970, an invite already over
+		problem := fmt.Sprintf("asked for a key that expires %v after it is made but got one with no expiry", r.Expiry)
+		if err := h.DeleteKey(ctx, k.ID.String()); err != nil {
+			return tsapi.Key{}, fmt.Errorf("headscale: %s, and couldn't delete it (%v)", problem, err)
+		}
+		return tsapi.Key{}, fmt.Errorf("headscale: %s; deleted it", problem)
+	}
 	return tsapi.Key{ID: k.ID.String(), Key: k.Key, Created: time.Now(), Expires: time.Unix(k.Expiration.Seconds, 0),
 		Tags: r.Tags, Reusable: r.Reusable, Preauthorized: true}, nil
 }

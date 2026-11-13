@@ -1461,6 +1461,25 @@ func TestFirstLoginKeySkips(t *testing.T) {
 	}
 }
 
+// A Headscale key with no expiration is refused and expired, rather than read as one that
+// ended in 1970.
+func TestHeadscaleKeyWithNoExpiryIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake headscale is a shell script")
+	}
+	dir := t.TempDir()
+	bin, calls := filepath.Join(dir, "headscale"), filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho \"$3 $4\" >> '" + calls + "'\n[ \"$4\" = create ] && echo '{\"id\": 7, \"key\": \"hskey-auth-x\", \"reusable\": false}'\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := headscaleAPI{bin: bin}.CreateAuthKey(t.Context(), tsapi.KeyRequest{Tags: []string{guestTag}, Expiry: inviteTTL})
+	got, _ := os.ReadFile(calls)
+	if err == nil || !strings.Contains(err.Error(), "no expiry; deleted it") || string(got) != "preauthkeys create\npreauthkeys expire\n" {
+		t.Errorf("err = %v, calls %q", err, got)
+	}
+}
+
 // lockNodes makes the node directory unwritable, so a new node fails to start.
 func lockNodes(t *testing.T, d *daemon) {
 	t.Helper()

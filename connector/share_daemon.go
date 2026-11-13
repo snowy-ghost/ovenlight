@@ -1397,7 +1397,7 @@ func policyFix(st *sharingState, risks []string) string {
 	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
 	if slices.Contains(risks, policy.NoRulesReason) {
 		fix = "In the Tailscale admin console (Access controls), add the rule a new tailnet starts with, " + policy.AllowAllGrant +
-			", and run `ovenlight setup-sharing`, which narrows it to your own devices. Or revoke every guest (`ovenlight revoke <name>`) and cancel their open invites (`ovenlight share --cancel <id>`). "
+			", and run `ovenlight setup-sharing`, which narrows it so your devices still reach each other and the people you share devices with keep their access, while guest devices get none of it. Or revoke every guest (`ovenlight revoke <name>`) and cancel their open invites (`ovenlight share --cancel <id>`). "
 		if len(risks) > 1 {
 			fix += "Make the change each other finding names. "
 		}
