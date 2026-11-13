@@ -480,7 +480,7 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 // An app log folder removed while the connector runs is made again by the next start of
 // the app, and takes the entry the folder above hands down: the supervisor judges it as
 // the connector's start does, so the app runs with its output not kept, and the refusal
-// is in the connector's log. Once the entry is gone the next start keeps it.
+// is in the connector's log, at that start and every one after it.
 func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
 	var logs lockedBuffer
 	log.SetOutput(&logs)
@@ -495,12 +495,17 @@ func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	addEntry(t, parent, "everyone allow add_file,delete_child,file_inherit,directory_inherit")
-	s.restart(app)
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
-	if want := "[coach] can't keep the app's output: " + logFolderAdvice(s.logDir, "write into", "another account could have the connector end your programs"); !strings.Contains(logs.String(), want) {
-		t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
-	}
-	if appLog(s, "coach") != "" {
-		t.Errorf("the app's output was kept in a refused folder: %q", appLog(s, "coach"))
+	// The first start makes the folder, and the second, as the refusal's advice runs it,
+	// finds it there: both refuse it.
+	want := "[coach] can't keep the app's output: " + logFolderAdvice(s.logDir, "write into", "another account could have the connector end your programs")
+	for start := 1; start <= 2; start++ {
+		s.restart(app)
+		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+		if got := strings.Count(logs.String(), want); got != start {
+			t.Errorf("start %d: the connector's log holds the refusal %d times:\n%s", start, got, logs.String())
+		}
+		if appLog(s, "coach") != "" {
+			t.Errorf("start %d: the app's output was kept in a refused folder: %q", start, appLog(s, "coach"))
+		}
 	}
 }

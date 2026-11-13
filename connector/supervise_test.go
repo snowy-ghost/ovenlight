@@ -1257,9 +1257,8 @@ func TestPlantedLogOfAnotherKindIsRefusedUnopened(t *testing.T) {
 	}
 }
 
-// An app log folder the supervisor makes anew, because it was removed while the connector
-// ran, is judged as the start judges it before an app prints into it. One that passes
-// keeps the output.
+// Each start of an app judges its log folder as the connector's start does, whether the
+// supervisor made it or found it: it can be remade between two starts.
 func TestSupervisorJudgesTheLogFolderItMakes(t *testing.T) {
 	s, _ := testSupervisors(t, quick)
 	if err := s.readyLogFolder(); err != nil {
@@ -1268,11 +1267,8 @@ func TestSupervisorJudgesTheLogFolderItMakes(t *testing.T) {
 	if err := os.Chmod(s.logDir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.readyLogFolder(); err != nil { // there already, so the start's to judge
-		t.Fatalf("a folder it found: %v", err)
-	}
-	if err := appLogFolderPrivate(s.logDir); err == nil || !strings.Contains(err.Error(), "another account could have the connector end your programs") {
-		t.Errorf("the judgment passes a folder others can write into: %v", err)
+	if err := s.readyLogFolder(); err == nil || !strings.Contains(err.Error(), "another account could have the connector end your programs") {
+		t.Errorf("a folder it found, which others can write into: %v", err)
 	}
 }
 

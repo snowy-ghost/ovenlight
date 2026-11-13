@@ -500,20 +500,15 @@ func (s *supervisors) start(app App) *supervisor {
 	return p
 }
 
-// readyLogFolder makes the app log folder, and judges it as the connector's start does
-// when it is the one that made it: what it inherits from the folder above could let others
-// write into it or read it, and apps print their secrets there. One already there is the
-// start's to have judged (readyStateFolder).
+// readyLogFolder makes the app log folder and judges it as the connector's start does, at
+// every start of an app: the folder can be removed and made again between two starts, by
+// this supervisor or by the owner, with what the folder above hands down letting others
+// write into it or read it, and apps print their secrets there.
 func (s *supervisors) readyLogFolder() error {
-	_, err := os.Stat(s.logDir)
-	made := errors.Is(err, fs.ErrNotExist)
 	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
 		return err
 	}
-	if made {
-		return appLogFolderPrivate(s.logDir)
-	}
-	return nil
+	return appLogFolderPrivate(s.logDir)
 }
 
 // keepWriting drops what the log can't take, so a full disk never stops the copy from the
