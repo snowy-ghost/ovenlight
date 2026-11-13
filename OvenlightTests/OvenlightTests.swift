@@ -237,6 +237,7 @@ final class NavigationPolicyTests: XCTestCase {
         for appHost in ["100.101.102.103", "localhost", "192.168.1.20", "app-x.example.com", "ts.net", "x.ts.net", "", "app-x.tail1234.ts.net.evil.com"] {
             XCTAssertFalse(opens("https://claude-y.tail1234.ts.net/mcp", from: appHost), appHost)
         }
+        XCTAssertFalse(opens("https://claude-y.tail1234.ts.net/mcp", from: "tail1234.ts.net"), "an app host with no node name")
         XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: "https://claude.ai/new?q=x")!, appHost: "100.101.102.103"),
                       "the composer, whatever the app's host")
         let now = Date.now

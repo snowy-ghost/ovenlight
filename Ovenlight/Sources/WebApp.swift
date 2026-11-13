@@ -332,11 +332,13 @@ enum NavigationPolicy {
         return isOnTailnet(String(box.dropFirst("https://".count).prefix { $0 != "/" }), of: appHost)
     }
 
-    /// Whether `host` is a node on the tailnet of `appHost`, itself under ts.net: it ends in a
-    /// dot and the app host's last three labels (`<tailnet>.ts.net`), compared in lowercase.
+    /// Whether `host` is a node on the tailnet of `appHost`, itself a node under ts.net
+    /// (`<node>.<tailnet>.ts.net`): it ends in a dot and the app host's last three labels,
+    /// compared in lowercase.
     static func isOnTailnet(_ host: String, of appHost: String) -> Bool {
-        let tailnet = Discovery.normalizedHost(appHost).split(separator: ".", omittingEmptySubsequences: false).suffix(3)
-        guard tailnet.count == 3, tailnet.last == "net", tailnet.dropLast().last == "ts", !tailnet.contains("") else { return false }
+        let labels = Discovery.normalizedHost(appHost).split(separator: ".", omittingEmptySubsequences: false)
+        let tailnet = labels.suffix(3)
+        guard labels.count >= 4, tailnet.last == "net", tailnet.dropLast().last == "ts", !labels.contains("") else { return false }
         return Discovery.normalizedHost(host).hasSuffix("." + tailnet.joined(separator: "."))
     }
 
