@@ -28,9 +28,11 @@ trap 'rm -r "$tmp"' EXIT
 # of the real one.
 date() { if [ "${1:-}" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); else /bin/date "$@"; fi; }
 # rsync fails while the scenario's folder holds a nosend file, as when the Air can't reach the
-# mini.
-rsync() { if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
-export -f date rsync
+# mini. It and scp write the folder's minierr to stderr, as the mini's shell could.
+minierr() { if [ -e "$OVENLIGHT_RELEASE_DRY/minierr" ]; then cat "$OVENLIGHT_RELEASE_DRY/minierr" >&2; fi; }
+rsync() { minierr; if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
+scp() { minierr; /usr/bin/scp "$@"; }
+export -f date minierr rsync scp
 # The Go a dry run's sign-connector.sh finds in the scenario's folder, as it does the Command
 # Line Tools, and the selected Xcode's app binary.
 gotool="$(command -v go)"
@@ -1817,6 +1819,20 @@ scenario_keysetup() {
     grep -qxF '+echo "key setup changed"' "$dry/log" || { cat "$dry/log" >&2; fail "the gate didn't show key setup's change"; }
     unchanged
   done
+}
+
+scenario_minierr() {
+  fresh minierr "what the mini writes to stderr through rsync and scp reaches the terminal only as printable text"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  printf '\033[8mthe mini hid what follows\n' > "$dry/minierr"
+  run sign air1 1.1.0
+  if grep -q $'\033' "$dry/log" || ! grep -qxF "?[8mthe mini hid what follows" "$dry/log"; then
+    cat -v "$dry/log" >&2
+    fail "an escape from the mini reached the terminal"
+  fi
+  pass "the mini's stderr came through as printable text"
 }
 
 scenario_offline() {
