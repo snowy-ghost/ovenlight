@@ -233,7 +233,7 @@ something a copy can't keep, and still does 10 minutes later, the answer is 404
 | 404 | `not_found` | no copy for this person (Keep Warm is off for them, they haven't opened the app for 30 days, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
-| 503 | `unavailable` | no new copy, and the phone keeps the one it has. Its message reads "<app> is answering, but not with its start page right now" when the copy would have nothing for a start page the person has opened, not even its last answer, and the app answered another path with something a copy keeps or turned the start page away (a refusal, or an answer a copy can't keep). Otherwise it reads "<app> isn't responding on its computer right now" |
+| 503 | `unavailable` | no new copy, and the phone keeps the one it has. Its message reads "\<app> is answering, but not with its start page right now" when the copy would have nothing for a start page the person has opened, not even its last answer, and the app answered another path with something a copy keeps or turned the start page away (a refusal, or an answer a copy can't keep). Otherwise it reads "\<app> isn't responding on its computer right now" |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
