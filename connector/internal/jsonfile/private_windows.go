@@ -284,7 +284,8 @@ func CheckFolderOf(dir string, _ int) error {
 }
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
-// Administrators group can read, the Windows counterparts of the owner and root.
+// Administrators group can read or write, the Windows counterparts of the owner and root.
+// A writer could put a credential of their own in its place.
 func CheckPrivate(path string) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -294,11 +295,16 @@ func CheckPrivate(path string) error {
 	if err != nil {
 		return err
 	}
-	who, err := grantee(path, sd, me, readRights, "read")
+	if who, err := grantee(path, sd, me, readRights, "read"); err != nil {
+		return err
+	} else if who != "" {
+		return fmt.Errorf("%s is readable by %s", path, who)
+	}
+	who, err := grantee(path, sd, me, writeRights, "write into")
 	if err != nil || who == "" {
 		return err
 	}
-	return fmt.Errorf("%s is readable by %s", path, who)
+	return fmt.Errorf("%s is writable by %s", path, who)
 }
 
 // CheckUnreadable is for macOS, whose folders pass their access lists on to the files made

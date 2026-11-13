@@ -219,6 +219,28 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 	}
 }
 
+// A credential file whose own list lets other accounts write it is refused, though its
+// mode is 0600, and auth set, which the refusal names, stores a new one without the list.
+func TestCredentialWithAWriteEntry(t *testing.T) {
+	d, f := testDaemon(t)
+	creds, dir := credentialsPath(d.configPath), filepath.Dir(d.configPath)
+	addEntry(t, creds, "everyone allow write,delete,append")
+	want := creds + " has an access list that lets other accounts write into it. Replace the credential and store the new one with `ovenlight auth set`, which saves it readable only by you. " +
+		`ls -led "` + creds + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
+	if _, err := loadCredentials(d.configPath); err == nil || err.Error() != want {
+		t.Errorf("load: %v, want %s", err, want)
+	}
+	stdinOf(t, f.Token+"\n")
+	if _, _, err := captureOutput(t, func() error {
+		return cmdAuth([]string{"set", "--config", d.configPath, "--state", d.stateDir, "--api-url", f.URL()})
+	}); err != nil {
+		t.Fatalf("auth set: %v", err)
+	}
+	if _, err := loadCredentials(d.configPath); err != nil {
+		t.Errorf("load after auth set: %v", err)
+	}
+}
+
 // A folder or credential file whose list the connector is refused reading is refused in
 // two sentences: what it can't tell, and the command that clears the list, which the
 // owner can run, after which each check passes.

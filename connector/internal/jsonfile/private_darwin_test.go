@@ -109,6 +109,20 @@ func TestCheckPrivateReadsAccessLists(t *testing.T) {
 	}
 }
 
+// A credential file whose own access list lets other accounts write it is refused, as mode
+// 0620 is, though its mode is 0600: they could put a credential of their own in its place.
+func TestCheckPrivateRefusesAWriteEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	if err := Save(path, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	addEntry(t, path, "everyone allow write,delete,append")
+	err := CheckPrivate(path)
+	if listErr := (*AccessListError)(nil); !errors.As(err, &listErr) || listErr.Entry != 0 || err.Error() != path+" has an access list that lets other accounts write into it" {
+		t.Errorf("%v, want a refusal for entry 0", err)
+	}
+}
+
 // A list the owner can't read, which an entry denying them readsecurity hides, is refused
 // by every check, on the open folder and by path, for a folder and a file: no one can
 // tell who else has access. A folder under a parent that denies searching isn't refused

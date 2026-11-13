@@ -258,6 +258,41 @@ func TestCreateTempIsPrivateFromTheStart(t *testing.T) {
 	}
 }
 
+// A file is private when no one else, apart from SYSTEM and the Administrators group, can
+// read it or write it: a writer could put a credential of their own in its place.
+func TestCheckPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	me, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sddl, want := range map[string]string{
+		"D:P(A;;FA;;;" + me.String() + ")":                   "",
+		"D:P(A;;FA;;;" + me.String() + ")(A;;0x100080;;;WD)": "",                                     // read its attributes only
+		"D:P(A;;FA;;;" + me.String() + ")(A;;FR;;;WD)":       path + " is readable by Everyone",      // read
+		"D:P(A;;FA;;;" + me.String() + ")(A;;0x120116;;;BU)": path + ` is writable by BUILTIN\Users`, // write, append and its attributes
+		"D:P(A;;FA;;;" + me.String() + ")(A;;0x110000;;;WD)": path + " is writable by Everyone",      // delete, so rename
+	} {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckPrivate(path); want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
+			t.Errorf("%s: %v, want %q", sddl, err, want)
+		}
+	}
+}
+
 // A folder is the owner's when they own it and no one else, apart from SYSTEM and the
 // Administrators group, can write into it or what it will hold.
 func TestCheckFolderOf(t *testing.T) {
