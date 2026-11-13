@@ -7937,7 +7937,7 @@ func TestMailboxPauseShowsOnEachClock(t *testing.T) {
 	if v.MailboxHeldUntil == nil || v.MailboxHeldUntil.Sub(now.Add(ahead+10*time.Hour)).Abs() > time.Second { // a Date is in whole seconds
 		t.Fatalf("held until %v, want the relay's %v", v.MailboxHeldUntil, now.Add(ahead+10*time.Hour))
 	}
-	if line, _ := mailboxLine(&v, now); !strings.Contains(line, "until "+clockAt(now.Add(10*time.Hour), now)+":") {
+	if line, _ := mailboxLine(&v, now, ""); !strings.Contains(line, "until "+clockAt(now.Add(10*time.Hour), now)+":") {
 		t.Errorf("%q, want the pause's end on this computer's clock, %s", line, clockAt(now.Add(10*time.Hour), now))
 	}
 }
@@ -8682,7 +8682,7 @@ func TestMailboxLineShowsTheRelaysDayEnd(t *testing.T) {
 	now := s.clock.now()
 	end := now.Add(behind).UTC().Truncate(24 * time.Hour).Add(24*time.Hour - behind)
 	v := s.d.pilotView()
-	if line, _ := mailboxLine(&v, now); v.Copies != copiesThinned || now.UTC().Day() == now.Add(behind).UTC().Day() || !strings.Contains(line, "("+clockAt(end, now)+")") {
+	if line, _ := mailboxLine(&v, now, ""); v.Copies != copiesThinned || now.UTC().Day() == now.Add(behind).UTC().Day() || !strings.Contains(line, "("+clockAt(end, now)+")") {
 		t.Errorf("%q, want the relay's 00:00 UTC, %s here", line, clockAt(end, now))
 	}
 }

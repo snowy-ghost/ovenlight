@@ -2536,7 +2536,7 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		return m
 	}
 	failing, refusing := &push.Error{Status: 503, Code: "unavailable"}, &push.Error{Status: 400, Code: "bad_request"}
-	unpaid, closed := &push.Error{Status: 402, Code: push.CodeNotSubscribed}, &push.Error{Status: 403, Code: push.CodeClosed}
+	unpaid := &push.Error{Status: 402, Code: push.CodeNotSubscribed}
 	day := func(then ...int) []int { return append(every(0, 1454, 1), then...) }
 	for _, c := range []struct {
 		name      string
@@ -2555,8 +2555,6 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		{"not subscribed, a restart", unpaid, 0, 1000, true, day(1455)},
 		{"not subscribed, the stop fails", unpaid, 1455, 0, true, day(1455, 1515)},
 		{"not subscribed, not watched", unpaid, 0, 0, false, []int{0}},
-		{"closed, watched", closed, 0, 0, true, day(1514, 1574)},
-		{"closed, not watched", closed, 0, 0, false, every(0, end, 60)},
 	} {
 		d, relay, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -3338,6 +3336,7 @@ func TestPilotRelayLines(t *testing.T) {
 	}
 	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
 	dayEnd := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // as this computer's clock says 00:00 UTC
+	dir, id := savedConnector(t)
 	for _, c := range []struct {
 		name string
 		v    *pilotView
@@ -3362,10 +3361,10 @@ func TestPilotRelayLines(t *testing.T) {
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it."}},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, " + id + ". Pilot Light starts again on its own once support adds it."}},
 		{"closed, with the mailbox's hold", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeClosed},
 			[]string{
-				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it.",
+				"Pilot Light's mailbox is paused until 3:40 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, " + id + ". Pilot Light starts again on its own once support adds it.",
 				"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named.",
 			}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -3385,26 +3384,55 @@ func TestPilotRelayLines(t *testing.T) {
 				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
 			}},
 	} {
-		if got := pilotRelayLines(c.v, now); !slices.Equal(got, c.want) {
+		got := pilotRelayLines(c.v, now, dir)
+		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: pilotRelayLines = %q, want %q", c.name, got, c.want)
 		}
+		if strings.Contains(strings.Join(got, " "), "pilot-light.json") {
+			t.Errorf("%s: the words send the owner into the file that holds the proof: %q", c.name, got)
+		}
 	}
+
+	// With no ID saved to read, the line says so and names no file.
+	closed := &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)}
+	want := "Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. " +
+		"To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, which couldn't be read just now: run `ovenlight pilot-light` again to see it. " +
+		"Pilot Light starts again on its own once support adds it."
+	if got := pilotRelayLines(closed, now, t.TempDir()); !slices.Equal(got, []string{want}) {
+		t.Errorf("no ID saved: %q", got)
+	}
+}
+
+// savedConnector is a state folder whose Pilot Light state is saved, and the connector ID
+// saved there.
+func savedConnector(t *testing.T) (dir, id string) {
+	t.Helper()
+	dir = t.TempDir()
+	p, err := openPilot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.st.Connector == "" {
+		t.Fatal("no connector ID saved")
+	}
+	return dir, p.st.Connector
 }
 
 // Doctor warns of a paused mailbox, or guests' copies paced, in status's words.
 func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
-	if checks := mailboxChecks(&pilotView{Active: true}, now); checks != nil {
+	dir, id := savedConnector(t)
+	if checks := mailboxChecks(&pilotView{Active: true}, now, dir); checks != nil {
 		t.Fatalf("nothing held: %+v", checks)
 	}
-	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now)
-	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now)
+	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now, dir)
+	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now, dir)
 	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
 		t.Fatalf("guests' copies thinned: %+v", checks)
 	}
 	held := time.Date(2026, 10, 27, 15, 40, 0, 0, time.Local)
-	checks = mailboxChecks(&pilotView{Active: true, MailboxHeldUntil: &held, MailboxHeldFor: push.CodeClosed}, now)
-	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
+	checks = mailboxChecks(&pilotView{Active: true, MailboxHeldUntil: &held, MailboxHeldFor: push.CodeClosed}, now, dir)
+	if len(checks) != 1 || checks[0].Fix != "To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's connector ID, "+id+". Pilot Light starts again on its own once support adds it." || checks[0].Actor != actorPerson {
 		t.Fatalf("a closed purchase: %+v", checks)
 	}
 }

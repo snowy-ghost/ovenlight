@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,7 +207,7 @@ func cmdPilotLight(args []string) error {
 	}
 	now := time.Now()
 	fmt.Println(pilotLine(reply.PilotLight, now))
-	for _, line := range pilotRelayLines(reply.PilotLight, now) {
+	for _, line := range pilotRelayLines(reply.PilotLight, now, p.state) {
 		fmt.Println(line)
 	}
 	return nil
@@ -312,10 +313,22 @@ var relayReasons = map[string]string{
 // connectorLimit is the relay's limit on the computers one purchase covers.
 const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
 
+// supportEmail is where owners write to Ovenlight's support, as the phones' Support says.
+const supportEmail = "team@snowyghost.com"
+
 // closedFix is what the owner does about a purchase support closed (push.CodeClosed):
-// support names a connector by the ID its state keeps.
-const closedFix = "To add this computer, write to team@snowyghost.com with its connector ID, the `connector` field of pilot-light.json in the connector's state directory. " +
-	"Pilot Light starts again on its own once support adds it."
+// support finds the purchase by the receipt's order number and names this computer by the
+// connector ID saved in stateDir, which it reads and prints so nobody opens the file that
+// also holds the purchase's proof. An ID that can't be read, or isn't one, isn't printed.
+func closedFix(stateDir string) string {
+	const ask, again = "To add this computer, write to " + supportEmail + " with the order number on your Pilot Light receipt and this computer's connector ID",
+		" Pilot Light starts again on its own once support adds it."
+	_, id, _, err := savedWatch(stateDir)
+	if b, bad := base64.RawURLEncoding.DecodeString(id); err == nil && bad == nil && len(b) == 16 {
+		return ask + ", " + id + "." + again
+	}
+	return ask + ", which couldn't be read just now: run `ovenlight pilot-light` again to see it." + again
+}
 
 // clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
 // today at now.
@@ -343,7 +356,7 @@ func (v pilotView) onComputer() *pilotView {
 // hold, or copies waiting for the relay's next day or thinned to last this one, and fix,
 // what the owner can do when the purchase's spending brought it. Empty while nothing
 // holds it back.
-func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
+func mailboxLine(v *pilotView, now time.Time, stateDir string) (line, fix string) {
 	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
 	relayNow := mailbox.RelayDate(now.Add(time.Duration(v.RelayAheadSeconds) * time.Second)) // as the relay's last answer put it
 	day := clockAt(mailbox.WireOnComputer(now, relayNow, mailbox.Wire(dayEnd(relayNow))), now)
@@ -356,7 +369,7 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
 		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts.", clockAt(*v.MailboxHeldUntil, now)), fewer
 	case v.MailboxHeldUntil != nil && v.MailboxHeldFor == push.CodeClosed:
-		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), relayReasons[push.CodeClosed]), closedFix
+		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), relayReasons[push.CodeClosed]), closedFix(stateDir)
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
 	case v.Copies == copiesThinned:
@@ -368,12 +381,12 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
 // paused mailbox, or copies waiting or thinned (see mailboxLine), the last refusal and
 // the last sleep-alert check-in. None for a field that isn't set.
-func pilotRelayLines(v *pilotView, now time.Time) []string {
+func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 	if v == nil {
 		return nil
 	}
 	var lines []string
-	line, fix := mailboxLine(v, now)
+	line, fix := mailboxLine(v, now, stateDir)
 	if line != "" {
 		lines = append(lines, strings.TrimSpace(line+" "+fix))
 	}
@@ -383,8 +396,8 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 			why = ": " + r
 		}
 		refused := fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why)
-		if v.LastRefusal == push.CodeClosed && fix != closedFix {
-			refused += " " + closedFix // said once, by the mailbox's line when it holds for the same
+		if v.LastRefusal == push.CodeClosed && (v.MailboxHeldUntil == nil || v.MailboxHeldFor != push.CodeClosed) {
+			refused += " " + closedFix(stateDir) // said once, by the mailbox's line when it holds for the same
 		}
 		lines = append(lines, refused)
 	}

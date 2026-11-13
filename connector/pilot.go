@@ -1159,7 +1159,7 @@ func relayRefusal(err error) error {
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is " + connectorLimit, 0}
 	case e.Code == push.CodeClosed:
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable,
-			"Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.", 0}
+			"Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to " + supportEmail + ", and `ovenlight pilot-light` says what to send.", 0}
 	}
 	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, strings.TrimSpace(fmt.Sprintf("Pilot Light's relay answered %d %s", e.Status, e.Code)), 0}
 }

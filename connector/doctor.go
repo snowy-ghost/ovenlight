@@ -716,7 +716,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
-		checks = append(checks, mailboxChecks(status.PilotLight, now)...)
+		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
@@ -991,11 +991,11 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string)
 }
 
 // mailboxChecks warns while Pilot Light's mailbox holds back, as status says it.
-func mailboxChecks(v *pilotView, now time.Time) []Check {
+func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 	if v == nil {
 		return nil
 	}
-	line, fix := mailboxLine(v, now)
+	line, fix := mailboxLine(v, now, stateDir)
 	if line == "" {
 		return nil
 	}
