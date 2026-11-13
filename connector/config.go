@@ -138,6 +138,16 @@ func configFolderPrivate(configPath string) (missing bool, err error) {
 	return err != nil, nil
 }
 
+// makeConfigFolder makes the config folder, then judges it before anything is saved there:
+// a new folder takes its parent's inheritable access list entries whatever its mode.
+func makeConfigFolder(configPath string) error {
+	if err := jsonfile.MkdirPrivate(filepath.Dir(configPath)); err != nil {
+		return err
+	}
+	_, err := configFolderPrivate(configPath)
+	return err
+}
+
 // afterConfigCheck runs once configFolderPrivate has passed a folder, for a test to make
 // the folder then as another account could.
 var afterConfigCheck = func() {}
@@ -407,10 +417,14 @@ func UpdateConfig(path string, change func(*Config) error) error {
 	})
 }
 
-// lockConfig runs f holding the config's lock.
+// lockConfig runs f holding the config's lock. A config folder it makes is judged first
+// (see makeConfigFolder). One already there is judged at the next load, so publish still
+// saves into it.
 func lockConfig(path string, f func() error) error {
-	if err := jsonfile.MkdirPrivate(filepath.Dir(path)); err != nil {
-		return err
+	if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+		if err := makeConfigFolder(path); err != nil {
+			return err
+		}
 	}
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

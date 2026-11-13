@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // The connector can keep an app's own process running, so the app outlives the terminal
@@ -75,6 +77,24 @@ func appLogDir(stateDir string) string {
 		return filepath.Join(home, "Library", "Logs", "ovenlight")
 	}
 	return filepath.Join(stateDir, "logs")
+}
+
+// appLogFolder makes the app log folder, then refuses it as stateFolderPrivate refuses the
+// state folder: what an app prints can include its secrets, and on macOS the installed
+// connector's folder is outside the state folder, taking its parent's inheritable access
+// list entries whatever its mode.
+func appLogFolder(dir string) error {
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
+		err = jsonfile.CheckFolderOf(dir, os.Geteuid())
+	}
+	if err == nil {
+		err = jsonfile.CheckUnreadable(dir)
+	}
+	if fix := accessListFix(err, dir, "-RN"); fix != "" {
+		err = fmt.Errorf("%w%s", err, fix)
+	}
+	return err
 }
 
 func appLogPath(stateDir, slug string) string {
@@ -471,7 +491,7 @@ func (s *supervisors) start(app App) *supervisor {
 	prefix := "[" + app.Slug + "] "
 	p.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	var closeLog func() error
-	if err := os.MkdirAll(s.logDir, 0o700); err != nil {
+	if err := appLogFolder(s.logDir); err != nil {
 		p.logf("can't keep the app's output: %v", err)
 	} else {
 		f := &restartingFile{path: filepath.Join(s.logDir, app.Slug+".log"), max: maxAppLog}
