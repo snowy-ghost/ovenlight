@@ -1731,6 +1731,10 @@ func TestAdminAPIGate(t *testing.T) {
 		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: %d %s %v, want %d %q", c.name, rec.Code, rec.Body, rec.Header(), c.want, c.code)
 		}
+		// The admin API shares the apps' Host check, and its node is no app.
+		if want := "Use this node's tailnet name."; c.want == http.StatusMisdirectedRequest && e.Error != want {
+			t.Errorf("%s: %q, want %q", c.name, e.Error, want)
+		}
 	}
 	// Another site's page is refused before the node asks who is calling, owner or not.
 	for _, who := range []Identity{ownerID, {Login: "lee@example.com", DeviceID: "nLee"}} {

@@ -112,7 +112,7 @@ func (n *appNode) checkRequest(r *http.Request) (int, string) {
 	case r.URL.Opaque != "" || !strings.HasPrefix(r.URL.Path, "/") || strings.HasPrefix(r.URL.EscapedPath(), "//"):
 		return http.StatusBadRequest, "Ask for a path that starts with a single /."
 	case !sameHost(r.Host, name):
-		return http.StatusMisdirectedRequest, "Use this app's tailnet name."
+		return http.StatusMisdirectedRequest, "Use this node's tailnet name."
 	case !fromThisSite(r, name):
 		return http.StatusForbidden, "Cross-site requests are refused."
 	}
