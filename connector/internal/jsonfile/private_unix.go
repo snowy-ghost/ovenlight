@@ -12,6 +12,17 @@ import (
 	"syscall"
 )
 
+// Owns reports whether uid owns f, judged by the file opened rather than by a name looked
+// up again.
+func Owns(f *os.File, uid int) (bool, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int64(st.Uid) == int64(uid), nil
+}
+
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.
 func MkdirPrivate(dir string) error { return os.MkdirAll(dir, 0o700) }
 

@@ -796,7 +796,8 @@ var bootID = func() string {
 // the app's. That misses little, since the leader is the sh that runs the app's command or
 // the app itself, which usually runs as long as the rest of its group.
 //
-// No record is read from a folder others could write into (see recordFolder).
+// No record is read from a folder others could write into (see recordFolder), and one
+// another account made is removed unread (see readRecord).
 func (s *supervisors) endOrphans() {
 	root, err := recordFolder(s.logDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -811,10 +812,11 @@ func (s *supervisors) endOrphans() {
 	defer wg.Wait()
 	for _, name := range records {
 		slug, path := strings.TrimSuffix(name, ".pid"), filepath.Join(s.logDir, name)
-		data, err := root.ReadFile(name)
-		var rec groupRecord
-		if err == nil {
-			err = json.Unmarshal(data, &rec)
+		rec, owned, err := readRecord(root, name)
+		if err == nil && !owned {
+			log.Printf("[%s] removing %s, which another account made, and ending no process group for it", slug, path)
+			root.Remove(name)
+			continue
 		}
 		if err == nil && rec.PGID > 1 {
 			holdGroup(rec.PGID) // so its pid can't change hands while it is checked and ended
@@ -835,19 +837,38 @@ func (s *supervisors) endOrphans() {
 
 // strayGroup is the process group that <slug>.pid in logDir records, while its leader
 // still runs, or 0: what a connector that didn't stop cleanly left running. A folder
-// recordFolder refuses records none.
+// recordFolder refuses records none, and neither does a record another account made.
 func strayGroup(logDir, slug string) int {
 	root, err := recordFolder(logDir)
 	if err != nil {
 		return 0
 	}
 	defer root.Close()
-	data, err := root.ReadFile(slug + ".pid")
-	var rec groupRecord
-	if err != nil || json.Unmarshal(data, &rec) != nil || rec.PGID <= 1 || !leads(rec) {
+	rec, owned, err := readRecord(root, slug+".pid")
+	if err != nil || !owned || rec.PGID <= 1 || !leads(rec) {
 		return 0
 	}
 	return rec.PGID
+}
+
+// readRecord reads the record name from root through one handle, and whether the
+// connector's account owns the file. Only a record it owns counts, whatever the folder's
+// judgment now: another account could have made one while the folder let it, before the
+// connector made the folder the owner's alone or the owner did.
+func readRecord(root *os.Root, name string) (rec groupRecord, owned bool, err error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return rec, false, err
+	}
+	defer f.Close()
+	if owned, err = ownsRecord(f); err != nil || !owned {
+		return rec, false, err
+	}
+	data, err := io.ReadAll(f)
+	if err == nil {
+		err = json.Unmarshal(data, &rec)
+	}
+	return rec, true, err
 }
 
 // recordFolder opens the app log folder, whose records name process groups for the
@@ -878,6 +899,10 @@ func recordFolder(dir string) (*os.Root, error) {
 	}
 	return root, nil
 }
+
+// ownsRecord reports whether the connector's account owns a record it opened (see
+// jsonfile.Owns).
+var ownsRecord = func(f *os.File) (bool, error) { return jsonfile.Owns(f, os.Geteuid()) }
 
 // leads reports whether the recorded process is still running and leads its group. A
 // record with no boot, as 1.1.2 wrote, matches on its start time alone, as 1.1.2 did.

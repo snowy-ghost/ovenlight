@@ -1152,7 +1152,8 @@ func TestRecordsThroughALinkedLogFolder(t *testing.T) {
 }
 
 // A connector that didn't stop cleanly leaves its apps' process groups running. The next
-// one ends those whose leader is still the recorded process, and only those.
+// one ends those whose leader is still the recorded process, and only those, from records
+// its own account made: one another account planted is removed and acted on by no one.
 func TestEndOrphans(t *testing.T) {
 	logDir := t.TempDir()
 	group := func() int {
@@ -1169,9 +1170,19 @@ func TestEndOrphans(t *testing.T) {
 	}
 	defer func(id func() string) { bootID = id }(bootID)
 	bootID = func() string { return "this boot" } // as Linux names it
-	orphan, other, rebooted, older := group(), group(), group(), group()
-	if err := writeGroupRecord(filepath.Join(logDir, "coach.pid"), orphan); err != nil {
-		t.Fatal(err)
+	owns := ownsRecord
+	t.Cleanup(func() { ownsRecord = owns })
+	ownsRecord = func(f *os.File) (bool, error) {
+		if filepath.Base(f.Name()) == "planted.pid" {
+			return false, nil // as if another account had made it while the folder let it
+		}
+		return owns(f)
+	}
+	orphan, other, rebooted, older, planted := group(), group(), group(), group(), group()
+	for name, pid := range map[string]int{"coach.pid": orphan, "planted.pid": planted} {
+		if err := writeGroupRecord(filepath.Join(logDir, name), pid); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Another start time: a later process given the recorded pid.
 	data, _ := json.Marshal(groupRecord{PGID: other, Start: 1})
@@ -1191,7 +1202,7 @@ func TestEndOrphans(t *testing.T) {
 	os.WriteFile(filepath.Join(logDir, "notes-1.1.2.pid"), data, 0o600)
 	os.WriteFile(filepath.Join(logDir, "junk.pid"), []byte("{"), 0o600)
 	// While no connector runs, status says what the last one left running.
-	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes-1.1.2"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none")}; !reflect.DeepEqual(got, []int{orphan, older, 0, 0, 0, 0}) {
+	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes-1.1.2"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none"), strayGroup(logDir, "planted")}; !reflect.DeepEqual(got, []int{orphan, older, 0, 0, 0, 0, 0}) {
 		t.Errorf("strayGroup: %v, want the orphans, %d and %d, alone", got, orphan, older)
 	}
 	if got := processLine(appStatus{UnsupervisedPID: orphan}); got != fmt.Sprintf("still running from the last connector (pid %d), unsupervised", orphan) {
@@ -1206,6 +1217,9 @@ func TestEndOrphans(t *testing.T) {
 	}
 	if !groupAlive(other) || !groupAlive(rebooted) {
 		t.Error("a group whose leader isn't the recorded process was ended")
+	}
+	if !groupAlive(planted) {
+		t.Error("ended the group another account's record names")
 	}
 	if left, _ := filepath.Glob(filepath.Join(logDir, "*.pid")); len(left) != 0 {
 		t.Errorf("records left: %v", left)

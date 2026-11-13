@@ -72,3 +72,17 @@ func TestCheckParentOfALinkOthersCanRepoint(t *testing.T) {
 		}
 	}
 }
+
+// Owns judges the file opened by its owner's uid.
+func TestOwns(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "record"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for uid, want := range map[int]bool{os.Geteuid(): true, os.Geteuid() + 1: false} {
+		if got, err := Owns(f, uid); err != nil || got != want {
+			t.Errorf("Owns(%d): %v, %v, want %v", uid, got, err, want)
+		}
+	}
+}
