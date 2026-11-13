@@ -74,3 +74,16 @@ func (l *Limiter) Allow(app string, people []string, phones int, now time.Time) 
 	l.sent["\x01"+app] = append(l.sent["\x01"+app], slices.Repeat([]time.Time{now}, phones)...)
 	return true, 0, false
 }
+
+// Return gives back up to phones counted to app's day at at, which the relay never counted.
+func (l *Limiter) Return(app string, phones int, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sent["\x01"+app] = slices.DeleteFunc(l.sent["\x01"+app], func(t time.Time) bool {
+		back := phones > 0 && t.Equal(at)
+		if back {
+			phones--
+		}
+		return back
+	})
+}

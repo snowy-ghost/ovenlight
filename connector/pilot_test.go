@@ -1442,7 +1442,7 @@ func TestNotifyLimits(t *testing.T) {
 // A message counts one for each phone it reaches against the app's day, as the relay
 // counts it, and the app past its day hears that it is the day's limit.
 func TestNotifyDayCountsPhones(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
+	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	for i, token := range []string{"a1", "a2", "a3"} {
 		register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nAlex%d", i)}, newDevice(t, token).body(true))
@@ -1454,8 +1454,62 @@ func TestNotifyDayCountsPhones(t *testing.T) {
 	}
 	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
 	var ne *notifyError
-	if !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 24*time.Hour || !strings.Contains(err.Error(), "as it may in a day; try again in 24 hours") {
+	if !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 24*time.Hour || !strings.Contains(err.Error(), "as it may in a day; try again in about 24 hours") {
 		t.Fatalf("past the day: %v", err)
+	}
+	// The sentence reads in hours, and the wait stays exact.
+	clock.add(10*time.Hour + time.Minute)
+	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !asNotify(err, &ne) || ne.wait != 13*time.Hour+59*time.Minute || !strings.HasSuffix(err.Error(), "try again in about 14 hours") {
+		t.Fatalf("later: %v", err)
+	}
+}
+
+// What the relay refused before counting it, the batch it refused and every batch after
+// it, goes back to the app's day. A send the relay may have counted, as one with no
+// answer or a 5xx, stays counted.
+func TestNotifyDayGivesBackRefusals(t *testing.T) {
+	refused := &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Second}
+	for _, c := range []struct {
+		name            string
+		phones, counted int                        // counted: the phones of the batches the relay took
+		refuse          func(send int) *push.Error // by the send it answers, from 1
+		back            bool
+	}{
+		{"refused at admission", 3, 0, func(int) *push.Error { return refused }, true},
+		{"a later batch refused", 2*push.MaxBatch + 1, push.MaxBatch, func(send int) *push.Error { return map[int]*push.Error{2: refused}[send] }, true},
+		{"no answer", 3, 0, func(int) *push.Error { return errCut }, false},
+		{"504 from the edge", 3, 0, func(int) *push.Error { return &push.Error{Status: http.StatusGatewayTimeout} }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, relay, _ := pilotDaemon(t)
+			n := d.nodes["coach"]
+			for i := range c.phones {
+				register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nAlex%d", i)}, newDevice(t, fmt.Sprintf("%04x", i)).body(true))
+			}
+			d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+			// Room for what the relay counted and the phones once more.
+			d.pilot.limit = &push.Limiter{PerPerson: 60, PerApp: 600, Window: time.Hour, PerAppDay: c.counted + c.phones}
+			sends := 0
+			relay.mu.Lock()
+			relay.refuseFor = func(path string) *push.Error {
+				if path != "/v1/send" {
+					return nil
+				}
+				sends++
+				return c.refuse(sends)
+			}
+			relay.mu.Unlock()
+			if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err == nil {
+				t.Fatal("the refused send succeeded")
+			}
+			relay.mu.Lock()
+			relay.refuseFor = nil
+			relay.mu.Unlock()
+			_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+			if c.back && err != nil || !c.back && !strings.Contains(fmt.Sprint(err), "as it may in a day") {
+				t.Fatalf("again: %v", err)
+			}
+		})
 	}
 }
 
