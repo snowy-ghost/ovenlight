@@ -32,8 +32,7 @@ date() { if [ "${1:-}" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); e
 rsync() { if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
 export -f date rsync
 # The Go a dry run's sign-connector.sh finds in the scenario's folder, as it does the Command
-# Line Tools, and Xcode's own app binary, which Apple signed as an App Store app and not as its
-# own code.
+# Line Tools, and the selected Xcode's app binary.
 gotool="$(command -v go)"
 xcodeapp="$(xcode-select -p)/../MacOS/Xcode"
 checks=0
@@ -1437,10 +1436,17 @@ scenario_tools() {
   ln -s "$gotool" "$dry/go/bin/go"
   rm "$dry/CommandLineTools"
   refused "install them with xcode-select --install" sign air1 1.1.0
-  # Command Line Tools whose clang is Xcode's app binary.
+  # Command Line Tools whose clang Apple signed for someone else: the official Go, signed with
+  # Google's Developer ID, or an App Store Xcode, whichever this Mac has. Xcode from Apple's
+  # developer site is Apple's own code.
+  other=
+  for f in "$gotool" "$xcodeapp"; do
+    if /usr/bin/codesign -v -R='anchor apple generic and ! anchor apple' "$f" 2> /dev/null; then other="$f" && break; fi
+  done
+  [ -n "$other" ] || fail "neither $gotool nor $xcodeapp is code Apple signed for someone else, which this check needs"
   mkdir -p "$dry/CommandLineTools/usr/bin"
   ln -s /Library/Developer/CommandLineTools/usr/bin/git /Library/Developer/CommandLineTools/usr/bin/ld "$dry/CommandLineTools/usr/bin/"
-  ln -s "$xcodeapp" "$dry/CommandLineTools/usr/bin/clang"
+  ln -s "$other" "$dry/CommandLineTools/usr/bin/clang"
   refused "aren't all signed by Apple" sign air1 1.1.0
   grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang that isn't Apple's own code"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
