@@ -164,6 +164,8 @@ data class JoinState(
     val retry: (InviteLink) -> Unit = {},
     /** The app the invite's starter copy added, while its claim waits ([GuestManager.starterApp]). */
     val starterApp: (InviteLink) -> WebApp? = { null },
+    /** Whether the invite borrows a known owner's name from another network ([GuestManager.borrowsAName]). */
+    val borrowsAName: (InviteLink) -> Boolean = { false },
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
     val open: (WebApp) -> Unit = {},
@@ -197,6 +199,7 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             knownName = guests::knownName,
             retry = { scope.launch { guests.retry(it) } },
             starterApp = guests::starterApp,
+            borrowsAName = guests::borrowsAName,
             cancel = { invite, done ->
                 scope.launch {
                     guests.cancel(invite)
@@ -563,8 +566,17 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                     invite.isGroup -> ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
                                     else -> ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
                                 }
-                                val spoken = "$text ${ConnectionCopy.appAddress(invite.host)}"
+                                val borrowed = state.borrowsAName(invite)
+                                val spoken = if (borrowed) text else "$text ${ConnectionCopy.appAddress(invite.host)}"
                                 detail(text, Modifier.semantics { contentDescription = spoken })
+                                // The link's names are its sender's words: one that borrows a known owner's
+                                // shows where it comes from, the address with it, read once.
+                                if (borrowed) {
+                                    Text(
+                                        ConnectionCopy.otherNetwork(invite.owner, invite.host), Modifier.padding(top = 4.dp),
+                                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }

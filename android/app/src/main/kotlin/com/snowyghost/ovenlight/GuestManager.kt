@@ -197,6 +197,15 @@ class GuestManager(
     /** What this phone is called in the invite's network ([Claim.knownName]). */
     fun knownName(invite: InviteLink): String? = Claim.knownName(invite, store.memberships)
 
+    /** Whether the invite borrows the name of an owner whose apps this phone has, from another network ([Claim.borrowsAName]). */
+    fun borrowsAName(invite: InviteLink): Boolean {
+        val shares = registry.apps.mapNotNull { app ->
+            val membership = app.membershipID?.let { store[it] }?.takeUnless { app.isStarter || it.leaving } ?: return@mapNotNull null
+            (app.sharedBy ?: membership.ownerName) to membership
+        }
+        return Claim.borrowsAName(invite, shares)
+    }
+
     /** The membership whose claim waits on this invite. */
     fun membershipID(invite: InviteLink): String? =
         store.memberships.firstOrNull { m -> m.matches(invite) && m.pendingClaims.any { it.invite.invite == invite.invite } }?.id

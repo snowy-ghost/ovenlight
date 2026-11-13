@@ -260,6 +260,17 @@ object Claim {
         memberships.firstOrNull { it.matches(invite) }?.guestName?.takeIf { it.isNotEmpty() }
 
     /**
+     * Whether the invite's owner has the name of someone whose apps this phone has ([shares]:
+     * each app's owner and membership), compared as the connector compares names, while no app
+     * of that name's comes from the invite's network. A link can say any name; the network is
+     * the owner's own.
+     */
+    fun borrowsAName(invite: InviteLink, shares: List<Pair<String, Membership>>): Boolean {
+        val namesakes = shares.filter { GuestPerson.sameName(it.first, invite.owner) }
+        return namesakes.isNotEmpty() && namesakes.none { it.second.matches(invite) }
+    }
+
+    /**
      * The claims accepted before a group invite's in its membership that it waits for: it goes
      * once they land, through the app this phone then holds, or once they end. A claim waiting
      * for the computer is never dropped for a group link. Not one for an app already here, which

@@ -452,6 +452,32 @@ class JoinViewsTests {
         assertTrue(shownText().none { "Bank" in it })
     }
 
+    /**
+     * A link that borrows the name of an owner whose apps the phone has, from another network,
+     * gets one more line on the join screen, its address included, which TalkBack reads once.
+     * A second invite from the same network gets the screen as it always was.
+     */
+    @Test
+    fun testTheJoinSheetSaysWhenALinkBorrowsAKnownOwnersName() {
+        val riley = Membership(invite, id = "m1")
+        state = JoinState(borrowsAName = { Claim.borrowsAName(it, listOf("Riley" to riley)) })
+        val borrowed = invite.copy(owner = "riley", app = "notes", invite = "i2", host = "notes.tailevil99.ts.net", name = "Notes")
+        var request by mutableStateOf(JoinRequest(Result.success(borrowed)))
+        composeRule.setContent { Looked(look.value) { JoinFlowScreen(request, state, onClose = {}) } }
+        val line = ConnectionCopy.otherNetwork("riley", borrowed.host)
+        assertEquals("This is a different network from the riley you already have apps from. Address: notes.tailevil99.ts.net", line)
+        inEveryLook(ConnectionCopy.joinTitle("riley", "Notes"), line)
+        assertEquals("the line, once, as its own element", 1, shownText().count { it == line })
+        assertTrue("the address read only in the line: ${shownText()}", shownText().none { it != line && borrowed.host in it })
+
+        val second = invite.copy(app = "notes", invite = "i3", host = "notes.taildef456.ts.net", name = "Notes")
+        request = JoinRequest(Result.success(second))
+        inEveryLook(ConnectionCopy.joinTitle("Riley", "Notes"))
+        assertTrue("a second invite from the same network: ${shownText()}", shownText().none { "different network" in it })
+        val words = ConnectionCopy.joinDetail("Riley", "Notes", "Sam")
+        assertTrue("the address stays on the invite's words", shownText().contains("$words ${ConnectionCopy.appAddress(second.host)}"))
+    }
+
     /** A label that wraps, at twice the text size, grows its button rather than losing its second line. */
     @Test
     fun testALongButtonLabelGrowsItsButton() {
