@@ -2975,7 +2975,8 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		// started over, a phone that lost the app is owed removed, and one the app keeps no
 		// copy for, or moved to another person since its last copy, is owed off. Only a record
 		// under the name the phone holds the app at counts: it takes no other (see take).
-		rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
+		rb := m.d.pilot.box.ledger.Read().Rebuilding
+		rebuilding := rb != nil
 		for _, p := range slices.Concat(m.phones, m.replaced) {
 			slot := slotOf(m.t, p.device)
 			var man mailbox.Manifest
@@ -3007,9 +3008,14 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				// A copy that landed in a round whose settle was lost isn't known to have landed,
 				// and goes again after the index that ends the rebuild drops it. A slot is live
 				// while a registration that reaches the app has its key, and one that isn't has
-				// its copy go unnamed (the redesign doc's "What the relay should hold", 6).
+				// its copy go unnamed (the redesign doc's "What the relay should hold", 6). One
+				// whose answer was lost isn't known either: it holds the rebuild open while its
+				// slot takes copies, but a slot at a name the node left takes none, and at the
+				// day's deadline the rebuild ends whatever is in doubt, so either goes whole and
+				// takes its next copy as it would after the redesign doc's lost-ledger residual.
 				live := holdsKey(regs, p)
-				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && f.box[slot] != nil && !listed[slot] {
+				doubted := m.unlearned[slot] && (!m.named(p) || !rb.Until.IsZero() && !m.clock.now().Before(rb.Until))
+				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && !doubted && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
 					return nil
 				}
