@@ -313,7 +313,7 @@ func trusted(sid, me *windows.SID) bool {
 func grantee(path string, sd *windows.SECURITY_DESCRIPTOR, me *windows.SID, rights windows.ACCESS_MASK, verb string) (string, error) {
 	dacl, _, err := sd.DACL()
 	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
-		return "", fmt.Errorf("%s has no access list, so anyone can %s it", path, verb)
+		return "", notPrivate(fmt.Sprintf("%s has no access list, so anyone can %s it", path, verb))
 	}
 	if err != nil {
 		return "", err

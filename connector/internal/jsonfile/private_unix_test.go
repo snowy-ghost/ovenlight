@@ -3,6 +3,7 @@
 package jsonfile
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"os/user"
@@ -46,7 +47,8 @@ func shareWithEveryone(t *testing.T, path string) {
 // A link in a sticky folder others can write into is refused as a parent, or anywhere above
 // one, when another account owns it, since that account could point it somewhere else, even
 // at a folder that passes. uid -1 stands in for another account owning what the test makes.
-// The owner's own link passes, as do root's, such as /tmp and /var on a Mac.
+// The owner's own link passes, as do root's, such as /tmp and /var on a Mac. The refusal is
+// ErrNotPrivate, which new says means another account could change the app's code.
 func TestCheckParentOfALinkOthersCanRepoint(t *testing.T) {
 	sticky := t.TempDir()
 	if err := os.Chmod(sticky, 0o777|fs.ModeSticky); err != nil {
@@ -57,7 +59,7 @@ func TestCheckParentOfALinkOthersCanRepoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{link, filepath.Join(link, "usr")} {
-		if err := CheckParentOf(dir, -1); err == nil || err.Error() != link+" is a link another account could point somewhere else" {
+		if err := CheckParentOf(dir, -1); err == nil || err.Error() != link+" is a link another account could point somewhere else" || !errors.Is(err, ErrNotPrivate) {
 			t.Errorf("%s: %v, want %s is a link another account could point somewhere else", dir, err, link)
 		}
 		if err := CheckParentOf(dir, os.Getuid()); err != nil {
