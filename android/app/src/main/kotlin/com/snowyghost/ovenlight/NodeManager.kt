@@ -1607,7 +1607,8 @@ class NodePins(val pins: MutableMap<String, Pin>) {
                 continue
             }
             if (host !in keyed) continue
-            val since = pins[host]?.absentSince ?: now
+            // A clock set back starts the hold again from its time, so it never runs past an hour.
+            val since = minOf(pins[host]?.absentSince ?: now, now)
             pins[host] = (pins[host] ?: Pin()).copy(absentSince = since)
             if (now - since >= HOLD) verdicts[host] = Verdict.Drop
         }

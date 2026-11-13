@@ -832,8 +832,9 @@ class PushRegistration(
      */
     private suspend fun forget(host: String, telling: Boolean, through: String?, key: ByteArray? = null, send: Boolean = true): List<Job> {
         sent.remove(host)
-        // An app added at the host later starts with none of these.
+        // An app added at the host later starts with none of these, a hold its key's node left included ([NodePins]).
         misses.forget { it == host }
+        if (host in nodePins) nodePins = nodePins - host
         if (host in off) off = off - host
         if (host in notifying) notifying = notifying - host
         if (host in wanted) {
