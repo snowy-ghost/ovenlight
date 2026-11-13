@@ -1538,6 +1538,7 @@ scenario_buildscripts() {
   refused "connector/go.mod at $changed isn't" sign air1 1.1.0
   build 1.1.0 1.0.6 1.1.0
   run sign air1 1.1.0
+  ! grep -qF "behind master's head" "$dry/log" || fail "a build of master's head was called behind it"
   pass "a build of master's head, whose copies match, is signed"
 }
 
@@ -1833,6 +1834,19 @@ scenario_minierr() {
     fail "an escape from the mini reached the terminal"
   fi
   pass "the mini's stderr came through as printable text"
+}
+
+scenario_behindhead() {
+  fresh behindhead "the summary says how far behind master's head the commit the mini built is"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  commit "a later change"
+  commit "another"
+  run sign air1 1.1.0
+  grep -qxF "  2 commits behind master's head, $(git -C "$repo" rev-parse HEAD)" "$dry/log" ||
+    { cat "$dry/log" >&2; fail "the summary didn't say the build is behind master's head"; }
+  pass "the summary says the build is 2 commits behind master's head"
 }
 
 scenario_offline() {

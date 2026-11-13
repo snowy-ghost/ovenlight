@@ -652,6 +652,9 @@ release)
   checkbuild
 
   echo "connector $version, built from $commit"
+  # The mini picks the commit, so one behind the head approved at the gate says so.
+  n="$(/usr/bin/git -C "$root" rev-list --count "$commit..HEAD")"
+  [ "$n" = 0 ] || echo "  $n commit$([ "$n" = 1 ] || echo s) behind master's head, $(/usr/bin/git -C "$root" rev-parse HEAD)"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /' | shown
