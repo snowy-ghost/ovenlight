@@ -14,8 +14,11 @@ keys=~/.ssh/ovenlight-release-keys
 [[ -e $keys/backup.pub ]] && { echo "$keys/backup.pub already exists; stopping so nothing is replaced"; exit 1; }
 
 work=$(mktemp -d)
-job=
-trap '[[ ! -t 0 ]] || stty echo; rm -r "$work"; [[ -n $job ]] && cancel -x "$job" 2>/dev/null' EXIT
+job= step3=
+# A failing command ends a trap under -e, so the private key's folder goes first and nothing
+# after it can fail. The clipboard is emptied once step 3 has asked for the block, in case it
+# was pasted.
+trap 'rm -r "$work" || true; [[ ! -t 0 ]] || stty echo || true; [[ -z $step3 ]] || pbcopy < /dev/null 2> /dev/null || true; [[ -z $job ]] || cancel -x "$job" 2> /dev/null || true' EXIT
 trap 'exit 130' INT TERM HUP # zsh skips the EXIT trap on a signal otherwise
 mkdir -p "$keys"
 chmod 700 "$keys"
@@ -56,6 +59,7 @@ read -r "?Press Return once both copies are out of the printer: "
 # The print system's copy of the page, which it otherwise keeps after printing.
 if cancel -x "$job" 2>/dev/null; then job=; else echo "Couldn't delete the print system's copy of the page: once both copies are out, run cancel -x $job"; fi
 
+step3=1
 print -P "\n%B3. Check one printed copy.%b Type or scan the private key block back in,"
 echo "from -----BEGIN to -----END, then press Ctrl-D on a new line. It isn't shown as you type,"
 echo "so no copy of it stays on screen."
@@ -68,7 +72,6 @@ while true; do
   if diff -q <(tr -d ' \t\r' < "$work/backup") <(tr -d ' \t\r' < "$work/typed") >/dev/null; then
     echo "Matches the key. Now its passphrase:"
     if [[ "$(ssh-keygen -y -f "$work/typed" | cut -d' ' -f1-2)" == "$(cut -d' ' -f1-2 <<< "$pub")" ]]; then
-      pbcopy < /dev/null # in case the block was pasted
       break
     fi
     echo "That passphrase didn't open it. Paste the block again to retry."
