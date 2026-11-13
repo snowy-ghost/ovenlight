@@ -3184,6 +3184,33 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.gets(to: "/today"), 1)
     }
 
+    /// An app's own 409 other_node, on loads that named no node (a link's, an open without one,
+    /// a reload), changes nothing: no close, no wipe, no renewal. An older connector lets an
+    /// app's answer through as it was sent.
+    func testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing() async throws {
+        let forged = PageServer.Page(body: "other node", status: "409 Conflict\r\nOvenlight-Error: other_node")
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/today": forged])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var changed: [String] = []
+        coordinator.otherNode = { changed.append($0.host) }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("location.href = '/today'; 1")
+        let followed = await within { server.gets(to: "/today") == 1 && !webView.isLoading }
+        XCTAssertTrue(followed)
+        coordinator.open(url(server, "/today"), node: nil)
+        let opened = await within { server.gets(to: "/today") == 2 && !webView.isLoading }
+        XCTAssertTrue(opened)
+        coordinator.reload()
+        let reloaded = await within { server.gets(to: "/today") == 3 }
+        XCTAssertTrue(reloaded)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(changed, [])
+        XCTAssertNil(server.header("ovenlight-node", on: "/today"))
+    }
+
     /// A load that starts right at a change of its host's node, before what the phone kept from
     /// the old node has gone, waits for it to go: the old node's cached page never shows.
     func testALoadAtTheVerdictSeesNoOldData() async throws {

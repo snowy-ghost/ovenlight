@@ -455,6 +455,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// that node, until one commits (`tapNavigation`).
     private var pinnedTap: (page: URL, node: String)?
     private var tapNavigation: WKNavigation?
+    /// Whether the page's latest load named a node (`nodeHeader`): only then is a 409
+    /// other_node the connector's, since an app's own answer carries one through an older
+    /// connector.
+    private var loadNamedNode = false
     /// Opens the start page once the host's node changed, as a tapped page's node answers it's
     /// another (`NodeManager.otherNode`).
     var otherNode: @MainActor (WebApp) async -> Void = { await NodeManager.shared.otherNode(of: $0) }
@@ -1446,6 +1450,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // One with no address would skip every check below.
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        if isMainFrame { loadNamedNode = action.request.value(forHTTPHeaderField: Self.nodeHeader) != nil }
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): refused Back or Forward across its copy")
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
@@ -1541,7 +1546,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let http = response.response as? HTTPURLResponse
         // The tapped page's node is another: the host's node changed, and its start page opens once
         // the old node's data is gone. Its reload too, which WebKit sends with the tap's header.
-        if http?.statusCode == 409,
+        if loadNamedNode, http?.statusCode == 409,
            ConnectorError(header: http?.value(forHTTPHeaderField: ConnectorError.header), body: Data()) == .otherNode {
             decisionHandler(.cancel)
             pinnedTap = nil

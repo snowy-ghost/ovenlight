@@ -1502,8 +1502,10 @@ class AppPage(
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
             // The tapped page's node is another: nothing of it loads, and the host's node changed. Its
-            // reload too, which WebView sends with the tap's header after the tap ended.
-            if (response.statusCode == 409 && header?.trim() == ConnectorError.OtherNode.code) {
+            // reload too, which WebView sends with the tap's header after the tap ended. Only for a load
+            // that named a node: an app's own answer carries one through an older connector.
+            val namedNode = request.requestHeaders?.keys?.any { it.equals(NODE_HEADER, ignoreCase = true) } == true
+            if (namedNode && response.statusCode == 409 && header?.trim() == ConnectorError.OtherNode.code) {
                 navigationFailed = true
                 view.stopLoading()
                 endTap()

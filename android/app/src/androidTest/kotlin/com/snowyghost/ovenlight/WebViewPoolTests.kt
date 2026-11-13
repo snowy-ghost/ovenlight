@@ -1205,6 +1205,32 @@ class WebViewPoolTests {
     }
 
     /**
+     * An app's own 409 other_node, on loads that named no node (a link's, a reload), changes
+     * nothing: no close, no wipe, no renewal. An older connector lets an app's answer through as
+     * it was sent.
+     */
+    @Test
+    fun testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing() {
+        val changed = CopyOnWriteArrayList<String>()
+        onMain { pool.otherNode = { changed += it.host } }
+        val app = recipes()
+        val named = CopyOnWriteArrayList<String?>()
+        val page = open(app) { request ->
+            if (request.url.path != "/today") return@open live()
+            named += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            WebResourceResponse("text/plain", "utf-8", 409, "Conflict", mapOf(ConnectorError.header to ConnectorError.OtherNode.code, "Cache-Control" to "no-store"), "other node".byteInputStream())
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "location.href = '/today'; 1")
+        waitFor("the link's load") { named.size == 1 && onMain { page.view.progress } == 100 }
+        onMain { page.reload() }
+        waitFor("the reload") { named.size == 2 }
+        Thread.sleep(1_000)
+        assertEquals(listOf<String>(), changed.toList())
+        assertEquals(listOf<String?>(null, null), named.toList())
+    }
+
+    /**
      * A page whose first load starts while its host's node changes waits for what the phone kept
      * from the old node to go (WebViewPool.afterNodeChange, which PushRegistration.afterNodeChange
      * answers: PushTests' testAChangeOfNodeHoldsLoadsUntilItsWipeEnds).
