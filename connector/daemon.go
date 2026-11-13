@@ -298,7 +298,6 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
-	d.procs.halt()
 	var procs sync.WaitGroup
 	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.awaitHeartbeatEnd()

@@ -107,10 +107,6 @@ type supervisors struct {
 	appEnv   func(slug string) []string // what the connector adds for one app (notifyEnv), or nil
 
 	orphans sync.Once // endOrphans, before the first apply starts anything
-	// halted closes as shutdown begins, before close stops the processes, so no app
-	// starts again meanwhile (see halt).
-	halted   chan struct{}
-	haltOnce sync.Once
 
 	mu        sync.Mutex
 	procs     map[string]*supervisor
@@ -123,16 +119,7 @@ type supervisors struct {
 
 func newSupervisors(logDir string) *supervisors {
 	return &supervisors{logDir: logDir, timings: defaultTimings, command: shellCommand, startCmd: (*exec.Cmd).Start, probe: probeFolder,
-		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}, halted: make(chan struct{})}
-}
-
-// halt has every process run on, but none start again once it ends, from shutdown's
-// first moment: close, which stops them, comes seconds later.
-func (s *supervisors) halt() {
-	if s == nil {
-		return
-	}
-	s.haltOnce.Do(func() { close(s.halted) })
+		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}}
 }
 
 // readEnv reads the login shell's environment again, for the commands started from now
@@ -463,9 +450,8 @@ type supervisor struct {
 	extraEnv []string
 	logf     func(format string, args ...any)
 
-	quit   chan struct{}
-	halted <-chan struct{} // supervisors.halted: run on, but start nothing again
-	done   chan struct{}
+	quit chan struct{}
+	done chan struct{}
 
 	mu sync.Mutex
 	st ProcessStatus
@@ -478,7 +464,7 @@ type supervisor struct {
 
 func (s *supervisors) start(app App) *supervisor {
 	p := &supervisor{app: app, t: s.timings, env: s.commandEnv, again: s.readEnvAgain, command: s.command, start: s.startCmd, probe: s.probe, out: io.Discard, record: filepath.Join(s.logDir, app.Slug+".pid"),
-		quit: make(chan struct{}), halted: s.halted, done: make(chan struct{})}
+		quit: make(chan struct{}), done: make(chan struct{})}
 	if s.appEnv != nil {
 		p.extraEnv = s.appEnv(app.Slug)
 	}
@@ -561,8 +547,6 @@ func (p *supervisor) loop() {
 		select {
 		case <-p.quit:
 			return
-		case <-p.halted:
-			return
 		case <-time.After(wait):
 		}
 		p.again()
@@ -573,15 +557,14 @@ func (p *supervisor) loop() {
 	}
 }
 
-// halting is whether stop or a halt has come, so the command doesn't start.
-func (p *supervisor) halting() bool {
+// quitting is whether stop has come, so the command doesn't start.
+func (p *supervisor) quitting() bool {
 	select {
 	case <-p.quit:
-	case <-p.halted:
+		return true
 	default:
 		return false
 	}
-	return true
 }
 
 // runOnce runs the command until it exits or stop is called, and ends whatever it left
@@ -601,7 +584,7 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	p.starting = true
 	p.mu.Unlock()
 	p.probe(p.app.Dir)
-	if p.halting() { // after starting is set, so stop either sees it set or this sees quit
+	if p.quitting() { // after starting is set, so stop either sees it set or this sees quit
 		p.mu.Lock()
 		p.starting = false
 		p.mu.Unlock()
