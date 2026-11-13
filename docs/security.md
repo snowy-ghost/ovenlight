@@ -1021,8 +1021,8 @@ use too.
   only by you, in `~/Library/Logs/ovenlight/` on macOS and in the state directory's
   `logs/` elsewhere. It moves to `<slug>.log.1` at 5 MB. What it holds is up to the app,
   and often includes what requests sent it, such as their paths. On macOS and Linux the
-  app runs in your login shell's environment, so what your shell profile exports, API keys
-  included, reaches it, and lands in this log if the app prints it. To read that
+  app runs in your login shell's environment, so what your shell profile exports, API
+  keys included, reaches it, and lands in this log if the app prints it. To read that
   environment the connector runs your login shell, and so your profile, each time it
   starts an app's command. When a command restarts on its own, it runs it only while no
   read has worked, at most once every five minutes. Each read ends whatever the profile
@@ -1031,7 +1031,10 @@ use too.
   are found. On Windows there is no login shell, and the app gets the connector's own
   environment, with your account's environment variables. Beside the log, `<slug>.pid`
   names the app's running process group, so a connector restarted after a crash can end
-  what the last one left running.
+  what the last one left running. The connector reads these records only from a log
+  folder no other account, apart from administrators, owns or can write into. From any
+  other folder it reads none, and logs
+  `ending no process group recorded in <dir>: <reason>`.
 - The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
   settings in `keep-warm.json`, both readable only by you. The commands run as the
   connector's children. On macOS they have whatever access to a folder macOS protects
@@ -1151,10 +1154,11 @@ config or the state.
    the computer, to send the relay a check-in it doesn't refuse as malformed. If it
    crashes, or misses any of these in that time, the previous binary goes back and the
    update is tried again at the start of the next night, busy or not. One that hangs so
-   that its trial can't end goes back after 15 minutes awake. One that refuses the app
-   list's folder as it starts goes back at once, and `ovenlight status` shows that
-   refusal as the update's failure. A restart starts the 10 minutes again, though on
-   Windows some stops count as a crash ([connector.md](connector.md#update)).
+   that its trial can't end goes back after 15 minutes awake. One whose start refuses any
+   of the folders step 4 checks goes back at once, and `ovenlight status` shows that
+   refusal, its fix included, as the update's failure. A restart starts the 10 minutes
+   again, though on Windows some stops count as a crash
+   ([connector.md](connector.md#update)).
 
 Separately, only when an update swapped in the running release, and once per release, at a
 check that names it as the latest, while updates are on and no trial runs, it downloads
