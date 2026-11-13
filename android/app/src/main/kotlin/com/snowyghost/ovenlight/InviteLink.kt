@@ -235,14 +235,27 @@ data class InviteLink(
         /**
          * A display label: trimmed, without control characters, its line and paragraph separators
          * spaces, at most 64 characters as people see them. A character can carry any number of
-         * combining marks, so only 16 code points a character are read.
+         * combining marks, so only 16 code points a character are kept, and one cut short ends the
+         * label. Null unless a character shows ([shows]), as a name of only fillers or marks reads as none.
          */
         fun label(text: String?): String? {
             if (text == null) return null
             val visible = StringBuilder()
             text.codePoints().filter { !isHidden(it) }.limit(maxLabel * 16L).forEach { visible.appendCodePoint(if (it == 0x2028 || it == 0x2029) ' '.code else it) }
             val cleaned = visible.toString().trimmingWhitespaceAndNewlines()
-            return if (cleaned.isEmpty()) null else cleaned.graphemePrefix(maxLabel)
+            val kept = StringBuilder()
+            val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(cleaned) }
+            var start = characters.first()
+            for (count in 0 until maxLabel) {
+                val end = characters.next()
+                if (end == BreakIterator.DONE) break
+                val points = cleaned.codePointCount(start, end)
+                kept.append(cleaned, start, cleaned.offsetByCodePoints(start, minOf(points, 16)))
+                // Cut short, a character can end in a joiner that would take in the next one.
+                if (points > 16) break
+                start = end
+            }
+            return kept.toString().takeIf { it.codePoints().anyMatch(::shows) }
         }
 
         /**
