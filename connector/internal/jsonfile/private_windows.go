@@ -283,6 +283,33 @@ func CheckFolderOf(dir string, _ int) error {
 	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", dir, who))
 }
 
+// OwnsAlone reports whether f's owner is one CheckFolderOf trusts (the current user,
+// SYSTEM or the Administrators group, which owns what a connector run with administrator
+// rights makes) and f has no other name. It reads both through f's handle, not its name.
+// Windows has no uid, so it takes none.
+func OwnsAlone(f *os.File, _ int) (bool, error) {
+	h := windows.Handle(f.Fd())
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return false, err
+	} else if info.NumberOfLinks != 1 {
+		return false, nil
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return false, err
+	}
+	me, err := currentUser()
+	if err != nil {
+		return false, err
+	}
+	return trusted(owner, me), nil
+}
+
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
 // Administrators group can read or write, the Windows counterparts of the owner and root.
 // A writer could put a credential of their own in its place.

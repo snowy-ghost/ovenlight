@@ -72,3 +72,24 @@ func TestCheckParentOfALinkOthersCanRepoint(t *testing.T) {
 		}
 	}
 }
+
+// OwnsAlone judges the file opened by its owner's uid and its one name.
+func TestOwnsAlone(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "record"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for uid, want := range map[int]bool{os.Geteuid(): true, os.Geteuid() + 1: false} {
+		if got, err := OwnsAlone(f, uid); err != nil || got != want {
+			t.Errorf("OwnsAlone(%d): %v, %v, want %v", uid, got, err, want)
+		}
+	}
+	if err := os.Link(filepath.Join(dir, "record"), filepath.Join(dir, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OwnsAlone(f, os.Geteuid()); err != nil || got {
+		t.Errorf("with a second name: %v, %v, want false", got, err)
+	}
+}
