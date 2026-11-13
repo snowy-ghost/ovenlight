@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +16,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -281,6 +284,129 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	d.pilot.relay.Answered(d.pilot.st.Proof, renewed, time.Time{})
 	if d.pilot.st.Proof != renewed {
 		t.Error("the renewal wasn't kept")
+	}
+}
+
+// A purchase support closed to all but the computers it named refuses this one 403 closed.
+// Unlike a 402 it leaves the purchase standing: the view stays active and says why, notify
+// says what the owner does, the mailbox holds for an hour as for any refusal of this
+// computer, and once support names it everything goes again with no phone handing anything on.
+func TestMailboxThroughAClosedPurchase(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeClosed})
+	d.mailboxRound()
+	_, err := d.notify(t.Context(), "coach", nil, true, "Closed", "", "")
+	if ne := (*notifyError)(nil); !errors.As(err, &ne) || !strings.HasPrefix(ne.Error(), "Support closed this Pilot Light purchase") {
+		t.Fatalf("notify: %v", err)
+	}
+	if v := d.pilotView(); !v.Active || v.Refused || v.LastRefusal != push.CodeClosed || v.MailboxHeldFor != push.CodeClosed {
+		t.Fatalf("the view: %+v", v)
+	}
+	clock.add(59 * time.Minute)
+	d.mailboxRound()
+	if got := len(relay.calls("/v1/box/index")); got != 1 {
+		t.Fatalf("indexes within the hour: %d", got)
+	}
+
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if relay.object(slotOf(t, phone)) == nil {
+		t.Fatal("nothing went up an hour on, once support named this computer")
+	}
+	if v := d.pilotView(); !v.Active || v.MailboxHeldUntil != nil {
+		t.Errorf("the view once the relay took it again: %+v", v)
+	}
+}
+
+// The connector ID stays between this computer and the relay: under a closed purchase,
+// whose words name this computer, status, pilot-light, doctor, notify, the MCP tools and
+// the log show its computer code and never the ID.
+func TestConnectorIDOnlyWithTheRelay(t *testing.T) {
+	const id, code = "q83vEjRWeJCrze8SNFZ4kA", "2f2f-2baf-bb93-e395-b346"
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	d, relay, _, _ := mailboxDaemon(t)
+	d.pilot.mu.Lock()
+	err := d.pilot.saveLocked(func(st *pilotState) { st.Connector = id })
+	d.pilot.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	getAs(n, ownerID, "/")
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeClosed})
+	d.mailboxRound()
+	_, notified := d.notify(t.Context(), "coach", nil, true, "Closed", "", "")
+	if sends := relay.calls("/v1/send"); len(sends) == 0 || sends[0].Body["connector"] != id {
+		t.Fatalf("the relay wasn't asked as %s: %+v", id, sends)
+	}
+
+	// The commands read the saved state where they reach the connector, as one folder
+	// holds both.
+	state := serveCLI(t, d)
+	saved, err := os.ReadFile(pilotPath(d.stateDir))
+	if err != nil || os.WriteFile(pilotPath(state), saved, 0o600) != nil {
+		t.Fatal(err)
+	}
+	p := &paths{config: d.configPath, state: state}
+	_, key, _ := ed25519.GenerateKey(nil)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"*.tail1.ts.net"}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(nil, tmpl, tmpl, key.Public(), key)
+	if err != nil || d.cfg.Save(p.config) != nil {
+		t.Fatal(err)
+	}
+	n.dev.TLSCert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key} // so doctor's certificate check has one to read
+	// Doctor's other checks fail, with no tailnet, and its exit with them.
+	exit = func(int) {}
+	t.Cleanup(func() { exit = os.Exit })
+
+	shown := map[string]string{"notify": fmt.Sprint(notified)}
+	for _, cmd := range []struct {
+		name string
+		run  func([]string) error
+	}{{"status", cmdStatus}, {"pilot-light", cmdPilotLight}, {"doctor", cmdDoctor}} {
+		for _, extra := range [][]string{nil, {"--json"}} {
+			out, errOut, err := captureOutput(t, func() error { return cmd.run(append([]string{"--config", p.config, "--state", state}, extra...)) })
+			shown[strings.Join(append([]string{cmd.name}, extra...), " ")] = fmt.Sprint(out, errOut, err)
+		}
+	}
+	for _, tool := range mcpTools {
+		if tool.Annotations.DestructiveHint || !tool.Annotations.IdempotentHint { // the ones that change something
+			continue
+		}
+		args := map[string]string{}
+		for _, name := range []string{"slug", "app"} {
+			if _, ok := tool.InputSchema["properties"].(map[string]any)[name]; ok {
+				args[name] = "coach"
+			}
+		}
+		raw, _ := json.Marshal(args)
+		res, err := callTool(tool.Name, raw, p)
+		out, _ := json.Marshal(res)
+		shown["the MCP "+tool.Name+" tool"] = fmt.Sprint(string(out), err)
+	}
+	shown["the log"] = logs.String()
+
+	for what, got := range shown {
+		if strings.Contains(got, id) {
+			t.Errorf("%s shows the connector ID: %s", what, got)
+		}
+	}
+	for _, what := range []string{"status", "pilot-light", "doctor", "the MCP doctor tool"} {
+		if !strings.Contains(shown[what], code) {
+			t.Errorf("%s doesn't show the computer code: %s", what, shown[what])
+		}
+	}
+	if got := shown["pilot-light"]; strings.Count(got, code) != 1 || strings.Contains(got, "Computer code:") { // the closed words give it
+		t.Errorf("pilot-light gives the code other than once, in the closed words: %s", got)
 	}
 }
 
@@ -7900,7 +8026,7 @@ func TestMailboxPauseShowsOnEachClock(t *testing.T) {
 	if v.MailboxHeldUntil == nil || v.MailboxHeldUntil.Sub(now.Add(ahead+10*time.Hour)).Abs() > time.Second { // a Date is in whole seconds
 		t.Fatalf("held until %v, want the relay's %v", v.MailboxHeldUntil, now.Add(ahead+10*time.Hour))
 	}
-	if line, _ := mailboxLine(&v, now); !strings.Contains(line, "until "+clockAt(now.Add(10*time.Hour), now)+":") {
+	if line, _ := mailboxLine(&v, now, ""); !strings.Contains(line, "until "+clockAt(now.Add(10*time.Hour), now)+":") {
 		t.Errorf("%q, want the pause's end on this computer's clock, %s", line, clockAt(now.Add(10*time.Hour), now))
 	}
 }
@@ -8645,7 +8771,7 @@ func TestMailboxLineShowsTheRelaysDayEnd(t *testing.T) {
 	now := s.clock.now()
 	end := now.Add(behind).UTC().Truncate(24 * time.Hour).Add(24*time.Hour - behind)
 	v := s.d.pilotView()
-	if line, _ := mailboxLine(&v, now); v.Copies != copiesThinned || now.UTC().Day() == now.Add(behind).UTC().Day() || !strings.Contains(line, "("+clockAt(end, now)+")") {
+	if line, _ := mailboxLine(&v, now, ""); v.Copies != copiesThinned || now.UTC().Day() == now.Add(behind).UTC().Day() || !strings.Contains(line, "("+clockAt(end, now)+")") {
 		t.Errorf("%q, want the relay's 00:00 UTC, %s here", line, clockAt(end, now))
 	}
 }
