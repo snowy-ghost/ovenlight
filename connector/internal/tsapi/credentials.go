@@ -75,11 +75,14 @@ func LoadCredentials(path string) (Credentials, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Credentials{}, ErrNoCredentials
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrPermission) { // which a list hidden from the owner causes, as CheckPrivate says
 		return Credentials{}, err
 	}
-	if err := jsonfile.CheckPrivate(path); err != nil {
-		return Credentials{}, fmt.Errorf("%w; replace the credential and store the new one with `ovenlight auth set`, which saves it readable only by you", err)
+	var list *jsonfile.AccessListError
+	if err := jsonfile.CheckPrivate(path); errors.Is(err, fs.ErrPermission) || errors.As(err, &list) && list.Hidden {
+		return Credentials{}, err // nothing says another account read it
+	} else if err != nil {
+		return Credentials{}, fmt.Errorf("%w. Replace the credential and store the new one with `ovenlight auth set`, which saves it readable only by you", err)
 	}
 	data, err := jsonfile.ReadFile(path)
 	if err != nil {

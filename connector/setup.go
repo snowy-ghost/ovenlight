@@ -93,6 +93,14 @@ const pendingSuffix = ".pending"
 // where --rollback looks only once the change may be live: a change that never landed
 // leaves the last real backup the newest.
 func saveBackup(stateDir string, body []byte, now time.Time) (string, error) {
+	// The state folder is judged once it's there, as each start judges it: a new one takes
+	// its parent's inheritable access list entries whatever its mode.
+	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
+		return "", err
+	}
+	if err := stateFolderPrivate(stateDir); err != nil {
+		return "", err
+	}
 	dir := backupDir(stateDir)
 	if err := jsonfile.MkdirPrivate(dir); err != nil {
 		return "", err
