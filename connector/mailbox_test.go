@@ -2282,7 +2282,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.starterOf(kim) == nil {
 				t.Fatal("no starter for the second invite")
 			}
-			if _, err := s.d.cancelInvite(kim.invite.ID); err != nil {
+			if _, _, err := s.d.cancelInvite(kim.invite.ID); err != nil {
 				t.Fatal(err)
 			}
 			s.round(time.Minute)
@@ -3280,7 +3280,7 @@ func TestMailboxScenarios(t *testing.T) {
 				ref    guestRef
 				change func(id string) error
 			}{
-				{"Kim", guestRef{To: "Kim"}, func(id string) error { _, err := s.d.cancelInvite(id); return err }},
+				{"Kim", guestRef{To: "Kim"}, func(id string) error { _, _, err := s.d.cancelInvite(id); return err }},
 				{"Eugene", guestRef{Person: eugene}, func(string) error { _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); return err }},
 			} {
 				st := s.inviteFor("coach", c.ref, c.name)
@@ -7922,7 +7922,7 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 			}
 		}},
 		{"canceled", func(s *scene, st *starter) {
-			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+			if _, _, err := s.d.cancelInvite(st.invite.ID); err != nil {
 				s.t.Fatal(err)
 			}
 		}},
@@ -8029,7 +8029,7 @@ func TestStarterContentLeavesWithTheRevocations(t *testing.T) {
 				t.Fatal("the starter didn't land")
 			}
 			c.short(s)
-			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+			if _, _, err := s.d.cancelInvite(st.invite.ID); err != nil {
 				t.Fatal(err)
 			}
 			s.round(0)
@@ -8063,7 +8063,7 @@ func TestStarterContentLeavesOnASpentDay(t *testing.T) {
 	if got := s.d.pilotView().Copies; got != copiesWaiting {
 		t.Fatalf("copies %q", got)
 	}
-	if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+	if _, _, err := s.d.cancelInvite(st.invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	s.round(0)
