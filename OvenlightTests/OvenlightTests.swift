@@ -500,6 +500,28 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(NavigationPolicy.target(of: long).count, 82, "quoted and cut short")
     }
 
+    /// The ask never hides the site: what follows the host goes first, and a host too long for
+    /// the ask keeps its right-hand end, the site that owns it, with its left cut.
+    func testTheAskKeepsTheSiteWholeAndCutsWhatFollowsIt() throws {
+        let spoof = "https://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in?next=" + String(repeating: "x", count: 40)
+        XCTAssertEqual(NavigationPolicy.target(of: try XCTUnwrap(URL(string: spoof))),
+                       "\u{201C}https://accounts.google.com.sign-in.session.verify.account.evil.example/sign-in\u{2026}\u{201D}")
+        let host = Array(repeating: "abcd", count: 40).joined(separator: ".") + ".evil.example"
+        XCTAssertGreaterThanOrEqual(host.count, 200)
+        let longHost = NavigationPolicy.target(of: try XCTUnwrap(URL(string: "https://\(host)/path?q=1")))
+        XCTAssertTrue(longHost.hasPrefix("\u{201C}https://\u{2026}"), longHost)
+        XCTAssertTrue(longHost.hasSuffix(".abcd.evil.example\u{2026}\u{201D}"), longHost)
+        XCTAssertLessThanOrEqual(longHost.count, 82, longHost)
+        let overLong = "https://" + String(repeating: "a", count: 75) + ".example.com/path"
+        XCTAssertEqual(NavigationPolicy.target(of: try XCTUnwrap(URL(string: overLong))), "\u{201C}https://\u{2026}example.com\u{2026}\u{201D}",
+                       "cut at a label while two labels show")
+        let wideLabel = "https://" + String(repeating: "b", count: 80) + ".com/x"
+        XCTAssertEqual(NavigationPolicy.target(of: try XCTUnwrap(URL(string: wideLabel))),
+                       "\u{201C}https://\u{2026}" + String(repeating: "b", count: 66) + ".com\u{2026}\u{201D}", "never the top-level domain alone")
+        XCTAssertEqual(NavigationPolicy.target(of: try XCTUnwrap(URL(string: "https://example.com/a"))), "\u{201C}https://example.com/a\u{201D}",
+                       "a short one whole")
+    }
+
     func testAPageGets200NavigationsIn10Seconds() {
         var now = ContinuousClock.now
         var navigations = PageNavigations(now: { now })

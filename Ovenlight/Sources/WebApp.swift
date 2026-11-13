@@ -257,10 +257,25 @@ enum NavigationPolicy {
         !systemConfirms.contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// The link as the confirmation names it, cut short.
+    /// The link as the confirmation names it, cut short without hiding the site: what follows
+    /// the host goes first, and a host too long for the room keeps as much of its right-hand end,
+    /// the site that owns it, as fits. A link with no host (`sms:`) is cut at its end.
     static func target(of url: URL) -> String {
         let text = url.absoluteString
-        return "\u{201C}" + (text.count > 80 ? String(text.prefix(79)) + "\u{2026}" : text) + "\u{201D}"
+        return "\u{201C}" + (text.count > 80 ? cut(text, to: 79) : text) + "\u{201D}"
+    }
+
+    /// At most `room` characters of `text`, and an ellipsis for each end cut.
+    private static func cut(_ text: String, to room: Int) -> String {
+        guard let parts = URLComponents(string: text), let host = parts.rangeOfHost else { return String(text.prefix(room)) + "\u{2026}" }
+        let start = (parts.rangeOfUser ?? host).lowerBound, end = (parts.rangeOfPort ?? host).upperBound
+        let head = String(text[..<end])
+        if head.count <= room { return head + text[end...].prefix(room - head.count) + "\u{2026}" }
+        let lead = String(text[..<start]) + "\u{2026}"
+        let tail = text[start..<end].suffix(room - lead.count)
+        // From the first label that starts inside it while two labels still show, else all of it.
+        let label = tail.firstIndex(of: ".").map { tail[tail.index(after: $0)...] }.flatMap { $0.contains(".") ? $0 : nil } ?? tail
+        return lead + label + (end < text.endIndex ? "\u{2026}" : "")
     }
 
     /// Plain HTTP to a tailnet name, which nothing in Ovenlight sends: the exception Keep Warm
