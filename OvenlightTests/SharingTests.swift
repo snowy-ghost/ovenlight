@@ -3316,6 +3316,25 @@ final class RouterTests: XCTestCase {
         XCTAssertFalse(ran)
     }
 
+    /// Opening an app by name is for the simulator and UI tests: in Release the link does what
+    /// any other `ovenlight://` link does, which is nothing.
+    func testOpeningAnAppByNameIsDebugOnly() {
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
+        defer { WebViewPool.shared.discard(app.id) }
+        let router = Router(isLocked: { false }, apps: { [app] })
+        Router.opensAppsByName = false
+        defer { Router.opensAppsByName = true }
+        for link in ["ovenlight://open?app=coach", "ovenlight://elsewhere?app=coach"] {
+            router.handle(URL(string: link)!)
+            XCTAssertFalse(router.appsChanged([app]), link)
+            XCTAssertNil(router.openApp, link)
+            XCTAssertNil(router.sheet, link)
+        }
+        Router.opensAppsByName = true
+        router.handle(URL(string: "ovenlight://open?app=coach")!)
+        XCTAssertEqual(router.openApp?.id, app.id, "a Debug build opens it")
+    }
+
     func testALinkedAppWaitsForTheUnlock() {
         var locked = true
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
