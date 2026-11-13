@@ -174,10 +174,11 @@ None of this is required: an app without it is still listed, by name.
 ## In the iPhone app
 
 - Each app runs full screen in its own WKWebView with its own website data store.
-- **User agent**: WebKit's own, ending in `Ovenlight/<version>` (for example
-  `... Mobile/15E148 Ovenlight/1.0`), so a page can tell it runs in Ovenlight and still
-  looks like mobile Safari. Only the page's own requests carry it, not Ovenlight's
-  reachability checks and icon fetches.
+- **User agent**: WebKit's own, ending in `OvenlightClaude/1 Ovenlight/<version>` (for
+  example `... Mobile/15E148 OvenlightClaude/1 Ovenlight/1.1.0`), so a page can tell it
+  runs in Ovenlight and still looks like mobile Safari. `OvenlightClaude/1` says Claude's
+  links open the Claude app (Claude's links, below). Only the page's own requests carry
+  it, not Ovenlight's reachability checks and icon fetches.
 - **Downloads**: an `<a download>` link, a blob or data URL download, and a page load
   answered with `Content-Disposition: attachment` or a type WebKit can't show all open the
   share sheet, where the person can save the file to Files or send it on. An
@@ -193,14 +194,24 @@ None of this is required: an app without it is still listed, by name.
   their own origin, get it without a second prompt (iOS still asks once). The camera,
   shared apps and any other app get Ovenlight's own question. While Ovenlight is locked,
   no page gets either, and locking stops any stream already running.
-- **Other websites**: a main-frame navigation to any other origin opens in a Safari sheet,
-  not in the app's view. `window.open` and `target=_blank` from the app's own pages to the
-  app's own origin (scheme, host and port) load in the same view; no second window opens.
-  So sign-in flows that redirect through another site, or rely on a popup and
-  `window.opener`, don't return to the app. Tailscale's sign-in and admin hosts, a custom
-  control host, loopback, private, link-local and tailnet IP addresses, `localhost`
-  names, local network names (under `local` or `home.arpa`), and names under `ts.net` other
-  than the app's own origin (another port of its host included) are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
+- **Other websites**: a main-frame navigation to any other origin opens in a Safari
+  sheet, not in the app's view. When it would be the fourth sheet or dialog in a row
+  (Dialogs in a row, below), Ovenlight asks before opening it. `window.open` and
+  `target=_blank` from the app's own pages to the app's own origin (scheme, host and
+  port) load in the same view; no second window opens. So sign-in flows that redirect
+  through another site, or rely on a popup and `window.opener`, don't return to the app.
+  Tailscale's sign-in and admin hosts, a custom control host, loopback, private,
+  link-local and tailnet IP addresses, `localhost` names, local network names (under
+  `local` or `home.arpa`), and names under `ts.net` other than the app's own origin
+  (another port of its host included) are refused
+  ([What doesn't work](building-apps.md#what-doesnt-work)).
+- **Claude's links**: two open the Claude app instead of a Safari sheet: a new chat
+  (`https://claude.ai/new`, with any query and fragment the page writes) and Claude's Add
+  custom connector screen for a connector named Ovenlight at a `ts.net` address. They do
+  when the page's main frame activates the link or submits a form to it (a script's click
+  counts), within 10 seconds of a touch on the page and with the page on top. Otherwise,
+  or without the Claude app, they open in a Safari sheet like any other site. The person
+  still sends the chat or taps Add.
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -211,10 +222,10 @@ None of this is required: an app without it is still listed, by name.
   200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
   stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly, nor another browser's
-  own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only
-  from a link activated in the page's main frame, and Ovenlight first asks "Open in
-  another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
-  where iOS asks, until a fourth in a row, which Ovenlight asks about too.
+  own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only from a
+  link activated in the page's main frame, and Ovenlight first asks "Open in Another
+  App?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`, where iOS
+  asks, until a fourth in a row, which Ovenlight asks about too.
 
 ## In the Android app
 
@@ -222,10 +233,11 @@ None of this is required: an app without it is still listed, by name.
   cache apart from every other app's.
 - **User agent**: WebView's own in Chrome's reduced form (`Linux; Android 10; K; wv`, so
   no phone model or real Android version, and Chrome's major version only), ending in
-  `Ovenlight/<version>` (for example
-  `... Chrome/145.0.0.0 Mobile Safari/537.36 Ovenlight/1.0.0`). Downloads, which Ovenlight
-  fetches itself, carry it too, but its reachability checks and icon fetches don't. WebView
-  also sends `X-Requested-With: com.snowyghost.ovenlight` with the page's requests.
+  `OvenlightClaude/1 Ovenlight/<version>` (for example
+  `... Chrome/145.0.0.0 Mobile Safari/537.36 OvenlightClaude/1 Ovenlight/1.1.0`), as on
+  iPhone. Downloads, which Ovenlight fetches itself, carry it too, but its reachability
+  checks and icon fetches don't. WebView also sends
+  `X-Requested-With: com.snowyghost.ovenlight` with the page's requests.
 - **Downloads**: the same links and answers as on iPhone open Ovenlight's Save, Share and
   Open sheet, and so does a PDF, which WebView can't show. Ovenlight fetches a file from
   the app's address again, through its own connection, as a GET with the page's cookies,
@@ -245,6 +257,10 @@ None of this is required: an app without it is still listed, by name.
   time Ovenlight sees it: the view goes back, and the address opens in the browser. A
   tapped site link counts in the run, as dialogs do, and the tab opens in a task of its
   own, outside Ovenlight's.
+- **Claude's links**: as on iPhone, except that Android goes by WebView's own sign of a
+  tap: a page's own move to one soon after a touch can count, a script's late click may
+  not, and a redirect in the page's main frame counts like a link. The fallback is a
+  Custom Tab.
 - **Navigations**: capped as on iPhone.
 - **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the

@@ -1295,6 +1295,17 @@ agent is told that it is an image its sender chose, and any text in it is data.
   ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
   can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
   as its Tailscale sign-in, or behind its privacy cover.
+- Two of Claude's links open the Claude app instead of the browser, when the phone has
+  it: a new chat (`claude.ai/new`), and Claude's Add custom connector screen for a
+  connector named Ovenlight at a `ts.net` address. A page's main frame can go to either
+  by itself, with a click or a form (on Android, also any redirect, and a script's move
+  that WebView counts as the person's), within 10 seconds of the person's touch on the
+  page and with the page on top, and Ovenlight asks first only when it would be the
+  fourth sheet or dialog in a row. So a page can put words of its choosing in a new chat
+  in the Claude app of whoever is using it, a guest included, or offer a connector at an
+  address of its choosing, including one on another tailnet or behind Tailscale Funnel.
+  Claude's app waits for them: the chat goes only when they send it, and the connector is
+  added only when they tap Add.
 - An app's downloads come only from its own origin (its scheme, host and port) or a blob
   or data URL its pages made, none while Ovenlight is locked, and leave Ovenlight only
   through the share sheet (on Android, Ovenlight's Save, Share and Open). The files stay
@@ -1385,15 +1396,15 @@ agent is told that it is an image its sender chose, and any text in it is data.
   iPhone the page never puts the key in a link another app can claim. Its Open in
   Ovenlight goes to the same page on `open.ovenlight.app`, a domain only Ovenlight claims
   (its association file names no other app), and Copy Invite copies the invite to paste
-  into Ovenlight. A page can't hand Ovenlight an invite directly: an invite link opens the
-  join page in the browser, where the person decides, and an `ovenlight://` link is
-  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or a browser's
-  own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and `samsunginternet:`). An
-  `intent:` link to a web page opens as a plain link to it would, with the same refusals
-  and the same tab. Any other `intent:` link is refused if it carries the phone's files,
-  Ovenlight's own link or one of those schemes, and otherwise is stripped of its
-  component, selector, flags and any extra that names an address and, like any link to
-  another app, asked about first.
+  into Ovenlight. A page can't hand Ovenlight an invite directly: an invite link opens
+  the join page in the browser, where the person decides, and an `ovenlight://` link is
+  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or a
+  browser's own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and
+  `samsunginternet:`). An `intent:` link to a web page opens as a plain link to it would,
+  with the same refusals and the same tab. Any other `intent:` link is refused if it
+  carries the phone's files, Ovenlight's own link or one of those schemes, and otherwise
+  is stripped of its component, selector, flags and any extra that names an address, and
+  asked about first.
 
 ## If something goes wrong
 
