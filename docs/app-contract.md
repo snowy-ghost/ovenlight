@@ -250,9 +250,11 @@ None of this is required: an app without it is still listed, by name.
   to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
   origin, and are refused while Ovenlight is locked.
 - **No service workers.** WebView would run them, so Ovenlight's page script hides
-  `navigator.serviceWorker`, as on iPhone, though a frame's first, empty
-  document has them until its own page loads. While the app's computer can't be reached,
-  Ovenlight shows its Keep Warm copy instead ([Keep Warm copies](#keep-warm-copies)).
+  `navigator.serviceWorker`, as on iPhone, though a frame's first, empty document has
+  them until its own page loads. A page that reaches them there registers none, since
+  Ovenlight refuses every request a service worker makes, its script included. While the
+  app's computer can't be reached, Ovenlight shows its Keep Warm copy instead
+  ([Keep Warm copies](#keep-warm-copies)).
 - **Microphone and camera**: the same rules as on iPhone, with Android's permission asked
   once. An Allow lasts for the page it was given to.
 - **Other websites**: as on iPhone, except they open in a Custom Tab of the phone's
