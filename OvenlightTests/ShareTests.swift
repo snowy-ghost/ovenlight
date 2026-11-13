@@ -338,6 +338,26 @@ final class ShareTests: XCTestCase {
         XCTAssertNotEqual(item.text, "hello")
     }
 
+    /// A text file too long to read whole, whose start alone fills a field, comes to the picker
+    /// cut, where it's too long to send, rather than as a share to try again.
+    func testATextFileTooLongToReadWholeIsTooLongToSend() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data(String(repeating: "a", count: 1_100_000).utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+            $0(file, false, nil)
+            return nil
+        }
+        let input = NSExtensionItem()
+        input.attachments = [provider]
+        let (item, unread) = await ShareItem.from([input])
+        XCTAssertFalse(unread)
+        XCTAssertEqual(item.text.utf8.count, ShareItem.maxFieldBytes)
+        XCTAssertEqual(target(method: "POST").send(item, to: app()), .tooLong)
+        XCTAssertEqual(target().send(item, to: app()), .tooLong)
+    }
+
     // MARK: The picker's rows
 
     func testRowsGroupByWhoseComputer() {

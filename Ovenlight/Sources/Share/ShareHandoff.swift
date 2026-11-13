@@ -76,9 +76,10 @@ extension ShareItem {
     }
 
     /// A text that comes as a file, read only so far, so a huge one never loads whole. One
-    /// longer is unread (nil), never cut here: a cut that ends in white space would trim to
-    /// something short enough to go out as if it were whole. One that comes as no file (an app
-    /// that hands over a string object) loads whole, and is cut to a field all the same.
+    /// longer is cut there only while the cut, trimmed, still fills a field, so the picker says
+    /// it's too long; otherwise it's unread (nil), since a cut that ends in white space would
+    /// trim to something short enough to go out as if it were whole. One that comes as no file
+    /// (an app that hands over a string object) loads whole, and is cut to a field all the same.
     private static let maxTextFileBytes = ShareItem.maxFieldBytes * 16
 
     private static func text(from provider: NSItemProvider) async -> String? {
@@ -93,7 +94,9 @@ extension ShareItem {
             }
         }
         guard let read else { return await load(String.self, from: provider) }
-        return read.count > maxTextFileBytes ? nil : String(decoding: read, as: UTF8.self)
+        let text = String(decoding: read.prefix(maxTextFileBytes), as: UTF8.self)
+        guard read.count > maxTextFileBytes else { return text }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > ShareItem.maxFieldBytes ? text : nil
     }
 
     private static func load<T: _ObjectiveCBridgeable>(_ type: T.Type, from provider: NSItemProvider) async -> T? where T._ObjectiveCType: NSItemProviderReading {
