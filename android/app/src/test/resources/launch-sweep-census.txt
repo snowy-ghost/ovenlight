@@ -12,18 +12,19 @@ file files/Ovenlight/icons/** images, decoded by the platform off the launch pat
 file files/profileInstalled AndroidX ProfileInstaller's own mark
 file no_backup/Ovenlight/push-binding.json swept
 file no_backup/Ovenlight/push-keys.json sealed keys, opened only as a whole, never as numbers
+file no_backup/Ovenlight/push-keys.json.refused a launch name, read in runCatching and compared as a string
 file no_backup/Ovenlight/mailbox.json swept
 file no_backup/Ovenlight/mailbox/** staged mailbox copies, read only by a mailbox fetch, through the copies' checks
 file no_backup/Ovenlight/copies/*/copy.json swept
 file no_backup/Ovenlight/copies/*/made swept
 file no_backup/Ovenlight/copies/** sealed bodies, opened by hash as a page asks
-file no_backup/Ovenlight/copies.refused a launch name and a count, read in runCatching
+file no_backup/Ovenlight/copies.refused a launch name, read in runCatching and compared as a string
 file no_backup/Ovenlight/people/* swept
 file no_backup/tailscale/** the Go core's state, outside Ovenlight's own code
 file no_backup/Share/** a shared item, read in runCatching and dropped after a day
 file shared_prefs/settings.xml the prefs listed below
 file shared_prefs/webview.xml the prefs listed below
-file shared_prefs/** the platform's and Firebase's own
+file shared_prefs/WebViewChromiumPrefs.xml the web engine's own
 file app_webview/** the web engine's own
 file app_textures/** the web engine's own
 file cache/** the platform's and the web engine's own, never read at launch

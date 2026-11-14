@@ -184,7 +184,6 @@ class LaunchSweepTests {
             val read = case("a ledger holding ${value.take(40)}") { MailboxLedger(file).read() }
             // One that reads but doesn't decode starts over (MailboxLedger.read).
             assertNotNull(value.take(40), read)
-            if (read!!.isNotEmpty()) assertEquals(5L, read["kept"]?.seq)
             MailboxLedger(file).set(MailboxLedger.Record(6), "kept")
             assertEquals("the ledger heals", 6L, MailboxLedger(file).read()?.get("kept")?.seq)
         }

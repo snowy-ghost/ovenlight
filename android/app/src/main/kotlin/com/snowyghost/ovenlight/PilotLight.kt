@@ -112,7 +112,7 @@ data class PilotLightStatus(
         val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
 
         companion object {
-            /** The most a count reads as, with one below none as none: more than a computer counts in the days it shows, so a sum can't wrap. */
+            /** The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't wrap. */
             const val MAX_COUNT = 1_000_000L
         }
     }

@@ -2,13 +2,14 @@
 # Ovenlight for Android over the worst saved values: it launches and stays up, and so does a
 # start by a background job with no screen.
 #
-#   android/e2e/seeded-launch.sh [serial]
+#   android/e2e/seeded-launch.sh <serial>
 #
 # Installs the debug build (app/build/outputs/apk/debug/app-debug.apk, from
-# `./gradlew :app:assembleDebug`) on the emulator or phone [serial], by default the one adb
-# sees, writes the worst value for each store the launch reads through run-as, and launches
-# it. 20 s later its process must be the one launched, its first screen must have drawn, and
-# the lock must have taken back the time it went to the background. Then it goes Home, its
+# `./gradlew :app:assembleDebug`) on the emulator or phone <serial>, writes the worst value for
+# each store the launch reads through run-as, and launches it. 20 s later its process must be
+# the one launched, its first screen must have drawn, and the lock must have taken back the
+# time it went to the background, which needs a screen lock (the project's AVDs carry PIN 1111:
+# without one Ovenlight opens by itself and saves the time again at Home). Then it goes Home, its
 # process ends, and the Pilot Light job (SETTLE, which the saved purchase asks for at each
 # start) starts it again with no screen: 20 s later that process must still be up, with
 # nothing in the crash log. Then every file under its data folder, and every key in the prefs
@@ -22,11 +23,11 @@ android="$(cd "$(dirname "$0")/.." && pwd)"
 APK="$android/app/build/outputs/apk/debug/app-debug.apk"
 CENSUS="$android/app/src/test/resources/launch-sweep-census.txt"
 PKG=com.snowyghost.ovenlight
-S=${1:-$(adb devices | awk 'NR > 1 && $2 == "device" { print $1; exit }')}
+S=${1:-}
 
 refuse() { echo "REFUSED: $*"; exit 2; }
 a() { adb -s "$S" "$@"; }
-[[ -n $S ]] || refuse "no emulator or phone"
+[[ -n $S ]] || refuse "usage: android/e2e/seeded-launch.sh <serial>"
 [[ -f $APK ]] || refuse "no debug build at $APK"
 [[ -f $CENSUS ]] || refuse "no census at $CENSUS"
 [[ -z $(a shell pm path $PKG 2>/dev/null | tr -d '\r') ]] || refuse "Ovenlight is already on $S; this run would replace it"
@@ -36,26 +37,28 @@ fail() { echo "FAILED: $*"; failures+=("$*"); }
 trap 'a uninstall $PKG >/dev/null 2>&1 || true' EXIT
 trap 'exit 130' INT TERM HUP
 
-a install -t "$APK" >/dev/null
+a install -t "$APK" >/dev/null || refuse "the debug build didn't install on $S"
 
 echo "== seeding the worst saved values"
 copy=$(uuidgen | tr 'A-Z' 'a-z')
 # Writes stdin to a file in Ovenlight's data folder, as Ovenlight.
 put() { a exec-in "run-as $PKG sh -c 'cat > $1'"; }
-a shell "run-as $PKG mkdir -p files/Ovenlight no_backup/Ovenlight/copies/$copy no_backup/Ovenlight/people shared_prefs"
+a shell "run-as $PKG mkdir -p files/Ovenlight no_backup/Ovenlight/copies/$copy no_backup/Ovenlight/people shared_prefs" ||
+  refuse "run-as can't write Ovenlight's data folder"
 # Saved lists with an entry this build can't read, holding a number no JSON writer writes back.
-echo '[{"name":"Chores","startURL":"https://chores.example.ts.net/","discovered":true},{"kind":"future","n":-1e999}]' | put files/Ovenlight/apps.json
-echo '[{"kind":"future","n":-1e999}]' | put files/Ovenlight/memberships.json
-echo '["guide.t.ts.net",-1e999]' | put files/Ovenlight/dismissed-hosts.json
-echo '{"kept":{"seq":5},"hostile":{"seq":-1e999,"etag":{},"store":"x"}}' | put no_backup/Ovenlight/mailbox.json
+echo '[{"name":"Chores","startURL":"https://chores.example.ts.net/","discovered":true},{"kind":"future","n":-1e999}]' | put files/Ovenlight/apps.json || refuse "apps.json wasn't written"
+echo '[{"kind":"future","n":-1e999}]' | put files/Ovenlight/memberships.json || refuse "memberships.json wasn't written"
+echo '["guide.t.ts.net",-1e999]' | put files/Ovenlight/dismissed-hosts.json || refuse "dismissed-hosts.json wasn't written"
+echo '{"kept":{"seq":5},"hostile":{"seq":-1e999,"etag":{},"store":"x"}}' | put no_backup/Ovenlight/mailbox.json || refuse "mailbox.json wasn't written"
 # A copy that won't open, a made time that isn't one, and a person record that isn't text.
-echo '{"fetched":"+10000-01-01T00:00:00Z"}' | put no_backup/Ovenlight/copies/$copy/copy.json
-echo nan | put no_backup/Ovenlight/copies/$copy/made
-printf '\xc3\x28' | put no_backup/Ovenlight/people/$copy
+echo '{"fetched":"+10000-01-01T00:00:00Z"}' | put no_backup/Ovenlight/copies/$copy/copy.json || refuse "the copy wasn't written"
+echo nan | put no_backup/Ovenlight/copies/$copy/made || refuse "the made time wasn't written"
+printf '\xc3\x28' | put no_backup/Ovenlight/people/$copy || refuse "the person record wasn't written"
 # Left the front at the earliest instant there is, in this boot, a Pilot Light expiry past any
 # date, a node gone since before any clock, and a purchase that asks for the Pilot Light job.
-boot=$(a shell settings get global boot_count | tr -d '\r')
-put shared_prefs/settings.xml <<EOF
+boot=$(a shell settings get global boot_count | tr -d '\r' || true)
+[[ $boot =~ ^[0-9]+$ ]] || refuse "no boot count on $S"
+put shared_prefs/settings.xml <<EOF || refuse "the prefs weren't written"
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="lockBackgroundedAt">$boot -9223372036854775808</string>
@@ -65,6 +68,10 @@ put shared_prefs/settings.xml <<EOF
     <boolean name="pilotLight.playBought" value="true" />
 </map>
 EOF
+# exec-in passes on no exit status, so each file is looked for.
+a shell "run-as $PKG ls files/Ovenlight/apps.json files/Ovenlight/memberships.json files/Ovenlight/dismissed-hosts.json \
+  no_backup/Ovenlight/mailbox.json no_backup/Ovenlight/copies/$copy/copy.json no_backup/Ovenlight/copies/$copy/made \
+  no_backup/Ovenlight/people/$copy shared_prefs/settings.xml" >/dev/null || refuse "a seeded file isn't there"
 
 phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
 crashes() { a logcat -d -b crash -T "$1" 2>/dev/null | grep -F "$PKG" || true; }
