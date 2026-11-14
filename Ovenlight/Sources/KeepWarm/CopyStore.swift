@@ -108,6 +108,9 @@ struct CopyStore: Sendable {
     /// Stores made since launch, which `sweep` leaves: one is filled before its app names it,
     /// as a starter's is while its join adds the app.
     private let madeSinceLaunch = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
+    /// Whom each store's computer took this iPhone for, as `see` and `commit` said since launch,
+    /// whether or not its record was written (`person(of:)`).
+    private let persons = OSAllocatedUnfairLock<[UUID: String]>(initialState: [:])
 
     static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Ovenlight/copies", isDirectory: true))
@@ -340,8 +343,15 @@ struct CopyStore: Sendable {
         try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
-        // Never over a whoami written meanwhile.
-        if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
+        // Never over a whoami seen or written meanwhile.
+        if names, person == nil, let id = manifest.person {
+            persons.withLock { persons in
+                guard persons[storeID] == nil else { return }
+                try? FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
+                guard (try? Data(id.utf8).write(to: record(storeID), options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return }
+                persons[storeID] = id
+            }
+        }
         collect(storeID)
     }
 
@@ -387,22 +397,32 @@ struct CopyStore: Sendable {
     /// move from one made after a move back, and a direct one could have been made before a
     /// move its whoami since told of. Only that person's copies come in or open. Kept outside
     /// the copies, readable as `made` is, so a removal of the copy keeps it, until the store goes.
-    /// An empty file, the first copy's create-only write cut short, is none.
+    /// Once said since launch, it's what was said, though the record couldn't be written.
     func person(of storeID: UUID) -> String? {
-        (try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+        persons.withLock { $0[storeID] } ?? recorded(storeID)
+    }
+
+    private func record(_ storeID: UUID) -> URL { people.appendingPathComponent(storeID.uuidString) }
+
+    /// The store's record. An empty file, the first copy's create-only write cut short, is none.
+    private func recorded(_ storeID: UUID) -> String? {
+        (try? String(contentsOf: record(storeID), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The store's computer takes this iPhone for `person` now, as its whoami says (see
     /// `person(of:)`). True when it took it for someone else before, as after a move: the copy
     /// here is theirs.
     @discardableResult
-    func see(_ person: String, for storeID: UUID, options: Data.WritingOptions = .atomic) -> Bool {
-        let before = self.person(of: storeID)
-        guard before != person else { return false }
-        try? FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
-        try? Data(person.utf8).write(to: people.appendingPathComponent(storeID.uuidString),
-                                     options: options.union(.completeFileProtectionUntilFirstUserAuthentication))
-        return before != nil
+    func see(_ person: String, for storeID: UUID) -> Bool {
+        persons.withLock { persons in
+            let before = persons[storeID] ?? recorded(storeID)
+            guard before != person else { return false }
+            try? FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
+            try? Data(person.utf8).write(to: record(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            // Taken for them even when the record can't be written, as on a full disk: the copy here is another person's.
+            persons[storeID] = person
+            return before != nil
+        }
     }
 
     /// Carries whom the store's computer took this iPhone for to the store that takes its place,
@@ -417,7 +437,10 @@ struct CopyStore: Sendable {
 
     /// Deletes whom the store's computer took this iPhone for, as its app goes (`person(of:)`).
     func removePerson(of storeID: UUID) {
-        try? FileManager.default.removeItem(at: people.appendingPathComponent(storeID.uuidString))
+        persons.withLock { persons in
+            try? FileManager.default.removeItem(at: record(storeID))
+            persons[storeID] = nil
+        }
     }
 
     /// Deletes the copies of stores no app uses any more, and whom their computers took this
@@ -429,7 +452,10 @@ struct CopyStore: Sendable {
                 // Asked after the listing: a store noted then made since is in it.
                 if let id, storeIDs.contains(id) || madeSinceLaunch.withLock({ $0.contains(id) }) { continue }
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-                if let id { stamps.withLock { $0[id] = Known.none } }
+                if let id {
+                    stamps.withLock { $0[id] = Known.none }
+                    persons.withLock { $0[id] = nil }
+                }
             }
         }
     }
