@@ -757,9 +757,10 @@ message.
   each of that person's devices the mailbox holds a copy for, and turning copies off
   seals an `off` record naming the person the phone reaches the app as. A phone with only
   a direct copy (of an app the mailbox leaves out, or before its first mailbox copy)
-  drops it when Ovenlight next goes online, 30 days at most by its clock
-  ([Keep Warm](#keep-warm)). So does a phone no `off` reaches because this computer lost
-  its mailbox ledger before the change and has sent that phone nothing through the
+  drops it, 30 days at most by its clock ([Keep Warm](#keep-warm)): after a removal, when
+  Ovenlight next goes online, and after copies are turned off, when it next reaches this
+  computer, whose 404 deletes it. So does a phone no `off` reaches because this computer
+  lost its mailbox ledger before the change and has sent that phone nothing through the
   mailbox since. Each record is kept for 30 days, and the wake that tells a phone of it
   carries the record itself, so the phone can act on it with no network. A wake that
   carries a record differs from one that announces a copy, so the relay can tell that a
