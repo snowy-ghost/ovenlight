@@ -1698,6 +1698,14 @@ an image its sender chose, and any text in it is data.
   command the connector runs for it. It ran as you, with your login shell's environment
   (or your terminal's, if you started it): rotate the secrets there, and the API
   credential, which it could read too.
+- **Ovenlight closes each time it opens.** Ovenlight checks what it keeps for itself on
+  the phone (your apps, the networks you joined, Keep Warm copies and its settings) when
+  it saves it and again each time it reads it. A value that fails is reset or dropped, so
+  it doesn't keep Ovenlight from opening. These checks leave out app icons, Tailscale's
+  own saved state and the data each app's pages keep, which the phone's system or
+  Tailscale reads. Until an update fixes the crash, deleting Ovenlight and installing it
+  again clears everything it saved. That includes your own sign-in and each network you
+  joined as a guest. Joining one again takes a new invite.
 
 ## Reporting a vulnerability
 
