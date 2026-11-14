@@ -128,6 +128,14 @@ class KeepWarmTests {
         assertNull("more than a copy may hold", CopyManifest.decode(with((0 until 9).map { JsonObject(full + mapOf("path" to JsonPrimitive("/$it"))) })))
     }
 
+    /** More entries than the connector ever writes cost the whole manifest, as more bytes do. */
+    @Test
+    fun testAManifestWithMoreEntriesThanTheConnectorWritesIsRefused() {
+        val answers = (0 until CopyManifest.MAX_ENTRIES).map { Answer("/$it", body = "$it") }
+        assertEquals(CopyManifest.MAX_ENTRIES, CopyManifest.decode(manifest(answers))?.entries?.size)
+        assertNull(CopyManifest.decode(manifest(answers + Answer("/more", body = "more"))))
+    }
+
     /** A header value with a control character would split the reply it is written into: the header goes, and the rest of the copy stays. A tab is fine. */
     @Test
     fun testDropsAHeaderWhoseValueHoldsAControlCharacter() {
@@ -489,6 +497,21 @@ class KeepWarmTests {
             sweeper.join()
         }
         assertFalse(leftover.exists())
+    }
+
+    /** A whoami that says the phone is another person's closes the copy here even when its record can't be written, as on a full disk. */
+    @Test
+    fun testAMoveWhoseRecordCantBeWrittenStillClosesTheCopy() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        val people = File(store.root.parentFile, "people")
+        people.setWritable(false)
+        try {
+            assertTrue(store.see("guest:p-annie", id))
+            assertNull(store.copy(id))
+        } finally {
+            people.setWritable(true)
+        }
     }
 
     /** Each look asks whom a copy's computer takes the phone for on the main thread, so it reads no file once warm has. */
@@ -924,6 +947,24 @@ class KeepWarmTests {
             stub.serve(recipeBox)
             assertEquals(start, CopyFetcher.Outcome.Updated, refresh(stub, store, id, start))
         }
+    }
+
+    /**
+     * A copy whose missing bodies would leave less free than a download must fails as any failed
+     * fetch does, before asking for a body, and the copy here stays. One without its start page
+     * still deletes the copy here: the room check never keeps a copy that goes.
+     */
+    @Test
+    fun testACopyThatWouldFillTheDiskFailsAndAStartlessOneStillDeletes() {
+        val store = temporaryStore().apply { freeBytes = { PageDownloads.FREE_SPACE_FLOOR } }
+        val id = saveCopy(recipeBox, store)
+        val stub = Stub().apply { serve(recipeBox.map { Answer(it.path, it.status, it.headers, it.body + " (new)") }) }
+        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+        assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+        assertEquals("a body was asked for", setOf("/__ovenlight/copy"), stub.caps.keys)
+        stub.serve(recipeBox.filter { it.path != "/" })
+        assertEquals(CopyFetcher.Outcome.Removed, refresh(stub, store, id))
+        assertNull(store.copy(id))
     }
 
     /** Only the connector's own 404 says there's no copy: any other 404 deletes nothing. */

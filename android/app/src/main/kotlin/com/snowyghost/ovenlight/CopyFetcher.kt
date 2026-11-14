@@ -59,7 +59,7 @@ object CopyFetcher {
             // Each body once, read up to the size its manifest gives it.
             val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
                 .filterKeys { !store.hasBody(it, storeID) }
-            val complete = eachBody(missing) { hash, size -> fetchBody(hash, size, host, storeID, send, store) }
+            val complete = eachBody(missing, store) { hash, size -> fetchBody(hash, size, host, storeID, send, store) }
             // Cancelled: the store is going, and nothing may bring its copy back.
             if (!complete || !currentCoroutineContext().isActive) {
                 Outcome.Failed
@@ -71,8 +71,12 @@ object CopyFetcher {
         }
     }
 
-    /** Brings each of [bodies], a body's hash to the size it's read up to, [PARALLEL] at a time: false once one fails, and no more are started. */
-    suspend fun eachBody(bodies: Map<String, Long>, bring: suspend (hash: String, size: Long) -> Boolean): Boolean {
+    /**
+     * Brings each of [bodies], a body's hash to the size it's read up to, [PARALLEL] at a time: false once one fails, and no more are
+     * started. None is brought when together they'd leave less free in [store] than a download must.
+     */
+    suspend fun eachBody(bodies: Map<String, Long>, store: CopyStore, bring: suspend (hash: String, size: Long) -> Boolean): Boolean {
+        if (bodies.isNotEmpty() && !store.leavesRoom(bodies.values.sum())) return false
         val missing = bodies.entries.iterator()
         val next = Mutex()
         val complete = AtomicBoolean(true)
