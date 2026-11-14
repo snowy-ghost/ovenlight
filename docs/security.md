@@ -309,10 +309,10 @@ within 30 days.
   guests claimed makes their devices count too. `guests` and Ovenlight's People & Sharing
   show why it was canceled. The connector doesn't delete those devices: Tailscale doesn't
   say which key a device joined with, so it can't tell a stranger's from a phone that
-  joined with another invite and hasn't claimed yet, or from a guest's whose claim a
-  restore lost. They stay listed as unclaimed for you to remove in the admin console, and
-  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
-  allowance, which charges for more, until you remove it.
+  joined with another invite and hasn't claimed yet, or from the phone of a guest whose
+  claim a restore lost. They stay listed as unclaimed for you to remove in the admin
+  console, and reach nothing meanwhile. Each counts as a tagged device toward your
+  Tailscale plan's allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
