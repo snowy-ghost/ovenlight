@@ -200,11 +200,7 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 		Rewrite:        n.rewrite,
 		ModifyResponse: n.answer,
 		FlushInterval:  -1, // stream: server-sent events and long polls must not buffer
-		Transport: &http.Transport{
-			DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-			MaxIdleConnsPerHost: 16,
-			IdleConnTimeout:     90 * time.Second,
-		},
+		Transport:      newAppTransport(),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			n.logf("upstream error %s %s: %v", logMethod(r.Method), logPath(r.URL.Path), err)
 			textError(w, http.StatusBadGateway, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now. Try again in a moment.", n.App().Name))
@@ -212,6 +208,31 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 		ErrorLog: log.New(log.Writer(), prefix, log.LstdFlags),
 	}
 	return n
+}
+
+// appTransport carries the proxy's requests to the app on 127.0.0.1. Only a request Go sends
+// again when the app closes a kept connection under it, a GET, HEAD, OPTIONS or TRACE with
+// no body, rides a kept connection. Every other one, each write above all, gets a connection
+// of its own: on a kept one, the app closing it for idleness just as the write goes out
+// answers 502, and the app may or may not have taken the write.
+type appTransport struct{ kept, own *http.Transport }
+
+func newAppTransport() appTransport {
+	dial := (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	return appTransport{
+		kept: &http.Transport{DialContext: dial, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second},
+		own:  &http.Transport{DialContext: dial, DisableKeepAlives: true},
+	}
+}
+
+func (t appTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body == nil || r.Body == http.NoBody {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+			return t.kept.RoundTrip(r)
+		}
+	}
+	return t.own.RoundTrip(r)
 }
 
 func (n *appNode) App() App {
