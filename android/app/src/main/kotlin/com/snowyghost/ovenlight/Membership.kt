@@ -261,7 +261,8 @@ class SavedList<Element>(private val file: File, private val serializer: KSerial
         loadFailed = false
         if (unread.isNotEmpty()) SavedJSON.problem("$label: kept ${unread.size} this version can't read")
         list.elements
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        // An Error too, as an OutOfMemoryError from an oversized file, which would end the process at launch.
         loadFailed = true
         SavedJSON.problem("$label: couldn't read: $e")
         null
@@ -313,7 +314,9 @@ object SavedJSON {
         val decoded = EachDecoded.decode(raw, element)
         if (decoded.skipped.isEmpty()) return List(decoded.elements)
         val entries = raw as JsonArray
-        return List(decoded.elements, decoded.skipped.filter(entries.indices::contains).map(entries::get))
+        // One that can't be written back, as -1e999 read as infinity, would fail every save.
+        val unread = decoded.skipped.filter(entries.indices::contains).map(entries::get)
+        return List(decoded.elements, unread.filter { runCatching { ovenlightJSON.encodeToString(JsonElement.serializer(), it) }.isSuccess })
     }
 
     /** [elements], then the [unread] entries as they were read. */

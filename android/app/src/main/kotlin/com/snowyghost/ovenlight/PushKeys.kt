@@ -219,7 +219,8 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     fun binding(): Result<Binding?> = runCatching {
         if (!bindingFile.exists()) return@runCatching null
         try {
-            json.decodeFromString<Binding>(unsealed(bindingFile.readBytes(), BINDING).decodeToString())
+            // A seq outside the relay's goes back to 0, and the relay's 409 answers with its own.
+            json.decodeFromString<Binding>(unsealed(bindingFile.readBytes(), BINDING).decodeToString()).let { if (it.seq in PushRegistration.SEQS) it else it.copy(seq = 0) }
         } catch (e: Exception) {
             // One that doesn't parse is broken too: an IllegalArgumentException.
             if (e.broken()) null else throw e

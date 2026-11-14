@@ -744,6 +744,8 @@ class PushRegistration(
     /** The app node each key here was made for ([NodePins]), saved. */
     private var nodePins: Map<String, NodePins.Pin>
         get() = preferences.getString(PINS_KEY)?.let { runCatching { json.decodeFromString<Map<String, NodePins.Pin>>(it) }.getOrNull() }.orEmpty()
+            // Absent since before 1970, which no clock that saved one reads, wraps the hold's sum: it reads as long gone.
+            .mapValues { (_, pin) -> pin.copy(absentSince = pin.absentSince?.coerceAtLeast(0)) }
         set(value) = preferences.putString(PINS_KEY, json.encodeToString(value))
 
     /** Hosts whose renewal or drop is under way or waits its turn ([followNodes]): no read judges them, and no tap opens their page, until it ends. */
@@ -1068,6 +1070,9 @@ class PushRegistration(
         const val DELETE_OWED_KEY = "pilotLight.fcmDeleteOwed"
         const val ASKED_KEY = "pilotLight.asked"
 
+        /** The seqs the relay takes: whole numbers from 0 through 2^53 - 1, so the next can't wrap. */
+        val SEQS = 0L..(1L shl 53) - 1
+
         /** The field of the FCM data message that carries the relay's challenge (see [answerClaim]). */
         const val CLAIM_FIELD = "ovenlight-claim"
 
@@ -1131,12 +1136,9 @@ class PushRegistration(
 
         private fun base64URL(data: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
 
-        /**
-         * The relay's seq in its answer, taken only as the relay takes one, a whole number from 0
-         * through 2^53 - 1, so the next seq can't wrap: null for none or any other.
-         */
+        /** The relay's seq in its answer, taken only as the relay takes one ([SEQS]): null for none or any other. */
         private fun seq(answer: FetchResponse): Long? =
-            runCatching { decodeJSON(Seq.serializer(), answer.body).seq }.getOrNull()?.takeIf { it in 0..(1L shl 53) - 1 }
+            runCatching { decodeJSON(Seq.serializer(), answer.body).seq }.getOrNull()?.takeIf { it in SEQS }
 
         /** A PUT's body: the address, how it proves itself ([proof]: a challenge and a new secret, or the secret), the seq and the grant hashes. */
         private fun put(address: String, seq: Long, grants: List<Pair<String, String>>, vararg proof: Pair<String, JsonElement>): JsonObject =

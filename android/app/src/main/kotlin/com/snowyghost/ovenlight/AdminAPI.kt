@@ -598,6 +598,9 @@ object AdminAPI {
     const val port = 8443
     const val header = "X-Ovenlight-Request"
 
+    /** The instants [parseDate] takes, in seconds since 1970: years 0000 to 9999 and a day each side. */
+    val EPOCH_SECONDS = -62_167_305_600L..253_402_387_199L
+
     /**
      * Go's time.Time JSON: RFC 3339 with up to nine fractional digits. A year outside 0000 to 9999,
      * which RFC 3339 has no digits for and Go never writes, is no date: java.time reads one, and
@@ -605,7 +608,7 @@ object AdminAPI {
      * since Go checks the year in the time's own zone and this phone saves what it read in UTC.
      */
     fun parseDate(text: String): Instant? = try {
-        OffsetDateTime.parse(text).toInstant().takeIf { it.epochSecond in -62_167_305_600L..253_402_387_199L }
+        OffsetDateTime.parse(text).toInstant().takeIf { it.epochSecond in EPOCH_SECONDS }
     } catch (_: DateTimeParseException) {
         null
     }
