@@ -45,12 +45,15 @@ struct HTTPReply {
         headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
     }
 
+    /// A 204 or 304 has no body, and gives no length: one sent anyway would read as the next answer.
+    static func bodiless(_ status: Int) -> Bool { status == 204 || status == 304 }
+
     /// The reply as sent: a HEAD's without its body.
     func encoded(head: Bool) -> Data {
         var text = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)\r\n"
         for (name, value) in headers { text += "\(name): \(value)\r\n" }
-        // A 204 has no body, and gives no length.
-        if status != 204 { text += "Content-Length: \(body.count)\r\n" }
+        if Self.bodiless(status) { return Data((text + "\r\n").utf8) }
+        text += "Content-Length: \(body.count)\r\n"
         return Data((text + "\r\n").utf8) + (head ? Data() : body)
     }
 }

@@ -443,7 +443,8 @@ struct Mailbox: Sendable {
         let folder = stagingFolder(target.storeID)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         let missing = copy.entries.filter { !store.hasBody($0.body, in: target.storeID) }
-        guard missing.allSatisfy({ sealedBodies[$0.body] != nil }) else { return false }
+        guard missing.allSatisfy({ sealedBodies[$0.body] != nil }),
+              missing.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(missing.reduce(0) { $0 + $1.size })) else { return false }
         let wanted = Set(missing.compactMap { sealedBodies[$0.body]?.chunk })
         do {
             // First, since it marks the staging complete.

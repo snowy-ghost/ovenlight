@@ -38,6 +38,9 @@ struct CopyManifest: Decodable, Equatable {
     /// What a copy may hold, on top of the connector's own limits.
     static let maxBody = 8 << 20
     static let maxTotal = 64 << 20
+    /// The most entries a copy may hold: the connector writes one for each path it keeps,
+    /// `maxRequests` (256) and the start page, so 257, and 300 leaves a margin.
+    static let maxEntries = 300
 
     enum CodingKeys: String, CodingKey { case version, made, whoami, entries }
 
@@ -50,17 +53,19 @@ struct CopyManifest: Decodable, Equatable {
     }
 
     /// Decodes and checks a manifest: a known version, and a copy no larger than a copy may
-    /// be. An entry this build can't use (a path off the app's own origin, a status a copy
-    /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
-    /// out, and costs only itself, as does a header whose value holds a control character, which
+    /// be, in bytes or entries. An entry this build can't use (a path off the app's own origin,
+    /// a status a copy doesn't keep, a body that isn't a hash or is too large, a 204 or 304 with
+    /// a body, a path seen before) is left out, and costs only itself, as does a header whose value holds a control character, which
     /// would split the reply it is written into. Its whoami is written again for the app, so a
     /// manifest JSONSerialization can't write is none.
     static func decode(_ data: Data) -> CopyManifest? {
-        guard data.isWritableJSON, var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data.shallowJSON()), manifest.version == version else { return nil }
+        guard data.isWritableJSON, var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data.shallowJSON()), manifest.version == version,
+              manifest.entries.count <= maxEntries else { return nil }
         var paths = Set<String>()
         manifest.entries = manifest.entries.filter { entry in
             entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
-                && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
+                && isHash(entry.body) && (0...maxBody).contains(entry.size) && (entry.size == 0 || !HTTPReply.bodiless(entry.status))
+                && paths.insert(entry.path).inserted
         }
         for index in manifest.entries.indices {
             manifest.entries[index].headers = manifest.entries[index].headers.filter {
