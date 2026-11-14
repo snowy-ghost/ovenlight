@@ -78,6 +78,7 @@ testThePrivacyManifestDeclaresWhatLeavesThePhone  # iPhone only: Apple's privacy
 testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS prewarms Ovenlight before the first unlock, when UserDefaults reads nothing; Android starts no app that isn't direct-boot aware
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
+testCopyMissesLoadOverHostileValues            # iPhone only: Android's counts are Ints that wrap without trapping, and the connector drops a negative count
 testALockedPageNeitherChecksNorLooks            # iPhone only: on Android the lock takes the page out of composition, which ends both
 testLockingSuspendsAPagesMedia                  # iPhone only: on Android the lock takes the page out of composition, and its offScreen's WebView.onPause pauses its audio and video
 testTheEmptyPageStaysOutOfTheBackForwardCache   # iPhone only: WebView keeps no back-forward cache
