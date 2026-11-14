@@ -522,6 +522,14 @@ final class NavigationPolicyTests: XCTestCase {
                        "a short one whole")
     }
 
+    /// A scheme that leaves the ask no room for the host, which no site's link has, is cut at the
+    /// ask's end like a link with no host.
+    func testTheAskBoundsASchemeTooLongForIt() throws {
+        let link = String(repeating: "a", count: 100) + "://h"
+        XCTAssertEqual(NavigationPolicy.target(of: try XCTUnwrap(URL(string: link))),
+                       "\u{201C}" + String(repeating: "a", count: 79) + "\u{2026}\u{201D}")
+    }
+
     func testAPageGets200NavigationsIn10Seconds() {
         var now = ContinuousClock.now
         var navigations = PageNavigations(now: { now })

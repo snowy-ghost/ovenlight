@@ -374,16 +374,34 @@ final class CopyStoreTests: XCTestCase {
     /// The first copy's create-only write isn't atomic: a phone killed right after it can come
     /// back with an empty record, which is none, not a person no copy is built for.
     func testAnEmptyRecordCountsAsNone() throws {
-        let store = temporaryStore(self)
-        let id = try saveCopy(recipeBox, in: store)
-        let record = store.root.deletingLastPathComponent().appendingPathComponent("people").appendingPathComponent(id.uuidString)
+        let killed = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: killed)
+        let record = killed.root.deletingLastPathComponent().appendingPathComponent("people").appendingPathComponent(id.uuidString)
         try Data().write(to: record)
+        let store = CopyStore(root: killed.root)
         XCTAssertNil(store.person(of: id))
         XCTAssertNotNil(store.copy(for: id), "the copy opens")
         let later = "2026-10-11T15:00:00Z"
         try store.commit(manifest: try manifest(recipeBox, made: later), fetched: .now, for: id, direct: false)
         XCTAssertEqual(store.copy(for: id)?.manifest.made, AdminAPI.parseDate(later), "a copy for its person is taken")
         XCTAssertNil(store.person(of: id), "the record stays empty until a whoami says")
+    }
+
+    /// A move whose person record can't be written, as on a full disk, still closes the old
+    /// person's copy: neither it nor a mailbox copy for them opens, and the new person's comes in.
+    func testAMoveWhoseRecordCantBeWrittenStillClosesTheCopy() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        let people = store.root.deletingLastPathComponent().appendingPathComponent("people")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: people.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: people.path) }
+        XCTAssertTrue(store.see("guest:p-annie", for: id))
+        XCTAssertEqual(try String(contentsOf: people.appendingPathComponent(id.uuidString), encoding: .utf8), "guest:p-sam", "the record was written")
+        XCTAssertNil(store.copy(for: id), "Sam's copy opens")
+        XCTAssertThrowsError(try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T15:00:00Z"), fetched: .now, for: id, direct: false),
+                             "a mailbox copy for Sam came in")
+        try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T16:00:00Z", person: "guest:p-annie"), fetched: .now, for: id, direct: false)
+        XCTAssertEqual(store.copy(for: id)?.manifest.person, "guest:p-annie", "Annie's mailbox copy was refused")
     }
 
     /// A copy whose whoami's `userId` is empty names no one, as whoami reads no one: the first

@@ -386,6 +386,12 @@ class NavigationPolicyTests {
         assertEquals("a short one whole", "\u201Chttps://example.com/a\u201D", NavigationPolicy.target(URI("https://example.com/a")))
     }
 
+    /** A scheme that leaves the ask no room for the host, which no site's link has, is cut at the ask's end like a link with no host. */
+    @Test
+    fun testTheAskBoundsASchemeTooLongForIt() {
+        assertEquals("\u201C" + "a".repeat(79) + "\u2026\u201D", NavigationPolicy.target(URI("a".repeat(100) + "://h")))
+    }
+
     /** Android only: links that would start another app's activity, read the phone's files or open a web page in a browser. */
     @Test
     fun testRefusesAndroidAppLinksAndLocalFiles() {
