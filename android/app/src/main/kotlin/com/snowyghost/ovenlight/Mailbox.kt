@@ -389,7 +389,10 @@ class Mailbox(
         val folder = stagingFolder(storeID)
         val missing = copy.entries.filter { !store.hasBody(it.body, storeID) }
         if (!missing.all { it.body in sealedBodies }) return false
-        if (missing.isNotEmpty() && !store.leavesRoom(missing.sumOf { it.size })) return false
+        // Each body once, at its largest, as bring counts them, and none an earlier try staged.
+        val unstaged = missing.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
+            .filterKeys { !File(folder, sealedBodies.getValue(it).chunk).exists() }
+        if (unstaged.isNotEmpty() && !store.leavesRoom(unstaged.values.sum())) return false
         val wanted = missing.mapNotNull { sealedBodies[it.body]?.chunk }.toSet()
         return try {
             // First, since it marks the staging complete.

@@ -1425,6 +1425,61 @@ class PushTests {
     }
 
     /**
+     * Android only, since an iPhone's computer answers `notifies` whatever the registration says: a switch turned off and on
+     * again while its registration is on its way registers again as it is now, and the computer's answer to that is taken, though
+     * the answer before changed `push` the other way.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASwitchTurnedBackOnItsWayIsTaken() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val relay = FakeRelay()
+        val address = FakeAddress()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, address, { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val pantry = "pantry.example.ts.net"
+        for (host in listOf(chores.host, pantry)) keys.key(host, owner = true, create = true)!!
+        push.replied(pantry, push = false, notifies = true)
+        push.replied(chores.host, push = true)
+        runCurrent()
+        push.cameToFront()
+        runCurrent()
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<Unit>(Channel.UNLIMITED)
+        // An honest computer: something to send this phone while its notifications are on.
+        val send: Send = { request ->
+            val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            posted.send(body)
+            answers.receive()
+            FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray())
+        }
+        val started = address.started
+
+        push.setOn(false, chores)
+        push.registerIfDue(chores) { send }
+        assertNotNull("muted, with the address", posted.receive()["to"])
+        push.setOn(true, chores)
+        answers.send(Unit)
+        assertEquals("the switch as it is now", JsonPrimitive(true), posted.receive()["alerts"])
+        answers.send(Unit)
+        // And whatever Firebase's start and the relay's grant send after it.
+        repeat(10) {
+            runCurrent()
+            push.registerIfDue(chores) { send }
+            runCurrent()
+            if (posted.tryReceive().isSuccess) answers.send(Unit)
+        }
+        assertEquals("Firebase started again", started + 1, address.started)
+        assertEquals("the grant", 2, relay.puts.last()["grants"]?.jsonArray?.size)
+    }
+
+    /**
      * Each return to the front registers every app again at its computer's next answer, so what
      * changed there since (Pilot Light bought on another phone) reaches this phone's
      * registration in the same process, not at its next launch.

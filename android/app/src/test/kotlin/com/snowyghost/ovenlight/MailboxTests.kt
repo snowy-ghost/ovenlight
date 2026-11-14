@@ -652,6 +652,19 @@ class MailboxTests {
         assertFalse(mailbox.hasStaged(storeID))
     }
 
+    /** A locked wake counts a body two entries share once against the free space a download must leave. */
+    @Test
+    fun testStagingCountsASharedBodyOnce() = runTest {
+        val plain = Json.parseToJsonElement(MailboxVectors.plain("copy").decodeToString()).jsonObject
+        val entry = plain.getValue("entries").jsonArray[0].jsonObject
+        val shared = JsonObject(plain + ("entries" to JsonArray(listOf(entry, JsonObject(entry + ("path" to JsonPrimitive("/again")))))))
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(shared.toString().toByteArray(), key), mapOf("ETag" to "\"1\""))
+        val size = entry.getValue("size").jsonPrimitive.content.toLong()
+        // Room for the body once, not twice.
+        store.freeBytes = { PageDownloads.FREE_SPACE_FLOOR + size * 3 / 2 }
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+    }
+
     /**
      * A copy older than a copy may be kept is refused, so the relay can't serve the last one
      * again once it's deleted here. The same one is taken again while it's young, as after Clear

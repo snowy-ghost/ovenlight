@@ -83,9 +83,10 @@ class PushRegistration(
     private val sent = ConcurrentHashMap<String, String>()
 
     /**
-     * The registration whose reply last changed a computer's `push`: a reply to another one can't change it back until one agrees
-     * with it or Ovenlight comes to the front again, so a computer that replies to the registration with the address one way and
-     * the one without it the other can't register again, put the grants, and delete and start Firebase without end.
+     * The registration whose reply last changed a computer's `push`: a reply to one that differs from it only by the address
+     * can't change it back until one agrees with it or Ovenlight comes to the front again, so a computer that replies to the
+     * registration with the address one way and the one without it the other can't register again, put the grants, and delete and
+     * start Firebase without end. A switch flipped meanwhile changes the registration, and its reply is taken.
      */
     private val changedBy = ConcurrentHashMap<String, String>()
 
@@ -359,11 +360,12 @@ class PushRegistration(
     internal fun replied(host: String, push: Boolean, notifies: Boolean = false) {
         val host = Discovery.normalizedHost(host)
         val body = sent[host].orEmpty()
+        val changer = changedBy[host]
         val push = when {
             push == (host in wanted) -> push.also { changedBy.remove(host) }
-            (changedBy[host] ?: body) == body -> push.also { changedBy[host] = body }
-            // Not changed back by a reply to another registration ([changedBy]).
-            else -> !push
+            // Not changed back by a reply to the same registration with or without the address ([changedBy]).
+            changer != null && changer != body && unaddressed(changer) == unaddressed(body) -> !push
+            else -> push.also { changedBy[host] = body }
         }
         val granted = host in wanted || host in notifying
         // A grant new to the set goes with the address once the relay holds it (see [kept]).
@@ -377,6 +379,10 @@ class PushRegistration(
         followWanted()
         if (notifies) onNotifies()
     }
+
+    /** A registration without its address and grant. */
+    private fun unaddressed(body: String): String =
+        runCatching { (json.parseToJsonElement(body) as? JsonObject)?.let { JsonObject(it - "to" - "grant").toString() } }.getOrNull() ?: body
 
     /**
      * Firebase gave a new address, or the one a start stopped waiting for while a connector
