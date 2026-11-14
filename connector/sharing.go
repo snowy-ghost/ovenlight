@@ -1206,7 +1206,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		}
 		if left := inv.places() - len(st.claimants(inv.ID)); strays > left+waiting {
 			inv.State = inviteCanceled
-			inv.CanceledWhy = fmt.Sprintf("%s for %s joined your tailnet after the link was made and never claimed it, more than the %s left on it and on the app's open invites that aren't group links, so the link may have reached people outside the group", plural(strays, "guest device"), inv.App, plural(left+waiting, "place"))
+			inv.CanceledWhy = fmt.Sprintf("since this link was made, %s for %s joined your tailnet with no claim on record, more than the %s left on it and on the app's open invites that aren't group links. One of the app's group links may have reached people outside its group, or this computer's sharing state was restored from before they claimed. They show as unclaimed in ovenlight guests", plural(strays, "guest device"), inv.App, plural(left+waiting, "place"))
 			r.Leaked = append(r.Leaked, fmt.Sprintf("%s for %s (%s): %s", inv.ID, inv.To, inv.App, inv.CanceledWhy))
 		}
 	}

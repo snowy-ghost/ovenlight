@@ -1174,7 +1174,7 @@ func TestReconcileLeavesTheAppsOpenInvitesPlaces(t *testing.T) {
 	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute+strayAfter)); len(r.Leaked) != 1 || st.Groups[0].State != inviteCanceled {
 		t.Fatalf("one past them all: %+v %+v", r, st.Groups[0])
 	}
-	why := "%s for coach joined your tailnet after the link was made and never claimed it, more than the %s left on it and on the app's open invites that aren't group links, so the link may have reached people outside the group"
+	why := "since this link was made, %s for coach joined your tailnet with no claim on record, more than the %s left on it and on the app's open invites that aren't group links. One of the app's group links may have reached people outside its group, or this computer's sharing state was restored from before they claimed. They show as unclaimed in ovenlight guests"
 	if want := fmt.Sprintf(why, fmt.Sprint(groupInviteDevices+1, " guest devices"), fmt.Sprint(groupInviteDevices, " places")); st.Groups[0].CanceledWhy != want {
 		t.Errorf("CanceledWhy = %q, want %q", st.Groups[0].CanceledWhy, want)
 	}
