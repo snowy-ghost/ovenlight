@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"strconv"
@@ -72,6 +73,13 @@ func (d *daemon) notifyEnv(slug string) []string {
 		p.tokens[token] = slug
 	}
 	return []string{"OVENLIGHT_NOTIFY_URL=" + p.notifyURL, "OVENLIGHT_NOTIFY_TOKEN=" + token}
+}
+
+// forgetToken drops the notify token of an app no longer published.
+func (p *pilot) forgetToken(slug string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.DeleteFunc(p.tokens, func(_, s string) bool { return s == slug })
 }
 
 // tokenApp is the app a notify token belongs to.

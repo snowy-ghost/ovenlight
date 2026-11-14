@@ -78,6 +78,8 @@ type fakeRelay struct {
 	delivered int
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
+	// beatReply, when set, rewrites each check-in's answer before it goes.
+	beatReply func(reply map[string]any)
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
 	// answer is lost on its way back.
 	lose bool
@@ -270,6 +272,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			if notAllowed != nil {
 				reply["notAllowed"] = notAllowed
+			}
+			if f.beatReply != nil {
+				f.beatReply(reply)
 			}
 			f.answerAlert(body, reply)
 			json.NewEncoder(w).Encode(reply)
@@ -1717,6 +1722,39 @@ func TestWhoGetsWhat(t *testing.T) {
 
 // A check-in whose every phone is past the relay's 20-phone line is sent again only
 // hourly, and at once when the owner's sleep phones change.
+// TestCheckInCountsEachHeldPhoneOnce: a check-in's answer names each held phone by its
+// index in the check-in, and one named twice, or an index it never sent, counts no phone.
+func TestCheckInCountsEachHeldPhoneOnce(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	pixel := ownerID
+	pixel.DeviceID = "nPixel"
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	register(n, pixel, newDevice(t, "b2").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	for _, c := range []struct {
+		refused, notAllowed []int
+		held, to            int
+	}{
+		{refused: []int{1, 1}, held: 1, to: 1},
+		{refused: []int{-1, 2, 9}, notAllowed: []int{7}, held: 0, to: 2},
+	} {
+		relay.mu.Lock()
+		relay.beatReply = func(reply map[string]any) {
+			reply["watching"], reply["refused"], reply["notAllowed"] = true, c.refused, c.notAllowed
+		}
+		relay.mu.Unlock()
+		clock.add(heartbeatEvery)
+		d.heartbeat()
+		d.pilot.mu.Lock()
+		held, full, to := d.pilot.sleepHeld, d.pilot.lineFull, len(d.pilot.st.AlertTo)
+		d.pilot.mu.Unlock()
+		if held != c.held || full != "" || to != c.to {
+			t.Errorf("refused %v: %d held, line full %q, alert to %d phones; want %d held, line not full, %d phones", c.refused, held, full, to, c.held, c.to)
+		}
+	}
+}
+
 func TestSleepAlertPastTheLine(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -2281,8 +2319,9 @@ func TestCheckInsCarryTheirPurchasesPass(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof("play:mine")
+	mine, newer := base64.RawURLEncoding.EncodeToString([]byte("mine-sixteen-byt")), base64.RawURLEncoding.EncodeToString([]byte("newer-sixteen-by")) // the relay makes a pass as a grant
 	relay.mu.Lock()
-	relay.passes["play:mine"] = "mine"
+	relay.passes["play:mine"] = mine
 	relay.mu.Unlock()
 	passes := func() (got []any) {
 		for _, beat := range relay.calls("/v1/heartbeat") {
@@ -2293,7 +2332,7 @@ func TestCheckInsCarryTheirPurchasesPass(t *testing.T) {
 	d.heartbeat()
 	clock.add(5 * time.Minute)
 	d.heartbeat()
-	if got := passes(); !slices.Equal(got, []any{nil, "mine"}) {
+	if got := passes(); !slices.Equal(got, []any{nil, mine}) {
 		t.Fatalf("passes sent: %v", got)
 	}
 
@@ -2304,14 +2343,26 @@ func TestCheckInsCarryTheirPurchasesPass(t *testing.T) {
 	again.relay.Base, again.now = relay.URL, clock.now
 	d.pilot = again
 	relay.mu.Lock()
-	relay.replaced["play:mine"], relay.passes["play:mine"] = "play:new", "new"
+	relay.replaced["play:mine"], relay.passes["play:mine"] = "play:new", newer
 	relay.mu.Unlock()
 	clock.add(5 * time.Minute)
 	d.heartbeat()
 	clock.add(5 * time.Minute)
 	d.heartbeat()
-	if got := passes(); !slices.Equal(got, []any{nil, "mine", "mine", "new"}) || d.pilot.st.Proof != "play:new" {
+	if got := passes(); !slices.Equal(got, []any{nil, mine, mine, newer}) || d.pilot.st.Proof != "play:new" {
 		t.Fatalf("passes sent: %v, under %q", got, d.pilot.st.Proof)
+	}
+
+	// One the relay couldn't have made, as a broken or hostile one's, isn't kept or sent.
+	relay.mu.Lock()
+	relay.passes["play:new"] = strings.Repeat("x", 4096)
+	relay.mu.Unlock()
+	clock.add(5 * time.Minute)
+	d.heartbeat()
+	clock.add(5 * time.Minute)
+	d.heartbeat()
+	if got := passes(); got[len(got)-1] != newer || d.pilot.st.Pass != newer {
+		t.Fatalf("after a pass no relay makes, sent %v, kept %.30q", got[len(got)-1], d.pilot.st.Pass)
 	}
 }
 
@@ -3230,6 +3281,28 @@ func samDevAfterClaim(t *testing.T, d *daemon) Identity {
 	return samDev
 }
 
+// An unpublished app's notify token goes with it, so a process it left running can't
+// notify the people of another app published later under its slug.
+func TestAnUnpublishedAppsTokenGoes(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	if err := d.serveNotify(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(d.stopping()) })
+	token := strings.TrimPrefix(d.notifyEnv("coach")[1], "OVENLIGHT_NOTIFY_TOKEN=")
+	cfg := d.config()
+	cfg.Apps = nil
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if slug, ok := d.pilot.tokenApp(token); ok {
+		t.Errorf("the unpublished app's token still names %q", slug)
+	}
+}
+
 func TestNotifyServer(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -3470,6 +3543,21 @@ func savedConnector(t *testing.T) (dir, code string) {
 		t.Fatalf("no computer code for the saved ID %q", p.st.Connector)
 	}
 	return dir, code
+}
+
+// Doctor warns while this computer's clock is more than a day behind the relay's, past
+// which the sleep alert's stamps go by the computer's clock and phones take it quietly.
+func TestDoctorWarnsOfAClockDaysBehind(t *testing.T) {
+	for ahead, want := range map[time.Duration]string{0: "", -72 * time.Hour: "", 23 * time.Hour: "", relayAhead + alertNews: "",
+		relayAhead + alertNews + time.Minute: "about 24 hours behind", 50 * time.Hour: "about 2 days behind"} {
+		checks := clockChecks(&pilotView{Alerts: true, RelayAheadSeconds: int64(ahead / time.Second)})
+		if want == "" && checks != nil || want != "" && (len(checks) != 1 || !strings.Contains(checks[0].Message, want)) {
+			t.Errorf("the relay %v ahead: %+v", ahead, checks)
+		}
+	}
+	if clockChecks(nil) != nil || clockChecks(&pilotView{RelayAheadSeconds: 50 * 3600}) != nil {
+		t.Error("a warning with no Pilot Light view, or with the sleep alert off")
+	}
 }
 
 // Doctor warns of a paused mailbox, or guests' copies paced, in status's words.

@@ -393,6 +393,7 @@ func (d *daemon) reload() error {
 	}
 	for _, n := range gone {
 		n.close()
+		d.pilot.forgetToken(n.App().Slug) // so an app published again under its slug gets another
 		if found {
 			n.copies.Delete()
 		}

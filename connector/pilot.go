@@ -1061,6 +1061,9 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	// The day counts the phones sealed for, each of which the relay counts as one message.
 	now := p.now()
+	if len(outs) == 0 {
+		return notified{}, nil
+	}
 	if ok, wait, day := p.limit.Allow(slug, people, len(outs), now); !ok {
 		when, in := "for now", humanDuration(wholeMinutes(wait))
 		if day {
@@ -1071,9 +1074,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
 			fmt.Sprintf("%s has sent as many notifications as it may %s; try again in %s", app.Name, when, in), wait}
-	}
-	if len(outs) == 0 {
-		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
 	if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
@@ -1681,16 +1681,25 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	}
 	p.mu.Unlock()
 	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down, heard)
-	watching, held := beat.Watching, beat.Refused
-	// The down messages whose phone doesn't allow their grant: the relay doesn't watch
-	// them, and their registrations go without the address. The next check-in goes at the
-	// relay's floor, with another grant the phone may hold for an app here.
-	answers := make([]push.Result, len(down))
-	for _, i := range beat.NotAllowed {
-		if err == nil && i >= 0 && i < len(down) {
-			answers[i].Status = push.StatusNotAllowed
-			p.pokeHeartbeat()
+	// The down messages the relay's line holds back, and those whose phone doesn't allow
+	// their grant, by index: each once, and only the indexes sent.
+	sent := func(indexes []int) map[int]bool {
+		set := map[int]bool{}
+		for _, i := range indexes {
+			if err == nil && i >= 0 && i < len(down) {
+				set[i] = true
+			}
 		}
+		return set
+	}
+	watching, held, notAllowed := beat.Watching, sent(beat.Refused), sent(beat.NotAllowed)
+	// The relay doesn't watch the phones that don't allow their grant, and their
+	// registrations go without the address. The next check-in goes at the relay's floor,
+	// with another grant the phone may hold for an app here.
+	answers := make([]push.Result, len(down))
+	for i := range notAllowed {
+		answers[i].Status = push.StatusNotAllowed
+		p.pokeHeartbeat()
 	}
 	if err := p.reg.Refused(down, answers); err != nil {
 		log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the sleep alert: %v", err)
@@ -1710,7 +1719,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		// The answer is about the newer proof it holds, which answered keeps in place of the
 		// one sent, if any.
-		if beat.Pass != "" && cmp.Or(beat.Proof, proof) == st.Proof {
+		if push.ValidGrant(beat.Pass) && cmp.Or(beat.Proof, proof) == st.Proof { // the relay makes it as a grant
 			st.Pass = beat.Pass
 		}
 		if len(down) > 0 && len(held) == len(down) {
@@ -1734,7 +1743,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 {
 			to := []string{}
 			for i, out := range down {
-				if !slices.Contains(held, i) && !slices.Contains(beat.NotAllowed, i) {
+				if !held[i] && !notAllowed[i] {
 					to = append(to, out.To.ID())
 				}
 			}

@@ -733,6 +733,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
+		checks = append(checks, clockChecks(status.PilotLight)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
@@ -1020,6 +1021,23 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 		c.Actor = actorPerson
 	}
 	return []Check{c}
+}
+
+// clockChecks warns while the sleep alert is on and this computer's clock is so far behind
+// the relay's, as its last answer gave it, that the alert's stamps, which go no further
+// than relayAhead past the computer's clock (see stampLocked), are older than alertNews
+// as they go, so the phones show it quietly.
+func clockChecks(v *pilotView) []Check {
+	behind := time.Duration(0)
+	if v != nil {
+		behind = time.Duration(v.RelayAheadSeconds) * time.Second
+	}
+	if v == nil || !v.Alerts || behind <= relayAhead+alertNews {
+		return nil
+	}
+	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson,
+		Message: fmt.Sprintf("this computer's clock is about %s behind the relay's, so a sleep alert reaches your phones with no sound or banner", humanDuration(behind.Round(24*time.Hour))),
+		Fix:     "Set this computer's date and time to set themselves automatically"}}
 }
 
 // publishAgain is the command that publishes app as the config has it now: its name,
