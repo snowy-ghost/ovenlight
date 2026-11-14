@@ -242,6 +242,30 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 			})
 		}
 	})
+	t.Run("the owner removes Sam again before a month-old owed off lands", func(t *testing.T) {
+		// The restore step the docs give. What Sam's tablet holds may have come up to the
+		// first removal, so the second's month starts at it, not at the restored ledger's.
+		r := restoreScene(t, false)
+		key := slotOf(t, r.sam.device)
+		if err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+			slot := f.Slots[key]
+			slot.Kind, slot.Sum, slot.Owed = mailbox.KindOff, "", r.clock.now().Add(-31*24*time.Hour)
+			f.Slots[key] = slot
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.refusePut(func(name string, _ []byte) *push.Error {
+			if name == key {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+			}
+			return nil
+		})
+		r.remove(r.d.sh.guestFor(samDev.DeviceID, "coach").Person)
+		r.removalsOnTheClock()
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
 	t.Run("the ledger is lost after the restore", func(t *testing.T) {
 		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
 		// list ends Sam's record, as with an expired credential. The rebuild's index, which
@@ -418,6 +442,19 @@ func TestMailboxRestoredStateSendsACanceledInviteNoStarter(t *testing.T) {
 	}
 }
 
+// removalsOnTheClock puts the guest records' removal times, which a removal takes from the
+// wall clock, on the scene's clock.
+func (s *scene) removalsOnTheClock() {
+	now := s.clock.now()
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	for i := range s.d.sh.st.Guests {
+		if g := &s.d.sh.st.Guests[i]; g.RemovedAt != nil && g.RemovedAt.After(now) {
+			g.RemovedAt = &now
+		}
+	}
+}
+
 // indexes is how many indexes went since request from.
 func indexes(s *scene, from int) int {
 	s.relay.mu.Lock()
@@ -502,6 +539,30 @@ func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
 	key := slotOf(t, kim.device)
 	if slot := s.d.pilot.box.ledger.Read().Slots[key]; s.relay.object(key) != nil || slot.Kind != "" || slot.As == "" {
 		t.Errorf("after the vouch Kim's slot isn't unnamed: on the relay %v, %+v", s.relay.object(key) != nil, slot)
+	}
+}
+
+// A removed guest's slot leaves the mailbox a month after the removal, however often the
+// connector starts again since, each start leaving the guest's device in doubt.
+func TestMailboxARemovedGuestsSlotAgesOutAcrossStarts(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.converged()
+	s.remove(sam)
+	s.removalsOnTheClock()
+	s.round(mailboxPace)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("after the removal Sam's slot holds %q", got)
+	}
+	for range 3 {
+		s.startUnlisted()
+		s.live(20 * 24 * time.Hour)
+	}
+	key := slotOf(t, tablet.device)
+	if slot, ok := s.d.pilot.box.ledger.Read().Slots[key]; ok || s.relay.object(key) != nil {
+		t.Errorf("60 days after the removal: in the ledger %v (%+v), on the relay %v", ok, slot, s.relay.object(key) != nil)
 	}
 }
 

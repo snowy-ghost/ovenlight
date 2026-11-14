@@ -641,8 +641,8 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	relayNow := p.relayTime(now)
 	box.mu.Lock()
 	held, paused, gen := box.holdsLocked(relayNow, proof), box.copyOnly && !box.revoked, box.gen
-	if box.began.IsZero() {
-		box.began = now
+	if box.began.IsZero() || box.began.After(now) {
+		box.began = now // or the clock ran ahead at it
 	}
 	began := box.began
 	box.mu.Unlock()
@@ -775,11 +775,19 @@ func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 
 // aged is whether at, when the slot was last sent to or came to owe its revocation, is
 // mailbox.RevocationKept ago, past which its phone holds nothing that came by it. For a
-// guest's phone in doubt it counts from this start at the earliest: the ledger may be
-// restored from before what the phone holds came, and nothing comes since (see wantOf).
-func (r *boxRound) aged(key string, slot mailbox.Slot, at time.Time) bool {
-	if r.began.After(at) && r.doubtedGuest(key, slot) {
-		at = r.began
+// guest's phone in doubt, whose ledger may be restored from before what the phone holds
+// came, it counts from the last anything could have reached the phone at the earliest:
+// this start while the sharing state holds the guest as person, as after a restore, since
+// nothing comes in doubt (see wantOf), and the guest's removal once it doesn't.
+func (r *boxRound) aged(key string, slot mailbox.Slot, person string, at time.Time) bool {
+	if slot.For != nil && r.doubtedGuest(key, slot) {
+		last := r.began
+		if person == "" {
+			last = r.d.sh.removedAt(slot.For.Device, slot.App)
+		}
+		if last.After(at) {
+			at = last
+		}
 	}
 	return r.now.Sub(at) >= mailbox.RevocationKept
 }
@@ -834,7 +842,7 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		return mailbox.KindOff, person
 	case slot.MayHold(r.now) && (byConfig || !r.keeps(person, slot)):
 		return mailbox.KindOff, person
-	case !isLive && r.aged(key, slot, slot.Sent):
+	case !isLive && r.aged(key, slot, person, slot.Sent):
 		return wantGone, person
 	case !isLive:
 		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
@@ -1031,7 +1039,7 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 	}
 	t := revocation(key, slot.App, slot.Host, kind, person, pushKey, slot.For)
 	switch {
-	case !slot.Owed.IsZero() && r.aged(key, slot, slot.Owed):
+	case !slot.Owed.IsZero() && r.aged(key, slot, person, slot.Owed):
 		r.want[key] = wantGone
 	case slot.Kind == kind && slot.Sum == t.sum():
 	case !r.d.pilot.box.waiting(key, kind, slot.App, r.boot):
