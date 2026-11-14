@@ -197,6 +197,34 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		r.live(time.Hour)
 		r.samHolds(from)
 	})
+	t.Run("the registry isn't restored", func(t *testing.T) {
+		// Sam's tablet has no registration, as after a push.json lost before the backup, and
+		// the restored ledger holds Sam's copy there, not the removal. A phone with no
+		// registration loses its copy from the relay, but not while it's a guest's in doubt:
+		// that would take the removal with it.
+		r := restoreScene(t, false, "push.json")
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
+	t.Run("the ledger is lost after the restore", func(t *testing.T) {
+		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
+		// list ends Sam's record, as with an expired credential. The rebuild's index, which
+		// names only what landed since, names Sam's slot all the same: a guest in doubt's
+		// slot is neither written nor dropped, so the removal stays for Sam's tablet.
+		r := restoreScene(t, false)
+		r.loseLedger()
+		from := r.requests()
+		r.send("coach", kimDev, http.MethodGet, "/", "")
+		r.live(25 * time.Hour) // past the rebuild's day
+		if indexes(r.scene, from) == 0 {
+			t.Fatal("no index went")
+		}
+		r.samHolds(from)
+		if !r.current(r.owner) || !r.current(r.kim) {
+			t.Errorf("Alex's copy %q, Kim's %q", r.start(r.owner), r.start(r.kim))
+		}
+	})
 	t.Run("no list read", func(t *testing.T) {
 		r := restoreScene(t, false)
 		from := r.requests()
@@ -356,6 +384,91 @@ func TestMailboxRestoredStateSendsACanceledInviteNoStarter(t *testing.T) {
 }
 
 // copyTree copies a file or a folder from to to.
+// indexes is how many indexes went since request from.
+func indexes(s *scene, from int) int {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	n := 0
+	for _, c := range s.relay.requests[from:] {
+		if c.Path == "/v1/box/index" {
+			n++
+		}
+	}
+	return n
+}
+
+// A ledger that starts over at a start, before the tailnet vouches for a guest's device,
+// neither writes nor drops that guest's slot: the relay keeps their copy, bodies and all,
+// until the vouch, and the copy is rewritten after it. A guest in doubt whose slot the
+// relay holds nothing under is named all the same, which neither fails the index nor puts
+// the slot in the ledger.
+func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.converged()
+	kimSlot, samSlot := slotOf(t, kim.device), slotOf(t, sam.device)
+	s.relay.mu.Lock()
+	delete(s.relay.box, samSlot) // lost on the relay's side
+	s.relay.mu.Unlock()
+	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	puts := s.putsTo(kimSlot)
+	s.live(2 * time.Minute)
+	if !s.current(owner) || !s.current(kim) || s.putsTo(kimSlot) != puts {
+		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q, %d puts to Kim's slot", s.start(owner), s.start(kim), s.putsTo(kimSlot)-puts)
+	}
+
+	// Kim's request is the tailnet's word for Kim's phone, not Sam's.
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	from := s.requests()
+	s.live(25 * time.Hour) // past the rebuild's day
+	if !s.current(kim) || s.putsTo(kimSlot) == puts {
+		t.Errorf("after the vouch: Kim's copy %q, %d puts to Kim's slot", s.start(kim), s.putsTo(kimSlot)-puts)
+	}
+	rec := s.d.pilot.box.ledger.Read()
+	if rec.Rebuilding != nil || indexes(s, from) == 0 {
+		t.Fatalf("the rebuild didn't end: %+v, %d indexes", rec.Rebuilding, indexes(s, from))
+	}
+	s.d.pilot.box.mu.Lock()
+	indexed := slices.Contains(s.d.pilot.box.indexed, samSlot)
+	s.d.pilot.box.mu.Unlock()
+	if _, ok := rec.Slots[samSlot]; ok || !indexed || s.relay.object(samSlot) != nil {
+		t.Errorf("Sam's slot: in the ledger %v, named by the last index %v, on the relay %v", ok, indexed, s.relay.object(samSlot) != nil)
+	}
+}
+
+// A guest's phone with no registration loses its copy from the relay, but only once the
+// tailnet vouches for its device since the start: until then its slot is kept as it is,
+// bodies and all.
+func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.converged()
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != kimDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	s.live(2 * time.Minute)
+	if !s.current(owner) || !s.current(kim) {
+		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q", s.start(owner), s.start(kim))
+	}
+
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	s.live(time.Hour)
+	key := slotOf(t, kim.device)
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; s.relay.object(key) != nil || slot.Kind != "" || slot.As == "" {
+		t.Errorf("after the vouch Kim's slot isn't unnamed: on the relay %v, %+v", s.relay.object(key) != nil, slot)
+	}
+}
+
 func copyTree(t *testing.T, from, to string) {
 	t.Helper()
 	err := filepath.Walk(from, func(path string, info os.FileInfo, err error) error {

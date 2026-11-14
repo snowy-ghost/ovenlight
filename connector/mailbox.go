@@ -474,6 +474,10 @@ type boxRound struct {
 	wanted     []string
 	rebuilding bool
 	cleared    bool
+	// held are the slots of guests in doubt that owe no revocation (see wantOf): the round
+	// neither writes them nor drops them, so the index names them, known or not, and the
+	// ledger's rebuild waits for them as for the slots it wants.
+	held map[string]bool
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -643,7 +647,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 		return nil
 	}
 	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
-		want: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
+		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
 		// A day from the first round, or from now if the clock ran ahead at it.
@@ -657,7 +661,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 				log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 			}
 		}
-		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
+		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(slices.AppendSeq(slices.Clone(r.wanted), maps.Keys(r.held)), func(key string) bool { return !rb.Slots[key] })
 	}
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
@@ -710,18 +714,14 @@ func (r *boxRound) plan() {
 			// it never moves, so all its manifests go where the phone takes them.
 			slot.App, slot.Host = reg.App, reg.Host
 		}
-		w, person := r.desire(key, slot)
-		doubted := r.doubtedGuest(key, slot)
-		if doubted && w == mailbox.KindOff && slot.Kind == mailbox.KindRemoved {
-			w = mailbox.KindRemoved // invited again only by records the tailnet hasn't vouched for, as after a restore
-		}
+		w, person := r.wantOf(key, slot)
 		if r.wants(key, slot, w, person); w != mailbox.KindCopy {
 			continue
 		}
 		if host := r.hosts[slot.App]; host != "" && host != slot.Host {
 			continue // its node was renamed since: it holds what it holds, as while its node is down
 		}
-		if doubted {
+		if r.held[key] {
 			continue
 		}
 		if people[slot.App] == nil {
@@ -742,9 +742,33 @@ func (r *boxRound) plan() {
 	r.planStarters(nodes)
 }
 
+// wantOf is desire's answer for the slot, but for a guest's phone whose device the tailnet
+// hasn't vouched for as the app's guest since this start (see doubtedGuest): its slot takes
+// no copy and isn't dropped (see held), as it may hold a removal from before a restore
+// that landed with its answer lost or before the ledger started over. A revocation still
+// goes, and a removal it holds stays over the off a guest invited again would take.
+func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
+	w, person = r.desire(key, slot)
+	delete(r.held, key)
+	if !r.doubtedGuest(key, slot) {
+		return w, person
+	}
+	switch w {
+	case mailbox.KindOff:
+		if slot.Kind == mailbox.KindRemoved {
+			w = mailbox.KindRemoved
+		}
+	case mailbox.KindCopy, wantUnnamed, "":
+		r.held[key] = true
+		if w == wantUnnamed {
+			w = "" // a want of its own would leave its slot out of the ledger (see settle)
+		}
+	}
+	return w, person
+}
+
 // doubtedGuest is whether the slot's phone is a guest's whose device the tailnet hasn't
-// vouched for as the app's guest since this start (see sharing.doubted): it gets no copy,
-// and a removal it holds stays.
+// vouched for as the app's guest since this start (see sharing.doubted).
 func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
 	if reg, isLive := r.live[key]; isLive {
 		return !reg.Owner && r.d.sh.doubted(reg.App, reg.Device)
@@ -1216,8 +1240,8 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(r.want)) {
-		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && (r.want[key] == mailbox.KindCopy || r.want[key] == wantUnnamed) {
-			if w, person := r.desire(key, slot); w != r.want[key] && !built[person] {
+		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && (r.want[key] == mailbox.KindCopy || r.want[key] == wantUnnamed || r.held[key]) {
+			if w, person := r.wantOf(key, slot); w != r.want[key] && !built[person] {
 				r.wants(key, slot, w, person)
 			}
 		}
@@ -1505,7 +1529,9 @@ func revocation(key, app, host, kind, person string, pushKey []byte, to *mailbox
 func (r *boxRound) names() []string {
 	var names []string
 	seen := map[string]bool{}
-	for _, key := range slices.Sorted(maps.Keys(r.rec.Slots)) {
+	keys := slices.AppendSeq(slices.Collect(maps.Keys(r.held)), maps.Keys(r.rec.Slots))
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
 		if !r.named(key) {
 			continue
 		}
@@ -1537,8 +1563,12 @@ func (r *boxRound) reserved() {
 // named is whether the index lists the slot: it holds something the relay should keep.
 // While the ledger rebuilds, a copy or starter is named only once its slot landed
 // something since: the relay may hold one from before there, whose bodies the ledger
-// doesn't know.
+// doesn't know. A guest in doubt's slot is named, whatever the ledger knows of it: it may
+// hold a removal from before a restore.
 func (r *boxRound) named(key string) bool {
+	if r.held[key] {
+		return true
+	}
 	slot, ok := r.rec.Slots[key]
 	rb := r.rec.Rebuilding
 	// Outside the rebuild, a slot this round owes a revocation is named whatever its Kind:

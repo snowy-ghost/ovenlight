@@ -182,6 +182,7 @@ type sim struct {
 	failing map[string][]byte    // state files that can't be saved, each with what it held as last saved
 	denied  map[string]*device   // the slots of phones whose registration was answered with an error
 	mode    string               // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
+	keptAt  map[time.Time]int    // the relay's kept writes, by day, as "spent" last began
 	keep    string               // the app's Keep Warm
 	refused string               // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration        // how far the clock was set back in all: real time is the clock's plus this
@@ -1465,9 +1466,19 @@ func (m *sim) setRelay(mode string) {
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
-	// A day whose writes were spent stays spent until it ends, as the relay's does.
+	// A day whose writes were spent stays spent until it ends, as the relay's does: the one
+	// the mode ends in, and each it kept a write in, answered with none left, which a relay
+	// clock set back since may put before it.
+	if mode == "spent" && was != "spent" {
+		m.keptAt = maps.Clone(m.relay.kept)
+	}
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); was == "spent" && mode != "spent" && m.relay.wrote != nil {
 		m.relay.wrote[day] = max(m.relay.wrote[day], m.relay.writes)
+		for d, n := range m.relay.kept {
+			if n > m.keptAt[d] {
+				m.relay.wrote[d] = max(m.relay.wrote[d], m.relay.writes)
+			}
+		}
 	}
 	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent, m.relay.refuseAdmitted = nil, m.gate(mode), false, 0, nil, nil
 	switch mode {
