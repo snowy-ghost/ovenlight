@@ -1565,10 +1565,10 @@ class WebViewPoolTests {
      * Recipe Box, on the owner's laptop, with a copy on the phone. Its store is listed, as the
      * launch's sweep of stores no app uses would take the copy, and the test's end removes it.
      */
-    private fun recipes(copy: List<Answer> = recipeBox): WebApp {
+    private fun recipes(copy: List<Answer> = recipeBox, fetched: Instant = Instant.now()): WebApp {
         val listed = onMain { OvenlightApp.model.registry.add(URI("https://laptop.tailabc123.ts.net/")) }
         return WebApp(name = "Recipe Box", startURL = listed.startURL, discovered = true, id = listed.id, dataStoreID = listed.dataStoreID).also {
-            saveCopy(copy, CopyStore.shared, it.dataStoreID)
+            saveCopy(copy, CopyStore.shared, it.dataStoreID, fetched)
             apps += it
         }
     }
@@ -2290,6 +2290,116 @@ class WebViewPoolTests {
         waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         Thread.sleep(1_000)
         assertEquals("reached the computer", emptyList<String>(), reached.toList())
+    }
+
+    /**
+     * Recipe Box with a copy that turns 30 days old 15 seconds from now, by the clock: long enough
+     * to open, and then past its age, so the page that replaces its view finds none to open.
+     */
+    private fun agingRecipes(): Pair<WebApp, Instant> {
+        val aged = Instant.now().plusSeconds(15)
+        return recipes(fetched = aged.minusMillis(CopyStore.maxAge.inWholeMilliseconds)) to aged
+    }
+
+    /** Waits until [aged] has passed, and the second the copy file rounds its time down to. */
+    private fun untilAged(aged: Instant) = Thread.sleep(maxOf(0, aged.toEpochMilli() - System.currentTimeMillis()) + 1_000)
+
+    /**
+     * An aged copy on screen goes as its page next comes on screen, back from the launcher, and
+     * the page that replaces it, with no copy, says it can't reach the computer.
+     */
+    @Test
+    fun testAnAgedCopysPageGivesWayToCantReachAsItComesOnScreen() {
+        val (app, aged) = agingRecipes()
+        val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { if (copyMade.value != null) null else live() }
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = { false }, answers = answers)
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        untilAged(aged)
+        onMain {
+            pool.onScreen = null
+            pool.onScreen = app.id
+        }
+        assertFalse("the aged copy's page stayed", onMain { pool.hasPage(app.id) })
+        waitFor("the copy gone") { !CopyStore.shared.exists(app.dataStoreID) }
+        // As the app's screen takes the replacement.
+        val new = onMain {
+            pool.onScreen = null
+            pool.page(app).also { new ->
+                new.testAnswers = { answers(new, it) }
+                pool.onScreen = app.id
+            }
+        }
+        assertNotSame(page, new)
+        waitFor("Can't Reach", 20_000) { onMain { new.gate.value == AppLoadGate.Unreachable && new.copyMade.value == null } }
+    }
+
+    /**
+     * A copy's page the pool keeps off screen, as the person went back to the launcher, goes once
+     * past its age as Ovenlight comes to the front, and its copy with it. Before its age, it stays.
+     */
+    @Test
+    fun testAPooledCopyOffScreenPastItsAgeGoesWhenOvenlightComesToTheFront() {
+        val (app, aged) = agingRecipes()
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = { false }) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        onMain {
+            pool.onScreen = null
+            pool.cameToFront()
+        }
+        assertTrue("the copy's page went before its age", onMain { pool.hasPage(app.id) && KeepWarmSession.isShowing(app.dataStoreID) })
+        untilAged(aged)
+        onMain { pool.cameToFront() }
+        assertFalse("the aged copy's page stayed off screen", onMain { pool.hasPage(app.id) })
+        waitFor("the copy gone") { !CopyStore.shared.exists(app.dataStoreID) }
+        assertFalse(onMain { KeepWarmSession.isShowing(app.dataStoreID) })
+    }
+
+    /**
+     * A notification tapped onto an app whose pooled page shows an aged copy: the page goes as it
+     * comes on screen, and the new one holds the tapped page, which it opens from the tapped node
+     * once the computer answers.
+     */
+    @Test
+    fun testANotificationTapOntoAnAgedCopyOpensItsPageInTheNewView() {
+        val (app, aged) = agingRecipes()
+        val plans = "${app.startURL}plans"
+        val reachable = AtomicBoolean(false)
+        val asked = CopyOnWriteArrayList<String?>()
+        val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            if (copyMade.value != null) {
+                null
+            } else {
+                if (request.url.path == "/plans") asked += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+                live()
+            }
+        }
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get, answers = answers)
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        onMain { pool.onScreen = null }
+        untilAged(aged)
+        // As Ovenlight opens a tapped notification: the page, then the app, whose screen then
+        // takes the replacement.
+        val new = onMain {
+            pool.page(app).open(plans, "n1")
+            pool.onScreen = app.id
+            pool.onScreen = null
+            pool.page(app).also { new ->
+                new.testAnswers = { answers(new, it) }
+                pool.onScreen = app.id
+            }
+        }
+        assertNotSame("the aged copy's page stayed", page, new)
+        waitFor("Can't Reach", 20_000) { onMain { new.gate.value == AppLoadGate.Unreachable && new.copyMade.value == null } }
+        reachable.set(true)
+        onMain { new.reload() }
+        waitFor("the tapped page, live", 30_000) { onMain { new.view.url == plans && new.hasLoadedOnce.value } }
+        assertEquals(listOf("n1"), asked)
     }
 
     /**

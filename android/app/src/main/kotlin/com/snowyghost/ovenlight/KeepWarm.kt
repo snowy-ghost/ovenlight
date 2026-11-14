@@ -243,7 +243,7 @@ class KeepWarmSession(
     /**
      * Whether the copy open is past its age at [now], by the store's own test, the one [CopyStore.warm]
      * expires by ([CopyStore.hasAged]). Once it is, closing it deletes the store's copy too, unless a
-     * fetch may be writing to it: its page closes it first (AppPage.appeared), so no file goes from
+     * fetch may be writing to it: its page closes it first ([AppPage.dropIfAged]), so no file goes from
      * under a page still showing it.
      */
     fun goesForAge(now: Instant = Instant.now()): Boolean {
