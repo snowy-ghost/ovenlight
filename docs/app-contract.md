@@ -195,7 +195,11 @@ None of this is required: an app without it is still listed, by name.
   `<a download>` link works in the app's own frames too, but not in a frame from another
   origin. In a frame, an attachment or a type WebKit can't show loads as WebKit would,
   never raising the share sheet. Downloads come only from the app's own origin (scheme,
-  host and port), and are refused while Ovenlight is locked.
+  host and port), and none starts while Ovenlight is locked or the app is off screen. A
+  page needs no tap to start one. Up to three run at once, and ten in all counting the
+  finished files waiting for their sheet: past that, a new one is refused. A download
+  whose stated size would leave the phone less than 256 MB free doesn't start, and one
+  that gets there anyway stops, deleting what it wrote.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
   domains it lists when it's built, and an owner's tailnet can't be known in advance.
   While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
@@ -260,7 +264,14 @@ None of this is required: an app without it is still listed, by name.
   and follows no redirect, so a file that a form's POST answers doesn't arrive. A `blob:`
   or `data:` download needs an `<a download>` click in a frame of the app's own origin,
   up to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
-  origin, and are refused while Ovenlight is locked.
+  origin, and none starts while Ovenlight is locked or the app is off screen, though one
+  already running goes on under the lock. As on iPhone, a page needs no tap, up to three
+  run at once, and the phone keeps 256 MB free. Up to ten finished files wait for their
+  sheet, which shows while the app is on screen, and one more fails. A download also
+  fails when the app's server takes more than 10 minutes to start answering, or then goes
+  30 seconds without sending anything, and a failed one deletes what it wrote. Leaving
+  Ovenlight ends every download, and so does stopping the page's dialogs, which also
+  drops the files waiting for their sheet.
 - **No service workers.** WebView would run them, so Ovenlight's page script hides
   `navigator.serviceWorker`, as on iPhone, though a frame's first, empty document has
   them until its own page loads. A page that reaches them there registers none, since
