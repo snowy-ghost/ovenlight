@@ -103,6 +103,8 @@ final class KeepWarmSession {
     /// The open under way (see `open`), and whether a close came during it.
     private var opening: Task<Date?, Never>?
     private var abandoned = false
+    /// When the copy open was found past its age (see `goesForAge`), which its close deletes.
+    private var aged: Date?
     /// When each store last asked its computer for a copy, this launch, and whether a look
     /// asked (see `refreshIfDue`).
     private static var asked: [UUID: (at: Date, byLook: Bool)] = [:]
@@ -144,6 +146,7 @@ final class KeepWarmSession {
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
+        aged = nil
         Self.showing[app.dataStoreID, default: 0] += 1
         let task = Task { await start(appName: appName, refused: refused) }
         opening = task
@@ -193,17 +196,22 @@ final class KeepWarmSession {
         if opening != nil { abandoned = true }
         guard let server else { return }
         self.server = nil
-        Self.stopShowing(app.dataStoreID)
+        Self.stopShowing(app.dataStoreID, expiring: aged)
         if routed { node.front.route(app.host, for: app.id, to: nil) }
         routed = false
         server.stop()
     }
 
-    private static func stopShowing(_ id: UUID) {
+    /// The copy no longer shows, and with `aged`, goes once no fetch may be writing to it, as
+    /// `CopyStore.warm` would take it then.
+    private static func stopShowing(_ id: UUID, expiring aged: Date? = nil) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
         // Off the main actor: the count's lock can wait on a delete. A count that falls late
         // only delays a deletion.
-        Task.detached { CopyStore.shared.fetching(id, false) }
+        Task.detached {
+            CopyStore.shared.fetching(id, false)
+            if let aged { CopyStore.shared.expire(id, now: aged) }
+        }
         if showing[id] == nil { closed.removeValue(forKey: id)?.values.forEach { $0.resume() } }
     }
 
@@ -242,6 +250,16 @@ final class KeepWarmSession {
     func miss(now: Date = .now) -> CopyMisses.Kind? {
         guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return .none }
         return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
+    }
+
+    /// Whether the copy open is past its age at `now`, by the store's own test, the one `warm`
+    /// expires by (`CopyStore.hasAged`). Once it is, closing it deletes the store's copy too,
+    /// unless a fetch may be writing to it: its page closes it first (`WebCoordinator.pageAppeared`),
+    /// so no file goes from under a page still showing it.
+    func goesForAge(now: Date = .now) -> Bool {
+        guard server != nil, CopyStore.shared.hasAged(app.dataStoreID, now: now) else { return false }
+        aged = now
+        return true
     }
 
     /// Whether the copy on screen holds `url`'s page, so it can open there.

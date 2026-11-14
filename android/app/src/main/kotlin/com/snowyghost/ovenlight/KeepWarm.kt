@@ -141,6 +141,9 @@ class KeepWarmSession(
     private var opening: Deferred<Instant?>? = null
     private var abandoned = false
 
+    /** When the copy open was found past its age (see [goesForAge]), which its close deletes. */
+    private var aged: Instant? = null
+
     /**
      * Opens the copy at the app's address, and returns when the copy was made, or null when
      * there's none to show: no copy, one without the app's start page, one built for someone
@@ -156,6 +159,7 @@ class KeepWarmSession(
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
+        aged = null
         val id = app.dataStoreID
         showing[id] = (showing[id] ?: 0) + 1
         val task = scope.async(start = CoroutineStart.LAZY) { start(appName, refused, clear) }
@@ -198,6 +202,7 @@ class KeepWarmSession(
         val server = server ?: return
         this.server = null
         stopShowing(app.dataStoreID)
+        aged?.let { now -> scope.launch(Dispatchers.IO) { CopyStore.shared.expireIfAged(app.dataStoreID, now) } }
     }
 
     /**
@@ -233,6 +238,18 @@ class KeepWarmSession(
     suspend fun miss(now: Instant = Instant.now()): CopyMisses.Kind? {
         val stamp = withContext(Dispatchers.IO) { CopyStore.shared.readStamp(app.dataStoreID, now) } ?: return CopyMisses.Kind.None
         return CopyMisses.Kind.Old.takeIf { java.time.Duration.between(stamp.made, now).toMillis() > CopyMisses.oldAfter.inWholeMilliseconds }
+    }
+
+    /**
+     * Whether the copy open is past its age at [now], by the store's own test, the one [CopyStore.warm]
+     * expires by ([CopyStore.hasAged]). Once it is, closing it deletes the store's copy too, unless a
+     * fetch may be writing to it: its page closes it first (AppPage.appeared), so no file goes from
+     * under a page still showing it.
+     */
+    fun goesForAge(now: Instant = Instant.now()): Boolean {
+        if (server == null || !CopyStore.shared.hasAged(app.dataStoreID, now)) return false
+        aged = now
+        return true
     }
 
     /** Whether the copy is open, at the app's address. */

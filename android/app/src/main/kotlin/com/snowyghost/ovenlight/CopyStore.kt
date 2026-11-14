@@ -590,6 +590,15 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     fun holdsNewer(copy: CopyManifest, storeID: UUID, now: Instant): Boolean =
         readStamp(storeID, now)?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
 
+    /** Whether the store's copy, as [warm] read it or a commit since said, is past its age ([young]). */
+    fun hasAged(storeID: UUID, now: Instant = Instant.now()): Boolean =
+        (stamps[storeID] as? Known.Copy)?.let { !young(it.stamp.fetched, now) } == true
+
+    /** Deletes the store's copy if it is past its age, as [warm] does, unless a fetch may be writing to it. Off the main thread. */
+    fun expireIfAged(storeID: UUID, now: Instant) = locked(storeID) {
+        if (fetches[storeID] == null && hasAged(storeID, now)) remove(storeID)
+    }
+
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
         know(storeID, Known.None)

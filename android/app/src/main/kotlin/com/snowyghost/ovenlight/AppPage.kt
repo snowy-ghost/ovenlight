@@ -370,11 +370,14 @@ class AppPage(
      * copy when it's due, and checks that its computer is still there. A copy that doesn't look
      * by itself looks only as the app opens and at Try Again, as the error screen it stands in
      * for did: back from another app, one whose pages won't load with the app up would only
-     * fail again. A download that leaving Ovenlight ended says so now.
+     * fail again. A download that leaving Ovenlight ended says so now. A copy past its age at
+     * [now] goes with its view, which the pool replaces: the new one finds no copy, and shows
+     * what an app without one shows (see [KeepWarmSession.goesForAge]).
      */
-    internal fun appeared(cameToFront: Boolean = false) {
+    internal fun appeared(cameToFront: Boolean = false, now: Instant = Instant.now()) {
         downloads.returned()
         if (copyMade.value != null) {
+            if (keepWarm?.goesForAge(now) == true) return pool.replace(this)
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
             keepWarm?.refreshIfDue()

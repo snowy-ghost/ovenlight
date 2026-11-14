@@ -1224,10 +1224,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// doesn't look by itself looks on reopen and unlock, as the error screen it stands in
     /// for tried again, and at Try Again. Its look can't tell a page that won't load from a
     /// live app, and would hand over to it, so back in front it looks only to carry on a Try
-    /// Again the app switcher cut short, while Try Again still says it's looking.
-    func pageAppeared(cameToFront: Bool = false) {
+    /// Again the app switcher cut short, while Try Again still says it's looking. A copy past
+    /// its age at `now` goes with its view, which the pool replaces: the new one finds no copy,
+    /// and shows what an app without one shows (see `KeepWarmSession.goesForAge`).
+    func pageAppeared(cameToFront: Bool = false, now: Date = .now) {
         if let words = shareFailureOwed, isOnScreen { sayShareFailed(words) }
-        guard isOnScreen, !rendererEnds.stopped else { return }
+        guard isOnScreen else { return }
+        if copyMade != nil, keepWarm?.goesForAge(now: now) == true { return WebViewPool.shared.replace(self) }
+        guard !rendererEnds.stopped else { return }
         if endedUnseen {
             endedUnseen = false
             loadAfterEnd()
