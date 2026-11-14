@@ -1,0 +1,379 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+)
+
+// restored is a scene started again from a state folder restored from a backup taken
+// before Sam's removal, copies included (rsync, a disk image, a VM snapshot), with no list
+// read and no request made since: Alex's phone, Sam's tablet, whose device the removal
+// deleted from the tailnet, and Kim's phone, a guest throughout. Lee's invite, open at the
+// backup, is canceled after it when cancel is set. f is the tailnet, whose list holds the
+// app's node and Kim's phone.
+type restored struct {
+	*scene
+	f               *tsapitest.Fake
+	owner, sam, kim *phone
+	lee             *starter
+	removed         mailbox.Manifest // what Sam's slot held after the removal
+}
+
+// restoreScene's backup holds every store but those in leave, which keep what they hold
+// at the restore.
+func restoreScene(t *testing.T, cancel bool, leave ...string) *restored {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	r := &restored{scene: s, f: s.tailnet()}
+	r.owner = s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	r.sam = s.phone("coach", samDev, "Sam", "b2", true)
+	s.guest("coach", "Kim", kimDev)
+	r.kim = s.phone("coach", kimDev, "Kim", "c3", true)
+	r.lee = s.invite("coach", "Lee")
+	s.converged()
+	dir, n := s.d.stateDir, s.d.nodes["coach"]
+	n.copies.Flush()
+	backup := t.TempDir()
+	files := slices.DeleteFunc([]string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")},
+		func(f string) bool { return slices.Contains(leave, f) })
+	for _, f := range files {
+		copyTree(t, filepath.Join(dir, f), filepath.Join(backup, f))
+	}
+
+	s.remove(sam)
+	if cancel {
+		if _, _, err := s.d.cancelInvite(r.lee.invite.ID); err != nil {
+			t.Fatal(err)
+		}
+		r.lee.gone = true
+	}
+	s.round(mailboxPace)
+	s.round(mailboxPace)
+	if r.removed = s.manifest(r.sam); r.removed.Kind != mailbox.KindRemoved {
+		t.Fatalf("after the removal Sam's slot holds %q", r.removed.Kind)
+	}
+	if cancel && s.starterOf(r.lee) != nil {
+		t.Fatal("Lee's canceled invite kept its starter")
+	}
+	s.write("coach")
+	s.clock.add(12 * time.Hour)
+
+	// The restore, then the connector's start: every store read back from the folder.
+	now := n.copies.Now
+	if err := n.copies.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := os.RemoveAll(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+		copyTree(t, filepath.Join(backup, f), filepath.Join(dir, f))
+	}
+	n.copies = copies.Open(copiesDir(dir, "coach"))
+	n.copies.Now = now
+	st, err := loadSharingState(sharingPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.sh.mu.Lock()
+	s.d.sh.st, s.d.sh.pushMissed = st, nil
+	s.d.sh.mu.Unlock()
+	reg, err := push.OpenRegistry(filepath.Join(dir, "push.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.reg = reg
+	s.startUnlisted()
+	if s.d.sh.guestFor(samDev.DeviceID, "coach") == nil {
+		t.Fatal("the restore didn't bring Sam back as a guest")
+	}
+	r.f.Mu.Lock()
+	r.f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: kimDev.DeviceID, Tags: []string{guestTag}, Authorized: true}}
+	r.f.Mu.Unlock()
+	return r
+}
+
+// tailnet gives the scene a tailnet of its own, whose device list a test sets, from before
+// any invite's key is made.
+func (s *scene) tailnet() *tsapitest.Fake {
+	s.t.Helper()
+	f := tsapitest.New()
+	s.t.Cleanup(f.Close)
+	f.Policy = writtenPolicy(s.t, "coach")
+	if err := tsapi.SaveCredentials(credentialsPath(s.d.configPath), f.TokenCredentials()); err != nil {
+		s.t.Fatal(err)
+	}
+	return f
+}
+
+// sync is one guest sync, which must succeed.
+func (s *scene) sync() {
+	s.t.Helper()
+	msg := s.d.syncOnce()
+	s.d.sh.mu.Lock()
+	failed := s.d.sh.syncErr
+	s.d.sh.mu.Unlock()
+	if failed != "" {
+		s.t.Fatalf("sync: %s", msg)
+	}
+}
+
+// samHolds fails if Sam's slot took anything but the removal's record, or Sam's tablet a
+// notification, since the relay's request from.
+func (r *restored) samHolds(from int) {
+	r.t.Helper()
+	if kind, as := r.slotHolds(r.sam); kind != mailbox.KindRemoved {
+		man := r.manifest(r.sam)
+		r.t.Errorf("after the restore Sam's slot holds %q as %q, seq %d over the removal's %d", kind, as, man.Seq, r.removed.Seq)
+	}
+	if n := r.pushedTo(r.sam, from); n > 0 {
+		r.t.Errorf("after the restore Sam's tablet was sent %d pushes", n)
+	}
+}
+
+// pushedTo is how many of the relay's sends and wakes since request from went to p.
+func (r *restored) pushedTo(p *phone, from int) int {
+	n := 0
+	r.relay.mu.Lock()
+	defer r.relay.mu.Unlock()
+	for _, c := range r.relay.requests[from:] {
+		if c.Path != "/v1/send" && c.Path != "/v1/wake" {
+			continue
+		}
+		body, _ := json.Marshal(c.Body)
+		if strings.Contains(string(body), p.device.token) {
+			n++
+		}
+	}
+	return n
+}
+
+// A state folder restored from before a guest's removal, copies included, sends that guest
+// nothing over their removed record, neither copy nor notification: the tailnet deleted
+// their device, and nothing the restore brings back changes that. Until the tailnet vouches
+// for a guest's device since the start (a list holding it, an app node's map, a request it
+// makes), that guest gets no copy, and the owner's phones go on as ever.
+func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
+	t.Run("the device is still another app's guest", func(t *testing.T) {
+		// The tailnet holds Sam's device, but not as coach's guest: a list vouches for it
+		// only as the guest of the apps whose tag it holds.
+		r := restoreScene(t, false)
+		from := r.requests()
+		r.f.Mu.Lock()
+		r.f.Devices = append(r.f.Devices, tsapi.Device{ID: "s", NodeID: samDev.DeviceID, Tags: []string{policy.GuestTag("other")}, Authorized: true})
+		r.f.Mu.Unlock()
+		r.sync()
+		r.live(time.Hour)
+		r.d.notify(t.Context(), "coach", nil, true, "Hi", "", "/")
+		r.samHolds(from)
+	})
+	t.Run("the ledger isn't restored", func(t *testing.T) {
+		// Sam's slot holds the removal, which an off would take the place of as for a guest
+		// invited again: it stays while the tailnet hasn't vouched for Sam's device.
+		r := restoreScene(t, false, "mailbox.json")
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+		r.sync()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
+	t.Run("no list read", func(t *testing.T) {
+		r := restoreScene(t, false)
+		from := r.requests()
+		r.live(time.Hour)
+		r.d.notify(t.Context(), "coach", nil, true, "Hi", "", "/")
+		r.samHolds(from)
+		if !r.current(r.owner) || r.pushedTo(r.owner, from) == 0 {
+			t.Errorf("Alex's phone: copy %q, %d pushes", r.start(r.owner), r.pushedTo(r.owner, from))
+		}
+		if r.current(r.kim) || r.pushedTo(r.kim, from) > 0 {
+			t.Errorf("before the tailnet vouched for Kim's phone: copy %q, %d pushes", r.start(r.kim), r.pushedTo(r.kim, from))
+		}
+		// Kim's next request is the tailnet's word: the copy comes in the next round.
+		r.send("coach", kimDev, http.MethodGet, "/", "")
+		r.live(time.Hour)
+		if !r.current(r.kim) {
+			t.Errorf("after Kim's request, Kim's copy: %q", r.start(r.kim))
+		}
+		r.samHolds(from)
+	})
+	t.Run("the first list lacks the device", func(t *testing.T) {
+		r := restoreScene(t, false)
+		from := r.requests()
+		r.sync()
+		r.live(time.Hour)
+		r.d.notify(t.Context(), "coach", nil, true, "Hi", "", "/")
+		r.samHolds(from)
+		if !r.current(r.owner) || !r.current(r.kim) || r.pushedTo(r.kim, from) == 0 {
+			t.Errorf("Alex's copy %q, Kim's %q and %d pushes, after a list holding Kim's phone", r.start(r.owner), r.start(r.kim), r.pushedTo(r.kim, from))
+		}
+	})
+	t.Run("the credential expired", func(t *testing.T) {
+		for _, up := range []bool{true, false} {
+			t.Run(map[bool]string{true: "app nodes' maps read", false: "app nodes' maps unread"}[up], func(t *testing.T) {
+				r := restoreScene(t, false)
+				if err := os.Remove(credentialsPath(r.d.configPath)); err != nil {
+					t.Fatal(err)
+				}
+				// Kim's phone in the map, and Sam's tablet only with its key expired, as no
+				// tailnet holds a deleted device.
+				peers := map[key.NodePublic]*ipnstate.PeerStatus{
+					key.NewNode().Public(): {ID: tailcfg.StableNodeID(kimDev.DeviceID), Online: true},
+					key.NewNode().Public(): {ID: tailcfg.StableNodeID(samDev.DeviceID), Expired: true},
+				}
+				r.d.node("coach").lcStat = func(context.Context) (*ipnstate.Status, error) {
+					if !up {
+						return nil, errors.New("not running")
+					}
+					return &ipnstate.Status{BackendState: "Running", Peer: peers}, nil
+				}
+				from := r.requests()
+				r.d.syncOnce()
+				r.live(time.Hour)
+				r.samHolds(from)
+				if !r.current(r.owner) {
+					t.Errorf("Alex's copy: %q", r.start(r.owner))
+				}
+				if r.current(r.kim) != up {
+					t.Errorf("Kim's copy: %q", r.start(r.kim))
+				}
+				if kind, _ := r.slotHolds(r.kim); kind != mailbox.KindCopy {
+					t.Errorf("Kim's slot holds %q", kind)
+				}
+			})
+		}
+	})
+}
+
+// One list that lacks a guest's device, as an incomplete one may, neither forgets the guest
+// nor sends their phone a removal: it holds their copy back until the tailnet vouches for
+// the device again, at the next list holding it or the next request it makes.
+func TestMailboxAnIncompleteListForgetsNoGuest(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	f := s.tailnet()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	kim := s.guest("coach", "Kim", kimDev)
+	phone := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.converged()
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	s.sync()
+	s.write("coach")
+	s.live(time.Hour)
+	if s.d.sh.guestFor(kimDev.DeviceID, "coach") == nil || len(s.d.pilot.reg.For("coach", func(reg push.Registration) bool { return reg.Device == kimDev.DeviceID })) == 0 {
+		t.Fatalf("one list lacking %s's phone forgot them", kim)
+	}
+	if kind, _ := s.slotHolds(phone); kind != mailbox.KindCopy || s.current(phone) {
+		t.Errorf("after a list lacking Kim's phone, Kim's slot holds %q, current %v", kind, s.current(phone))
+	}
+	if !s.current(owner) {
+		t.Errorf("Alex's copy: %q", s.start(owner))
+	}
+	f.Mu.Lock()
+	f.Devices = append(f.Devices, tsapi.Device{ID: "k", NodeID: kimDev.DeviceID, Tags: []string{guestTag}, Authorized: true})
+	f.Mu.Unlock()
+	s.clock.add(relistAfter)
+	s.sync()
+	s.converged()
+}
+
+// A list that comes while a guest's copy is built, lacking their device, keeps that copy
+// from going: the round checks again just before it does (stillReaches). The next start
+// holds it back too, until the tailnet vouches for the device again.
+func TestMailboxAListMidRoundHoldsTheCopyBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	f := s.tailnet()
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Kim", kimDev)
+	phone := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.converged()
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	a := s.apps["coach"]
+	listed := false
+	a.mu.Lock()
+	a.afterCopy = func(string) {
+		if !listed {
+			listed = true
+			s.d.syncOnce()
+		}
+	}
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(time.Hour)
+	if !listed {
+		t.Fatal("no copy was built")
+	}
+	if s.current(phone) {
+		t.Error("the copy built while a list lacking Kim's phone came went to it")
+	}
+	s.startUnlisted()
+	s.live(time.Hour)
+	if s.current(phone) {
+		t.Error("the start after it sent Kim's phone the copy before the tailnet vouched for it")
+	}
+}
+
+// A starter goes only to an invite whose key the tailnet showed since the start: a restored
+// invite canceled after the backup, whose key is gone, never gets its starter back.
+func TestMailboxRestoredStateSendsACanceledInviteNoStarter(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(map[bool]string{false: "open", true: "canceled after the backup"}[cancel], func(t *testing.T) {
+			r := restoreScene(t, cancel)
+			r.live(time.Hour)
+			if r.starterOf(r.lee) != nil && cancel {
+				t.Fatal("before any list, the canceled invite's starter came back")
+			}
+			r.sync()
+			r.live(time.Hour)
+			if got := r.starterOf(r.lee) != nil; got == cancel {
+				t.Errorf("after the first list, Lee's starter on the relay: %v", got)
+			}
+		})
+	}
+}
+
+// copyTree copies a file or a folder from to to.
+func copyTree(t *testing.T, from, to string) {
+	t.Helper()
+	err := filepath.Walk(from, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		dst := filepath.Join(to, rel)
+		if info.IsDir() {
+			return os.MkdirAll(dst, 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

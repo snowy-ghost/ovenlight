@@ -188,6 +188,9 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var done func()
 		r, done = n.trackGuest(r, c.DeviceID)
 		defer done()
+		if n.host != nil && n.host.sh.vouch(n.host.sh.now(), n.App().Slug, c.DeviceID) { // the node's map holds it (see sharing.doubted)
+			n.host.pilot.pokeMailbox()
+		}
 	}
 	n.decide(&c)
 	if n.host != nil && (c.Role == RoleOwner || c.Role == RoleGuest) {

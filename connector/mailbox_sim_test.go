@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -60,7 +61,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -169,6 +170,9 @@ type sim struct {
 	nrng    *rand.Rand           // the renames' stream (see rename), for the same reason
 	arng    *rand.Rand           // and a phone's adding the app again at a new name (see readd)
 	srng    *rand.Rand           // and the start page each phone opens the app at (see register)
+	brng    *rand.Rand           // and a restore from a backup (see restoreRemoved)
+	backup  *simBackup           // the state folder as it was just before the last removal
+	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
 	names   []string             // the names the node has had, the first first, set under mu
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
@@ -432,6 +436,9 @@ func (m *sim) step() {
 	}
 	m.readd()
 	m.tapRoot()
+	if m.brng.IntN(20) == 0 {
+		m.restoreRemoved()
+	}
 	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
@@ -1193,6 +1200,7 @@ func (m *sim) pick(guest bool) *simPhone {
 // a removal from the relay's next request.
 func (m *sim) drop(p *simPhone) {
 	m.note("remove %s", p.person)
+	m.backUp(p.person)
 	from := m.requests()
 	m.scene.remove(p.person)
 	for _, q := range m.phones {
@@ -1238,6 +1246,89 @@ func (m *sim) remove() {
 			m.fail("pace %s, slot %s: with the copies' pools, the day's writes or the pace's spent, the removal record went in no wake a round after the removal (invariant 6)", paceName(now), q.dev.DeviceID)
 		}
 	}
+}
+
+// simBackup is the state folder's sharing.json, push.json and app copies as a backup
+// taken just before person's removal holds them.
+type simBackup struct {
+	dir, person string
+}
+
+func (m *sim) backUp(person string) {
+	dir := m.t.TempDir()
+	for _, f := range []string{sharingFileName, "push.json", filepath.Join("copies", "coach")} {
+		if _, err := os.Stat(filepath.Join(m.d.stateDir, f)); err == nil {
+			copyTree(m.t, filepath.Join(m.d.stateDir, f), filepath.Join(dir, f))
+		}
+	}
+	m.backup = &simBackup{dir, person}
+}
+
+// restoreRemoved has the owner restore the state folder from the backup taken just before
+// the last removal, once that removal's record has landed at each phone it reached, and
+// start the connector again. What the removal deleted comes back: the guest's records,
+// registrations and copies. The tailnet still lacks their devices, and nothing else goes
+// back, so the checks can follow: the guest's phones lost the app (P3, and no push after
+// gone), and the connector, which no list tells otherwise, takes them for a guest for the
+// rest of the run. A revocation it sends them since, as an off at a Keep Warm change, is
+// as good as their removed record.
+func (m *sim) restoreRemoved() {
+	b := m.backup
+	if b == nil || len(m.failing) > 0 {
+		return
+	}
+	var devices []string
+	for _, p := range m.phones {
+		if p.person != b.person {
+			continue
+		}
+		if man, ok := m.open(p); p.gone < 0 || p.had && (!ok || man.Kind != mailbox.KindRemoved) {
+			return
+		}
+		devices = append(devices, p.dev.DeviceID)
+	}
+	m.backup = nil
+	m.note("restore from before %s's removal", b.person)
+	st, err := loadSharingState(filepath.Join(b.dir, sharingFileName))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.d.sh.mu.Lock()
+	for _, g := range st.Guests {
+		if g.Person == b.person && g.RemovedAt == nil && m.d.sh.st.activeGuest(g.DeviceID, g.App) == nil {
+			m.d.sh.st.Guests = append(slices.DeleteFunc(m.d.sh.st.Guests, func(h Guest) bool { return h.DeviceID == g.DeviceID && h.App == g.App }), g)
+		}
+	}
+	err = m.d.sh.saveLocked()
+	m.d.sh.mu.Unlock()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if reg, err := push.OpenRegistry(filepath.Join(b.dir, "push.json")); err == nil {
+		for _, r := range reg.All() {
+			if slices.Contains(devices, r.Device) && len(m.d.pilot.reg.For(r.App, func(q push.Registration) bool { return q.Device == r.Device })) == 0 {
+				if err := m.d.pilot.reg.Set(r); err != nil {
+					m.t.Fatal(err)
+				}
+			}
+		}
+	}
+	sum := sha256.Sum256([]byte(Guest{Person: b.person}.UserID()))
+	from, to := filepath.Join(b.dir, "copies", "coach"), copiesDir(m.d.stateDir, "coach")
+	member := filepath.Join("members", hex.EncodeToString(sum[:])+".json")
+	if _, err := os.Stat(filepath.Join(to, member)); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(from, member)); err == nil {
+			copyTree(m.t, filepath.Join(from, member), filepath.Join(to, member))
+			bodies, _ := os.ReadDir(filepath.Join(from, "bodies"))
+			for _, e := range bodies {
+				if _, err := os.Stat(filepath.Join(to, "bodies", e.Name())); errors.Is(err, os.ErrNotExist) {
+					copyTree(m.t, filepath.Join(from, "bodies", e.Name()), filepath.Join(to, "bodies", e.Name()))
+				}
+			}
+		}
+	}
+	m.revived[b.person] = true
+	m.restart(false, false)
 }
 
 // askedBefore is how many wakes the connector asked for the address in the hour before
@@ -1501,7 +1592,22 @@ func (m *sim) restart(lost, crash bool) {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
 	_, m.oldSave = m.failing["mailbox.json"] // the new start's ledger is what it read
-	m.d.sweepPush(nil)                       // as the daemon's load does
+	// The start's first list: the tailnet holds every device that still reaches the app,
+	// and shows every open invite's key (see sharing.doubted).
+	m.d.sh.mu.Lock()
+	m.d.sh.vouched, m.d.sh.lacked, m.d.sh.keyed = nil, nil, nil
+	for _, q := range m.phones {
+		if q.gone < 0 {
+			m.d.sh.vouchLocked(m.d.sh.now(), "coach", q.dev.DeviceID)
+		}
+	}
+	for _, inv := range m.d.sh.st.Invites {
+		if inv.open() {
+			m.d.sh.keyLocked(inv.ID)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	m.d.sweepPush(nil) // as the daemon's load does
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -1982,7 +2088,7 @@ func (m *sim) answered() {
 			continue
 		}
 		switch {
-		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
 				w.stale && w.kind == mailbox.KindRemoved && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
@@ -2319,7 +2425,7 @@ func (m *sim) settle() {
 		man, ok := m.open(p)
 		switch {
 		case p.gone >= 0 && !p.had:
-		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved):
+		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
 			// A removed record a wake carried before the phone registered again, with no copy
@@ -2694,7 +2800,7 @@ func (m *sim) converge(ran time.Duration) {
 		wrong[p] = p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p)
 		switch {
 		case p.gone >= 0:
-			if p.had && (!ok || man.Kind != mailbox.KindRemoved) {
+			if p.had && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)) {
 				owes[p] = "its removed record"
 			}
 		case p.had && m.keepsNone(p):

@@ -24,6 +24,7 @@ type controlAPI interface {
 	DisableKeyExpiry(ctx context.Context, id string) error
 	UserLogin(ctx context.Context, id string) (string, error)
 	CreateAuthKey(ctx context.Context, r tsapi.KeyRequest) (tsapi.Key, error)
+	Key(ctx context.Context, id string) (tsapi.Key, error)
 	DeleteKey(ctx context.Context, id string) error
 }
 
@@ -146,6 +147,35 @@ func (h headscaleAPI) CreateAuthKey(ctx context.Context, r tsapi.KeyRequest) (ts
 	}
 	return tsapi.Key{ID: k.ID.String(), Key: k.Key, Created: time.Now(), Expires: time.Unix(k.Expiration.Seconds, 0),
 		Tags: r.Tags, Reusable: r.Reusable, Preauthorized: true}, nil
+}
+
+// Key finds the key in Headscale's list. One expired (DeleteKey expires it) or used up reads
+// as Invalid, as Tailscale's does.
+func (h headscaleAPI) Key(ctx context.Context, id string) (tsapi.Key, error) {
+	out, err := h.run(ctx, "preauthkeys", "list", "-o", "json")
+	if err != nil {
+		return tsapi.Key{}, err
+	}
+	var keys []struct {
+		ID         json.Number `json:"id"`
+		Reusable   bool        `json:"reusable"`
+		Used       bool        `json:"used"`
+		Expiration struct {
+			Seconds int64 `json:"seconds"`
+		} `json:"expiration"`
+		Tags []string `json:"acl_tags"`
+	}
+	if err := json.Unmarshal(out, &keys); err != nil {
+		return tsapi.Key{}, fmt.Errorf("headscale preauthkeys list: unexpected answer: %v", err)
+	}
+	for _, k := range keys {
+		if k.ID.String() == id {
+			expires := time.Unix(k.Expiration.Seconds, 0)
+			return tsapi.Key{ID: id, Expires: expires, Tags: k.Tags, Reusable: k.Reusable, Preauthorized: true,
+				Invalid: !expires.After(time.Now()) || (k.Used && !k.Reusable)}, nil
+		}
+	}
+	return tsapi.Key{}, fmt.Errorf("headscale has no key %s", id)
 }
 
 func (h headscaleAPI) DeleteKey(ctx context.Context, id string) error {

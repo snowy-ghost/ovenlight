@@ -1054,13 +1054,31 @@ func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
 
 // A removal that forgets nothing, which any guest can send in a loop, brings no mailbox
 // round and no check-in, and nor does a guest's registration and its removal before a
-// round: the mailbox finds what changed at its next tick.
+// round: the mailbox finds what changed at its next tick. Only a device's first request
+// since the start brings a round, as the tailnet's word that its copy may go (see
+// sharing.doubted).
 func TestRegistrationPokes(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n, p := d.nodes["coach"], d.pilot
 	sam := samDevAfterClaim(t, d)
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	p.setProof("play:mine")
+	remove := func(who Identity, dv device) {
+		t.Helper()
+		if rec := register(n, who, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key)); rec.Code != 200 {
+			t.Fatalf("removal: %d %s", rec.Code, rec.Body)
+		}
+	}
+	select {
+	case <-p.box.poke:
+	default:
+	}
+	remove(sam, newDevice(t, "b2"))
+	select {
+	case <-p.box.poke:
+	default:
+		t.Fatal("the guest device's first request since the start brought no round")
+	}
 	d.mailboxRound()
 	backstop := clock.now().Add(mailboxBackstop)
 	poked := func() (beat, box bool) {
@@ -1077,12 +1095,6 @@ func TestRegistrationPokes(t *testing.T) {
 		return p.dirty.Swap(false) || beat, box
 	}
 	poked()
-	remove := func(who Identity, dv device) {
-		t.Helper()
-		if rec := register(n, who, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key)); rec.Code != 200 {
-			t.Fatalf("removal: %d %s", rec.Code, rec.Body)
-		}
-	}
 	for range 50 {
 		remove(sam, newDevice(t, "b2"))
 	}

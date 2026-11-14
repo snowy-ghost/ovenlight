@@ -127,6 +127,7 @@ type member struct {
 	pending  []string           // bodies the build under way wrote or found, which no copy names yet
 	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
+	host     string    // the name the build under way or the last one fetched through
 	stale    bool      // the app was written to since the build under way or the last one began
 	saved    *Manifest // the copy the member's file names, which a restart reads back
 }
@@ -468,11 +469,11 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
-		case m.Manifest != nil && !m.stale && fresh(m.Manifest.Made, now):
+		case m.Manifest != nil && !m.stale && m.host == host && fresh(m.Manifest.Made, now):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
-		case m.building == nil && m.failed != nil && !m.stale && fresh(m.failedAt, now):
+		case m.building == nil && m.failed != nil && !m.stale && m.host == host && fresh(m.failedAt, now):
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
@@ -488,7 +489,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m.building == nil:
 			ran = true
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
-			m.building, m.stop, m.failed, m.stale = make(chan struct{}), stop, nil, false
+			m.building, m.stop, m.failed, m.stale, m.host = make(chan struct{}), stop, nil, false, host
 			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
 		}
 		wait := m.building

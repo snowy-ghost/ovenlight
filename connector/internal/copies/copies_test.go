@@ -380,6 +380,29 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 	}
 }
 
+// A fresh copy, or a fresh failure, is the name it was fetched through: its node renamed
+// since, the next build fetches through the new one.
+func TestAFreshBuildIsOnlyForItsHost(t *testing.T) {
+	s, _ := storeIn(t)
+	const renamed = "renamed.tail1234.ts.net"
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hi")) })
+	down := func(context.Context, string, string, string) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	}
+	opens(t, s, "sam", "/", "text/html")
+	if _, err := s.Build(t.Context(), "sam", host, nil, down); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, h := range []string{renamed, renamed, host} {
+		if _, err := s.Build(t.Context(), "sam", h, nil, a.fetchAs("guest:sam")); err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+	}
+	if n := a.asked.Load(); n != 2 {
+		t.Errorf("asked %d times, want a build for each name and none for the same name again", n)
+	}
+}
+
 func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	s, c := storeIn(t)
 	opens(t, s, "sam", "/", "text/html")
