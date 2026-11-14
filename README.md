@@ -93,8 +93,8 @@ Once your computer is [set up](#get-started) and your agent
 - **It opens like an app.** Each app opens full screen from its own icon, in a launcher
   that works like your phone's home screen, and keeps its storage apart from the others.
   Unlock Ovenlight once, with Face&nbsp;ID or your fingerprint, and they all open.
-- **It's private and open source.** There's no Ovenlight account, no analytics code and
-  no ads. Phones reach your computer over a Tailscale connection built into Ovenlight, so
+- **It's private and open source.** There's no Ovenlight account, and no ads or tracking
+  code. Phones reach your computer over a Tailscale connection built into Ovenlight, so
   neither you nor your friends need a VPN or the Tailscale app. The iPhone and Android
   apps and the connector are under the Apache License 2.0. It's made by
   [Dimitri Cole Restaino](https://www.dimitricole.com) at
