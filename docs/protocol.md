@@ -599,8 +599,10 @@ one someone shared, when its host is a `ts.net` name:
   wait without asking, and none starts until Ovenlight is back. So a copy is as fresh as
   the last time Ovenlight was open. It fetches the bodies it
   lacks, checks each against its hash, and swaps the new manifest in only once it has
-  them all and it holds the app's start page. An entry it can't read costs only that
-  entry. A 404 `not_found` deletes the copy it had, and any other failure keeps it.
+  them all and it holds the app's start page. It fetches a copy, from the computer or the
+  mailbox, only when the phone would still have 256 MB free after the bodies it lacks,
+  and otherwise keeps the one it has. An entry it can't read costs only that entry. A 404
+  `not_found` deletes the copy it had, and any other failure keeps it.
 - When the app opens, it shows the copy at once if the phone has no network or the
   node's network lists the computer as offline, after 5 seconds if its node is still
   connecting or has failed, after the load gate's 10 seconds if the computer doesn't
@@ -671,15 +673,17 @@ one someone shared, when its host is a `ts.net` name:
   last one shown for the same computer (`key`): APNs replaces it by the collapse ID, and
   the extension also removes any left with that key. One that arrives after a newer one
   for the same computer shows the newer one's words instead.
-- **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path
-  that isn't on the app's own origin opens the app where it was. The load asks only the
-  app node the push key that opened the message was made for, not whichever node holds
-  the app's name now: it carries that node's stable ID in `Ovenlight-Node`, skips the web
-  cache, and keeps the header through its retries and reloads until the page loads. A 409
-  `other_node` counts only for a load that named a node. On one, the phone does what it
-  does for a new node ([An app's node](#an-apps-node-on-the-phone)) and opens the start
-  page without the header. So a notification from a stolen computer can't open its path
-  on the owner's new one.
+- **A tap** opens the app at the message's `path` once Ovenlight is unlocked, if that's
+  within 60 seconds of the tap and the app stayed on the phone throughout. One removed in
+  that time opens nothing, even if it's added back. A path that isn't on the app's own
+  origin opens the app where it was. The load asks only the app node the push key that
+  opened the message was made for, not whichever node holds the app's name now: it
+  carries that node's stable ID in `Ovenlight-Node`, skips the web cache, and keeps the
+  header through its retries and reloads until the page loads. A 409 `other_node` counts
+  only for a load that named a node. On one, the phone does what it does for a new node
+  ([An app's node](#an-apps-node-on-the-phone)) and opens the start page without the
+  header. So a notification from a stolen computer can't open its path on the owner's new
+  one.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`,
@@ -762,8 +766,8 @@ On Android:
   owner's phone one for the sleep alert and one for Pilot Light. A channel turned off in
   Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
   `sleep`) as false at the next registration.
-- **A tap** opens the app at the message's `path`, under the same rule, once Ovenlight is
-  unlocked, and loads it from the node its push key was made for, as on iPhone.
+- **A tap** opens the app at the message's `path`, under the same rules as on iPhone, the
+  60 seconds included, and loads it from the node its push key was made for.
 
 ### Push grants
 
