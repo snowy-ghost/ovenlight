@@ -304,12 +304,15 @@ within 30 days.
   stayed unclaimed than there are places left on it and on the app's open invites that
   aren't group links. A device counts only after 5 minutes unclaimed, timed while this
   computer is awake, since Ovenlight claims within seconds of joining and keeps trying
-  for 25. `guests` and Ovenlight's People & Sharing show why it was canceled. The
-  connector doesn't delete those devices: Tailscale doesn't say which key a device joined
-  with, so it can't tell a stranger's from a phone that joined with another invite and
-  hasn't claimed yet. They stay listed as unclaimed for you to remove in the admin
-  console, and reach nothing meanwhile. Each counts as a tagged device toward your
-  Tailscale plan's allowance, which charges for more, until you remove it.
+  for 25. The count spans all of the app's group links, so one link's strays also cancel
+  the app's other group links made before they joined, and a restore from before some
+  guests claimed makes their devices count too. `guests` and Ovenlight's People & Sharing
+  show why it was canceled. The connector doesn't delete those devices: Tailscale doesn't
+  say which key a device joined with, so it can't tell a stranger's from a phone that
+  joined with another invite and hasn't claimed yet, or from a guest's whose claim a
+  restore lost. They stay listed as unclaimed for you to remove in the admin console, and
+  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
+  allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -427,8 +430,8 @@ tailnet's devices:
   about 6 minutes);
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
-- a group link is canceled once more unclaimed devices joined with it than there are
-  places left on it and on the app's open invites that aren't group links
+- a group link is canceled once more unclaimed guest devices joined after it was made
+  than there are places left on it and on the app's open invites that aren't group links
   ([Invites](#invites));
 - a guest device whose tags don't match the apps it holds is put right.
 
