@@ -207,6 +207,41 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		r.live(time.Hour)
 		r.samHolds(from)
 	})
+	t.Run("the restored ledger's times are a month old", func(t *testing.T) {
+		// What the phone holds may have come up to the removal, long after what the restored
+		// ledger says it was last sent or came to owe, so neither drops the slot by age
+		// while Sam is in doubt.
+		for _, tc := range []struct {
+			name  string
+			leave string
+			age   func(slot *mailbox.Slot, at time.Time)
+		}{
+			{"last sent", "push.json", func(slot *mailbox.Slot, at time.Time) { slot.Sent = at }},
+			{"owed an off", "", func(slot *mailbox.Slot, at time.Time) {
+				slot.Kind, slot.Sum, slot.Owed = mailbox.KindOff, "", at
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := restoreScene(t, false, tc.leave)
+				key := slotOf(t, r.sam.device)
+				if err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+					slot := f.Slots[key]
+					tc.age(&slot, r.clock.now().Add(-31*24*time.Hour))
+					f.Slots[key] = slot
+				}); err != nil {
+					t.Fatal(err)
+				}
+				from := r.requests()
+				r.live(time.Hour)
+				if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved && kind != mailbox.KindOff {
+					t.Errorf("Sam's slot holds %q", kind)
+				}
+				if n := r.pushedTo(r.sam, from); n > 0 && tc.leave != "" {
+					t.Errorf("Sam's tablet was sent %d pushes", n)
+				}
+			})
+		}
+	})
 	t.Run("the ledger is lost after the restore", func(t *testing.T) {
 		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
 		// list ends Sam's record, as with an expired credential. The rebuild's index, which
@@ -383,7 +418,6 @@ func TestMailboxRestoredStateSendsACanceledInviteNoStarter(t *testing.T) {
 	}
 }
 
-// copyTree copies a file or a folder from to to.
 // indexes is how many indexes went since request from.
 func indexes(s *scene, from int) int {
 	s.relay.mu.Lock()
@@ -452,12 +486,14 @@ func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
 	s.guest("coach", "Kim", kimDev)
 	kim := s.phone("coach", kimDev, "Kim", "c3", true)
 	s.converged()
+	held := s.start(kim)
 	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != kimDev.DeviceID }); err != nil {
 		t.Fatal(err)
 	}
 	s.startUnlisted()
+	s.write("coach") // Alex's copy builds before the vouch, which asks again what Kim's slot wants
 	s.live(2 * time.Minute)
-	if !s.current(owner) || !s.current(kim) {
+	if !s.current(owner) || s.start(kim) != held {
 		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q", s.start(owner), s.start(kim))
 	}
 
@@ -469,6 +505,44 @@ func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
 	}
 }
 
+// A person's phones get off together, their phone in doubt included: the round whose build
+// finds the app keeps them no copy owes it at the slot it holds too.
+func TestMailboxAHeldSlotTakesItsPersonsOff(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	kim := s.guest("coach", "Kim", kimDev)
+	tab := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKimTab", DeviceName: "kim-ipad"}
+	res, err := s.d.createInvite(guestRef{Person: kim}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, tab, link.Key, app); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
+	}
+	phone := s.phone("coach", kimDev, "Kim", "c3", true)
+	tablet := s.phone("coach", tab, "Kim", "d4", true)
+	s.converged()
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != tab.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	s.send("coach", kimDev, http.MethodGet, "/", "") // the tablet stays in doubt
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Kim"
+	a.mu.Unlock()
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	if got, held := s.manifest(phone).Kind, s.manifest(tablet).Kind; got != mailbox.KindOff || held != mailbox.KindOff {
+		t.Errorf("after the start page was refused: the phone's slot holds %q, the tablet's %q", got, held)
+	}
+}
+
+// copyTree copies a file or a folder from to to.
 func copyTree(t *testing.T, from, to string) {
 	t.Helper()
 	err := filepath.Walk(from, func(path string, info os.FileInfo, err error) error {

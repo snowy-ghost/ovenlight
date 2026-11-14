@@ -118,6 +118,7 @@ type mailboxState struct {
 	undone  stamp            // the last round that left something undone: the next waits mailboxRetry
 	seq     int64            // the highest seq written ahead or sent (see nextSeq)
 	last    time.Duration    // when an index last answered: 0 until one has since the start (see mailboxRound)
+	began   time.Time        // when the first round since the start was planned (see aged)
 	indexed []string         // the names it last indexed: a round is due when they change
 
 	mu       sync.Mutex
@@ -431,8 +432,9 @@ type boxRound struct {
 	cfg     Config
 	owner   oneOwner // whom the owner's slots are for (see plan)
 	now     time.Time
-	gen     uint64 // the writes and pokes before it began (see stamp)
-	paused  bool   // a rate limit holds copies and starters back (see failed)
+	began   time.Time // the mailbox's first round since the start (see aged)
+	gen     uint64    // the writes and pokes before it began (see stamp)
+	paused  bool      // a rate limit holds copies and starters back (see failed)
 	proof   string
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
@@ -639,6 +641,10 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	relayNow := p.relayTime(now)
 	box.mu.Lock()
 	held, paused, gen := box.holdsLocked(relayNow, proof), box.copyOnly && !box.revoked, box.gen
+	if box.began.IsZero() {
+		box.began = now
+	}
+	began := box.began
 	box.mu.Unlock()
 	d.mu.Lock()
 	cfg, loaded, owner := d.cfg, d.loaded, d.oneOwnerLocked()
@@ -646,7 +652,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -767,6 +773,17 @@ func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 	return w, person
 }
 
+// aged is whether at, when the slot was last sent to or came to owe its revocation, is
+// mailbox.RevocationKept ago, past which its phone holds nothing that came by it. For a
+// guest's phone in doubt it counts from this start at the earliest: the ledger may be
+// restored from before what the phone holds came, and nothing comes since (see wantOf).
+func (r *boxRound) aged(key string, slot mailbox.Slot, at time.Time) bool {
+	if r.began.After(at) && r.doubtedGuest(key, slot) {
+		at = r.began
+	}
+	return r.now.Sub(at) >= mailbox.RevocationKept
+}
+
 // doubtedGuest is whether the slot's phone is a guest's whose device the tailnet hasn't
 // vouched for as the app's guest since this start (see sharing.doubted).
 func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
@@ -817,7 +834,7 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		return mailbox.KindOff, person
 	case slot.MayHold(r.now) && (byConfig || !r.keeps(person, slot)):
 		return mailbox.KindOff, person
-	case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
+	case !isLive && r.aged(key, slot, slot.Sent):
 		return wantGone, person
 	case !isLive:
 		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
@@ -1014,7 +1031,7 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 	}
 	t := revocation(key, slot.App, slot.Host, kind, person, pushKey, slot.For)
 	switch {
-	case !slot.Owed.IsZero() && r.now.Sub(slot.Owed) >= mailbox.RevocationKept:
+	case !slot.Owed.IsZero() && r.aged(key, slot, slot.Owed):
 		r.want[key] = wantGone
 	case slot.Kind == kind && slot.Sum == t.sum():
 	case !r.d.pilot.box.waiting(key, kind, slot.App, r.boot):
@@ -1241,7 +1258,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(r.want)) {
 		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && (r.want[key] == mailbox.KindCopy || r.want[key] == wantUnnamed || r.held[key]) {
-			if w, person := r.wantOf(key, slot); w != r.want[key] && !built[person] {
+			if w, person := r.wantOf(key, slot); w != r.want[key] && (!built[person] || r.held[key]) {
 				r.wants(key, slot, w, person)
 			}
 		}
