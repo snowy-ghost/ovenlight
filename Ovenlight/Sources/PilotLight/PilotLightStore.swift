@@ -739,6 +739,9 @@ struct PilotLightStatus: Decodable, Equatable {
     var answered: Date
 
     struct AppCounts: Decodable, Equatable {
+        /// The most a count reads as, with one below none as none: more than a computer counts in the days it shows, so a sum can't overflow.
+        static let maxCount = 1_000_000
+
         var slug: String
         /// Notifications the relay refused.
         var refused: Int
@@ -775,13 +778,14 @@ struct PilotLightStatus: Decodable, Equatable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            func count(_ key: CodingKeys) -> Int { min(max((try? c.decodeIfPresent(Int.self, forKey: key)) ?? 0, 0), Self.maxCount) }
             slug = try c.decode(String.self, forKey: .slug)
-            refused = (try? c.decodeIfPresent(Int.self, forKey: .refused)) ?? 0
-            phoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .phoneLimit)) ?? 0
+            refused = count(.refused)
+            phoneLimit = count(.phoneLimit)
             waits = (try? c.decodeIfPresent(EachDecoded<Wait>.self, forKey: .waits))?.elements ?? []
-            missing = (try? c.decodeIfPresent(Int.self, forKey: .missing)) ?? 0
-            old = (try? c.decodeIfPresent(Int.self, forKey: .old)) ?? 0
-            copiesOff = (try? c.decodeIfPresent(Int.self, forKey: .copiesOff)) ?? 0
+            missing = count(.missing)
+            old = count(.old)
+            copiesOff = count(.copiesOff)
             tooLarge = (try? c.decodeIfPresent(Bool.self, forKey: .tooLarge)) ?? false
         }
 
@@ -806,7 +810,7 @@ struct PilotLightStatus: Decodable, Equatable {
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0.isEmpty ? nil : $0 }
         checkedIn = try? c.decodeIfPresent(Date.self, forKey: .checkedIn)
         watchedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .sleepWatchedElsewhere)) ?? false
-        sleepPhoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .sleepPhoneLimit)) ?? 0
+        sleepPhoneLimit = min(max((try? c.decodeIfPresent(Int.self, forKey: .sleepPhoneLimit)) ?? 0, 0), AppCounts.maxCount)
         mailboxHeldUntil = try? c.decodeIfPresent(Date.self, forKey: .mailboxHeldUntil)
         mailboxHeldFor = try? c.decodeIfPresent(String.self, forKey: .mailboxHeldFor)
         answered = .now
