@@ -272,6 +272,8 @@ enum NavigationPolicy {
         let head = String(text[..<end])
         if head.count <= room { return head + text[end...].prefix(room - head.count) + "\u{2026}" }
         let lead = String(text[..<start]) + "\u{2026}"
+        // A scheme that leaves no room for the host, which no site's link has, is cut at the end.
+        guard lead.count < room else { return String(text.prefix(room)) + "\u{2026}" }
         let tail = text[start..<end].suffix(room - lead.count)
         // From the first label that starts inside it while two labels still show, else all of it.
         let label = tail.firstIndex(of: ".").map { tail[tail.index(after: $0)...] }.flatMap { $0.contains(".") ? $0 : nil } ?? tail

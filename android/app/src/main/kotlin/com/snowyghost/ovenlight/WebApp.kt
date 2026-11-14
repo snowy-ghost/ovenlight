@@ -465,6 +465,8 @@ object NavigationPolicy {
         val head = "${url.scheme}://$authority"
         if (head.length <= room) return head + text.removePrefix(head).graphemePrefix(room - head.length) + "\u2026"
         val start = "${url.scheme}://\u2026"
+        // A scheme that leaves no room for the host, which no site's link has, is cut at the end.
+        if (start.length >= room) return text.graphemePrefix(room) + "\u2026"
         val tail = authority.takeLast(room - start.length)
         val boundary = tail.substring(tail.indexOf('.') + 1)
         val end = if ('.' in boundary.dropLast(1)) boundary else tail
