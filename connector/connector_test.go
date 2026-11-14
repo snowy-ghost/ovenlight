@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -294,6 +295,69 @@ func TestProxyClosesAfterABody(t *testing.T) {
 		n.rewrite(&httputil.ProxyRequest{In: in, Out: out})
 		if out.Close != (c.length != 0) {
 			t.Errorf("%s with length %d: Close = %v", c.method, c.length, out.Close)
+		}
+	}
+}
+
+// A request Go doesn't send again goes on a connection of its own, so an app closing a kept
+// connection for idleness just as one goes out can't answer it 502: writes with and without
+// a body, each sent from a moment before the app's idle timeout to a moment after it. GETs
+// still share kept connections.
+func TestProxyWritesGetAConnectionOfTheirOwn(t *testing.T) {
+	proxyTo := func(idle time.Duration) func(method, body string) (code int, reused bool) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+		}))
+		srv.Config.IdleTimeout = idle
+		srv.Start()
+		t.Cleanup(srv.Close)
+		d, _ := testDaemon(t)
+		n := d.nodes["coach"]
+		n.app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+		n.setOwner(d.cfg.Owner)
+		whoIsAs(n, ownerID)
+		return func(method, body string) (code int, reused bool) {
+			t.Helper()
+			req := httptest.NewRequest(method, "https://coach.tail1.ts.net/api/items/1", strings.NewReader(body))
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+				GotConn: func(c httptrace.GotConnInfo) { reused = c.Reused },
+			}))
+			rec := httptest.NewRecorder()
+			n.ServeHTTP(rec, req)
+			return rec.Code, reused
+		}
+	}
+
+	send := proxyTo(0) // an app that keeps idle connections
+	send(http.MethodGet, "")
+	if _, reused := send(http.MethodGet, ""); !reused {
+		t.Error("a GET right after another didn't reuse its kept connection")
+	}
+
+	const idle = 5 * time.Millisecond
+	send = proxyTo(idle)
+	for _, c := range []struct{ method, body string }{
+		{http.MethodPost, `{"done": true}`},
+		{http.MethodPost, ""},
+		{http.MethodPut, `{"done": true}`},
+		{http.MethodPatch, `{"done": true}`},
+		{http.MethodDelete, ""},
+	} {
+		failed, kept := 0, 0
+		for i := range 40 {
+			send(http.MethodGet, "") // the kept connection's last use
+			time.Sleep(idle + time.Duration(i-10)*100*time.Microsecond)
+			code, reused := send(c.method, c.body)
+			if code != http.StatusOK {
+				failed++
+			}
+			if reused {
+				kept++
+			}
+		}
+		if failed+kept > 0 {
+			t.Errorf("%s with body %q: %d of 40 answered other than 200, and %d rode a kept connection", c.method, c.body, failed, kept)
 		}
 	}
 }
