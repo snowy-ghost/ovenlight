@@ -739,7 +739,7 @@ struct PilotLightStatus: Decodable, Equatable {
     var answered: Date
 
     struct AppCounts: Decodable, Equatable {
-        /// The most a count reads as, with one below none as none: more than a computer counts in the days it shows, so a sum can't overflow.
+        /// The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't overflow.
         static let maxCount = 1_000_000
 
         var slug: String

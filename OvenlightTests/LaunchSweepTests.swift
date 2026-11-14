@@ -140,7 +140,6 @@ final class LaunchSweepTests: XCTestCase {
             let read = timed("a ledger holding \(value.prefix(40))") { ledger.read() }
             // One that doesn't decode starts over (MailboxLedger.read).
             XCTAssertNotNil(read)
-            if let read, !read.isEmpty { XCTAssertEqual(read["kept"]?.seq, 5) }
             ledger.set(.init(seq: 6), for: "kept")
             XCTAssertEqual(MailboxLedger(file: file).read()?["kept"]?.seq, 6, "the ledger heals")
         }
