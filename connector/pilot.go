@@ -1274,6 +1274,15 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 			held[p.ID] = held[p.ID] || !p.expired
 		}
 	}
+	var vouched []string
+	for id, unexpired := range held {
+		if unexpired {
+			vouched = append(vouched, id)
+		}
+	}
+	if d.sh.vouch(d.sh.now(), vouched...) {
+		d.pilot.pokeMailbox()
+	}
 	if !read {
 		return func(push.Registration) bool { return false }
 	}
@@ -1987,7 +1996,7 @@ func (d *daemon) oneOwner() oneOwner {
 func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
 	owner, inApp := d.oneOwner(), d.reachesApp(cfg)
 	return func(reg push.Registration) bool {
-		return inApp(reg) && (!reg.Owner || owner.is(reg.UserID))
+		return inApp(reg) && (!reg.Owner && !d.sh.doubted(reg.Device) || reg.Owner && owner.is(reg.UserID))
 	}, owner.known
 }
 

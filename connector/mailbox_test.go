@@ -5611,8 +5611,29 @@ func (s *scene) forgetRelay() {
 }
 
 // restart is the connector starting again with its saved state: the box read back from
-// mailbox.json, and no answer yet dating the relay's clock.
+// mailbox.json, no answer yet dating the relay's clock, and the first list the tailnet's,
+// holding every active guest's device and showing every open invite's key (see
+// sharing.doubted).
 func (s *scene) restart() {
+	s.t.Helper()
+	s.startUnlisted()
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	for _, g := range s.d.sh.st.Guests {
+		if g.RemovedAt == nil && !g.DeviceGone {
+			s.d.sh.vouchLocked(s.d.sh.now(), g.DeviceID)
+		}
+	}
+	for _, inv := range s.d.sh.st.Invites {
+		if inv.open() {
+			s.d.sh.keyLocked(inv.ID)
+		}
+	}
+}
+
+// startUnlisted is restart before any list or request vouches for a guest device or an
+// invite's key.
+func (s *scene) startUnlisted() {
 	s.t.Helper()
 	box, err := openMailbox(s.d.stateDir)
 	if err != nil {
@@ -5620,6 +5641,9 @@ func (s *scene) restart() {
 	}
 	s.d.pilot.box = box
 	s.forgetRelay()
+	s.d.sh.mu.Lock()
+	s.d.sh.vouched, s.d.sh.lacked, s.d.sh.keyed = nil, nil, nil
+	s.d.sh.mu.Unlock()
 }
 
 // loseLedger is the connector starting again with mailbox.json gone.

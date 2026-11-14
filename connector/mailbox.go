@@ -717,6 +717,9 @@ func (r *boxRound) plan() {
 		if host := r.hosts[slot.App]; host != "" && host != slot.Host {
 			continue // its node was renamed since: it holds what it holds, as while its node is down
 		}
+		if reg, isLive := r.live[key]; isLive && !reg.Owner && r.d.sh.doubted(reg.Device) {
+			continue // a guest's device the tailnet hasn't vouched for since this start (see sharing.doubted)
+		}
 		if people[slot.App] == nil {
 			people[slot.App] = map[string][]keyed{}
 		}
@@ -839,11 +842,11 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		return app, ok && app.Shareable && app.KeepWarm != keepWarmOff
 	}
 	d.sh.mu.Lock()
-	all := slices.Clone(d.sh.st.Invites)
+	all, keyed := slices.Clone(d.sh.st.Invites), maps.Clone(d.sh.keyed)
 	d.sh.mu.Unlock()
 	var invites []Invite
 	for _, inv := range all {
-		if inv.Signed && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) {
+		if inv.Signed && inv.open() && keyed[inv.ID] && r.now.Before(inv.Expires.Add(claimGrace)) {
 			invites = append(invites, inv)
 		}
 	}

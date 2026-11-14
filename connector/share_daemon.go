@@ -461,6 +461,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		inv.State = inviteCanceled
 		d.sh.st.invite(inv.ID).State = inviteCanceled
 	}
+	d.sh.keyLocked(inv.ID) // its key was just made
 	names := map[string]string{}
 	for _, g := range d.sh.st.Guests {
 		names[g.DeviceID] = g.DeviceName
@@ -1240,12 +1241,34 @@ func (d *daemon) syncOnce() string {
 	d.sh.mu.Lock()
 	res := d.sh.st.reconcile(devices, checked, fetched)
 	d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr = res.Unclaimed, &res.Tagged, time.Now(), ""
+	inList, freed := map[string]bool{}, false
+	for _, dev := range devices {
+		inList[dev.NodeID] = true
+		freed = d.sh.vouchLocked(fetched, dev.NodeID) || freed
+	}
+	for id := range d.sh.vouched {
+		if !inList[id] {
+			if d.sh.lacked == nil {
+				d.sh.lacked = map[string]time.Time{}
+			}
+			d.sh.lacked[id] = fetched
+		}
+	}
+	var unkeyed []Invite
+	for _, inv := range d.sh.st.Invites {
+		if inv.Signed && inv.open() && inv.KeyID != "" && !d.sh.keyed[inv.ID] {
+			unkeyed = append(unkeyed, inv)
+		}
+	}
 	var saveErr error
 	if res.changed() {
 		saveErr = d.sh.saveLocked()
 	}
 	spent := d.sh.st.spentKeys()
 	d.sh.mu.Unlock()
+	if freed {
+		d.pilot.pokeMailbox()
+	}
 	if saveErr != nil {
 		log.Printf("guest sync: saving: %v", saveErr)
 	}
@@ -1297,6 +1320,14 @@ func (d *daemon) syncOnce() string {
 	}
 	for _, inv := range spent {
 		d.deleteInviteKey(ctx, api, inv, true)
+	}
+	for _, inv := range unkeyed {
+		if k, err := api.Key(ctx, inv.KeyID); err == nil && !k.Invalid && k.Revoked.IsZero() && (k.Expires.IsZero() || k.Expires.After(time.Now())) {
+			d.sh.mu.Lock()
+			d.sh.keyLocked(inv.ID)
+			d.sh.mu.Unlock()
+			d.pilot.pokeMailbox() // its starter
+		}
 	}
 	// A rule the owner adds later may let guest devices reach more than their apps, as
 	// anyone holding an invite's key could join with a stock client: checked on the first
