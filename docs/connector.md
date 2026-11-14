@@ -545,7 +545,9 @@ restart or shutdown sends that last check-in too, but a Stop ends the connector 
 none, so after a Stop the alert comes on the usual schedule. Uninstalling the connector
 ends the watch, so no alert follows, and so does an update that fails its trial and goes
 back, until a release with Pilot Light checks in again. `ovenlight pilot-light` says when
-the relay turns this computer away.
+the relay turns this computer away, and `ovenlight doctor` warns when this computer's
+clock is more than a day behind the relay's, since the alert can then reach your phone
+with no sound or banner.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
