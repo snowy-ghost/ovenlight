@@ -87,6 +87,8 @@ type appNode struct {
 	certErr   string // why the last try to get it failed
 	meta      *SiteManifest
 	metaErr   error
+	metaBegun uint64        // how many reads of the app refreshMeta has begun
+	metaFrom  uint64        // which of them meta and metaErr come from
 	reread    chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
@@ -238,7 +240,12 @@ func (n *appNode) setOwner(login string) {
 }
 
 func (n *appNode) upstream() *url.URL {
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(n.App().Port))}
+	return upstreamOf(n.App())
+}
+
+// upstreamOf is where an app with this config listens.
+func upstreamOf(app App) *url.URL {
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port))}
 }
 
 func (n *appNode) start() error {
@@ -778,14 +785,22 @@ func (n *appNode) peers(ctx context.Context) ([]peerInfo, error) {
 	return out, nil
 }
 
-// refreshMeta rebuilds ovenlight.json from the app's own page and manifest.
+// refreshMeta rebuilds ovenlight.json from the app's own page and manifest. Reads are
+// numbered as they begin, with the app's config they read under, and a read is kept only
+// when no read that began after it is kept already, so a slow read can't bring back an
+// old name or port.
 func (n *appNode) refreshMeta() {
 	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
 	defer cancel()
-	app := n.App()
-	meta, err := fetchSiteManifest(ctx, metaClient, n.upstream(), app)
 	n.mu.Lock()
-	n.meta, n.metaErr = &meta, err
+	n.metaBegun++
+	read, app := n.metaBegun, n.app
+	n.mu.Unlock()
+	meta, err := fetchSiteManifest(ctx, metaClient, upstreamOf(app), app)
+	n.mu.Lock()
+	if read > n.metaFrom {
+		n.meta, n.metaErr, n.metaFrom = &meta, err, read
+	}
 	n.mu.Unlock()
 	if err != nil {
 		n.logf("couldn't read the app's page or web manifest for ovenlight.json (will retry): %v", err)
