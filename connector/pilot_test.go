@@ -1720,8 +1720,6 @@ func TestWhoGetsWhat(t *testing.T) {
 	}
 }
 
-// A check-in whose every phone is past the relay's 20-phone line is sent again only
-// hourly, and at once when the owner's sleep phones change.
 // TestCheckInCountsEachHeldPhoneOnce: a check-in's answer names each held phone by its
 // index in the check-in, and one named twice, or an index it never sent, counts no phone.
 func TestCheckInCountsEachHeldPhoneOnce(t *testing.T) {
@@ -1755,6 +1753,8 @@ func TestCheckInCountsEachHeldPhoneOnce(t *testing.T) {
 	}
 }
 
+// A check-in whose every phone is past the relay's 20-phone line is sent again only
+// hourly, and at once when the owner's sleep phones change.
 func TestSleepAlertPastTheLine(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -3289,7 +3289,11 @@ func TestAnUnpublishedAppsTokenGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { close(d.stopping()) })
-	token := strings.TrimPrefix(d.notifyEnv("coach")[1], "OVENLIGHT_NOTIFY_TOKEN=")
+	// coach's node runs; diary's process got a token though its node never started.
+	tokens := []string{}
+	for _, slug := range []string{"coach", "diary"} {
+		tokens = append(tokens, strings.TrimPrefix(d.notifyEnv(slug)[1], "OVENLIGHT_NOTIFY_TOKEN="))
+	}
 	cfg := d.config()
 	cfg.Apps = nil
 	if err := cfg.Save(d.configPath); err != nil {
@@ -3298,8 +3302,10 @@ func TestAnUnpublishedAppsTokenGoes(t *testing.T) {
 	if err := d.reload(); err != nil {
 		t.Fatal(err)
 	}
-	if slug, ok := d.pilot.tokenApp(token); ok {
-		t.Errorf("the unpublished app's token still names %q", slug)
+	for _, token := range tokens {
+		if slug, ok := d.pilot.tokenApp(token); ok {
+			t.Errorf("the unpublished app's token still names %q", slug)
+		}
 	}
 }
 
@@ -3548,15 +3554,16 @@ func savedConnector(t *testing.T) (dir, code string) {
 // Doctor warns while this computer's clock is more than a day behind the relay's, past
 // which the sleep alert's stamps go by the computer's clock and phones take it quietly.
 func TestDoctorWarnsOfAClockDaysBehind(t *testing.T) {
-	for ahead, want := range map[time.Duration]string{0: "", -72 * time.Hour: "", 23 * time.Hour: "", relayAhead + alertNews: "",
-		relayAhead + alertNews + time.Minute: "about 24 hours behind", 50 * time.Hour: "about 2 days behind"} {
-		checks := clockChecks(&pilotView{Alerts: true, RelayAheadSeconds: int64(ahead / time.Second)})
+	for ahead, want := range map[time.Duration]string{0: "", -72 * time.Hour: "", 23 * time.Hour: "", relayAhead: "",
+		relayAhead + time.Minute: "about 24 hours behind", 50 * time.Hour: "about 2 days behind"} {
+		checks := clockChecks(&pilotView{Active: true, Alerts: true, RelayAheadSeconds: int64(ahead / time.Second)})
 		if want == "" && checks != nil || want != "" && (len(checks) != 1 || !strings.Contains(checks[0].Message, want)) {
 			t.Errorf("the relay %v ahead: %+v", ahead, checks)
 		}
 	}
-	if clockChecks(nil) != nil || clockChecks(&pilotView{RelayAheadSeconds: 50 * 3600}) != nil {
-		t.Error("a warning with no Pilot Light view, or with the sleep alert off")
+	if clockChecks(nil) != nil || clockChecks(&pilotView{Active: true, RelayAheadSeconds: 50 * 3600}) != nil ||
+		clockChecks(&pilotView{Alerts: true, RelayAheadSeconds: 50 * 3600}) != nil {
+		t.Error("a warning with no Pilot Light view, the sleep alert off or no purchase")
 	}
 }
 

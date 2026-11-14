@@ -393,13 +393,13 @@ func (d *daemon) reload() error {
 	}
 	for _, n := range gone {
 		n.close()
-		d.pilot.forgetToken(n.App().Slug) // so an app published again under its slug gets another
 		if found {
 			n.copies.Delete()
 		}
 		log.Printf("[%s] unpublished", n.App().Slug)
 		d.background.Go(n.dropUnusedKey)
 	}
+	d.pilot.keepTokens(want)
 	// The apps' own processes start before the new nodes, whose first login can take a while.
 	d.procs.apply(cfg.Apps)
 	for _, app := range added {

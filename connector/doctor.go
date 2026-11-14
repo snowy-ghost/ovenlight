@@ -1023,20 +1023,21 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 	return []Check{c}
 }
 
-// clockChecks warns while the sleep alert is on and this computer's clock is so far behind
-// the relay's, as its last answer gave it, that the alert's stamps, which go no further
-// than relayAhead past the computer's clock (see stampLocked), are older than alertNews
-// as they go, so the phones show it quietly.
+// clockChecks warns while the sleep alert is on and this computer's clock is more than
+// relayAhead behind the relay's, as its last answer gave it. A stamp goes no further than
+// relayAhead past the computer's clock (see stampLocked), so it is then that much older
+// than it should be, on top of the minutes the relay waits before it sends the alert, and
+// the phones show an alert older than alertNews quietly.
 func clockChecks(v *pilotView) []Check {
 	behind := time.Duration(0)
 	if v != nil {
 		behind = time.Duration(v.RelayAheadSeconds) * time.Second
 	}
-	if v == nil || !v.Alerts || behind <= relayAhead+alertNews {
+	if v == nil || !v.Active || !v.Alerts || behind <= relayAhead {
 		return nil
 	}
 	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson,
-		Message: fmt.Sprintf("this computer's clock is about %s behind the relay's, so a sleep alert reaches your phones with no sound or banner", humanDuration(behind.Round(24*time.Hour))),
+		Message: fmt.Sprintf("this computer's clock is about %s behind the relay's, so a sleep alert can reach your phones with no sound or banner", humanDuration(behind.Round(24*time.Hour))),
 		Fix:     "Set this computer's date and time to set themselves automatically"}}
 }
 

@@ -454,7 +454,8 @@ type pilotView struct {
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
 	// RelayAheadSeconds is the relay's time less this computer's, in whole seconds, 0 before
-	// its first answer: for display only, of the relay's times on this computer's clock.
+	// its first answer: to show the relay's times on this computer's clock, and for doctor's
+	// warning of a clock too far behind (clockChecks).
 	RelayAheadSeconds int64 `json:"relayAheadSeconds,omitempty"`
 	// Copies is copiesThinned while a round of this pace or the last held a copy back for
 	// the budget, and copiesWaiting once the relay said none of its day's writes
