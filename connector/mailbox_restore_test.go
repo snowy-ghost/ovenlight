@@ -268,30 +268,29 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 	})
 	t.Run("the ledger is lost after the restore", func(t *testing.T) {
 		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
-		// list ends Sam's record, as with an expired credential. No index goes while Sam is
-		// in doubt, so the removal stays, and once the owner revokes Sam again, the restore
-		// step the docs give, the rebuild's index names the removal it sends.
+		// list ends Sam's record, as with an expired credential. The rebuild's index, which
+		// names only what landed since, names Sam's slot all the same: a guest in doubt's
+		// slot is neither written nor dropped, so the removal stays for Sam's tablet. Once
+		// the owner revokes Sam again, the restore step the docs give, the removal goes
+		// again, sealed for the recipient the ledger kept from Sam's registration.
 		r := restoreScene(t, false)
 		r.loseLedger()
 		from := r.requests()
 		r.send("coach", kimDev, http.MethodGet, "/", "")
-		r.live(25 * time.Hour) // past the day the slots the rebuild wants have
+		r.live(25 * time.Hour) // past the rebuild's day
+		if indexes(r.scene, from) == 0 {
+			t.Fatal("no index went")
+		}
 		r.samHolds(from)
-		if n := indexes(r.scene, from); n > 0 || !r.current(r.owner) || !r.current(r.kim) {
-			t.Errorf("while Sam is in doubt: %d indexes, Alex's copy %q, Kim's %q", n, r.start(r.owner), r.start(r.kim))
+		if !r.current(r.owner) || !r.current(r.kim) {
+			t.Errorf("Alex's copy %q, Kim's %q", r.start(r.owner), r.start(r.kim))
 		}
 		r.remove(r.d.sh.guestFor(samDev.DeviceID, "coach").Person)
 		r.removalsOnTheClock()
-		from = r.requests()
+		puts := r.putsTo(slotOf(t, r.sam.device))
 		r.live(time.Hour)
-		if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved {
-			t.Errorf("after the revoke Sam's slot holds %q", kind)
-		}
-		r.d.pilot.box.mu.Lock()
-		indexed := slices.Contains(r.d.pilot.box.indexed, slotOf(t, r.sam.device))
-		r.d.pilot.box.mu.Unlock()
-		if rec := r.d.pilot.box.ledger.Read(); indexes(r.scene, from) == 0 || rec.Rebuilding != nil || !indexed {
-			t.Errorf("after the revoke: %d indexes, rebuilding %v, Sam's slot named %v", indexes(r.scene, from), rec.Rebuilding != nil, indexed)
+		if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved || r.putsTo(slotOf(t, r.sam.device)) == puts {
+			t.Errorf("after the revoke Sam's slot holds %q, with %d puts to it", kind, r.putsTo(slotOf(t, r.sam.device))-puts)
 		}
 	})
 	t.Run("no list read", func(t *testing.T) {
@@ -478,12 +477,12 @@ func indexes(s *scene, from int) int {
 	return n
 }
 
-// A ledger that starts over doesn't know what a guest in doubt's slot holds: a copy, whose
-// bodies an index naming the slot would delete, or a removal the phone hasn't read, which
-// one leaving it out would. So no index goes while one is in doubt, for at most a month
-// from the rebuild's first round, past which the phone holds nothing that came by the
-// slot, and the index then leaves it out whole. Once the tailnet vouches for the guest,
-// the slot takes a copy again and the rebuild ends.
+// A ledger that starts over at a start, before the tailnet vouches for a guest's device,
+// neither writes nor drops that guest's slot, and keeps its recipient from the
+// registration. The index past the rebuild's day names the slot, so a removal there stays,
+// but a copy there loses the bodies the ledger never knew (the redesign doc's residual):
+// the phone keeps the copy it holds, and the slot takes a new one once the tailnet vouches
+// for the guest.
 func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 	type rebuild struct {
 		*scene
@@ -517,6 +516,9 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 		if !s.current(r.kim) || s.putsTo(kimSlot) == puts {
 			t.Fatalf("after the vouch: Kim's copy %q, %d puts to Kim's slot", s.start(r.kim), s.putsTo(kimSlot)-puts)
 		}
+		if kept := s.d.pilot.box.ledger.Read().Slots[r.samSlot]; !kept.RecipientOnly() || kept.For == nil {
+			t.Fatalf("the ledger holds %+v for Sam's slot", kept)
+		}
 		return r
 	}
 	// whole is whether the relay holds p's copy as the app answers it now, with every body
@@ -527,19 +529,13 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 			return r.relay.object(push.BoxBody+"/"+e.Chunk) == nil
 		}) && r.current(p)
 	}
-	// held fails unless no index went since Kim's vouch and the relay still holds every copy.
-	held := func(t *testing.T, r *rebuild, after string) {
+	// ended fails unless the rebuild ended with an index since Kim's vouch.
+	ended := func(t *testing.T, r *rebuild) {
 		t.Helper()
-		if n := indexes(r.scene, r.from); n > 0 || r.d.pilot.box.ledger.Read().Rebuilding == nil {
-			t.Errorf("%s: %d indexes, rebuilding %v", after, n, r.d.pilot.box.ledger.Read().Rebuilding != nil)
-		}
-		for _, p := range []*phone{r.owner, r.kim, r.sam} {
-			if !whole(r, p) {
-				t.Errorf("%s: %s's copy isn't whole on the relay", after, p.name)
-			}
+		if rec := r.d.pilot.box.ledger.Read(); rec.Rebuilding != nil || indexes(r.scene, r.from) == 0 {
+			t.Fatalf("the rebuild didn't end: rebuilding %v, %d indexes", rec.Rebuilding != nil, indexes(r.scene, r.from))
 		}
 	}
-
 	// named is whether the last index named key.
 	named := func(r *rebuild, key string) bool {
 		r.d.pilot.box.mu.Lock()
@@ -549,35 +545,28 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 
 	t.Run("Sam stays in doubt", func(t *testing.T) {
 		r := start(t)
-		r.live(24 * time.Hour) // past the day the slots the rebuild wants have
-		held(t, r, "a day on")
-		r.live(27 * 24 * time.Hour)
-		held(t, r, "four weeks on")
 		chunks := r.manifest(r.sam).Entries
-		r.live(3 * 24 * time.Hour) // past the month
-		if indexes(r.scene, r.from) == 0 || r.d.pilot.box.ledger.Read().Rebuilding != nil {
-			t.Fatal("the rebuild didn't end past the month")
+		r.live(24 * time.Hour) // past the rebuild's day
+		ended(t, r)
+		if !whole(r, r.owner) || !whole(r, r.kim) {
+			t.Errorf("Alex's copy whole %v, Kim's %v", whole(r, r.owner), whole(r, r.kim))
 		}
-		if r.relay.object(r.samSlot) != nil {
-			t.Error("past the month, the relay still holds Sam's slot")
+		if !named(r, r.samSlot) || r.relay.object(r.samSlot) == nil {
+			t.Errorf("Sam's slot: named by the last index %v, on the relay %v", named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
 		}
 		if r.relay.object(push.BoxBody+"/"+chunks[0].Chunk) != nil {
-			t.Error("past the month, the relay still holds Sam's start page")
-		}
-		if slot := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !slot.RecipientOnly() || slot.For == nil || named(r, r.samSlot) {
-			t.Errorf("past the month, the ledger holds %+v for Sam's slot, named by the last index %v", slot, named(r, r.samSlot))
+			t.Error("the relay still holds the start page of Sam's copy from before")
 		}
 	})
 	t.Run("Sam is vouched for later", func(t *testing.T) {
 		r := start(t)
 		r.live(3 * 24 * time.Hour)
-		held(t, r, "three days on")
+		ended(t, r)
 		puts := r.putsTo(r.samSlot)
 		r.send("coach", samDev, http.MethodGet, "/", "")
 		r.live(time.Hour)
-		rec := r.d.pilot.box.ledger.Read()
-		if r.putsTo(r.samSlot) == puts || !whole(r, r.sam) || rec.Rebuilding != nil || indexes(r.scene, r.from) == 0 {
-			t.Fatalf("after Sam's vouch: %d puts to Sam's slot, copy whole %v, rebuilding %v, %d indexes", r.putsTo(r.samSlot)-puts, whole(r, r.sam), rec.Rebuilding != nil, indexes(r.scene, r.from))
+		if r.putsTo(r.samSlot) == puts || !whole(r, r.sam) {
+			t.Fatalf("after Sam's vouch: %d puts to Sam's slot, copy whole %v", r.putsTo(r.samSlot)-puts, whole(r, r.sam))
 		}
 		for _, e := range r.manifest(r.sam).Entries {
 			if !named(r, push.BoxBody+"/"+e.Chunk) {
@@ -601,15 +590,31 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 			t.Errorf("after Sam's removal, Sam's slot holds %q, named by the last index %v", kind, named(r, r.samSlot))
 		}
 	})
+	t.Run("the owner removes Sam after the first round", func(t *testing.T) {
+		// The first round writes Alex's copy ahead, and the recipient is on record before
+		// then, so a removal right after it is still sealed for Sam's phone.
+		s := newScene(t, keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.guest("coach", "Sam", samDev)
+		sam := s.phone("coach", samDev, "Sam", "b2", true)
+		s.converged()
+		if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+			t.Fatal(err)
+		}
+		s.startUnlisted()
+		s.round(time.Minute)
+		s.remove(s.d.sh.guestFor(samDev.DeviceID, "coach").Person)
+		s.live(2 * time.Hour)
+		if kind, _ := s.slotHolds(sam); kind != mailbox.KindRemoved {
+			t.Errorf("after Sam's removal, Sam's slot holds %q", kind)
+		}
+	})
 	t.Run("Sam's phone unregisters", func(t *testing.T) {
 		// Its recipient stays while the phone may hold a copy from before the ledger
 		// started over, as an unnamed slot's does, and goes a month from when it was kept,
-		// with the next round.
+		// with the next round, and the slot with it.
 		r := start(t)
 		kept := r.d.pilot.box.ledger.Read().Slots[r.samSlot]
-		if !kept.RecipientOnly() || kept.For == nil {
-			t.Fatalf("the ledger holds %+v for Sam's slot", kept)
-		}
 		if err := r.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
 			t.Fatal(err)
 		}
@@ -618,26 +623,21 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 			t.Errorf("an hour before its month, the ledger holds %+v for Sam's slot", slot)
 		}
 		r.live(time.Hour + mailboxBackstop) // past its month, and a round that drops it
-		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; ok {
-			t.Errorf("past its month, the ledger holds %+v for Sam's slot", slot)
-		}
-		for _, c := range r.relay.requests[r.from:] {
-			if names, _ := c.Body["names"].([]any); c.Path == "/v1/box/index" && slices.Contains(names, any(r.samSlot)) {
-				t.Fatal("an index named Sam's slot")
-			}
+		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; ok || named(r, r.samSlot) || r.relay.object(r.samSlot) != nil {
+			t.Errorf("past its month, the ledger holds %+v for Sam's slot, named by the last index %v, on the relay %v", slot, named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
 		}
 	})
 	t.Run("the relay holds nothing for Sam", func(t *testing.T) {
-		// A slot nothing went to since the ledger started over is never named: the index
-		// that ends the rebuild leaves it out, and the ledger keeps only its recipient.
+		// Named all the same, which neither fails the index nor puts more than the
+		// recipient in the ledger.
 		r := start(t)
 		r.relay.mu.Lock()
-		delete(r.relay.box, r.samSlot)
+		delete(r.relay.box, r.samSlot) // lost on the relay's side
 		r.relay.mu.Unlock()
-		r.live(31 * 24 * time.Hour)
-		rec := r.d.pilot.box.ledger.Read()
-		if slot := rec.Slots[r.samSlot]; !slot.RecipientOnly() || named(r, r.samSlot) || rec.Rebuilding != nil || r.relay.object(r.samSlot) != nil {
-			t.Errorf("Sam's slot: the ledger holds %+v, named by the last index %v, rebuilding %v, on the relay %v", slot, named(r, r.samSlot), rec.Rebuilding != nil, r.relay.object(r.samSlot) != nil)
+		r.live(25 * time.Hour)
+		ended(t, r)
+		if slot := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !slot.RecipientOnly() || !named(r, r.samSlot) || r.relay.object(r.samSlot) != nil {
+			t.Errorf("Sam's slot: the ledger holds %+v, named by the last index %v, on the relay %v", slot, named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
 		}
 	})
 }
