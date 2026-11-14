@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,7 @@ type copyApp struct {
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	io.Copy(io.Discard, r.Body) // as apps read a write's body: a server that closes with it unread resets the connection, which on Windows can lose the answer (see rewrite in proxy.go)
 	a.mu.Lock()
 	if r.Header.Get(copyHeader) != "" {
 		a.copied = append(a.copied, r.Header.Clone())
