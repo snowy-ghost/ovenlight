@@ -5659,10 +5659,10 @@ func (s *scene) loseLedger() {
 	s.d.pilot.box = box
 }
 
-// A lost ledger's rebuild lasts a day at most. Its index names only the copies and
+// A lost ledger's rebuild lasts a day at most, but while a guest's phone is in doubt (see
+// TestMailboxARebuildKeepsADoubtedGuestsSlot). Its index names only the copies and
 // starters that landed since, so the relay drops a slot still to land whole, manifest and
-// bodies together, and never keeps a manifest whose bodies it deleted, but a guest's phone
-// in doubt's (see TestMailboxARebuildKeepsADoubtedGuestsSlot). A slot the relay
+// bodies together, and never keeps a manifest whose bodies it deleted. A slot the relay
 // refuses for good holds no index off at all.
 func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	for _, refusal := range []*push.Error{

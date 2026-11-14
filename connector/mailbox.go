@@ -471,14 +471,14 @@ type boxRound struct {
 	jumped  bool // whether a stale manifest or index moved the seqs ahead this round (see jump)
 	// wanted are the slots the plan has hold a copy or starter, of nodes that are up,
 	// rebuilding whether one of them hasn't landed since the ledger started over, within a
-	// day of it, so no index goes, and cleared whether the index that ends it went (see
-	// mailbox.Record.Rebuilding).
+	// day of it, or a held one, within a month, so no index goes, and cleared whether the
+	// index that ends it went (see mailbox.Record.Rebuilding).
 	wanted     []string
 	rebuilding bool
 	cleared    bool
 	// held are the slots of guests in doubt that owe no revocation (see wantOf): the round
-	// neither writes them nor drops them, so the index names them, known or not, and the
-	// ledger's rebuild waits for them as for the slots it wants.
+	// neither writes them nor drops them, so the index names those the ledger knows, and the
+	// ledger's rebuild waits for the rest.
 	held map[string]bool
 }
 
@@ -667,7 +667,13 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 				log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 			}
 		}
-		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(slices.AppendSeq(slices.Clone(r.wanted), maps.Keys(r.held)), func(key string) bool { return !rb.Slots[key] })
+		// A held slot still to land may hold a copy, whose bodies an index naming it would
+		// delete, or a removal its phone hasn't read, which one leaving it out would: no index
+		// goes while one is, for mailbox.RevocationKept from the first round, past which its
+		// phone holds nothing that came by it (see named).
+		unlanded := func(key string) bool { return !rb.Slots[key] }
+		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(r.wanted, unlanded) ||
+			now.Before(rb.Until.Add(mailbox.RevocationKept-24*time.Hour)) && slices.ContainsFunc(slices.Collect(maps.Keys(r.held)), unlanded)
 	}
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
@@ -719,6 +725,13 @@ func (r *boxRound) plan() {
 			// A slot's host is the name its phone registered through, which its key is for:
 			// it never moves, so all its manifests go where the phone takes them.
 			slot.App, slot.Host = reg.App, reg.Host
+			if !had && r.rec.Rebuilding != nil {
+				// A ledger that started over doesn't know the slot, but the phone may hold a copy
+				// from before: its recipient is kept from the registration, as an unnamed slot's
+				// is, so a revocation is still sealed for it once the registration goes.
+				slot.Sent = r.now
+				r.rec.Slots[key], r.fresh[key] = slot, slot.For
+			}
 		}
 		w, person := r.wantOf(key, slot)
 		if r.wants(key, slot, w, person); w != mailbox.KindCopy {
@@ -1430,11 +1443,11 @@ func (r *boxRound) writeAhead() {
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
-			slot.Seq = box.nextSeq(slot.Seq, r.now)
-			t.seq, t.added, t.unsent = slot.Seq, nil, nil
-			if slot.Sent.IsZero() {
+			if slot.Sent.IsZero() || slot.RecipientOnly() {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
+			slot.Seq = box.nextSeq(slot.Seq, r.now)
+			t.seq, t.added, t.unsent = slot.Seq, nil, nil
 			slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool {
 				if !slices.Contains(slot.Unsent, h) {
 					return false
@@ -1554,9 +1567,7 @@ func revocation(key, app, host, kind, person string, pushKey []byte, to *mailbox
 func (r *boxRound) names() []string {
 	var names []string
 	seen := map[string]bool{}
-	keys := slices.AppendSeq(slices.Collect(maps.Keys(r.held)), maps.Keys(r.rec.Slots))
-	slices.Sort(keys)
-	for _, key := range slices.Compact(keys) {
+	for _, key := range slices.Sorted(maps.Keys(r.rec.Slots)) {
 		if !r.named(key) {
 			continue
 		}
@@ -1588,14 +1599,15 @@ func (r *boxRound) reserved() {
 // named is whether the index lists the slot: it holds something the relay should keep.
 // While the ledger rebuilds, a copy or starter is named only once its slot landed
 // something since: the relay may hold one from before there, whose bodies the ledger
-// doesn't know. A guest in doubt's slot is named, whatever the ledger knows of it: it may
-// hold a removal from before a restore.
+// doesn't know. A guest in doubt's slot is named whatever its Kind, as it may hold a
+// removal from before a restore, once the ledger knows something went there: one it
+// doesn't is never named, so no manifest stays without its bodies (see rebuilding).
 func (r *boxRound) named(key string) bool {
-	if r.held[key] {
-		return true
-	}
 	slot, ok := r.rec.Slots[key]
 	rb := r.rec.Rebuilding
+	if r.held[key] {
+		return ok && !slot.RecipientOnly() && (rb == nil || rb.Slots[key])
+	}
 	// Outside the rebuild, a slot this round owes a revocation is named whatever its Kind:
 	// one sent with no answer may have landed, over a copy that went unnamed too.
 	w := r.want[key]
@@ -2267,7 +2279,11 @@ func (r *boxRound) settle(lost map[string]bool) {
 			}
 		}
 		for key, to := range r.fresh {
-			if slot, ok := f.Slots[key]; ok {
+			slot, ok := f.Slots[key]
+			if !ok && r.want[key] != wantGone {
+				slot, ok = r.rec.Slots[key] // a recipient kept from the registration (see plan)
+			}
+			if ok {
 				slot.For = to
 				f.Slots[key] = slot
 			}
