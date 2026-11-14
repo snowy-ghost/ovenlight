@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,9 @@ type restored struct {
 	removed         mailbox.Manifest // what Sam's slot held after the removal
 }
 
-func restoreScene(t *testing.T, cancel bool) *restored {
+// restoreScene's backup holds every store but those in leave, which keep what they hold
+// at the restore.
+func restoreScene(t *testing.T, cancel bool, leave ...string) *restored {
 	t.Helper()
 	s := newScene(t, keepWarmEveryone)
 	r := &restored{scene: s, f: s.tailnet()}
@@ -49,7 +52,8 @@ func restoreScene(t *testing.T, cancel bool) *restored {
 	dir, n := s.d.stateDir, s.d.nodes["coach"]
 	n.copies.Flush()
 	backup := t.TempDir()
-	files := []string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")}
+	files := slices.DeleteFunc([]string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")},
+		func(f string) bool { return slices.Contains(leave, f) })
 	for _, f := range files {
 		copyTree(t, filepath.Join(dir, f), filepath.Join(backup, f))
 	}
@@ -168,6 +172,17 @@ func (r *restored) pushedTo(p *phone, from int) int {
 // for a guest's device since the start (a list holding it, an app node's map, a request it
 // makes), that guest gets no copy, and the owner's phones go on as ever.
 func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
+	t.Run("the ledger isn't restored", func(t *testing.T) {
+		// Sam's slot holds the removal, which an off would take the place of as for a guest
+		// invited again: it stays while the tailnet hasn't vouched for Sam's device.
+		r := restoreScene(t, false, "mailbox.json")
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+		r.sync()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
 	t.Run("no list read", func(t *testing.T) {
 		r := restoreScene(t, false)
 		from := r.requests()

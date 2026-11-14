@@ -711,14 +711,18 @@ func (r *boxRound) plan() {
 			slot.App, slot.Host = reg.App, reg.Host
 		}
 		w, person := r.desire(key, slot)
+		doubted := r.doubtedGuest(key, slot)
+		if doubted && w == mailbox.KindOff && slot.Kind == mailbox.KindRemoved {
+			w = mailbox.KindRemoved // invited again only by records the tailnet hasn't vouched for, as after a restore
+		}
 		if r.wants(key, slot, w, person); w != mailbox.KindCopy {
 			continue
 		}
 		if host := r.hosts[slot.App]; host != "" && host != slot.Host {
 			continue // its node was renamed since: it holds what it holds, as while its node is down
 		}
-		if reg, isLive := r.live[key]; isLive && !reg.Owner && r.d.sh.doubted(reg.Device) {
-			continue // a guest's device the tailnet hasn't vouched for since this start (see sharing.doubted)
+		if doubted {
+			continue
 		}
 		if people[slot.App] == nil {
 			people[slot.App] = map[string][]keyed{}
@@ -736,6 +740,16 @@ func (r *boxRound) plan() {
 		}
 	}
 	r.planStarters(nodes)
+}
+
+// doubtedGuest is whether the slot's phone is a guest's whose device the tailnet hasn't
+// vouched for since this start (see sharing.doubted): it gets no copy, and a removal it
+// holds stays.
+func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
+	if reg, isLive := r.live[key]; isLive {
+		return !reg.Owner && r.d.sh.doubted(reg.Device)
+	}
+	return slot.For != nil && !slot.For.Owner && r.d.sh.doubted(slot.For.Device)
 }
 
 // desire is what the manifest slot at key, as the plan read it, should hold now, and who
