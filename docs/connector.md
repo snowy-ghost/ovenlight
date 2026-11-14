@@ -516,7 +516,11 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 
 `--to` takes a guest's name or ID, or your login, and again for each other person.
 `--everyone` is you and every guest. An app the connector runs sends its own
-([app-contract.md](app-contract.md#notifications)).
+([app-contract.md](app-contract.md#notifications)). If Pilot Light stays lapsed for more
+than about a day, any phone that opens Ovenlight with this computer reachable after that,
+a guest's included, stops getting this computer's notifications (and on yours, the sleep
+alert). It gets them again the first time Ovenlight opens on it with this computer
+reachable once Pilot Light is back.
 
 Store a Tailscale API credential (`ovenlight auth set`, see
 [Share an app](#share-an-app)) even if you share nothing. Then a phone of yours that you

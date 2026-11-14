@@ -635,23 +635,25 @@ them.
   challenge the relay pushes there (at most one in 10 minutes and 6 a day), and sends its
   set under a secret it made, again whenever the set changes and at least every 300 days
   while in use. A phone with no Pilot Light computer and no purchase of its own never
-  does. For each address, under a hash of it, the relay keeps a hash of that secret, a
-  counter, a hash of each grant the phone allows (mixed with the secret's, so it matches
-  no other row's), when it last pushed a challenge there and how many that day, and the
-  day the address was last used: no token, key, computer or purchase. It deletes the row
-  when the push service says the address is gone, when the phone unbinds it (as when its
-  token changes), or 400 days after its last use. A row no phone bound holds only the
-  challenge's time and count, until the end of the UTC day of the last challenge.
-  Removing an app from Ovenlight and Sign Out take the app's grant away at the relay as
-  soon as the phone reaches it, even with the computer off, and so does a removal by the
-  app's owner once the phone learns of it. A computer that kept the address then gets
-  `not_allowed`, and its connector drops the address. Someone who knows an address can
-  spend that day's challenges, holding back a phone that lost its row until the next day.
-  A grant doesn't tell the relay which app it's for, so a guest who also shares an app of
-  their own can hand another owner's connector the address and grant of someone using the
-  guest's app, as the guest's own. That owner's messages to the guest then reach that
-  phone, which can't open them: an iPhone shows the relay's generic text quietly, and
-  Android drops them.
+  does. One whose computer's purchase was refused is still told for about a day after the
+  first refusal that the computer has Pilot Light, so it keeps its row until it next
+  reaches that computer after that. For each address, under a hash of it, the relay keeps
+  a hash of that secret, a counter, a hash of each grant the phone allows (mixed with the
+  secret's, so it matches no other row's), when it last pushed a challenge there and how
+  many that day, and the day the address was last used: no token, key, computer or
+  purchase. It deletes the row when the push service says the address is gone, when the
+  phone unbinds it (as when its token changes), or 400 days after its last use. A row no
+  phone bound holds only the challenge's time and count, until the end of the UTC day of
+  the last challenge. Removing an app from Ovenlight and Sign Out take the app's grant
+  away at the relay as soon as the phone reaches it, even with the computer off, and so
+  does a removal by the app's owner once the phone learns of it. A computer that kept the
+  address then gets `not_allowed`, and its connector drops the address. Someone who knows
+  an address can spend that day's challenges, holding back a phone that lost its row
+  until the next day. A grant doesn't tell the relay which app it's for, so a guest who
+  also shares an app of their own can hand another owner's connector the address and
+  grant of someone using the guest's app, as the guest's own. That owner's messages to
+  the guest then reach that phone, which can't open them: an iPhone shows the relay's
+  generic text quietly, and Android drops them.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
