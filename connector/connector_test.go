@@ -992,6 +992,50 @@ func TestASlowRereadHoldsOvenlightJSONBriefly(t *testing.T) {
 	}
 }
 
+// A read that began under the app's old name and lands after the reload's read is dropped,
+// so ovenlight.json keeps the new name.
+func TestAnOlderManifestReadDoesNotReplaceANewerOne(t *testing.T) {
+	var pages atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if pages.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		fmt.Fprint(w, `<title>Coach</title>`)
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	app.Name = "Old Name"
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	t.Cleanup(n.cancel)
+	oldDone := make(chan struct{})
+	go func() {
+		n.refreshMeta()
+		close(oldDone)
+	}()
+	<-entered
+	// The rename, as setApp makes it, with the reload's read run here so the test knows
+	// when it lands.
+	n.mu.Lock()
+	n.app.Name = "New Name"
+	n.mu.Unlock()
+	n.refreshMeta()
+	if got := n.lastManifest().Name; got != "New Name" {
+		t.Fatalf("after the reload's read, ovenlight.json names %q", got)
+	}
+	close(release)
+	<-oldDone
+	if got := n.siteManifest().Name; got != "New Name" {
+		t.Errorf("after the older read landed, ovenlight.json names %q, want %q", got, "New Name")
+	}
+}
+
 // A page load asks whether it's the GET share target of what the connector last read, and
 // never waits on a reread of the app's page.
 func TestIsGETShareReadsTheLastManifest(t *testing.T) {
