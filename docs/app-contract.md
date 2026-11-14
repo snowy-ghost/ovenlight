@@ -34,11 +34,12 @@ own).
 
 ### Read each request body
 
-Read each request's body in full before answering, or close the connection. The
-connector forwards a body as the caller sent it, and sends `Connection: close` with it so
-the app closes that connection once it answers. A server that ignores that header and
-leaves a body unread can still take it for a request of its own, with any identity
-headers the caller wrote into it.
+Read each request's body in full before answering. The connector forwards a body as the
+caller sent it, and sends `Connection: close` with it so the app closes that connection
+once it answers. Closing with the body unread can reset the connection and lose the
+answer, so the caller gets the connector's 502 for a change the app made. A server that
+ignores that header and leaves a body unread can still take it for a request of its own,
+with any identity headers the caller wrote into it.
 
 ### Answer GET / with a page or a redirect
 

@@ -119,9 +119,11 @@ settings included. Remove `admin/` from `urls.py` (or allow it only when
 `GET /` must answer with a page, or a redirect to one, that loads without identity
 headers: the connector reads it and the web manifest for the app's icon and color. A GET
 must never change anything, since a link on another site can send one. Read each
-request's body in full, or close the connection. The connector asks the app to close it
-after a request with a body, but a server that ignores that can take an unread body for a
-new request, with forged identity headers.
+request's body in full before answering. The connector asks the app to close the
+connection after a request with a body, and closing with the body unread can reset the
+connection and lose the answer. The caller then gets the connector's 502 though the app
+made the change, so trying again makes it twice. A server that ignores the close can also
+take an unread body for a new request, with forged identity headers.
 
 ## Keep it running
 
