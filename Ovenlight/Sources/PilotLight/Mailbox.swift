@@ -443,8 +443,12 @@ struct Mailbox: Sendable {
         let folder = stagingFolder(target.storeID)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         let missing = copy.entries.filter { !store.hasBody($0.body, in: target.storeID) }
-        guard missing.allSatisfy({ sealedBodies[$0.body] != nil }),
-              missing.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(missing.reduce(0) { $0 + $1.size })) else { return false }
+        guard missing.allSatisfy({ sealedBodies[$0.body] != nil }) else { return false }
+        // Each body once, at its largest, as `bring` counts them, and none an earlier try staged.
+        let unstaged = Dictionary(missing.map { ($0.body, $0.size) }, uniquingKeysWith: max).filter { hash, _ in
+            sealedBodies[hash].map { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.chunk).path) } ?? false
+        }
+        guard unstaged.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(unstaged.values.reduce(0, +))) else { return false }
         let wanted = Set(missing.compactMap { sealedBodies[$0.body]?.chunk })
         do {
             // First, since it marks the staging complete.
