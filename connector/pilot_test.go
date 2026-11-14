@@ -973,7 +973,7 @@ func TestCheckInNotAllowedTriesThePhonesOtherGrant(t *testing.T) {
 // The registration's answer says whether the phone's address would be used: Pilot Light
 // on this computer, and an alert or a wake for this registration.
 func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
+	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
 	keepWarm := func(mode string) {
@@ -1026,10 +1026,17 @@ func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
 			t.Errorf("%s: %s", c.name, got)
 		}
 	}
-	// A purchase the relay turned down is no Pilot Light.
+	// A purchase the relay turned down still notifies for refusedWhile from its first
+	// refusal, so the phones keep their addresses through a refusal that clears, and
+	// not after.
 	d.pilot.paid(proof, &push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	clock.add(refusedWhile - time.Minute)
+	if got := reply(ownerID, reg(phone, true, true, true)); got != answer(true, true) {
+		t.Errorf("a refusal under refusedWhile old: %s", got)
+	}
+	clock.add(time.Minute)
 	if got := reply(ownerID, reg(phone, true, true, true)); got != answer(false, false) {
-		t.Errorf("a refused purchase: %s", got)
+		t.Errorf("a refusal refusedWhile old: %s", got)
 	}
 	if got := reply(ownerID, `{"key": "`+phone.key+`", "remove": true}`); got != `{}` {
 		t.Errorf("removal: %s", got)
@@ -3758,11 +3765,12 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 		}
 		return count
 	}
-	covered := func(why string, want bool) {
+	covered := func(why string, want bool, notifies ...bool) {
 		t.Helper()
 		v := d.pilotView()
 		rec := register(n, ownerID, phone.body(true))
-		reply := fmt.Sprintf(`{"notifies":%v,"push":%v}`, want, want)
+		says := append(notifies, want)[0]
+		reply := fmt.Sprintf(`{"notifies":%v,"push":%v}`, says, says)
 		if v.Active != want || v.Refused == want || strings.TrimSpace(rec.Body.String()) != reply {
 			t.Fatalf("%s: %+v, registration answered %s", why, v, rec.Body)
 		}
@@ -3823,7 +3831,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	if asks() != 4 {
 		t.Fatalf("not asked at startup: %d", asks())
 	}
-	covered("refused", false)
+	covered("refused", false, true)
 	// A refused purchase is asked about hourly while its refusal is under refusedWhile
 	// old, then not again: a renewal comes from the phones.
 	clock.add(time.Hour)
@@ -3836,6 +3844,141 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	if asks() != 5 {
 		t.Fatalf("a refused purchase was asked about past its day: %d", asks())
 	}
+	covered("refused past its day", false)
+}
+
+// A refusal that clears within the day, as when the store's retry of a card succeeds,
+// leaves the phones reachable: a registration under it answers notifies, so no phone
+// lets its address go, and once the relay takes the purchase again a notification
+// reaches the phone with no registration in between.
+func TestARefusalThatClearsWithinTheDayReachesThePhones(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(30 * 24 * time.Hour)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:a")
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); v.Active || !v.Refused {
+		t.Fatalf("not refused: %+v", v)
+	}
+	// A phone told notifies false lets its address go and registers again without it, as
+	// both phones do.
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":true,"push":true}` {
+		t.Errorf("registering under the refusal: %d %s", rec.Code, rec.Body)
+		register(n, ownerID, fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": true}`, phone.key))
+	}
+	if _, err := d.notify(t.Context(), "coach", nil, true, "Refused", "", ""); err == nil {
+		t.Fatal("a notification went under the refusal")
+	}
+	clock.add(3 * time.Hour)
+	relay.setRefuse(nil)
+	d.pilot.askRenewal(t.Context()) // the hourly ask while the refusal is under refusedWhile old
+	if v := d.pilotView(); !v.Active {
+		t.Fatalf("not on again: %+v", v)
+	}
+	sent, err := d.notify(t.Context(), "coach", nil, true, "Back", "", "")
+	if err != nil || sent.Devices != 1 {
+		t.Fatalf("after the refusal cleared: %+v, %v", sent, err)
+	}
+	sends := relay.calls("/v1/send")
+	messages := sends[len(sends)-1].Body["messages"].([]any)
+	var got push.AppMessage
+	if len(messages) != 1 {
+		t.Fatalf("%d messages", len(messages))
+	}
+	openMessage(t, phone, messages[0].(map[string]any)["sealed"].(string), &got)
+}
+
+// A run of refusals that can't be saved still ends refusedWhile on: the registration's
+// notifies with it.
+func TestAnUnsavedRefusalStillEnds(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(30 * 24 * time.Hour)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:a")
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.mu.Lock()
+	d.pilot.path = filepath.Join(file, "pilot-light.json") // saves fail
+	d.pilot.mu.Unlock()
+	d.pilot.paid("play:a", &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	clock.add(refusedWhile)
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":false,"push":false}` {
+		t.Errorf("refusedWhile on: %s", rec.Body)
+	}
+}
+
+// A restart forgets a refusal, so the connector asks the relay about the purchase once as
+// it starts, however old the refusal, rather than saying it's on until something sends.
+func TestARestartAsksAboutARefusedPurchase(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(300 * 24 * time.Hour) // refunded, its until still ahead
+	relay.mu.Unlock()
+	register(n, ownerID, phone.body(true))
+	d.pilot.setProof("play:a")
+	d.pilot.askRenewal(t.Context()) // its until, saved
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "Refunded", "", "")
+	if v := d.pilotView(); v.Active || v.Expires == nil {
+		t.Fatalf("before the restart: %+v", v)
+	}
+	clock.add(2 * refusedWhile)
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot, n.host.pilot = again, again
+	asked := emptySends(relay)
+	again.askRenewal(t.Context())
+	clock.add(time.Hour)
+	again.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != asked+1 || v.Active || !v.Refused {
+		t.Fatalf("after the restart: %d asks, %+v", emptySends(relay)-asked, v)
+	}
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":false,"push":false}` {
+		t.Errorf("registering: %s", rec.Body)
+	}
+}
+
+// The view says when the sleep alert is on but none of the owner's phones takes it, as
+// while the heartbeat has no phone to check in for.
+func TestTheViewSaysNoPhoneTakesTheSleepAlert(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	noPhone := func(why string, want bool) {
+		t.Helper()
+		v := d.pilotView()
+		line := strings.Contains(pilotLine(&v, d.pilot.now()), "none of the owner's phones takes it yet")
+		if v.SleepNoPhone != want || line != want {
+			t.Errorf("%s: sleepNoPhone %v, in the line %v, want %v", why, v.SleepNoPhone, line, want)
+		}
+	}
+	setAlerts(d.pilot, true)
+	noPhone("without Pilot Light", false)
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(30 * 24 * time.Hour)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:a")
+	noPhone("no phone registered", true)
+	register(n, ownerID, fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": true}`, phone.key))
+	noPhone("a phone registered with no address", true)
+	register(n, ownerID, phone.body(true))
+	noPhone("a phone that takes it", false)
+	setAlerts(d.pilot, false)
+	noPhone("the sleep alert off", false)
 }
 
 // A computer that sends the relay nothing still asks about its purchase once as it starts

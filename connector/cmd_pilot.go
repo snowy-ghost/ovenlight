@@ -468,6 +468,8 @@ func pilotLine(v *pilotView, now time.Time) string {
 	switch {
 	case v.SleepWatchedElsewhere:
 		alert += " but another Pilot Light purchase is watching this computer, so the relay takes no check-in under this one (asked again hourly)"
+	case v.SleepNoPhone:
+		alert += " but none of the owner's phones takes it yet (a phone does once Ovenlight opens on it with notifications allowed and this computer reachable)"
 	case v.SleepPhoneLimit > 0:
 		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's %d phones", plural(v.SleepPhoneLimit, "phone"), push.SleepLinePhones)
 	}
