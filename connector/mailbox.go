@@ -743,13 +743,13 @@ func (r *boxRound) plan() {
 }
 
 // doubtedGuest is whether the slot's phone is a guest's whose device the tailnet hasn't
-// vouched for since this start (see sharing.doubted): it gets no copy, and a removal it
-// holds stays.
+// vouched for as the app's guest since this start (see sharing.doubted): it gets no copy,
+// and a removal it holds stays.
 func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
 	if reg, isLive := r.live[key]; isLive {
-		return !reg.Owner && r.d.sh.doubted(reg.Device)
+		return !reg.Owner && r.d.sh.doubted(reg.App, reg.Device)
 	}
-	return slot.For != nil && !slot.For.Owner && r.d.sh.doubted(slot.For.Device)
+	return slot.For != nil && !slot.For.Owner && r.d.sh.doubted(slot.App, slot.For.Device)
 }
 
 // desire is what the manifest slot at key, as the plan read it, should hold now, and who

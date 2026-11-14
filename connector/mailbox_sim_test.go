@@ -1598,7 +1598,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.d.sh.vouched, m.d.sh.lacked, m.d.sh.keyed = nil, nil, nil
 	for _, q := range m.phones {
 		if q.gone < 0 {
-			m.d.sh.vouchLocked(m.d.sh.now(), q.dev.DeviceID)
+			m.d.sh.vouchLocked(m.d.sh.now(), "coach", q.dev.DeviceID)
 		}
 	}
 	for _, inv := range m.d.sh.st.Invites {

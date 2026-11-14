@@ -1241,17 +1241,23 @@ func (d *daemon) syncOnce() string {
 	d.sh.mu.Lock()
 	res := d.sh.st.reconcile(devices, checked, fetched)
 	d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr = res.Unclaimed, &res.Tagged, time.Now(), ""
-	inList, freed := map[string]bool{}, false
+	// The list speaks for the apps whose node it holds: each device it holds with one's guest
+	// tag is vouched for as that app's guest, and lacked as each other's.
+	inList, freed := map[[2]string]bool{}, false
 	for _, dev := range devices {
-		inList[dev.NodeID] = true
-		freed = d.sh.vouchLocked(fetched, dev.NodeID) || freed
-	}
-	for id := range d.sh.vouched {
-		if !inList[id] {
-			if d.sh.lacked == nil {
-				d.sh.lacked = map[string]time.Time{}
+		for _, slug := range checked {
+			if slices.Contains(dev.Tags, policy.GuestTag(slug)) {
+				inList[[2]string{slug, dev.NodeID}] = true
+				freed = d.sh.vouchLocked(fetched, slug, dev.NodeID) || freed
 			}
-			d.sh.lacked[id] = fetched
+		}
+	}
+	for key := range d.sh.vouched {
+		if !inList[key] && slices.Contains(checked, key[0]) {
+			if d.sh.lacked == nil {
+				d.sh.lacked = map[[2]string]time.Time{}
+			}
+			d.sh.lacked[key] = fetched
 		}
 	}
 	var unkeyed []Invite

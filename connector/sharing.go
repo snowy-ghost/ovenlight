@@ -200,13 +200,15 @@ type sharing struct {
 	// device of each registration, keyed by app and device, kept in memory: a restart
 	// waits for one more list.
 	pushMissed map[[2]string]time.Time
-	// vouched is when the tailnet last vouched for each device since this start: a device
-	// list that held it, an app node's network map that held it unexpired, or a request it
-	// made to an app node. lacked is when the latest list that lacked it was fetched. The
-	// state files may be restored from before a guest's removal, so nothing goes to a guest
-	// device the tailnet hasn't vouched for since then (see doubted). keyed is the open
-	// invites whose key the tailnet showed since this start, the only ones a starter goes to.
-	vouched, lacked map[string]time.Time
+	// vouched is when the tailnet last vouched for each device as each app's guest since
+	// this start, by app and device: a device list that held it with the app's guest tag,
+	// the app node's network map that held it unexpired, or a request it made to the app's
+	// node. lacked is when the latest list that lacked it so was fetched. The state files
+	// may be restored from before a guest's removal from an app, so nothing of an app goes to
+	// a guest device the tailnet hasn't vouched for as its guest since then (see doubted).
+	// keyed is the open invites whose key the tailnet showed since this start, the only ones
+	// a starter goes to.
+	vouched, lacked map[[2]string]time.Time
 	keyed           map[string]bool
 	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, and
 	// policyErr why the last check couldn't read it (see checkPolicy). policyRead is when
@@ -311,23 +313,24 @@ func (sh *sharing) saveOpened() error {
 	return sh.saveLocked()
 }
 
-// vouch notes that the tailnet vouched for each device at at (see vouched).
-func (sh *sharing) vouch(at time.Time, devices ...string) (freed bool) {
+// vouch notes that the tailnet vouched for each device as app's guest at at (see vouched).
+func (sh *sharing) vouch(at time.Time, app string, devices ...string) (freed bool) {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
-	return sh.vouchLocked(at, devices...)
+	return sh.vouchLocked(at, app, devices...)
 }
 
-// vouchLocked notes that the tailnet vouched for the devices at, and reports whether one
-// was doubted until now, for which the mailbox has work.
-func (sh *sharing) vouchLocked(at time.Time, devices ...string) (freed bool) {
+// vouchLocked notes that the tailnet vouched for the devices as app's guests at, and
+// reports whether one was doubted until now, for which the mailbox has work.
+func (sh *sharing) vouchLocked(at time.Time, app string, devices ...string) (freed bool) {
 	if sh.vouched == nil {
-		sh.vouched = map[string]time.Time{}
+		sh.vouched = map[[2]string]time.Time{}
 	}
 	for _, id := range devices {
-		if was := sh.vouched[id]; id != "" && at.After(was) {
-			freed = freed || !was.After(sh.lacked[id]) && at.After(sh.lacked[id])
-			sh.vouched[id] = at
+		key := [2]string{app, id}
+		if was := sh.vouched[key]; id != "" && at.After(was) {
+			freed = freed || !was.After(sh.lacked[key]) && at.After(sh.lacked[key])
+			sh.vouched[key] = at
 		}
 	}
 	return freed
@@ -341,14 +344,16 @@ func (sh *sharing) keyLocked(invite string) {
 	sh.keyed[invite] = true
 }
 
-// doubted is whether the tailnet hasn't vouched for the device since this start, or not
-// since the latest list that lacked it: a guest's copies and notifications wait, and
-// revocations still go, until it vouches again or the next list removes the guest.
-func (sh *sharing) doubted(device string) bool {
+// doubted is whether the tailnet hasn't vouched for the device as app's guest since this
+// start, or not since the latest list that lacked it so: the guest's copies and
+// notifications of the app wait, and revocations still go, until it vouches again or the
+// next list removes the guest.
+func (sh *sharing) doubted(app, device string) bool {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
-	at, ok := sh.vouched[device]
-	return !ok || !at.After(sh.lacked[device])
+	key := [2]string{app, device}
+	at, ok := sh.vouched[key]
+	return !ok || !at.After(sh.lacked[key])
 }
 
 // guestFor returns a copy of the active guest record for this device and app.

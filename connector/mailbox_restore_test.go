@@ -14,6 +14,7 @@ import (
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
@@ -172,6 +173,19 @@ func (r *restored) pushedTo(p *phone, from int) int {
 // for a guest's device since the start (a list holding it, an app node's map, a request it
 // makes), that guest gets no copy, and the owner's phones go on as ever.
 func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
+	t.Run("the device is still another app's guest", func(t *testing.T) {
+		// The tailnet holds Sam's device, but not as coach's guest: a list vouches for it
+		// only as the guest of the apps whose tag it holds.
+		r := restoreScene(t, false)
+		from := r.requests()
+		r.f.Mu.Lock()
+		r.f.Devices = append(r.f.Devices, tsapi.Device{ID: "s", NodeID: samDev.DeviceID, Tags: []string{policy.GuestTag("other")}, Authorized: true})
+		r.f.Mu.Unlock()
+		r.sync()
+		r.live(time.Hour)
+		r.d.notify(t.Context(), "coach", nil, true, "Hi", "", "/")
+		r.samHolds(from)
+	})
 	t.Run("the ledger isn't restored", func(t *testing.T) {
 		// Sam's slot holds the removal, which an off would take the place of as for a guest
 		// invited again: it stays while the tailnet hasn't vouched for Sam's device.

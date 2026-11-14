@@ -1259,6 +1259,7 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 // answers.
 func (d *daemon) leftMaps() func(push.Registration) bool {
 	now, held, read := d.pilot.now(), map[string]bool{}, false
+	freed := false
 	for _, n := range d.snapshot() {
 		if n.status().Backend != "Running" {
 			continue
@@ -1270,17 +1271,16 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 			continue
 		}
 		read = true
+		var vouched []string // the app's guests, as far as its node's map goes
 		for _, p := range peers {
 			held[p.ID] = held[p.ID] || !p.expired
+			if !p.expired {
+				vouched = append(vouched, p.ID)
+			}
 		}
+		freed = d.sh.vouch(d.sh.now(), n.App().Slug, vouched...) || freed
 	}
-	var vouched []string
-	for id, unexpired := range held {
-		if unexpired {
-			vouched = append(vouched, id)
-		}
-	}
-	if d.sh.vouch(d.sh.now(), vouched...) {
+	if freed {
 		d.pilot.pokeMailbox()
 	}
 	if !read {
@@ -1996,7 +1996,7 @@ func (d *daemon) oneOwner() oneOwner {
 func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
 	owner, inApp := d.oneOwner(), d.reachesApp(cfg)
 	return func(reg push.Registration) bool {
-		return inApp(reg) && (!reg.Owner && !d.sh.doubted(reg.Device) || reg.Owner && owner.is(reg.UserID))
+		return inApp(reg) && (!reg.Owner && !d.sh.doubted(reg.App, reg.Device) || reg.Owner && owner.is(reg.UserID))
 	}, owner.known
 }
 

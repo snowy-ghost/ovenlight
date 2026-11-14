@@ -5621,7 +5621,7 @@ func (s *scene) restart() {
 	defer s.d.sh.mu.Unlock()
 	for _, g := range s.d.sh.st.Guests {
 		if g.RemovedAt == nil && !g.DeviceGone {
-			s.d.sh.vouchLocked(s.d.sh.now(), g.DeviceID)
+			s.d.sh.vouchLocked(s.d.sh.now(), g.App, g.DeviceID)
 		}
 	}
 	for _, inv := range s.d.sh.st.Invites {
