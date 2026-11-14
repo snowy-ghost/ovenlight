@@ -23,10 +23,11 @@ Mac or Windows PC you already have works too, if you build on it.
 | [Rented on AWS Lightsail](#rented-in-the-cloud) | $12 a month (2 GB) | $24 a month (4 GB) |
 
 - **[Send apps from your laptop](#send-apps-from-your-laptop)** (most people): keep
-  building where you do now. Your coding agent (Claude Code, Codex and others) copies each
-  app to the server and publishes it there, and the server only serves your apps.
-- **[Build on it](#build-on-the-server):** your coding agent runs on the server, and you work there over SSH from
-  your laptop. It needs more memory, since Claude Code and Codex each ask for 4 GB.
+  building where you do now. Your coding agent (Claude Code, Codex and others) copies
+  each app to the server and publishes it there, and the server only serves your apps.
+- **[Build on it](#build-on-the-server):** your coding agent runs on the server, and you
+  work there over SSH from your laptop. It needs more memory, since Claude Code and Codex
+  each ask for 4 GB.
 
 At home, your data stays in your house, and the server stays up while your power and
 internet do. A rented server is the provider's computer: your apps and their data sit on
@@ -44,9 +45,9 @@ console, under [DNS](https://console.tailscale.com/admin/dns)).
 
 ### A computer you have
 
-**A mini PC or an old laptop on Ubuntu or Debian** makes a good server, and you can set it
-up at its own keyboard or over SSH. On Debian, if you set a root password at install, sudo
-isn't installed and your user can't use it yet:
+**A mini PC or an old laptop on Ubuntu or Debian** makes a good server, and you can set
+it up at its own keyboard or over SSH. On Debian, if you set a root password at install,
+sudo isn't installed and your user can't use it yet:
 [install sudo and add yourself to the sudo group](https://wiki.debian.org/sudo) first. On
 a laptop, leave it plugged in. On a desktop or mini PC, turn on Restore on AC Power Loss
 (or a setting like it) in its BIOS, which a key such as F2 or Delete opens at startup, so
@@ -66,16 +67,16 @@ Then [set it up as a server](#set-up-the-server).
 
 A Mac or a Windows PC can run your apps too, even one you use every day: build on it and
 [install the connector](connector.md#install) there. Keep it awake and, on a Mac, logged
-in, as [What the computer needs](connector.md#what-the-computer-needs) says. A laptop also
-needs [one setting](connector.md#a-laptop-with-its-lid-closed) to serve with its lid
+in, as [What the computer needs](connector.md#what-the-computer-needs) says. A laptop
+also needs [one setting](connector.md#a-laptop-with-its-lid-closed) to serve with its lid
 closed. On a desktop, have it start again by itself after a power cut. On a Mac, that's
 Start up automatically after a power failure in System Settings, under Energy. On a PC,
 it's Restore on AC Power Loss in its BIOS, as above.
 
 `ovenlight doctor` then confirms that the computer won't sleep on its own. That's all the
 setup it needs: [publish apps](connector.md#publish-an-app) on it yourself or
-[with your coding agent](connector.md#connect-a-coding-agent). The rest of this page is for
-Linux servers.
+[with your coding agent](connector.md#connect-a-coding-agent). The rest of this page is
+for Linux servers.
 
 ### A Raspberry Pi
 
@@ -92,7 +93,8 @@ after a power cut and keeps your data at home. Get:
   from an NVMe SSD on the [M.2 HAT+](https://www.raspberrypi.com/products/m2-hat-plus/)
   instead.
 
-On your laptop, write the card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
+On your laptop, write the card with
+[Raspberry Pi Imager](https://www.raspberrypi.com/software/):
 
 1. Choose your Pi, then Raspberry Pi OS (other), then Raspberry Pi OS Lite (64-bit), then
    the card.
@@ -101,8 +103,8 @@ On your laptop, write the card with [Raspberry Pi Imager](https://www.raspberryp
    Remote access, turn on Enable SSH, with Use password authentication.
 3. Choose Write, then I understand, erase and write.
 
-Put the card in the Pi, plug it in and give it a minute to start. Then, on your laptop, in
-Terminal (PowerShell on Windows), connect over your home network with the password you
+Put the card in the Pi, plug it in and give it a minute to start. Then, on your laptop,
+in Terminal (PowerShell on Windows), connect over your home network with the password you
 chose, answering `yes` when ssh asks whether to trust the Pi:
 
 ```sh
@@ -133,10 +135,10 @@ Lightsail is AWS's fixed-price server. In the
 6. Once it shows Running, open it, choose the Connect tab, then Connect using SSH. A
    terminal opens in your browser, logged in as `ubuntu`.
 
-Lightsail charges by the hour up to the plan's monthly price, and a stopped instance still
-costs: delete it to stop paying. To keep a copy of everything on it, turn on Automatic
-snapshots in the instance's Snapshots tab: Lightsail keeps the last seven daily copies of
-the whole server, at $0.05 per GB a month, and deletes them with the instance.
+Lightsail charges by the hour up to the plan's monthly price, and a stopped instance
+still costs: delete it to stop paying. To keep a copy of everything on it, turn on
+Automatic snapshots in the instance's Snapshots tab: Lightsail keeps the last seven daily
+copies of the whole server, at $0.05 per GB a month, and deletes them with the instance.
 
 In the browser terminal, set the server's clock to your time zone, choosing your region
 and city from the menus, so its restarts for updates come at night for you:
@@ -175,17 +177,17 @@ sudo tailscale up --ssh --hostname=oven
 ```
 
 Open the link it prints and sign in with your Tailscale account. Then, in the admin
-console's [Machines](https://console.tailscale.com/admin/machines) page, approve `oven` if
-your tailnet requires device approval, then open the menu beside `oven` and choose Disable
-Key Expiry. Otherwise the server signs out after 180 days, and you can't reach it until
-you sign it in again.
+console's [Machines](https://console.tailscale.com/admin/machines) page, approve `oven`
+if your tailnet requires device approval, then open the menu beside `oven` and choose
+Disable Key Expiry. Otherwise the server signs out after 180 days, and you can't reach it
+until you sign it in again.
 
 ### 2. Connect from your laptop
 
 Now switch to your laptop for good. Type `exit` (on a cloud server, close the browser
-terminal), then in Terminal on your laptop (PowerShell on Windows), connect over Tailscale,
-from anywhere, with no password or SSH keys. If ssh asks whether to trust the computer,
-answer `yes`:
+terminal), then in Terminal on your laptop (PowerShell on Windows), connect over
+Tailscale, from anywhere, with no password or SSH keys. If ssh asks whether to trust the
+computer, answer `yes`:
 
 ```sh
 ssh pi@oven
@@ -207,9 +209,10 @@ sudo systemctl disable --now ssh.service ssh.socket
 If it says a unit doesn't exist, SSH was never on and there's nothing to turn off.
 
 **On a cloud server, close the firewall.** Tailscale and the connector only dial out, so
-nothing needs to reach the server from the public internet. In the Lightsail console, open
-the instance's Networking tab and delete every rule under IPv4 Firewall and IPv6 Firewall
-(SSH and HTTP). The browser terminal stops working, but `ssh ubuntu@oven` keeps working.
+nothing needs to reach the server from the public internet. In the Lightsail console,
+open the instance's Networking tab and delete every rule under IPv4 Firewall and IPv6
+Firewall (SSH and HTTP). The browser terminal stops working, but `ssh ubuntu@oven` keeps
+working.
 
 ### 4. Turn on automatic updates
 
@@ -233,9 +236,9 @@ advise.
 ### 5. Install Node and the connector
 
 Node, for the starter app and most apps an agent builds, comes from
-[NodeSource](https://github.com/nodesource/distributions/blob/master/DEV_README.md), since
-the system's own may be too old. The last line adds Node's updates to the nightly ones,
-within its major version:
+[NodeSource](https://github.com/nodesource/distributions/blob/master/DEV_README.md),
+since the system's own may be too old. The last line adds Node's updates to the nightly
+ones, within its major version:
 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_lts.x -o nodesource_setup.sh &&
@@ -309,8 +312,8 @@ its folder, name, port and start command in their place.
    ```
 
 2. Copy the app's folder to `~/apps` on the server. The copy leaves out its top-level
-   `data`, `node_modules` and `.git`, so the server's data stays. First move a database or
-   uploads kept outside `data` into it, on the server too for an app already there
+   `data`, `node_modules` and `.git`, so the server's data stays. First move a database
+   or uploads kept outside `data` into it, on the server too for an app already there
    ([the app contract](app-contract.md#keep-what-people-add-in-the-data-folder)). For a
    Node app with dependencies but no `package-lock.json`, first run `npm install` in its
    folder on your laptop, so the copy carries the lockfile (the starter has no
@@ -337,8 +340,8 @@ its folder, name, port and start command in their place.
    account. Then, on the [Machines](https://console.tailscale.com/admin/machines) page,
    choose Disable Key Expiry for `family-list` too, as `publish` reminds you, or the app
    goes offline after 180 days. (Once you store an API access token, as
-   [Share an app](connector.md#share-an-app) shows, the connector does this for each app.)
-   Then [open the app on your phone](connector.md#open-it-on-your-phone).
+   [Share an app](connector.md#share-an-app) shows, the connector does this for each
+   app.) Then [open the app on your phone](connector.md#open-it-on-your-phone).
 
 To send a new version, copy it, install its dependencies and restart it in one go:
 
@@ -352,9 +355,9 @@ The connector's other commands work over `ssh` the same way, such as
 
 #### Already published on your laptop
 
-Unpublish the app on your laptop before you publish it on the server, or the server's copy
-comes up as `family-list-1`: run `ovenlight unpublish family-list` on your laptop, and
-delete its node on the [Machines](https://console.tailscale.com/admin/machines) page.
+Unpublish the app on your laptop before you publish it on the server, or the server's
+copy comes up as `family-list-1`: run `ovenlight unpublish family-list` on your laptop,
+and delete its node on the [Machines](https://console.tailscale.com/admin/machines) page.
 People you shared it with need new invites. Then, with everything people add moved into
 `data` as step 2 describes, send it once, before step 2:
 
@@ -421,8 +424,8 @@ To work on a Linux server itself, over SSH from your laptop:
      Ovenlight's plugin as
      [Connect a coding agent](connector.md#connect-a-coding-agent) shows.
    - **Codex:** turn on device code login in ChatGPT's security settings (in a workspace,
-     its admin allows it). Then run this. It prints a link and a code to sign in with, and
-     waits until you have:
+     its admin allows it). Then run this. It prints a link and a code to sign in with,
+     and waits until you have:
 
      ```sh
      codex login --device-auth
@@ -443,24 +446,24 @@ for an update ends tmux and your agent with it, so check on work left running ov
 ## Back it up
 
 On a cloud server, Lightsail's automatic snapshots keep a copy once you turn them on, as
-[Create the server](#create-the-server-on-aws-lightsail) shows. At home, what people add to your
-apps lives only on the server, so copy it to your laptop now and then: your apps, and the
-connector's own folders, which hold your apps' node keys and your guests. Keep the copy as
-private as the server. Run this on your laptop (in Git Bash on Windows) at a quiet moment,
-since a database written to mid-copy may not restore:
+[Create the server](#create-the-server-on-aws-lightsail) shows. At home, what people add
+to your apps lives only on the server, so copy it to your laptop now and then: your apps,
+and the connector's own folders, which hold your apps' node keys and your guests. Keep
+the copy as private as the server. Run this on your laptop (in Git Bash on Windows) at a
+quiet moment, since a database written to mid-copy may not restore:
 
 ```sh
 (umask 077 && ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight; [ $? -le 1 ]' > oven-backup.new && gzip -t oven-backup.new && mv oven-backup.new oven-backup.tar.gz)
 ```
 
-It may print `socket ignored`, which is fine. If it fails, your last copy stays as it was,
-beside an unfinished `oven-backup.new`.
+It may print `socket ignored`, which is fine. If it fails, your last copy stays as it
+was, beside an unfinished `oven-backup.new`.
 
 To restore it to a new server:
 
 1. Turn the old server off if it still runs, and delete only `oven` on the
-   [Machines](https://console.tailscale.com/admin/machines) page, so the new one takes its
-   name. Leave the apps' nodes: the copy brings them back as they were.
+   [Machines](https://console.tailscale.com/admin/machines) page, so the new one takes
+   its name. Leave the apps' nodes: the copy brings them back as they were.
 2. On your laptop, forget the old server's keys, or ssh refuses the new one:
 
    ```sh
@@ -496,15 +499,15 @@ over.
   to your own devices, as Tailscale's default policy has.
 - **You can't reach the server over Tailscale.** At a Pi or spare computer, plug in a
   keyboard and screen, log in and run `sudo systemctl enable --now ssh` to reach it over
-  your home network. On Lightsail, add the SSH rule back in the Networking tab and use the
-  browser terminal.
+  your home network. On Lightsail, add the SSH rule back in the Networking tab and use
+  the browser terminal.
 - **An app comes up as `family-list-1`.** Its old node is still in your tailnet: see
   [Already published on your laptop](#already-published-on-your-laptop).
-- **An app doesn't appear on your phone.** Run `ssh pi@oven '~/.local/bin/ovenlight doctor'`
-  and follow the fix it gives for each problem. `ovenlight check family-list` and
-  `ovenlight logs family-list`, over `ssh` the same way, show how the app answers and what
-  it printed. Your phone must be signed in to the same Tailscale account, under Use My Own
-  Computers.
+- **An app doesn't appear on your phone.** Run
+  `ssh pi@oven '~/.local/bin/ovenlight doctor'` and follow the fix it gives for each
+  problem. `ovenlight check family-list` and `ovenlight logs family-list`, over `ssh` the
+  same way, show how the app answers and what it printed. Your phone must be signed in to
+  the same Tailscale account, under Use My Own Computers.
 
-For anything else, the connector's [Troubleshooting](connector.md#troubleshooting) applies
-on the server too, with each command run over `ssh` as above.
+For anything else, the connector's [Troubleshooting](connector.md#troubleshooting)
+applies on the server too, with each command run over `ssh` as above.

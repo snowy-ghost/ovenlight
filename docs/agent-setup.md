@@ -1,9 +1,9 @@
 # Set up Ovenlight with a coding agent
 
-These steps are for a coding agent (Claude Code, Codex or another) that a person has asked
-to set up Ovenlight. Ovenlight opens web apps that run on the person's own computer, full
-screen on their phone, through their own Tailscale network. Do only what the person's
-message agreed to, and ask before any step that goes past it.
+These steps are for a coding agent (Claude Code, Codex or another) that a person has
+asked to set up Ovenlight. Ovenlight opens web apps that run on the person's own
+computer, full screen on their phone, through their own Tailscale network. Do only what
+the person's message agreed to, and ask before any step that goes past it.
 
 ## 1. Install the connector
 
@@ -99,8 +99,8 @@ ones that come later, such as sharing.
 
 ## When it's done
 
-Tell the person that Family List opens in Ovenlight on their phone, that the computer must
-stay on and awake for it to open
+Tell the person that Family List opens in Ovenlight on their phone, that the computer
+must stay on and awake for it to open
 ([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask
-you to build and publish their own apps the same way.
-[Uninstall](connector.md#uninstall) has how to remove the connector.
+you to build and publish their own apps the same way. [Uninstall](connector.md#uninstall)
+has how to remove the connector.
