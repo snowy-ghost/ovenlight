@@ -678,9 +678,14 @@ stops it and keeps its data, all but the Keep Warm copies), copy the folders to 
 computer and install the connector there: every app and guest carries over. An app the
 connector runs needs its project folder at the same path on the new computer, and the
 tools its command uses; otherwise publish it again from its new folder with `--dir`.
-After restoring an older backup, run `ovenlight guests` and revoke anyone who shouldn't
-be there: a guest removed after that backup can regain access, and anyone who joined
-after it needs a new invite.
+Each time it starts, the connector sends a guest's device nothing of an app (its Keep
+Warm copies or notifications) until the tailnet shows the device is still that app's
+guest. So after you restore an older backup, a guest you removed since then gets nothing
+back if the removal deleted their device. One who is still a guest of another of this
+computer's apps gets the app you removed them from back, at the first guest sync with a
+working API credential. One whose device the removal never deleted keeps the app. Run
+`ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
+invite you had canceled since the backup. Anyone who joined after it needs a new invite.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
