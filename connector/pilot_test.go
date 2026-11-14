@@ -3864,8 +3864,11 @@ func TestARefusalThatClearsWithinTheDayReachesThePhones(t *testing.T) {
 	if v := d.pilotView(); v.Active || !v.Refused {
 		t.Fatalf("not refused: %+v", v)
 	}
+	// A phone told notifies false lets its address go and registers again without it, as
+	// both phones do.
 	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":true,"push":true}` {
-		t.Fatalf("registering under the refusal: %d %s", rec.Code, rec.Body)
+		t.Errorf("registering under the refusal: %d %s", rec.Code, rec.Body)
+		register(n, ownerID, fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": true}`, phone.key))
 	}
 	if _, err := d.notify(t.Context(), "coach", nil, true, "Refused", "", ""); err == nil {
 		t.Fatal("a notification went under the refusal")
@@ -3887,6 +3890,66 @@ func TestARefusalThatClearsWithinTheDayReachesThePhones(t *testing.T) {
 		t.Fatalf("%d messages", len(messages))
 	}
 	openMessage(t, phone, messages[0].(map[string]any)["sealed"].(string), &got)
+}
+
+// A run of refusals that can't be saved still ends refusedWhile on: the registration's
+// notifies with it.
+func TestAnUnsavedRefusalStillEnds(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(30 * 24 * time.Hour)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:a")
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.mu.Lock()
+	d.pilot.path = filepath.Join(file, "pilot-light.json") // saves fail
+	d.pilot.mu.Unlock()
+	d.pilot.paid("play:a", &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	clock.add(refusedWhile)
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":false,"push":false}` {
+		t.Errorf("refusedWhile on: %s", rec.Body)
+	}
+}
+
+// A restart forgets a refusal, so the connector asks the relay about the purchase once as
+// it starts, however old the refusal, rather than saying it's on until something sends.
+func TestARestartAsksAboutARefusedPurchase(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(300 * 24 * time.Hour) // refunded, its until still ahead
+	relay.mu.Unlock()
+	register(n, ownerID, phone.body(true))
+	d.pilot.setProof("play:a")
+	d.pilot.askRenewal(t.Context()) // its until, saved
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "Refunded", "", "")
+	if v := d.pilotView(); v.Active || v.Expires == nil {
+		t.Fatalf("before the restart: %+v", v)
+	}
+	clock.add(2 * refusedWhile)
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot, n.host.pilot = again, again
+	asked := emptySends(relay)
+	again.askRenewal(t.Context())
+	clock.add(time.Hour)
+	again.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != asked+1 || v.Active || !v.Refused {
+		t.Fatalf("after the restart: %d asks, %+v", emptySends(relay)-asked, v)
+	}
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":false,"push":false}` {
+		t.Errorf("registering: %s", rec.Body)
+	}
 }
 
 // The view says when the sleep alert is on but none of the owner's phones takes it, as
