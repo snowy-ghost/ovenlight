@@ -87,8 +87,8 @@ type appNode struct {
 	certErr   string // why the last try to get it failed
 	meta      *SiteManifest
 	metaErr   error
-	metaReads uint64        // how many reads of the app refreshMeta has begun
-	metaRead  uint64        // which of them meta and metaErr come from
+	metaBegun uint64        // how many reads of the app refreshMeta has begun
+	metaFrom  uint64        // which of them meta and metaErr come from
 	reread    chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
@@ -240,7 +240,12 @@ func (n *appNode) setOwner(login string) {
 }
 
 func (n *appNode) upstream() *url.URL {
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(n.App().Port))}
+	return upstreamOf(n.App())
+}
+
+// upstreamOf is where an app with this config listens.
+func upstreamOf(app App) *url.URL {
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port))}
 }
 
 func (n *appNode) start() error {
@@ -788,13 +793,13 @@ func (n *appNode) refreshMeta() {
 	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
 	defer cancel()
 	n.mu.Lock()
-	n.metaReads++
-	read, app := n.metaReads, n.app
+	n.metaBegun++
+	read, app := n.metaBegun, n.app
 	n.mu.Unlock()
-	meta, err := fetchSiteManifest(ctx, metaClient, n.upstream(), app)
+	meta, err := fetchSiteManifest(ctx, metaClient, upstreamOf(app), app)
 	n.mu.Lock()
-	if read > n.metaRead {
-		n.meta, n.metaErr, n.metaRead = &meta, err, read
+	if read > n.metaFrom {
+		n.meta, n.metaErr, n.metaFrom = &meta, err, read
 	}
 	n.mu.Unlock()
 	if err != nil {
