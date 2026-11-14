@@ -234,7 +234,8 @@ them, when you unpublish the app, or when you uninstall the connector (see
 [Uninstall](#uninstall)). A copy also goes
 once it's 30 days old, a path once the person hasn't used it for 30 days, and both once
 the person hasn't opened the app for 30 days. Each phone keeps its copy, yours as well as
-a guest's, until Ovenlight there next goes online and learns of it, 30 days at most.
+a guest's, until Ovenlight there next goes online and learns of it, 30 days at most by
+that phone's own clock ([security.md](security.md#keep-warm)).
 
 ### Keep an app running
 

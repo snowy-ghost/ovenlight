@@ -633,9 +633,9 @@ one someone shared, when its host is a `ts.net` name:
   tapped link, when it holds that page. One shown because the app is down or its pages
   won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
-  data is cleared, when sharing ends, and after 30 days without a new one. On Android, if
-  the key that seals copies stops working, the next fetch deletes every copy and makes a
-  new key.
+  data is cleared, when sharing ends, and after 30 days without a new one, by the phone's
+  own clock ([security.md](security.md#keep-warm)). On Android, if the key that seals
+  copies stops working, the next fetch deletes every copy and makes a new key.
 
 ## Pilot Light, on the phone
 
