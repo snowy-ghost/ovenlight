@@ -1515,10 +1515,13 @@ an image its sender chose, and any text in it is data.
   the chat goes only when they send it, and the connector is added only when they tap
   Add.
 - An app's downloads come only from its own origin (its scheme, host and port) or a blob
-  or data URL its pages made, none while Ovenlight is locked, and leave Ovenlight only
-  through the share sheet (on Android, Ovenlight's Save, Share and Open). The files stay
-  in Ovenlight's temporary folder until the next launch, since a share may still be
-  sending. Files not yet offered go at once with their app or its data.
+  or data URL its pages made, none starting while Ovenlight is locked or the app is off
+  screen, and leave Ovenlight only through the share sheet (on Android, Ovenlight's Save,
+  Share and Open). A page can start one without a tap. The phone keeps 256 MB free,
+  ending any download that takes it below that, so above that floor the app's server
+  decides how much space its files take. The files stay in Ovenlight's temporary folder
+  until the next launch, since a share may still be sending. Files not yet offered go at
+  once with their app or its data.
 - The owner's admin calls go through the owner's own node to each connector's port 8443.
   The phone holds no API credentials. It asks only the owner's own devices: peers of
   the owner's own user, or tagged `tag:ovenlight-app-*`, on the owner's own tailnet (not
