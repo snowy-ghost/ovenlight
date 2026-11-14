@@ -56,7 +56,9 @@ final class LockManager: ObservableObject {
         self.defaults = defaults
         isLocked = hasSavedData()
         if let saved = defaults.data(forKey: Self.backgroundedKey),
-           let backgrounded = try? JSONDecoder().decode(Backgrounded.self, from: saved), let boot = boot(), backgrounded.boot == boot {
+           let backgrounded = try? JSONDecoder().decode(Backgrounded.self, from: saved), let boot = boot(), backgrounded.boot == boot,
+           // One no boot reaches back to would overflow the time since it, which traps.
+           backgrounded.at >= now().advanced(by: .seconds(-Int64(UInt32.max))) {
             backgroundedAt = backgrounded.at
         }
         if isLocked, !defaults.bool(forKey: Self.lockedByHandKey), lockAfterSeconds == Self.off || backgroundedAt != nil && !lockIsDue {

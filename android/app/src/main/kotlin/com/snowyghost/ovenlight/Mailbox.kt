@@ -88,7 +88,8 @@ class MailboxLedger(private val file: File) {
         records?.let { return it }
         val text = try {
             if (file.exists()) file.readText() else null
-        } catch (_: IOException) {
+        } catch (_: Throwable) {
+            // An Error too, as an OutOfMemoryError from an oversized file, which would end the process.
             return null
         }
         return (text?.let { runCatching { json.decodeFromString<Map<String, Record>>(it) }.getOrNull() } ?: emptyMap()).also { records = it }

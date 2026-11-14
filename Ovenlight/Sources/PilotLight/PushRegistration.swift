@@ -707,6 +707,8 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     static let bindingKey = "pilotLight.binding"
+    /// The seqs the relay takes: whole numbers from 0 through 2^53 - 1, so the next can't overflow.
+    static let seqs = 0...(1 << 53) - 1
     /// The relay's challenge, in the background push that answers a claim.
     static let claimField = "ovenlight-claim"
     /// The relay takes a challenge in its own 10-minute window and the next, so it lives 10 to
@@ -746,7 +748,10 @@ final class PushRegistration: NSObject, ObservableObject {
                 return nil
             }
             guard defaults.bool(forKey: Self.bindingKey) else { return nil }
-            return try? JSONDecoder().decode(Binding.self, from: data)
+            // A seq outside the relay's goes back to 0, and the relay's 409 answers with its own.
+            guard var held = try? JSONDecoder().decode(Binding.self, from: data) else { return nil }
+            if !Self.seqs.contains(held.seq) { held.seq = 0 }
+            return held
         }
         set {
             // Marked in defaults and in the folder first, so a kill before the Keychain takes it
@@ -1003,8 +1008,7 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// A request to the relay's /v1/phone routes: its status and the seq its answer carries,
-    /// taken only as the relay takes one, a whole number from 0 through 2^53 - 1, so the next
-    /// seq can't overflow. Nil when the relay couldn't be reached.
+    /// taken only as the relay takes one (`seqs`). Nil when the relay couldn't be reached.
     private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?)? {
         guard let url = URL(string: path, relativeTo: PilotLightRelay.url) else { return nil }
         var request = URLRequest(url: url)
@@ -1014,7 +1018,7 @@ final class PushRegistration: NSObject, ObservableObject {
         guard let (data, response) = try? await session.cappedData(for: request, within: .seconds(10)),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
         let seq = ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int
-        return (status, seq.flatMap { (0...(1 << 53) - 1).contains($0) ? $0 : nil })
+        return (status, seq.flatMap { Self.seqs.contains($0) ? $0 : nil })
     }
 
     enum Outcome: Equatable {
@@ -1100,6 +1104,8 @@ struct CopyMisses {
     var defaults: UserDefaults
     static let key = "keepWarm.misses"
     static let oldAfter: TimeInterval = 24 * 3600
+    /// The most a count reads as, with one below none as none, so counting one more can't overflow.
+    static let most = Int(Int32.max)
 
     enum Kind: String { case none, old }
 
@@ -1109,7 +1115,10 @@ struct CopyMisses {
     }
 
     private var all: [String: Counts] {
-        get { defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Counts].self, from: $0) } ?? [:] }
+        get {
+            (defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Counts].self, from: $0) } ?? [:])
+                .mapValues { Counts(none: min(max($0.none, 0), Self.most), old: min(max($0.old, 0), Self.most)) }
+        }
         nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.key) }
     }
 

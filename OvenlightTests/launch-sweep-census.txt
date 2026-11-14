@@ -1,0 +1,68 @@
+# What Ovenlight keeps on an iPhone, and whether the launch sweep covers it.
+# Read by LaunchSweepTests.swift, which fails on a store it sweeps that isn't listed as swept, and by
+# the seeded-launch script, which fails on a file or key the iPhone holds that isn't listed.
+# Each line: kind, name, then "swept" or why the sweep leaves it out.
+# file: a path in the app's data container, groupfile: in the app group's container, with a space as
+# %20, * one name and ** anything below. default: a key in the app's defaults, groupdefault: in the
+# app group's, where * is any end of the key. keychain: an item the scripts can't list.
+
+file Library/Application%20Support/Ovenlight/apps.json swept
+file Library/Application%20Support/Ovenlight/memberships.json swept
+file Library/Application%20Support/Ovenlight/dismissed-hosts.json swept
+file Library/Application%20Support/Ovenlight/icons/** images, decoded by the system off the launch path
+file Library/Application%20Support/Ovenlight/mailbox.json swept
+file Library/Application%20Support/Ovenlight/mailbox/** sealed mailbox copies, opened only by a mailbox fetch, through the copies' checks
+file Library/Application%20Support/Ovenlight/copies/*/copy.json swept
+file Library/Application%20Support/Ovenlight/copies/*/made swept
+file Library/Application%20Support/Ovenlight/copies/** bodies, each checked against its hash as it came and served as a page asks
+file Library/Application%20Support/Ovenlight/people/* swept
+file Library/Application%20Support/Ovenlight/push-binding an empty mark, read only for whether it's there
+file Library/Application%20Support/Ovenlight/tailscale/** the Go core's state, outside Ovenlight's own code
+file Library/Application%20Support/.tipkit/** TipKit's own store
+file Library/Preferences/** the defaults listed below
+file Library/Caches/** the system's and the web engine's own, never read at launch
+file Library/WebKit/** the web engine's own
+file Library/Cookies/** the system's own
+file Library/HTTPStorages/** the system's own
+file Library/SplashBoard/** the system's own
+file Library/Saved%20Application%20State/** the system's own
+file tmp/** downloads under way and the system's own, never read at launch
+file Documents/** written only by debug builds, for test scripts
+file SystemData/** the system's own
+file .com.apple.mobile_container_manager.metadata.plist the system's own
+groupfile Library/Preferences/** the group defaults listed below
+groupfile .com.apple.mobile_container_manager.metadata.plist the system's own
+groupfile Share/item.json a shared item, decoded with try? and dropped after a day
+
+default backgroundedAt swept
+default keepWarm.misses swept
+default lockAfterSeconds an Int read as a Duration of seconds, which holds any Int
+default lockedByHand a boolean
+default pilotLight.binding a boolean marking the Keychain binding
+default pilotLight.guestAsked a boolean
+default pilotLight.notifies host names
+default pilotLight.off host names
+default pilotLight.registered host names
+default pilotLight.testSent purchase IDs compared as strings
+default pilotLight.pendingOff written by Ovenlight alone, decoded with try? into Dates and data never counted on
+default pilotLightAskedForAlerts a boolean
+default pilotLightOn Dates and strings, decoded with try?, which hold any number a decode takes
+default ownTailnet* a boolean and a host name
+default owner* booleans
+default tailnetHostName a name the core is handed
+default controlURL a URL the core is handed
+default authKey a key the core is handed
+default relayURL a URL read as one
+default feedbackSeenUntil a Double compared as one
+default rating* Ints and strings compared after launch, off its path
+default joinInvite read only by debug builds, for test scripts
+default openApp read only by debug builds, for test scripts
+default mailboxNow read only by debug builds, for test scripts
+default pushClaim read only by debug builds, for test scripts
+default pushLog read only by debug builds, for test scripts
+default pushToken read only by debug builds, for test scripts
+default resetTips read only by debug builds, for test scripts
+default sharingFixture read only by debug builds, for test scripts
+default SK* StoreKit's own
+groupdefault pilotLight.nodePins IDs and Dates, decoded with try?, which hold any number a decode takes
+keychain pilotLight.binding swept

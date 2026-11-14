@@ -110,6 +110,11 @@ data class PilotLightStatus(
 
         /** Whether Pilot Light would have helped: what the card and the screen speak of. */
         val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
+
+        companion object {
+            /** The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't wrap. */
+            const val MAX_COUNT = 1_000_000L
+        }
     }
 
     companion object {
@@ -134,7 +139,7 @@ data class PilotLightStatus(
                 computer = fields.string("computer")?.takeIf { it.isNotBlank() },
                 checkedIn = runCatching { fields.date("checkedIn") }.getOrNull(),
                 watchedElsewhere = bool("sleepWatchedElsewhere") ?: false,
-                sleepPhoneLimit = runCatching { fields.int("sleepPhoneLimit")?.toInt() }.getOrNull() ?: 0,
+                sleepPhoneLimit = runCatching { fields.int("sleepPhoneLimit")?.coerceIn(0L, AppCounts.MAX_COUNT)?.toInt() }.getOrNull() ?: 0,
                 mailboxHeldUntil = runCatching { fields.date("mailboxHeldUntil") }.getOrNull(),
                 mailboxHeldFor = fields.string("mailboxHeldFor"),
             )
@@ -142,7 +147,7 @@ data class PilotLightStatus(
 
         /** An app's counts, with its waits read one by one. */
         private val AppEntry = ObjectDecoder("PilotLightAppCounts") { fields ->
-            fun count(key: String) = runCatching { fields.int(key)?.toInt() }.getOrNull() ?: 0
+            fun count(key: String) = runCatching { fields.int(key)?.coerceIn(0L, AppCounts.MAX_COUNT)?.toInt() }.getOrNull() ?: 0
             AppCounts(
                 slug = fields.string("slug") ?: throw kotlinx.serialization.SerializationException("slug"),
                 refused = count("refused"),
@@ -1137,7 +1142,7 @@ class PilotLightStore(
         private fun remembered(saved: String?, now: Instant): Map<String, PilotLightComputer> =
             saved.orEmpty().split(' ').filter { it.isNotEmpty() }.associate { entry ->
                 val parts = entry.split('=')
-                val expires = parts.getOrNull(1)?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
+                val expires = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it in AdminAPI.EPOCH_SECONDS }?.let(Instant::ofEpochSecond) ?: now
                 parts[0] to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires, purchase = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }))
             }.filterValues { !lapsed(it, now) }
 

@@ -218,8 +218,12 @@ enum SavedJSON {
         guard let data = try read(url) else { return nil }
         let decoded = try JSONDecoder().decode(EachDecoded<Element>.self, from: data)
         guard !decoded.skipped.isEmpty else { return List(elements: decoded.elements) }
-        let raw = try JSONSerialization.jsonObject(with: data) as? [Any] ?? []
-        return List(elements: decoded.elements, unread: decoded.skipped.filter(raw.indices.contains).map { raw[$0] })
+        // A file JSONSerialization can't read (1e999) keeps no unread entries, and one it can't write
+        // back (-1e999, read as infinity) goes: either would leave the list unread at every launch or
+        // end the app at the next save.
+        let raw = (try? JSONSerialization.jsonObject(with: data)) as? [Any] ?? []
+        let unread = decoded.skipped.filter(raw.indices.contains).map { raw[$0] }.filter { JSONSerialization.isValidJSONObject([$0]) }
+        return List(elements: decoded.elements, unread: unread)
     }
 
     /// `elements`, then the `unread` entries as they were read.
