@@ -21,9 +21,9 @@ directions. So:
 - Add fields; never rename or remove them. Readers ignore fields they don't know. The
   phone decodes each list one record at a time and requires only a few fields of each:
   an app's `slug` and `name`, an invite's `id`, `app`, `state` and `expires`, a guest's
-  `deviceId`, `person`, `app` and `claimedAt`, a feedback item's `id`, `app` and `at`, and
-  a copy entry's `path`, `status`, `headers`, `body` and `size`. A record it can't read
-  costs only that record.
+  `deviceId`, `person`, `app` and `claimedAt`, a feedback item's `id`, `app` and `at`,
+  and a copy entry's `path`, `status`, `headers`, `body` and `size`. A record it can't
+  read costs only that record.
 - Every answer is a view type, never a stored record (most views are in
   `connector/wire.go`), so key IDs, key hashes and other internal fields never go on the
   wire.
@@ -136,11 +136,11 @@ with `version` below 1 or a `name` that comes out missing. How the connector fil
 A guest device binds itself to an invite. Body:
 `{"key": "<the invite's auth key>", "waited": 5400, "name": "Annie"}`. `waited` is
 optional: how long, in seconds, the phone has waited to claim since it accepted the
-invite. `name` is optional too, and read only for a group invite (below). A claim that waited
-a minute or more shows among the app's `waits` in `GET /v1/pilot-light`, unless a starter
-copy couldn't have helped: a group invite, or an app whose Keep Warm is off. The connector
-matches the key's SHA-256 against its open invites. The claim may arrive at any of the
-connector's shareable app nodes:
+invite. `name` is optional too, and read only for a group invite (below). A claim that
+waited a minute or more shows among the app's `waits` in `GET /v1/pilot-light`, unless a
+starter copy couldn't have helped: a group invite, or an app whose Keep Warm is off. The
+connector matches the key's SHA-256 against its open invites. The claim may arrive at any
+of the connector's shareable app nodes:
 
 - At the invite's own app, the calling device must already carry the app's guest tag:
   either it joined with that key, or the owner added the tag to a device the person
@@ -164,29 +164,29 @@ If the owner took the device's person off that app, and they hold it on no devic
 claim is 403 `not_invited`.
 
 A group invite belongs to no one. A device that already belongs to a person joins as that
-person, and `name` goes unused, unless the owner took that person off the invite's app and
-they hold it on no device: then the claim is 403 `not_invited`, so a group link never
-brings back someone the owner removed. A device the owner took off the app is refused too,
-as for any invite. A device of no one becomes a new person called `name`, the name its
-user typed. It must be 1 to 64 characters with no control characters, no line or paragraph
-separator, no character that changes the direction of text (U+061C, U+200E, U+200F, U+202A
-to U+202E or U+2066 to U+2069) and at least one visible character. It also can't contain
-`=?`, which apps would read as an encoded name, or start with `-`. A claim with a name
-that breaks any of these is 400 `bad_request`. Every name the owner types follows the same
-rules. A name that reads the same as one a current person goes by, the owner's Tailscale
-display name (or login, without one) or the name invites show for the owner, or a device,
-invite or person ID here is 409 `name_taken`, so the phone asks for another. A device gets
-3 of those on a group invite; after that, its claims on it are 403 `not_invited`. The
-invite as a whole gives 30, 3 for each place; after that, every claim from a device of no
-one is 403 `not_invited`, whatever its `name`, while a device that already belongs to a
-person still joins as them. So a link answers which names are taken at most 30 times (the
-counts are kept in memory, so a restart starts them again). Names are compared composed
-(Unicode NFC), without case, without invisible characters (Unicode Cf such as a zero-width
-space, variation selectors and the other default-ignorable code points, such as the Hangul
-fillers), with every run of spaces as one (U+2800, the blank Braille pattern, counts as a
-space) and trimmed; the name is kept as typed. Nothing checks names that only look alike,
-so apps tell the owner by `Ovenlight-Role`, never by name
-([app-contract.md](app-contract.md#identity-headers)).
+person, and `name` goes unused, unless the owner took that person off the invite's app
+and they hold it on no device: then the claim is 403 `not_invited`, so a group link never
+brings back someone the owner removed. A device the owner took off the app is refused
+too, as for any invite. A device of no one becomes a new person called `name`, the name
+its user typed. It must be 1 to 64 characters with no control characters, no line or
+paragraph separator, no character that changes the direction of text (U+061C, U+200E,
+U+200F, U+202A to U+202E or U+2066 to U+2069) and at least one visible character. It also
+can't contain `=?`, which apps would read as an encoded name, or start with `-`. A claim
+with a name that breaks any of these is 400 `bad_request`. Every name the owner types
+follows the same rules. A name that reads the same as one a current person goes by, the
+owner's Tailscale display name (or login, without one) or the name invites show for the
+owner, or a device, invite or person ID here is 409 `name_taken`, so the phone asks for
+another. A device gets 3 of those on a group invite; after that, its claims on it are 403
+`not_invited`. The invite as a whole gives 30, 3 for each place; after that, every claim
+from a device of no one is 403 `not_invited`, whatever its `name`, while a device that
+already belongs to a person still joins as them. So a link answers which names are taken
+at most 30 times (the counts are kept in memory, so a restart starts them again). Names
+are compared composed (Unicode NFC), without case, without invisible characters (Unicode
+Cf such as a zero-width space, variation selectors and the other default-ignorable code
+points, such as the Hangul fillers), with every run of spaces as one (U+2800, the blank
+Braille pattern, counts as a space) and trimmed; the name is kept as typed. Nothing
+checks names that only look alike, so apps tell the owner by `Ovenlight-Role`, never by
+name ([app-contract.md](app-contract.md#identity-headers)).
 
 Claiming again from the same device is harmless. A review or group invite admits up to
 10 devices, and every other invite one.
@@ -254,8 +254,8 @@ nobody reads another person's copy by guessing a hash.
 ### `POST /__ovenlight/push`
 
 The owner and guests, from Ovenlight itself: a request with `Origin` or `Sec-Fetch-Site`,
-which a web page sends, gets 403 `bad_request`. Registers the calling phone's push key for
-this app (Pilot Light):
+which a web page sends, gets 403 `bad_request`. Registers the calling phone's push key
+for this app (Pilot Light):
 
 ```json
 {"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "grant": "<the phone's push grant for this app, base64url>", "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
@@ -308,23 +308,23 @@ answers, once each time Ovenlight comes to the front and again whenever it chang
 address, key or switch), at once when the person turns the app's notifications on or off
 in its menu, and sends `remove: true` when they remove the app, at each look until the
 connector takes it, for 30 days at most. For a guest, the phone keeps its device on the
-owner's tailnet logged in until then, even after Leave. That device holds nothing else and
-logs out once no removal is owed through it. One the owner removed owes none, since the
-connector forgot its registrations with it, and logs out at once. The connector keeps one
-registration for each app and device, and for each app and person's key, since one phone
-can reach it as two tailnet devices. Two phones keep two, with or without an address.
-Every push to an address (an app's notification, a sleep alert or its all-clear, and a
-mailbox wake) carries its registration's `grant`. The connector forgets a registration
-once the device no longer reaches the app (as once its sync with the tailnet finds the
-device deleted). It forgets only the address and `grant`, keeping the key for copies, from
-every registration at an address the push service no longer takes, and from each
-registration still holding both the address and the grant of a push the relay refuses
-because the phone there doesn't allow that grant (`not_allowed` for a send or a wake, or a
-sleep alert's index in a check-in answer's `notAllowed`). For the owner's devices it also
-reads the network maps of the running app nodes, and forgets a device's registration once
-the maps have shown it gone for 90 seconds or more. A device is gone when the maps lack it
-or hold it only with its key expired, as a phone's Sign Out leaves it. An offline device
-stays in the maps and is kept. How messages are sealed:
+owner's tailnet logged in until then, even after Leave. That device holds nothing else
+and logs out once no removal is owed through it. One the owner removed owes none, since
+the connector forgot its registrations with it, and logs out at once. The connector keeps
+one registration for each app and device, and for each app and person's key, since one
+phone can reach it as two tailnet devices. Two phones keep two, with or without an
+address. Every push to an address (an app's notification, a sleep alert or its all-clear,
+and a mailbox wake) carries its registration's `grant`. The connector forgets a
+registration once the device no longer reaches the app (as once its sync with the tailnet
+finds the device deleted). It forgets only the address and `grant`, keeping the key for
+copies, from every registration at an address the push service no longer takes, and from
+each registration still holding both the address and the grant of a push the relay
+refuses because the phone there doesn't allow that grant (`not_allowed` for a send or a
+wake, or a sleep alert's index in a check-in answer's `notAllowed`). For the owner's
+devices it also reads the network maps of the running app nodes, and forgets a device's
+registration once the maps have shown it gone for 90 seconds or more. A device is gone
+when the maps lack it or hold it only with its key expired, as a phone's Sign Out leaves
+it. An offline device stays in the maps and is kept. How messages are sealed:
 [security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
@@ -337,10 +337,10 @@ Owner and guests, from Ovenlight itself. Body:
 
 A note, a screenshot or both. Answers `{"id"}` on success, 400 (`bad_request`, or
 `too_large` over a size limit) for a bad body, 405 `bad_request` for a method other
-than POST, 403 `bad_request` for a request with `Origin` or `Sec-Fetch-Site`, which a web page
-sends, 429 (`rate_limited`) over the rate limit or while the same person's previous
-upload is still running, and 500 `internal` when the screenshot can't be stored. There
-is no 507: a full inbox makes room instead. Limits: [security.md](security.md#feedback).
+than POST, 403 `bad_request` for a request with `Origin` or `Sec-Fetch-Site`, which a web
+page sends, 429 (`rate_limited`) over the rate limit or while the same person's previous
+upload is still running, and 500 `internal` when the screenshot can't be stored. There is
+no 507: a full inbox makes room instead. Limits: [security.md](security.md#feedback).
 
 ### Other refusals
 
@@ -361,14 +361,14 @@ and an upgrade other than WebSocket 400 `bad_request`, both in plain text.
 ## Port 8443: the admin API
 
 JSON, for the owner's Ovenlight only: an untagged device of the computer's one owner (the
-recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a second
-person's node included, gets 403 `owner_only`, and the tailnet policy closes the port to
-guests as well. A wrong `Host` gets 421 and a cross-site request 403, both `bad_request`
-and before the owner check. With no owner recorded, it answers 503 `unavailable` only until
-the connector has read its config, and 403 `two_owners` to both people while the apps'
-nodes are signed in to two Tailscale accounts. Requests that change something need the
-header `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without
-a CORS preflight the API never grants.
+recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a
+second person's node included, gets 403 `owner_only`, and the tailnet policy closes the
+port to guests as well. A wrong `Host` gets 421 and a cross-site request 403, both
+`bad_request` and before the owner check. With no owner recorded, it answers 503
+`unavailable` only until the connector has read its config, and 403 `two_owners` to both
+people while the apps' nodes are signed in to two Tailscale accounts. Requests that
+change something need the header `X-Ovenlight-Request: 1`, which a web page can't add to
+a cross-site request without a CORS preflight the API never grants.
 
 | Route | Does |
 | --- | --- |
@@ -400,8 +400,8 @@ A guest's phone that joined with someone else's invite is moved to the right per
 Where the device goes depends on whether it is the only device its person has ever had
 (no other device's record, removed ones included):
 
-- **The only one, to someone new:** the person is renamed. The person ID stays, and so does
-  everything keyed by it: feedback (whose `from` reads the new name), the phone's
+- **The only one, to someone new:** the person is renamed. The person ID stays, and so
+  does everything keyed by it: feedback (whose `from` reads the new name), the phone's
   notification registration and its Keep Warm copy.
 - **Otherwise** (the only one, to someone already shared with, or one of several): the
   device takes the other person's ID, or a new one for someone new, and the old person's
@@ -470,25 +470,23 @@ ovenlight://join?v=1&control=&key=&owner=&app=&invite=&host=&name=&sign=&to=
 ```
 
 A group invite's link is `v=2`, with the same fields but `to`, plus `group=1`. Ovenlight
-1.0 refuses any version but 1 with "This invite needs a newer Ovenlight", the right answer
-for a phone that can't ask a name.
+1.0 refuses any version but 1 with "This invite needs a newer Ovenlight", the right
+answer for a phone that can't ask a name.
 
 The first is the one to send. Its fields ride in the fragment, which browsers never send
-to a server, so the key never reaches the website. It opens Ovenlight when it's installed.
-Otherwise the page offers a way to get the app and, to a guest who has it, Open in
-Ovenlight: on Android the second form, and on iPhone the first, moved to
+to a server, so the key never reaches the website. It opens Ovenlight when it's
+installed. Otherwise the page offers a way to get the app and, to a guest who has it,
+Open in Ovenlight: on Android the second form, and on iPhone the first, moved to
 `open.ovenlight.app`, a domain only Ovenlight claims. On iPhone it also offers Copy
 Invite, which copies the first to paste under Join with Invite. `ovenlight share` prints
 only the first, since any app on the phone may claim the `ovenlight://` scheme.
-`POST /v1/invites` answers both.
-On Android, Open in Ovenlight hands the fields over as
+`POST /v1/invites` answers both. On Android, Open in Ovenlight hands the fields over as
 `intent://join#<fields>#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end`,
-which reaches Ovenlight as `ovenlight://join#<fields>`. Naming the package keeps any other
-app from taking the invite, and the fragment keeps the key out of the system log, which on
-Android 10 to 12 records a custom-scheme link's query. Ovenlight on Android takes the
-fields from either part.
-The fields are form-encoded (`+` is a space) and may come in any order: the connector
-sorts them by name.
+which reaches Ovenlight as `ovenlight://join#<fields>`. Naming the package keeps any
+other app from taking the invite, and the fragment keeps the key out of the system log,
+which on Android 10 to 12 records a custom-scheme link's query. Ovenlight on Android
+takes the fields from either part. The fields are form-encoded (`+` is a space) and may
+come in any order: the connector sorts them by name.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -514,8 +512,9 @@ as missing: the join sheet then calls the owner "Someone", names the app by `app
 leaves out whom the invite is for. Names in the claim's answer and in `whoami` are
 cleaned the same way, and one that comes out missing renames nothing.
 
-The key is a credential until it is used up: by one device, or by 10 for a review or group
-invite. It expires after 7 days (90 days for a review invite, 3 for a group invite).
+The key is a credential until it is used up: by one device, or by 10 for a review or
+group invite. It expires after 7 days (90 days for a review invite, 3 for a group
+invite).
 
 ### Starter copies
 
@@ -544,9 +543,10 @@ name holds it until the hold ends.
 
 ## Joining, on the phone
 
-1. Ovenlight checks the link (version 1, or 2 for a group link, an https control server, every required field,
-   a plain DNS host, and Tailscale's own control server when the host is under `ts.net`)
-   and asks "Join Riley's Echo Board?", warning when the control server isn't Tailscale's.
+1. Ovenlight checks the link (version 1, or 2 for a group link, an https control server,
+   every required field, a plain DNS host, and Tailscale's own control server when the
+   host is under `ts.net`) and asks "Join Riley's Echo Board?", warning when the control
+   server isn't Tailscale's.
 2. It starts a guest node with the key and waits for it to run. The key is
    preauthorized, so the node never waits for the owner.
 3. It checks that the node is in the network the invite names (its MagicDNS suffix
@@ -556,7 +556,8 @@ name holds it until the hold ends.
    with the code `used_elsewhere`, `other_person`, `not_invited`, `bad_request` or
    `not_found` is final, and `name_taken` is too: the phone asks for another name.
    Anything else, `unknown_caller` while the connector doesn't know the new device yet
-   and any answer without a known code among them, is retried for up to 25 seconds; the invite is then kept for Try Again.
+   and any answer without a known code among them, is retried for up to 25 seconds; the
+   invite is then kept for Try Again.
 
 The phone tells joins apart by the link's control server, network and invite ID together.
 A link with the same invite ID from another control server or network is a separate join:
@@ -602,17 +603,17 @@ one someone shared, when its host is a `ts.net` name:
   down or its pages won't load. A page already open gives way to its copy when a tapped
   link or Reload can't reach the computer, and when it comes back on screen, from the
   launcher or another app, and the computer hasn't answered 10 seconds of probes, or its
-  node or the phone hasn't been online for 30 seconds. One the person has touched since it
-  came back, or is typing in, stays. When the owner's own node then needs a sign-in or the
-  phone's approval in Tailscale, that screen shows over the copy. The copy opens on the
-  page the person was on, or was going to, when it holds that page, and otherwise on the
-  start page. A copy without the app's start page isn't shown. The copy is served on the
-  phone at the app's own address: on iPhone by a copy server, on Android by the app's own
-  web view ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says
-  "Copy from 2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a
-  copy opens and when a live page has loaded again. In the launcher, an app whose computer
-  doesn't answer keeps its icon, with a clock badge, when it has a copy, and dims when it
-  doesn't.
+  node or the phone hasn't been online for 30 seconds. One the person has touched since
+  it came back, or is typing in, stays. When the owner's own node then needs a sign-in or
+  the phone's approval in Tailscale, that screen shows over the copy. The copy opens on
+  the page the person was on, or was going to, when it holds that page, and otherwise on
+  the start page. A copy without the app's start page isn't shown. The copy is served on
+  the phone at the app's own address: on iPhone by a copy server, on Android by the app's
+  own web view ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top
+  says "Copy from 2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear
+  when a copy opens and when a live page has loaded again. In the launcher, an app whose
+  computer doesn't answer keeps its icon, with a clock badge, when it has a copy, and
+  dims when it doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen (on Android, also after Ovenlight
   leaves, while its node is still up). A copy shown because the app is down, or its pages
@@ -621,14 +622,14 @@ one someone shared, when its host is a `ts.net` name:
   app goes live once the computer answers (for that copy, once the app does), back on the
   page the copy replaced, or the one it opened on for a tapped link, unless the person
   moved on to a page the copy held. Reload, or Try Again from the copy's label, looks for
-  15 seconds, saying so on the label, and restarts a node that failed. If the look gets no
-  answer, the copy stays as it was. A change the copy turns down makes the label say
-  "Not saved" for a moment, and VoiceOver and TalkBack say it too, when it comes within 10
-  seconds of the person's touch on the page or while a field they can type in has focus.
-  Any other is turned down without a word. A form that sends one stays as it was, with
-  what the person typed. Send Feedback waits for the computer. A copy whose page ends
-  shows again at once, and one that can't load gives way to an error with Try Again. On
-  Android the copy shows again on the page it replaced, or the one it opened on for a
+  15 seconds, saying so on the label, and restarts a node that failed. If the look gets
+  no answer, the copy stays as it was. A change the copy turns down makes the label say
+  "Not saved" for a moment, and VoiceOver and TalkBack say it too, when it comes within
+  10 seconds of the person's touch on the page or while a field they can type in has
+  focus. Any other is turned down without a word. A form that sends one stays as it was,
+  with what the person typed. Send Feedback waits for the computer. A copy whose page
+  ends shows again at once, and one that can't load gives way to an error with Try Again.
+  On Android the copy shows again on the page it replaced, or the one it opened on for a
   tapped link, when it holds that page. One shown because the app is down or its pages
   won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
@@ -646,25 +647,25 @@ one someone shared, when its host is a `ts.net` name:
   a shared app waits in Notification Center, after a line that names the app and who
   shared it.
 - **The keys:** one for each app, made on first use and kept in the Keychain in a group
-  the notification extension shares, readable after the first unlock, on this device only.
-  Each key's Keychain account is the SHA-256 of its app's host, in hex, so the keys left
-  once Ovenlight is deleted name no app. Each app's connector gets only that app's public
-  key, and removing the app deletes it, with the app's notifications in Notification
-  Center. A claim of an app already on the phone, as after the owner removed the person
-  and invited them back, replaces its key, so nothing sealed to the old one opens.
-- **Opening:** the notification extension tries each app's key. It shows an app's message,
-  under the app's name and grouped by its host, only when the key that opened it is that
-  host's, and a sleep alert or its all-clear only when that key is one of the owner's own
-  apps'. So a connector can't make a tap open another owner's app, though the words are
-  its own. A message it can't open keeps the relay's generic text and comes quietly, as do one
-  it has shown already, an app's older than a day, a sleep alert older than 53 minutes
-  (worked out under the sleep alert, below, and counted from `until` when that's later
-  than `at`) or one that arrives more than 5 minutes before its `until`, and every
-  all-clear: no sound or banner. A sleep alert or
-  all-clear takes the place of the last one shown for the same computer (`key`): APNs
-  replaces it by the collapse ID, and the extension also removes any left with that key.
-  One that arrives after a newer one for the same computer shows the newer one's words
-  instead.
+  the notification extension shares, readable after the first unlock, on this device
+  only. Each key's Keychain account is the SHA-256 of its app's host, in hex, so the keys
+  left once Ovenlight is deleted name no app. Each app's connector gets only that app's
+  public key, and removing the app deletes it, with the app's notifications in
+  Notification Center. A claim of an app already on the phone, as after the owner removed
+  the person and invited them back, replaces its key, so nothing sealed to the old one
+  opens.
+- **Opening:** the notification extension tries each app's key. It shows an app's
+  message, under the app's name and grouped by its host, only when the key that opened it
+  is that host's, and a sleep alert or its all-clear only when that key is one of the
+  owner's own apps'. So a connector can't make a tap open another owner's app, though the
+  words are its own. A message it can't open keeps the relay's generic text and comes
+  quietly, as do one it has shown already, an app's older than a day, a sleep alert older
+  than 53 minutes (worked out under the sleep alert, below, and counted from `until` when
+  that's later than `at`) or one that arrives more than 5 minutes before its `until`, and
+  every all-clear: no sound or banner. A sleep alert or all-clear takes the place of the
+  last one shown for the same computer (`key`): APNs replaces it by the collapse ID, and
+  the extension also removes any left with that key. One that arrives after a newer one
+  for the same computer shows the newer one's words instead.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path
   that isn't on the app's own origin opens the app where it was. The load asks only the
   app node the push key that opened the message was made for, not whichever node holds
@@ -676,69 +677,71 @@ one someone shared, when its host is a `ts.net` name:
   on the owner's new one.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
-  `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`, which
-  the relay sends if the check-ins stop, as they do while every app's node is signed
-  out. It sends the alert at worst just over 50 minutes after the last check-in (or the end
-  of the quiet hours it was held to): 11 for two missed five-minute check-ins and a minute,
-  just over 1 for an alarm late enough to wait, 5 for that one wait, 1 for the next alarm's
-  lateness as a deploy begins, 30 for the relay's deploy hold, 1 for the minute its held
-  retries are spread over and 1 for the last alarm's lateness. Delivery takes 2 more, and
-  the 53 minutes after which a phone shows an alert quietly round that up. An alarm that
-  throws on a storage fault adds up to 6 more each time, since the relay tries it again 5
-  minutes on. `key` is the
-  computer's own random ID, also sent in the clear as the message's `collapse`. When the alert would land in the owner's quiet
+  `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`,
+  which the relay sends if the check-ins stop, as they do while every app's node is
+  signed out. It sends the alert at worst just over 50 minutes after the last check-in
+  (or the end of the quiet hours it was held to): 11 for two missed five-minute check-ins
+  and a minute, just over 1 for an alarm late enough to wait, 5 for that one wait, 1 for
+  the next alarm's lateness as a deploy begins, 30 for the relay's deploy hold, 1 for the
+  minute its held retries are spread over and 1 for the last alarm's lateness. Delivery
+  takes 2 more, and the 53 minutes after which a phone shows an alert quietly round that
+  up. An alarm that throws on a storage fault adds up to 6 more each time, since the
+  relay tries it again 5 minutes on. `key` is the computer's own random ID, also sent in
+  the clear as the message's `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
-  `until`, and the relay waits two check-ins and a minute past it. When they begin
-  later, but within 53 minutes of `at`, only `until` carries their end, so the phones show
-  the alert quietly when it lands more than 5 minutes before that end, whether before them
-  or late into them. The last check-in as
-  the connector stops, for a restart or an update, sends a `quietUntil` at least 15
-  minutes on, so a restart that comes back brings no alert. An uninstall, a rolled-back
-  update, or a stop with the alert no longer wanted ends the watch
-  (`POST /v1/heartbeat/stop`), so none follows. Unless the connector is being uninstalled,
-  an empty check-in or a stop the relay took that ends the watch is followed by one more
-  empty check-in 15 minutes after its answer, or as soon after that as the connector is
-  running and awake, so an alert the relay was still sending as the first landed is heard
-  of too. A 402 to the stop or that check-in under an older purchase than the stored one
-  ends it there, since the relay sends nothing for a lapsed purchase's watch. A refusal
-  settles only what was sent under its own purchase: a watch that a lost check-in under the
-  stored purchase may have armed is still stopped.
-  For a Play purchase, every check-in the relay takes answers `pass`, which the
-  connector keeps with the purchase (the newer proof's, when the answer carries one) and
-  sends on each later check-in and stop under it, so the relay counts them in that
-  purchase's own lane, apart from whatever else the computer's address sends.
-  Once the relay has sent the alert, every
-  check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
-  Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
-  for 30 days. On each new `alertedAt` the connector saves an all-clear for each phone the
-  alert went to (the ones the relay took in the last answered check-in that carried an
-  alert, plus each phone a later check-in with no answer carried, since the relay may have
-  taken that one) before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
-  `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
-  still on or not. A phone the relay's answer didn't reach, or that the push service
-  failed for in a way that may pass, gets the same all-clear again 5 minutes on and
-  doubling, for a day. So does a phone whose grant the relay refused (`not_allowed`),
-  through another of its registrations once it has one. The tries wait while the relay refuses the stored purchase, and go
-  at once when a phone hands one on. `at`, `until` and `quietUntil` go by the relay's
-  time, as its answers' `Date` header puts it, at most a day ahead of the computer's clock (the
-  computer's own clock until the first answer since the connector started), and each `at`
-  comes after the last one the connector kept, unless that one is more than 5 minutes
-  ahead (a day, before the relay's first answer). The all-clear takes the `at` of the
-  alert its check-in carried, or one of its own after an empty check-in or a stop, so it
-  outranks every alert the relay sent before, and a tie goes to the alert.
+  `until`, and the relay waits two check-ins and a minute past it. When they begin later,
+  but within 53 minutes of `at`, only `until` carries their end, so the phones show the
+  alert quietly when it lands more than 5 minutes before that end, whether before them or
+  late into them. The last check-in as the connector stops, for a restart or an update,
+  sends a `quietUntil` at least 15 minutes on, so a restart that comes back brings no
+  alert. An uninstall, a rolled-back update, or a stop with the alert no longer wanted
+  ends the watch (`POST /v1/heartbeat/stop`), so none follows. Unless the connector is
+  being uninstalled, an empty check-in or a stop the relay took that ends the watch is
+  followed by one more empty check-in 15 minutes after its answer, or as soon after that
+  as the connector is running and awake, so an alert the relay was still sending as the
+  first landed is heard of too. A 402 to the stop or that check-in under an older
+  purchase than the stored one ends it there, since the relay sends nothing for a lapsed
+  purchase's watch. A refusal settles only what was sent under its own purchase: a watch
+  that a lost check-in under the stored purchase may have armed is still stopped. For a
+  Play purchase, every check-in the relay takes answers `pass`, which the connector keeps
+  with the purchase (the newer proof's, when the answer carries one) and sends on each
+  later check-in and stop under it, so the relay counts them in that purchase's own lane,
+  apart from whatever else the computer's address sends. Once the relay has sent the
+  alert, every check-in, empty or not, and every stop it takes answers `alertedAt`, when
+  it sent it in Unix seconds, until one sends that `alertedAt` back as the last the
+  connector heard, or for 30 days. On each new `alertedAt` the connector saves an
+  all-clear for each phone the alert went to (the ones the relay took in the last
+  answered check-in that carried an alert, plus each phone a later check-in with no
+  answer carried, since the relay may have taken that one) before it sends `alertedAt`
+  back, and sends each one all-clear,
+  `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same `collapse`, so
+  APNs and the phone put it in the alert's place, whether the alert is still on or not. A
+  phone the relay's answer didn't reach, or that the push service failed for in a way
+  that may pass, gets the same all-clear again 5 minutes on and doubling, for a day. So
+  does a phone whose grant the relay refused (`not_allowed`), through another of its
+  registrations once it has one. The tries wait while the relay refuses the stored
+  purchase, and go at once when a phone hands one on. `at`, `until` and `quietUntil` go
+  by the relay's time, as its answers' `Date` header puts it, at most a day ahead of the
+  computer's clock (the computer's own clock until the first answer since the connector
+  started), and each `at` comes after the last one the connector kept, unless that one is
+  more than 5 minutes ahead (a day, before the relay's first answer). The all-clear takes
+  the `at` of the alert its check-in carried, or one of its own after an empty check-in
+  or a stop, so it outranks every alert the relay sent before, and a tie goes to the
+  alert.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
-  computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
-  active computer holds, whatever store sold it. It checks after a purchase or a renewal,
-  whenever the owner's computers answer, and each time it comes to the front, and tries a
-  computer again until it answers 200.
+  computers whose Pilot Light isn't active: the phone's own purchase or, with none, one
+  an active computer holds, whatever store sold it. It checks after a purchase or a
+  renewal, whenever the owner's computers answer, and each time it comes to the front,
+  and tries a computer again until it answers 200.
 
 On Android:
 
 - **Asking:** Android 13 and later start with notifications off. Once a computer's reply
   first says an app can send this phone notifications, Ovenlight shows a line naming the
-  app, then Android's own `POST_NOTIFICATIONS` question, once. If notifications are still off
-  after a purchase, or after a restore the owner starts that finds one, the owner's phone asks
-  Android's question again before Pilot Light's test notification, once for each purchase.
+  app, then Android's own `POST_NOTIFICATIONS` question, once. If notifications are still
+  off after a purchase, or after a restore the owner starts that finds one, the owner's
+  phone asks Android's question again before Pilot Light's test notification, once for
+  each purchase.
 - **The keys:** one for each app, made on first use, kept in Ovenlight's own storage
   sealed with an Android Keystore key, and left out of backups. Each app's connector gets
   only that app's public key.
@@ -760,14 +763,15 @@ On Android:
 On both phones, the relay sends to an address only for an app the phone there allows. An
 app's grant `g` is HKDF-SHA256 of the phone's push private key for the app as raw bytes,
 with an empty salt and the info `ovenlight push grant v1`: 16 bytes, in base64url without
-padding. Pilot Light's test notification uses the grant of the phone's own key for it. The
-connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256 of
-the 64 raw bytes SHA-256(`g`) followed by SHA-256(`S`), in base64url without padding,
-where `S` is the 32-byte secret the phone made for that address. A new `S` comes with each
-claim, so no two of the relay's rows hold the same hash, even one phone's before and after
-its address changes. For the key of bytes 0x01 to 0x20, `g` is `EuthPyuOWDx37c7miVWazQ`
-and SHA-256(`g`) is `ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`. With `S` of bytes 0x21
-to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
+padding. Pilot Light's test notification uses the grant of the phone's own key for it.
+The connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256
+of the 64 raw bytes SHA-256(`g`) followed by SHA-256(`S`), in base64url without padding,
+where `S` is the 32-byte secret the phone made for that address. A new `S` comes with
+each claim, so no two of the relay's rows hold the same hash, even one phone's before and
+after its address changes. For the key of bytes 0x01 to 0x20, `g` is
+`EuthPyuOWDx37c7miVWazQ` and SHA-256(`g`) is
+`ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`. With `S` of bytes 0x21 to 0x40,
+SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
 `yFER6D2F8h37TRCO9VCZV46XfixsGqwnzoA2Ev2CdNI`.
 
 - **Claiming:** `POST /v1/phone/claim` with `{"to": <address>}`, `to` as in
@@ -831,9 +835,9 @@ Ovenlight takes a shared app away when:
 
 - the guest node loses its login (the owner deleted the device);
 - `whoami` answers 403 `not_invited` (checked when the app opens, each time Ovenlight
-  comes to the front, when the owner's app nodes come or go, a minute after a check an app
-  didn't answer, and on a 403 page). Any other answer from `whoami`, even an error page
-  that says "not invited" without the code, counts as reaching the app;
+  comes to the front, when the owner's app nodes come or go, a minute after a check an
+  app didn't answer, and on a 403 page). Any other answer from `whoami`, even an error
+  page that says "not invited" without the code, counts as reaching the app;
 - the app's node has been missing from the guest node's peers for about 3 minutes while
   others are listed. When the owner stops sharing one app with a guest who keeps
   another, the device loses that app's tag and can no longer reach the node to hear

@@ -57,11 +57,11 @@ viewport, the icon and the color.
 A GET or HEAD must never change state: no "delete on GET", no one-click actions behind a
 link. The connector refuses most requests other websites make
 ([Cross-site requests](#cross-site-requests)), but a plain link from another site still
-reaches the app as a top-level navigation. Keep Warm also repeats a person's GET requests,
-as that person, each time it makes their copy ([Keep Warm copies](#keep-warm-copies)).
-With Pilot Light it also makes copies on the mailbox's own schedule, and asks for a person
-invited, as that person, before they join, so an app that records a visit on a GET checks
-for `Ovenlight-Copy: 1` first.
+reaches the app as a top-level navigation. Keep Warm also repeats a person's GET
+requests, as that person, each time it makes their copy
+([Keep Warm copies](#keep-warm-copies)). With Pilot Light it also makes copies on the
+mailbox's own schedule, and asks for a person invited, as that person, before they join,
+so an app that records a visit on a GET checks for `Ovenlight-Copy: 1` first.
 
 ### Key user data by Ovenlight-User-Id
 
@@ -104,15 +104,16 @@ Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, 
 any value with `=?` in it, so decoding a value always gives back the name as it is.
 
 Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
-refuses a name that reads the same as another current guest's, one an open invite was made
-out to, the owner's `Ovenlight-User` or the name invites show for the owner, or a device,
-invite or person ID: it compares them composed (Unicode NFC), without case, without
-invisible characters (format characters, variation selectors and the other
+refuses a name that reads the same as another current guest's, one an open invite was
+made out to, the owner's `Ovenlight-User` or the name invites show for the owner, or a
+device, invite or person ID: it compares them composed (Unicode NFC), without case,
+without invisible characters (format characters, variation selectors and the other
 default-ignorable ones), with every run of spaces as one and trimmed. A name that merely
 looks like another isn't refused, so tell the owner by `Ovenlight-Role`, never by name.
 When the owner moves a phone that joined with someone else's invite to the right person,
 its `Ovenlight-User` changes. Its `Ovenlight-User-Id` stays only when it was its person's
-only device and moves to someone new, which renames that person; otherwise it changes too.
+only device and moves to someone new, which renames that person; otherwise it changes
+too.
 
 ### Forwarding headers
 
@@ -165,7 +166,8 @@ app's home page (`/`) and its web manifest:
   `<meta name="theme-color">`, else the manifest's value in any other form. The phones
   use only a hex color, and their own color otherwise.
 - **Share target**: the manifest's `share_target`, when a phone can use it, so people can
-  share links and text into the app ([building-apps.md](building-apps.md#receive-a-share)).
+  share links and text into the app
+  ([building-apps.md](building-apps.md#receive-a-share)).
 
 The manifest is found through `<link rel="manifest">` on the home page. The connector
 fetches from `http://127.0.0.1:<port>` with `X-Forwarded-Proto: https`, as its proxy does
@@ -188,16 +190,16 @@ None of this is required: an app without it is still listed, by name.
   links open the Claude app (Claude's links, below). Only the page's own requests carry
   it, not Ovenlight's reachability checks and icon fetches.
 - **Downloads**: an `<a download>` link, a blob or data URL download, and a page load
-  answered with `Content-Disposition: attachment` or a type WebKit can't show all open the
-  share sheet, where the person can save the file to Files or send it on. An
+  answered with `Content-Disposition: attachment` or a type WebKit can't show all open
+  the share sheet, where the person can save the file to Files or send it on. An
   `<a download>` link works in the app's own frames too, but not in a frame from another
-  origin. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
-  raising the share sheet. Downloads come only from the app's own origin (scheme, host and
-  port), and are refused while Ovenlight is locked.
+  origin. In a frame, an attachment or a type WebKit can't show loads as WebKit would,
+  never raising the share sheet. Downloads come only from the app's own origin (scheme,
+  host and port), and are refused while Ovenlight is locked.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
-  domains it lists when it's built, and an owner's tailnet can't be known in advance. While
-  the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead, if it has
-  one ([Keep Warm copies](#keep-warm-copies)).
+  domains it lists when it's built, and an owner's tailnet can't be known in advance.
+  While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
+  if it has one ([Keep Warm copies](#keep-warm-copies)).
 - **Microphone**: the owner's own apps (discovered, or on one of the owner's devices), on
   their own origin, get it without a second prompt (iOS still asks once). The camera,
   shared apps and any other app get Ovenlight's own question. While Ovenlight is locked,
@@ -224,12 +226,12 @@ None of this is required: an app without it is still listed, by name.
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
-  three in a row, Ovenlight offers to stop the page's dialogs. Once stopped, the page gets
-  no more dialogs, downloads, camera, microphone, Safari sheets or other apps until the
-  app is reloaded or opened again.
-- **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped at
-  200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
-  stops instead of freezing the app. Back and the app menu's Reload always go.
+  three in a row, Ovenlight offers to stop the page's dialogs. Once stopped, the page
+  gets no more dialogs, downloads, camera, microphone, Safari sheets or other apps until
+  the app is reloaded or opened again.
+- **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped
+  at 200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect
+  loop stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly, nor another browser's
   own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only from a
   link activated in the page's main frame (a script's click counts), and Ovenlight first
@@ -256,8 +258,8 @@ None of this is required: an app without it is still listed, by name.
   Open sheet, and so does a PDF, which WebView can't show. Ovenlight fetches a file from
   the app's address again, through its own connection, as a GET with the page's cookies,
   and follows no redirect, so a file that a form's POST answers doesn't arrive. A `blob:`
-  or `data:` download needs an `<a download>` click in a frame of the app's own origin, up
-  to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
+  or `data:` download needs an `<a download>` click in a frame of the app's own origin,
+  up to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
   origin, and are refused while Ovenlight is locked.
 - **No service workers.** WebView would run them, so Ovenlight's page script hides
   `navigator.serviceWorker`, as on iPhone, though a frame's first, empty document has
@@ -310,10 +312,11 @@ connector makes each person's copy by sending the GET requests their devices mad
 it again, as that person, so each copy is that person's own view. The owner gets one, and
 guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 With Pilot Light, the connector also makes copies on the mailbox's own schedule, and a
-starter copy for each open invite by name sent while Pilot Light is on, unless Keep Warm is off, asked for as the person
-invited before they join, even when the app's copies are the owner's alone:
-the start page, and the owner's paths without a query that its answers name, such as
-its scripts and the data they load ([security.md](security.md#in-the-mailbox)).
+starter copy for each open invite by name sent while Pilot Light is on, unless Keep Warm
+is off, asked for as the person invited before they join, even when the app's copies are
+the owner's alone: the start page, and the owner's paths without a query that its answers
+name, such as its scripts and the data they load
+([security.md](security.md#in-the-mailbox)).
 
 What a copy keeps:
 
@@ -392,9 +395,9 @@ fails to connect, as it does while the computer is away.
 
 ## Notifications
 
-With the owner's Pilot Light, an app can notify the people who use it. The connector seals
-each message for each of their phones, so the relay that carries it to Apple's or Google's
-push service reads none of it ([security.md](security.md#pilot-light)).
+With the owner's Pilot Light, an app can notify the people who use it. The connector
+seals each message for each of their phones, so the relay that carries it to Apple's or
+Google's push service reads none of it ([security.md](security.md#pilot-light)).
 
 - **From an app the connector runs** (`--run`): `POST $OVENLIGHT_NOTIFY_URL` with
   `Authorization: Bearer $OVENLIGHT_NOTIFY_TOKEN` and
@@ -411,15 +414,15 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   ([connector.md](connector.md#notifications)).
 - **Answers:** 200 `{"devices": n}`, the phones it went to, which is 0 while nobody it's
   for has a phone that takes the app's notifications. `phoneLimit`, present when any, is
-  the phones it's for that Pilot Light's relay didn't deliver it to: it sends a computer's
-  notifications to at most 15 phones in 30 days, with 5 more places kept for its sleep
-  alerts, and a phone's place frees up 30 days after its last one, so the owner makes
-  room by removing guests who no longer use the app. 400 `bad_request`, 401 for another
-  token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found` for an app
-  no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
-  connector couldn't send it, and 503 `unavailable` when it can't send now. That's while
-  Pilot Light's relay can't be reached or turns the request down for another reason,
-  while the owner's purchase is already in use on its 10 computers, or while the
+  the phones it's for that Pilot Light's relay didn't deliver it to: it sends a
+  computer's notifications to at most 15 phones in 30 days, with 5 more places kept for
+  its sleep alerts, and a phone's place frees up 30 days after its last one, so the owner
+  makes room by removing guests who no longer use the app. 400 `bad_request`, 401 for
+  another token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found`
+  for an app no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal`
+  when the connector couldn't send it, and 503 `unavailable` when it can't send now.
+  That's while Pilot Light's relay can't be reached or turns the request down for another
+  reason, while the owner's purchase is already in use on its 10 computers, or while the
   computer's apps are still starting. A 503 with `Retry-After` means the phones' push
   service failed every send just now, at least one for a reason that may pass.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
@@ -436,9 +439,9 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   owner's apps and computers together at 100 messages a minute and 2,000 a day, counting
   each phone a message reaches ([security.md](security.md#pilot-light)). Sleep alerts and
   the test notification count against no app.
-- **On the iPhone,** a notification shows under the app's name, and a tap opens the app at
-  `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector of
-  each app it has, and a person turns one app's notifications off in its menu.
+- **On the iPhone,** a notification shows under the app's name, and a tap opens the app
+  at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector
+  of each app it has, and a person turns one app's notifications off in its menu.
 - **On Android,** a notification shows under the app's name, in a channel of that app's
   own that a person turns off in Android's settings, and a tap opens the app at `path`,
   behind Ovenlight's lock. Android 13 and later ask the person to allow notifications

@@ -184,11 +184,11 @@ leaves their edit alone.
   it is, with a note in the plan; remove it in the admin console when they no longer
   need it. The connector's identity check turns away anyone but the recorded owner and
   guests, whatever such a rule allows.
-- `setup-sharing --remove <slug>` takes an unshared app's tags and rule out of the policy.
-  Unpublishing a shareable app offers (after `yes`) to do the same, unless the connector
-  didn't confirm the unpublish in time; it then says to run `--remove` later. That policy
-  change is refused while a rule Ovenlight doesn't manage, such as an earlier owner's or a
-  guest rule you added a key to, still uses the app's tags.
+- `setup-sharing --remove <slug>` takes an unshared app's tags and rule out of the
+  policy. Unpublishing a shareable app offers (after `yes`) to do the same, unless the
+  connector didn't confirm the unpublish in time; it then says to run `--remove` later.
+  That policy change is refused while a rule Ovenlight doesn't manage, such as an earlier
+  owner's or a guest rule you added a key to, still uses the app's tags.
 - Whenever the connector loads its config or syncs, it removes the guests of any app the
   config no longer lists (giving "the app was unpublished" as the reason) and cancels its
   open invites. An empty config removes them all, while a missing `config.json` serves no
@@ -200,10 +200,10 @@ leaves their edit alone.
   and `publish --shareable` refuses before it asks anything: start the connector (or wait
   for it) and run the command again.
 - Unpublishing a shareable app also deletes its node from the tailnet with the stored
-  API credential, and its node state on the computer, even when the connector didn't confirm
-  the unpublish. Without a working credential the node stays, offline, and `unpublish`
-  says to delete it in the admin console (Machines): until then, no other app can be made
-  shareable.
+  API credential, and its node state on the computer, even when the connector didn't
+  confirm the unpublish. Without a working credential the node stays, offline, and
+  `unpublish` says to delete it in the admin console (Machines): until then, no other app
+  can be made shareable.
 
 ### Tagging the app's node
 
@@ -214,8 +214,8 @@ published with `--shareable` starts tagged. There is no command to undo it.
 
 Until the node carries the tag, `share` refuses the app; if tagging failed, run
 `publish --slug <slug> --shareable` again. The same goes for a shareable app whose node
-loses its login: `status`, `doctor` and the log say to run it, rather than showing a login
-link, which would sign the node in untagged.
+loses its login: `status`, `doctor` and the log say to run it, rather than showing a
+login link, which would sign the node in untagged.
 
 ## The API credential
 
@@ -244,8 +244,8 @@ With an API access token whose user is the owner, a new app that isn't shareable
 as you with a single-use, 10-minute key instead of the browser (the first app on a fresh
 install still signs in through the browser). Its key expiry is then turned off; a failed
 attempt is logged and tried again every hour until it works, so a new credential takes
-effect without a restart. A node of yours that signed in through the browser gets the same
-once it runs, while a credential is stored. `doctor` warns when a node's key expires
+effect without a restart. A node of yours that signed in through the browser gets the
+same once it runs, while a credential is stored. `doctor` warns when a node's key expires
 within 30 days.
 
 ## Invites
@@ -297,19 +297,19 @@ within 30 days.
   ahead of its claim and has no starter copy. Its key is deleted once the tenth device
   has claimed, when it's canceled, or by the sync once it expires. Revoking the invite's
   ID removes every device that joined with it.
-- A leaked group link is bounded twice. Its places cap who can join the app. And while its
-  key works, any number of devices can join your tailnet with it without claiming, each a
-  tagged device the connector refuses. So the sync cancels a group link, deleting its key,
-  once more of the app's guest devices that joined after the link was made have stayed
-  unclaimed than there are places left on it and on the app's open invites that aren't
-  group links. A device counts only after 5 minutes unclaimed, timed while this computer
-  is awake, since Ovenlight claims within seconds of joining and keeps trying for 25.
-  `guests` and Ovenlight's People & Sharing show why it was canceled. The connector
-  doesn't delete those devices: Tailscale doesn't say which key a device joined with, so
-  it can't tell a stranger's from a phone that joined with another invite and hasn't
-  claimed yet. They stay listed as unclaimed for you to remove in the admin console, and
-  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
-  allowance, which charges for more, until you remove it.
+- A leaked group link is bounded twice. Its places cap who can join the app. And while
+  its key works, any number of devices can join your tailnet with it without claiming,
+  each a tagged device the connector refuses. So the sync cancels a group link, deleting
+  its key, once more of the app's guest devices that joined after the link was made have
+  stayed unclaimed than there are places left on it and on the app's open invites that
+  aren't group links. A device counts only after 5 minutes unclaimed, timed while this
+  computer is awake, since Ovenlight claims within seconds of joining and keeps trying
+  for 25. `guests` and Ovenlight's People & Sharing show why it was canceled. The
+  connector doesn't delete those devices: Tailscale doesn't say which key a device joined
+  with, so it can't tell a stranger's from a phone that joined with another invite and
+  hasn't claimed yet. They stay listed as unclaimed for you to remove in the admin
+  console, and reach nothing meanwhile. Each counts as a tagged device toward your
+  Tailscale plan's allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -332,9 +332,9 @@ within 30 days.
   and no invite settles onto a phone whose person the owner took off that app.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
 - `share --cancel <id>` withdraws an unused invite, or a review or group invite with
-  places left (devices that joined with it keep the app), and deletes its key. If the delete
-  fails (an expired API token, say), the connector refuses the invite at once, retries
-  the delete on each sync, and `--cancel` says the key still works until then.
+  places left (devices that joined with it keep the app), and deletes its key. If the
+  delete fails (an expired API token, say), the connector refuses the invite at once,
+  retries the delete on each sync, and `--cancel` says the key still works until then.
 - When the person already has a phone in your tailnet for another of your apps
   (`--existing` or `--person`, or chosen in Ovenlight), Ovenlight reuses it rather than
   joining again: `share` adds the new app's guest tag to that device, as does a claim
@@ -433,24 +433,26 @@ tailnet's devices:
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
-`GET /v1/guests`, and in `guests --json`, which prints the same view with what others chose fenced). The connector
-refuses it; remove it in the admin console if you don't expect it. Keys of used,
-canceled and expired invites are deleted, retried until the tailnet confirms it. When a
-sync fails, `status` and `guests` say why, and suggest `ovenlight auth set` when the API
-turned the credential down (401). `status --json` has the reason as `sharing.syncError`,
-and `sharing.stateError` when the guest records can't be read.
+`GET /v1/guests`, and in `guests --json`, which prints the same view with what others
+chose fenced). The connector refuses it; remove it in the admin console if you don't
+expect it. Keys of used, canceled and expired invites are deleted, retried until the
+tailnet confirms it. When a sync fails, `status` and `guests` say why, and suggest
+`ovenlight auth set` when the API turned the credential down (401). `status --json` has
+the reason as `sharing.syncError`, and `sharing.stateError` when the guest records can't
+be read.
 
 A guest who leaves in Ovenlight stays in your guest list until you remove them
-([development.md](development.md#guests)). Their phone's device can stay logged in to your
-tailnet, holding no apps, data or keys, until your connector takes the phone's word that it
-left, 30 days at most.
+([development.md](development.md#guests)). Their phone's device can stay logged in to
+your tailnet, holding no apps, data or keys, until your connector takes the phone's word
+that it left, 30 days at most.
 
 Connector 1.1.4 and earlier start an app's node on its last saved network map when your
-tailnet policy grants the `cache-network-maps` node attribute, which Tailscale enables only
-on request. Until Tailscale's servers answer (in moments, or for as long as they can't be
-reached), such a node still lets in a guest whose device you deleted in the admin console,
-or whose tag or access you took away there, while the computer was asleep or off. Removing
-a guest in Ovenlight isn't affected. Connector 1.1.5 never starts on a saved map.
+tailnet policy grants the `cache-network-maps` node attribute, which Tailscale enables
+only on request. Until Tailscale's servers answer (in moments, or for as long as they
+can't be reached), such a node still lets in a guest whose device you deleted in the
+admin console, or whose tag or access you took away there, while the computer was asleep
+or off. Removing a guest in Ovenlight isn't affected. Connector 1.1.5 never starts on a
+saved map.
 
 Connector 1.1.4 and earlier run Tailscale's peer API server on each app's node. Through
 it, a guest's device could have the node look up names on your computer's own networks,
@@ -475,14 +477,15 @@ builds Tailscale without that server, as the phones do ([On the phone](#on-the-p
   punctuation for a hyphen too, because some frameworks map an underscore or a dot to the
   same variable as the hyphen. The connector then sets identity and forwarding headers
   itself.
-- **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
-  h2c would carry requests past these checks.
+- **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such
+  as h2c would carry requests past these checks.
 - **Bodies.** A request with a body goes to the app with `Connection: close`, so an app
   that answers without reading it can't take it for a request of its own, as long as the
   app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
 - **Admin API.** Owner only, after the same target, `Host` and cross-site checks, and
-  requests that change something need `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
+  requests that change something need `X-Ovenlight-Request: 1`
+  ([protocol.md](protocol.md#port-8443-the-admin-api)).
 
 ## Keep Warm
 
@@ -496,9 +499,9 @@ kept as carefully as the app's own:
   the owner turns them on, in a terminal. With Pilot Light, a person invited by name also
   gets a starter copy until they join, unless Keep Warm is off (see
   [Starter copies](#in-the-mailbox)); a group invite gets none.
-- **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
-  a parameter that may hold a secret, and every redirect to one or to a `#` fragment are
-  never kept. No cookie is sent or kept.
+- **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query
+  has a parameter that may hold a secret, and every redirect to one or to a `#` fragment
+  are never kept. No cookie is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)), and marked to stay out of backups: Time Machine
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
@@ -506,28 +509,28 @@ kept as carefully as the app's own:
   removed, when the app's setting no longer covers them, when the app is unpublished, and
   when the connector is uninstalled with a current release's uninstall script. After an
   update passes its trial, the connector usually replaces the script in
-  `~/ovenlight-connector` within a minute. An older script leaves the `copies` folder (see
-  [connector.md](connector.md#uninstall)). Even when no
-  phone of theirs asks again, a copy goes once it's 30 days old, and so does a path the
-  person hasn't used for 30 days. Both go once the person hasn't opened the app for 30
-  days, however often their phone asks.
+  `~/ovenlight-connector` within a minute. An older script leaves the `copies` folder
+  (see [connector.md](connector.md#uninstall)). Even when no phone of theirs asks again,
+  a copy goes once it's 30 days old, and so does a path the person hasn't used for 30
+  days. Both go once the person hasn't opened the app for 30 days, however often their
+  phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
-  the phone is unlocked. A plain note beside it says when it was made, which the phone can
-  read from the first unlock after a restart. On Android, the copy and each of its bodies
-  are sealed (AES-GCM, each under its own name) with a key in Android Keystore, and a
-  plain note beside them says when it was made, which the phone can read from the first
-  unlock after a restart. From Android 15 that key works only while the phone is unlocked.
-  Android advises against such a key on earlier versions, so on Android 10 to 14 a copy is
-  protected like its app's data: encrypted, and readable from the first unlock after a
-  restart. After an update to Android 15, Ovenlight's first launch deletes the copies made
-  before it and makes the new key. If that key stops working, the next fetch deletes every
-  copy and makes a new key. Until a copy from the mailbox is kept, whether it's waiting on
-  the relay or staged while the phone is locked, it opens with the phone's push key for
-  the app, which works from the first unlock after a restart, on both phones. A guest
-  keeps their copy until Ovenlight on their phone next goes online and learns of it, 30
-  days at most.
+  the phone is unlocked. A plain note beside it says when it was made, which the phone
+  can read from the first unlock after a restart. On Android, the copy and each of its
+  bodies are sealed (AES-GCM, each under its own name) with a key in Android Keystore,
+  and a plain note beside them says when it was made, which the phone can read from the
+  first unlock after a restart. From Android 15 that key works only while the phone is
+  unlocked. Android advises against such a key on earlier versions, so on Android 10 to
+  14 a copy is protected like its app's data: encrypted, and readable from the first
+  unlock after a restart. After an update to Android 15, Ovenlight's first launch deletes
+  the copies made before it and makes the new key. If that key stops working, the next
+  fetch deletes every copy and makes a new key. Until a copy from the mailbox is kept,
+  whether it's waiting on the relay or staged while the phone is locked, it opens with
+  the phone's push key for the app, which works from the first unlock after a restart, on
+  both phones. A guest keeps their copy until Ovenlight on their phone next goes online
+  and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -541,8 +544,8 @@ Showing a copy at the app's own address takes three things on the iPhone:
   open connections to the app, because WebKit keeps using a connection after its proxy
   changes. It passes only TLS, so no page reaches a tailnet host in plain HTTP, on any
   port.
-- **A copy server.** While the copy shows, a TLS server on a loopback port answers for the
-  app's address. It serves only connections the front proxy opened and announced, and
+- **A copy server.** While the copy shows, a TLS server on a loopback port answers for
+  the app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
   app's host, made when the copy opens with a key of its own. Both are in the Keychain
@@ -575,9 +578,10 @@ longer.
 
 ## Pilot Light
 
-Pilot Light's notifications, sleep alert and mailbox pass through two services that aren't
-the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push service
-(Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read them.
+Pilot Light's notifications, sleep alert and mailbox pass through two services that
+aren't the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push
+service (Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read
+them.
 
 - **Sealed on the computer.** Each phone makes a key pair for each app and keeps the
   private keys on that phone only: an iPhone in its Keychain for this device only (under
@@ -594,10 +598,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   public key reaches the relay, so it can't seal a message of its own, and only a sealed
   message chooses what a tap opens. On an iPhone, though, the relay can still send an
   alert in words of its own under Ovenlight's name. The extension shows one it can't open
-  quietly. One sent without `mutable-content` skips the extension, so iOS shows it as sent,
-  with its sound and any level short of critical. One marked time sensitive comes through a
-  Focus unless time-sensitive notifications are turned off for Ovenlight or for that Focus.
-  Android drops any message it can't open.
+  quietly. One sent without `mutable-content` skips the extension, so iOS shows it as
+  sent, with its sound and any level short of critical. One marked time sensitive comes
+  through a Focus unless time-sensitive notifications are turned off for Ovenlight or for
+  that Focus. Android drops any message it can't open.
 - **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
@@ -605,18 +609,18 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   it, by its random ID, the purchase that pays for it, and the push grant it carries
   (below), which tells a phone's apps apart without naming them. After a purchase, or a
   restore that finds one, the owner's phone itself sends the relay a test notification
-  request, again until one reaches the phone, with the purchase and its push address, from
-  the phone's own IP address. It also keeps, for 30 days, a hash of each address a
+  request, again until one reaches the phone, with the purchase and its push address,
+  from the phone's own IP address. It also keeps, for 30 days, a hash of each address a
   connector sent alerts to, to hold its notifications to 15 phones, with 5 more places
-  kept for the owner's sleep alerts. A guest's device can use up the 15 by registering new
-  addresses, but not the 5, and only addresses whose phones allow that app take one. An
-  address keeps its place for 30 days after its last alert, the owner's own phones
+  kept for the owner's sleep alerts. A guest's device can use up the 15 by registering
+  new addresses, but not the 5, and only addresses whose phones allow that app take one.
+  An address keeps its place for 30 days after its last alert, the owner's own phones
   included. The connector sends the owner's registrations first, and the relay frees an
   address that its push service answers is gone, or whose phone allows nothing (no
   binding, or no grant left). A phone that takes back one app's grant but still allows
-  another keeps its place. Someone holding enough real addresses, each bound at the relay,
-  can still fill the rest. Phones past the line get no alerts until a place frees, and
-  `ovenlight pilot-light` counts the alerts not delivered.
+  another keeps its place. Someone holding enough real addresses, each bound at the
+  relay, can still fill the rest. Phones past the line get no alerts until a place frees,
+  and `ovenlight pilot-light` counts the alerts not delivered.
 - **Push grants.** A token alone gets nothing through the relay: it sends to an address
   only for an app the phone there allows, by a grant derived from the phone's private key
   for that app ([protocol.md](protocol.md#push-grants)). The phone hands a computer its
@@ -681,10 +685,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   usual schedule), and when the watch ends for good (an uninstall, an update rolled back,
   or a stop with the alert no longer wanted), from the stop that ends it.
   It also learns that it sent this computer's alert, which it keeps to answer with
-  `alertedAt` until the connector sends that back, for up to 30 days. Each computer has a random ID that
-  the alert and its all-clear carry in the clear as their collapse key, so the relay and
-  Apple can tell that two messages concern the same computer, but not which computer it
-  is. Google never gets it.
+  `alertedAt` until the connector sends that back, for up to 30 days. Each computer has a
+  random ID that the alert and its all-clear carry in the clear as their collapse key, so
+  the relay and Apple can tell that two messages concern the same computer, but not which
+  computer it is. Google never gets it.
 - **Apps on the computer** notify through a server on `127.0.0.1` with a token of their
   own, which the connector puts in the environment of each app it runs. The token is
   made when the app first needs one and lasts for the connector's whole run, through the
@@ -703,9 +707,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 
 ### In the mailbox
 
-With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay, so
-their phone can open it while the computer is asleep, whether or not it takes pushes. That is app data kept for weeks
-somewhere that isn't the owner's, so it is sealed like a message.
+With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay,
+so their phone can open it while the computer is asleep, whether or not it takes pushes.
+That is app data kept for weeks somewhere that isn't the owner's, so it is sealed like a
+message.
 
 - **Sealed on the computer.** Each answer in a copy is encrypted with AES-256-GCM under a
   key of its own. The list of paths, with each answer's key and SHA-256, is sealed with
@@ -731,83 +736,83 @@ somewhere that isn't the owner's, so it is sealed like a message.
   that asked to wake a phone, beside a hash of its token, for 2 hours after its last ask.
   Another computer's copies and removals can still wait for a later wake, or until the
   phone next opens. Nothing is exposed.
-- **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
-  of that person's devices the mailbox holds a copy for, and turning copies off seals an
-  `off` record naming the person the phone reaches the app as. A phone with only a direct
-  copy (of an app the mailbox leaves out, or before its first mailbox copy) drops it when
-  Ovenlight next goes online, 30 days at most ([Keep Warm](#keep-warm)). Each record is
-  kept for 30 days, and the wake that tells a phone of it carries the record itself, so
-  the phone can act on it with no network. A wake that carries a record differs from one
-  that announces a copy, so the relay can tell that a computer revoked something on that
-  phone, and Apple or Google that the phone had something revoked, though not what or for
-  which app. A phone takes a `removed` by its sequence number alone, and an `off` naming
-  anyone but its own person however it's dated, so a computer clock set back can't keep
-  either out. An `off` for the phone's own person (copies turned off, or the app keeping
-  that person none) is refused if it was made before the copy held, so only with this
-  computer's clock set back past that copy, and the relay's time not correcting it, can
-  that person's own copy stay until the phone next reaches this computer, 30 days at most.
-  A relay that holds back an `off` and everything after it for that phone, then serves
-  the `off` later, can have it wipe a copy the phone fetched directly since. One naming
-  anyone but the phone's own person always can, and one naming that person can if the
-  relay dated its answers ahead while the `off` was made. That happens once for each
-  `off` held back, and the copy comes back at the phone's next fetch from this computer.
-  A removed guest keeps what their phone already had, at most 30 days, and can't open
-  answers made later. Answers that are equal share a chunk name across people, so a
-  removed guest can still ask the relay whether an answer their phone once held is still
-  in someone's copy, and learn when a shared page changes, though nothing new about it. A
-  relay that refuses or withholds the record can keep a removed guest's copy for those 30
-  days. While the purchase doesn't count, the relay takes no record or index, so a
-  removal made then reaches it only if the purchase counts again. Otherwise the copy goes
-  with the rest at Retention's 30 days, and the phone drops its own within 30 days
-  ([Keep Warm](#keep-warm)).
+- **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for
+  each of that person's devices the mailbox holds a copy for, and turning copies off
+  seals an `off` record naming the person the phone reaches the app as. A phone with only
+  a direct copy (of an app the mailbox leaves out, or before its first mailbox copy)
+  drops it when Ovenlight next goes online, 30 days at most ([Keep Warm](#keep-warm)).
+  Each record is kept for 30 days, and the wake that tells a phone of it carries the
+  record itself, so the phone can act on it with no network. A wake that carries a record
+  differs from one that announces a copy, so the relay can tell that a computer revoked
+  something on that phone, and Apple or Google that the phone had something revoked,
+  though not what or for which app. A phone takes a `removed` by its sequence number
+  alone, and an `off` naming anyone but its own person however it's dated, so a computer
+  clock set back can't keep either out. An `off` for the phone's own person (copies
+  turned off, or the app keeping that person none) is refused if it was made before the
+  copy held, so only with this computer's clock set back past that copy, and the relay's
+  time not correcting it, can that person's own copy stay until the phone next reaches
+  this computer, 30 days at most. A relay that holds back an `off` and everything after
+  it for that phone, then serves the `off` later, can have it wipe a copy the phone
+  fetched directly since. One naming anyone but the phone's own person always can, and
+  one naming that person can if the relay dated its answers ahead while the `off` was
+  made. That happens once for each `off` held back, and the copy comes back at the
+  phone's next fetch from this computer. A removed guest keeps what their phone already
+  had, at most 30 days, and can't open answers made later. Answers that are equal share a
+  chunk name across people, so a removed guest can still ask the relay whether an answer
+  their phone once held is still in someone's copy, and learn when a shared page changes,
+  though nothing new about it. A relay that refuses or withholds the record can keep a
+  removed guest's copy for those 30 days. While the purchase doesn't count, the relay
+  takes no record or index, so a removal made then reaches it only if the purchase counts
+  again. Otherwise the copy goes with the rest at Retention's 30 days, and the phone
+  drops its own within 30 days ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
   this computer. The relay gives a name to the first connector that writes there, so
   before the link exists the connector writes an empty starter at it, which a phone opens
-  as none. If the relay hasn't taken it about 10 seconds after the connector sends it, the
-  link goes without `sign`. The name stays this computer's until its hold ends (see
+  as none. If the relay hasn't taken it about 10 seconds after the connector sends it,
+  the link goes without `sign`. The name stays this computer's until its hold ends (see
   Retention). Once the invite closes or goes to someone else, or Keep Warm turns off, the
   connector puts an empty starter in the starter's place the next time it reaches the
-  relay. Someone who relays a link carrying the connector's `sign` can replace it with a key
-  of their own, but they can't write at its name, so that only keeps the starter away. A
-  made-up `host` gets no starter either: a phone opens a starter only for a host among
-  its tailnet peers, and a guest's tag reaches only the owner's app nodes. A guest who
-  already has another of the owner's apps gets no starter for a new one while the
-  owner's computer is off, since a phone opens a starter only for a claim that
-  registered a new node. Three cases leave a name
-  free while a phone may still look there. A link that went without `sign`, as a group
-  link always does, may point at a name the connector doesn't hold. A claim can still be
-  pending when the name's hold ends, with the owner's computer unreachable all that time.
-  And a lost mailbox ledger forgets the names of invites already closed. Someone holding
-  the link could then upload a starter signed with a key of their own: until the claim lands, the phone shows
-  their pages at the app's real address, under the owner's name. A starter copy opens no
-  other site or app on either phone (a link, `window.open` or a form to another site is
-  refused, since the phone's browser would load it over the phone's own internet), but the
-  pages can say anything. Their scripts can still send what the pages show, or what the
-  person types, to a server the forger picks: on both phones through the WebRTC gap in a
-  frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
-  WebTransport, and on Android also through DNS prefetch. That is no more than the same
-  person gets by sending their own invite in its place. The claimed app then starts in a
-  fresh data store. The phone derives the starter's name and key from the link's auth key,
-  and opens a starter only when that key signed it and it names the link's host and
-  invite, so a starter sealed again under another invite's key opens nowhere. A starter is
-  built as the person invited, and the app is asked, as them, only for the start page,
-  where it redirects, and the owner's paths without a query that the answers kept so far
-  name, in full or relative to the file they appear in, and for a script or its data also
-  relative to the page (a script the page loads, data the script fetches). It keeps those
-  that aren't pages (HTML, or of no declared type) and answer the person invited exactly
-  as they answer the owner, status and headers included. So the owner's searches and
+  relay. Someone who relays a link carrying the connector's `sign` can replace it with a
+  key of their own, but they can't write at its name, so that only keeps the starter
+  away. A made-up `host` gets no starter either: a phone opens a starter only for a host
+  among its tailnet peers, and a guest's tag reaches only the owner's app nodes. A guest
+  who already has another of the owner's apps gets no starter for a new one while the
+  owner's computer is off, since a phone opens a starter only for a claim that registered
+  a new node. Three cases leave a name free while a phone may still look there. A link
+  that went without `sign`, as a group link always does, may point at a name the
+  connector doesn't hold. A claim can still be pending when the name's hold ends, with
+  the owner's computer unreachable all that time. And a lost mailbox ledger forgets the
+  names of invites already closed. Someone holding the link could then upload a starter
+  signed with a key of their own: until the claim lands, the phone shows their pages at
+  the app's real address, under the owner's name. A starter copy opens no other site or
+  app on either phone (a link, `window.open` or a form to another site is refused, since
+  the phone's browser would load it over the phone's own internet), but the pages can say
+  anything. Their scripts can still send what the pages show, or what the person types,
+  to a server the forger picks: on both phones through the WebRTC gap in a frame's first
+  document (see [On the phone](#on-the-phone)), on iOS 26 also through WebTransport, and
+  on Android also through DNS prefetch. That is no more than the same person gets by
+  sending their own invite in its place. The claimed app then starts in a fresh data
+  store. The phone derives the starter's name and key from the link's auth key, and opens
+  a starter only when that key signed it and it names the link's host and invite, so a
+  starter sealed again under another invite's key opens nowhere. A starter is built as
+  the person invited, and the app is asked, as them, only for the start page, where it
+  redirects, and the owner's paths without a query that the answers kept so far name, in
+  full or relative to the file they appear in, and for a script or its data also relative
+  to the page (a script the page loads, data the script fetches). It keeps those that
+  aren't pages (HTML, or of no declared type) and answer the person invited exactly as
+  they answer the owner, status and headers included. So the owner's searches and
   personal pages never reach them, nor the path of any page the owner opened, nor an
   owner's path that merely answers everyone alike, such as a search in a path segment or
-  an upload's unguessable URL, unless the app's own answers to the person invited name it.
-  A leaked link opens the starter until the invite is claimed or canceled, as it can
+  an upload's unguessable URL, unless the app's own answers to the person invited name
+  it. A leaked link opens the starter until the invite is claimed or canceled, as it can
   already join, since either empties it in the same round. If an update's trial fails and
   connector 1.1.5 or earlier goes back, a claim or cancel made under that version empties
-  the starter when the update is tried again the next night, even if that trial fails too.
-  Past the invite's expiry Ovenlight no longer opens it, but other software holding the
-  link still can, until the owner's computer next reaches the relay or the name's hold
-  ends (see Retention). Once the subscription has ended, a claim or cancel no longer
+  the starter when the update is tried again the next night, even if that trial fails
+  too. Past the invite's expiry Ovenlight no longer opens it, but other software holding
+  the link still can, until the owner's computer next reaches the relay or the name's
+  hold ends (see Retention). Once the subscription has ended, a claim or cancel no longer
   empties it, and the relay keeps it as Retention says. The connector builds no starter
   for a group invite: it belongs to no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
@@ -819,8 +824,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   until the hold ends, so no one holding its link can take the name while the computer
   is away.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
-  direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
-  unlocked.
+  direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it
+  is unlocked.
 
 ## Feedback
 
@@ -1026,10 +1031,11 @@ use too.
 - It keeps each request's path, cut at 200 bytes, and never its query, which can carry
   OAuth codes and tokens.
 - With the guest records, it keeps the day each guest's device last opened each app: a
-  request from the app's own pages in Ovenlight, on screen or kept open in the background,
-  which send Fetch Metadata headers, or a WebSocket handshake. Ovenlight's own checks and
-  icon fetches are neither, and don't count, here or for [Keep Warm](#keep-warm).
-  `ovenlight guests` and People & Sharing in Ovenlight show it to you.
+  request from the app's own pages in Ovenlight, on screen or kept open in the
+  background, which send Fetch Metadata headers, or a WebSocket handshake. Ovenlight's
+  own checks and icon fetches are neither, and don't count, here or for
+  [Keep Warm](#keep-warm). `ovenlight guests` and People & Sharing in Ovenlight show it
+  to you.
 - Each node's backend log is `nodes/<slug>/backend.log` in the state directory. At 10 MB
   it moves to `backend.log.1`, replacing the one before.
 - An app the connector runs (`publish --run`) writes its output to `<slug>.log`, readable
@@ -1088,24 +1094,24 @@ use too.
 
 The installed connector updates itself ([connector.md](connector.md#update) has when, and
 how to turn it off). Only a release build started by its service (`run --service`), from
-the connector's bin folder, does. A build from source, a pre-release and an `ovenlight run`
-in a terminal never update themselves.
+the connector's bin folder, does. A build from source, a pre-release and an
+`ovenlight run` in a terminal never update themselves.
 
 ### What it trusts
 
 One thing: a signature by one of the release keys built into the binary
 (`connector/release_keys`). Not TLS, and not the download server. Whoever took over
-downloads.ovenlight.app could hold updates and pulls back, but could install only a release
-we signed as the latest, and couldn't skip the two-day wait or bring a
-pulled release back to a computer that saw the pull. An index doesn't expire, so while
-the server holds one back, `status` and `doctor` still show recent checks. The
+downloads.ovenlight.app could hold updates and pulls back, but could install only a
+release we signed as the latest, and couldn't skip the two-day wait or bring a pulled
+release back to a computer that saw the pull. An index doesn't expire, so while the
+server holds one back, `status` and `doctor` still show recent checks. The
 [verified steps](connector.md#check-a-download-first) for installing by hand check the
-same signed index, so they too take only a release once signed as the latest, though
-not that it still is: an older index, with its release, passes them too. So `status`
-shows the serial of the index your connector holds, `doctor` names it when it sends you to
-them, and the steps take no index with a lower one. They trust this
-repository's `allowed_signers`, so a change pushed to master changes what they accept:
-the connector itself trusts only the keys built into it.
+same signed index, so they too take only a release once signed as the latest, though not
+that it still is: an older index, with its release, passes them too. So `status` shows
+the serial of the index your connector holds, `doctor` names it when it sends you to
+them, and the steps take no index with a lower one. They trust this repository's
+`allowed_signers`, so a change pushed to master changes what they accept: the connector
+itself trusts only the keys built into it.
 
 The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 [install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
@@ -1159,9 +1165,9 @@ config or the state.
    SHA-256 matches the index.
 2. It takes out one file, `ovenlight-connector-<version>/ovenlight` (`ovenlight.exe` on
    Windows), by its exact name, and nothing else (but see the uninstall script below).
-3. When the update's moment comes, it fetches the index again, and goes on only if it still
-   names that release. So a computer that gets the pull at any point in the two days
-   doesn't install the pulled release.
+3. When the update's moment comes, it fetches the index again, and goes on only if it
+   still names that release. So a computer that gets the pull at any point in the two
+   days doesn't install the pulled release.
 4. It checks the state folder as a start does (with the apps' log folder), narrowing it
    first on macOS and Linux where others can only read or enter it, and the app list's
    folder as a load does. Then it runs the new binary's `version` and requires the
@@ -1181,20 +1187,20 @@ config or the state.
    again, though on Windows some stops count as a crash
    ([connector.md](connector.md#update)).
 
-Separately, only when an update swapped in the running release, and once per release, at a
-check that names it as the latest, while updates are on and no trial runs, it downloads
+Separately, only when an update swapped in the running release, and once per release, at
+a check that names it as the latest, while updates are on and no trial runs, it downloads
 that release's archive again, checked against the index in the same way, and takes out
 `ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its exact
 name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside the
-state directory, and renames it over the script there, only when that is a regular file. A
-folder without the script is left alone. A failed download is tried again at every check
-until one succeeds, and is not counted. A script that can't be written is tried again at
-the next 2 checks, 3 in all, and then the release is settled with the script as it was, so
-that archive is downloaded successfully at most 3 times. A fresh install brings its own
-script, so it downloads nothing. The
-bytes are the release's own, so the Windows script keeps its code signature, and it is the
-script you later run, as administrator on Windows. A newer release named by the index
-leaves the script to that release.
+state directory, and renames it over the script there, only when that is a regular file.
+A folder without the script is left alone. A failed download is tried again at every
+check until one succeeds, and is not counted. A script that can't be written is tried
+again at the next 2 checks, 3 in all, and then the release is settled with the script as
+it was, so that archive is downloaded successfully at most 3 times. A fresh install
+brings its own script, so it downloads nothing. The bytes are the release's own, so the
+Windows script keeps its code signature, and it is the script you later run, as
+administrator on Windows. A newer release named by the index leaves the script to that
+release.
 
 A failure before the swap leaves the running connector as it was. `ovenlight status`
 shows a failed update of the release it installs next, and `doctor` warns once one
@@ -1204,39 +1210,40 @@ release has failed three times in a row.
 That is how we try a release on our own computer before publishing it
 ([development.md](development.md#releases)). A canary index is signed in its own
 namespace, `ovenlight-canary`, by a built-in key, and can't lower `secure` or
-`reinstallBelow` either. The connector never accepts one from `latest.json`, takes one only
-over its control socket, and applies it once without keeping it as the index it holds.
+`reinstallBelow` either. The connector never accepts one from `latest.json`, takes one
+only over its control socket, and applies it once without keeping it as the index it
+holds.
 
 ### The release keys
 
-Two keys sign releases: one in a Mac's Secure Enclave, which signs only with Touch ID, and
-a backup printed on paper, kept in two places and off every computer until it signs the
-release that replaces it. Their public halves are built into the connector and listed in
-[allowed_signers](allowed_signers), and the connector trusts no other key: not our Apple
-Developer ID, and nothing fetched at update time.
+Two keys sign releases: one in a Mac's Secure Enclave, which signs only with Touch ID,
+and a backup printed on paper, kept in two places and off every computer until it signs
+the release that replaces it. Their public halves are built into the connector and listed
+in [allowed_signers](allowed_signers), and the connector trusts no other key: not our
+Apple Developer ID, and nothing fetched at update time.
 
-A release is built on one Mac from a commit on this repository's master branch, and signed
-on another. Touch ID approves a signature but doesn't show what is signed, so the signing
-script prints the commit, the index and the checksums first. It signs only a commit whose
-`connector/release_keys` lists exactly the keys that Mac keeps plus the key signing it, so
-the keys a release trusts never come from the commit alone. It keeps its own record of
-what it signed and which index went live, and checks the live index against it before
-every signature. It also builds the commit itself, which must be the last release's or one
-after it, and signs only when the building Mac's archives are that build plus signatures,
-so the files that Mac hands over can't change the code a release runs. Even so, a
-signature vouches for what is on master, for the toolchain both Macs build with and for
-both Macs, and no more. Whoever can sign a release, get code onto master, or take over
-either Mac can run code on your computer within a day (an index that raises `secure` skips
-the two-day wait), as you, beside your Tailscale API credential, and on Windows with
-administrator rights. `ovenlight update off` opts out.
+A release is built on one Mac from a commit on this repository's master branch, and
+signed on another. Touch ID approves a signature but doesn't show what is signed, so the
+signing script prints the commit, the index and the checksums first. It signs only a
+commit whose `connector/release_keys` lists exactly the keys that Mac keeps plus the key
+signing it, so the keys a release trusts never come from the commit alone. It keeps its
+own record of what it signed and which index went live, and checks the live index against
+it before every signature. It also builds the commit itself, which must be the last
+release's or one after it, and signs only when the building Mac's archives are that build
+plus signatures, so the files that Mac hands over can't change the code a release runs.
+Even so, a signature vouches for what is on master, for the toolchain both Macs build
+with and for both Macs, and no more. Whoever can sign a release, get code onto master, or
+take over either Mac can run code on your computer within a day (an index that raises
+`secure` skips the two-day wait), as you, beside your Tailscale API credential, and on
+Windows with administrator rights. `ovenlight update off` opts out.
 
 When one key is lost, the next release, signed with the other, replaces it. The signing
 script then waits six weeks, and two weeks after the last change to the index, before
 signing with only the new key. A computer that stays off, or has updates off, for four
-weeks after that release comes out can't verify the releases signed with only the new key:
-its checks fail, `doctor` warns after seven days, and it needs one install by hand. If both
-keys were lost, every computer would be in that position once we publish a release signed
-with a new key.
+weeks after that release comes out can't verify the releases signed with only the new
+key: its checks fail, `doctor` warns after seven days, and it needs one install by hand.
+If both keys were lost, every computer would be in that position once we publish a
+release signed with a new key.
 
 ### The files it keeps
 
@@ -1268,29 +1275,29 @@ never rolled back. The uninstall scripts remove all but `update.json`, `update.j
 and `updates-off`, which `--purge` deletes too.
 
 Outside the state directory, in `~/ovenlight-connector`, where the install command
-unpacks a release, `uninstall.sh.next` (`uninstall.ps1.next`) is the uninstall script while
-it is renamed into place. It holds the public release script, which other users on the
-computer may be able to read.
+unpacks a release, `uninstall.sh.next` (`uninstall.ps1.next`) is the uninstall script
+while it is renamed into place. It holds the public release script, which other users on
+the computer may be able to read.
 
 ### What it sends
 
 Only the installed service of a release checks: a build from source never contacts
 downloads.ovenlight.app. The daily check is two GETs with no cookies, query or
-identifiers. It comes at the same minute each day, picked at random when the updater first
-runs. A failed check is tried again within the hour, and a new release, or one a failed
-update went back to, checks as soon as it starts. The check runs with updates off too, so
-the connector still knows when its release has a security problem. An update fetches the
-archive, whose name and folder show this computer's system (on Linux and Windows, its
-processor type too) and the version it installs. It fetches the index again just before
-the download, unless it has just checked, and once more just before it installs. After an
-update it also fetches the archive for the uninstall script, once for a release, or up to
-3 times if the script can't be written, plus once at each check that a failed download
-repeats. Like any request, each shows
-downloads.ovenlight.app the computer's IP address. Apart from that, the connector contacts
-ovenlight.app or its subdomains only at relay.ovenlight.app, and only while a Pilot Light
-purchase is stored on it, or once more to stop the sleep alert after one is forgotten (see
-[Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing from ovenlight.app, but when
-sharing is set up it calls the Tailscale API to check your credential.
+identifiers. It comes at the same minute each day, picked at random when the updater
+first runs. A failed check is tried again within the hour, and a new release, or one a
+failed update went back to, checks as soon as it starts. The check runs with updates off
+too, so the connector still knows when its release has a security problem. An update
+fetches the archive, whose name and folder show this computer's system (on Linux and
+Windows, its processor type too) and the version it installs. It fetches the index again
+just before the download, unless it has just checked, and once more just before it
+installs. After an update it also fetches the archive for the uninstall script, once for
+a release, or up to 3 times if the script can't be written, plus once at each check that
+a failed download repeats. Like any request, each shows downloads.ovenlight.app the
+computer's IP address. Apart from that, the connector contacts ovenlight.app or its
+subdomains only at relay.ovenlight.app, and only while a Pilot Light purchase is stored
+on it, or once more to stop the sleep alert after one is forgotten (see
+[Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing from ovenlight.app, but
+when sharing is set up it calls the Tailscale API to check your credential.
 
 ## The MCP server
 
@@ -1356,22 +1363,23 @@ an image its sender chose, and any text in it is data.
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
   open, says so in Settings, and those confirmations pass.
 - A share from another app waits for the picker in one file that holds only the item's
-  title, text and link. The file stays out of backups. On iPhone it sits in a folder the app
-  and its share extension hold in common, and it's unreadable while the phone is locked. On
-  Android it sits in the app's own storage, encrypted like the app's other data and
-  unreadable after a restart until the first unlock. What takes the share runs outside the
-  lock, so it names no app and holds no node. A new share replaces the file. It's deleted when the picker
-  closes, sent or not, and otherwise the first time Ovenlight runs past 24 hours. The picker
-  shows only past the lock. Only a tap sends, and a share to someone else's app asks first,
-  since that person runs it and can read what's sent. A share goes only to the app's own
-  address (its target is checked again as it's sent), only with its computer answering, and
-  only as a load of the live page. Every way to a Keep Warm copy drops it first, and a failed
-  one isn't tried again or kept. The connector records neither a GET share's address nor the
-  page that GET's own load is redirected to for a copy, but the page a POST redirects to, a
-  later load of a redirect's target, and an address the page puts the words in can be kept
-  unless the app sends them `no-store`
-  ([building-apps.md](building-apps.md#receive-a-share)). On iPhone, the local
-  notification, when notifications are already allowed, says nothing of what was shared.
+  title, text and link. The file stays out of backups. On iPhone it sits in a folder the
+  app and its share extension hold in common, and it's unreadable while the phone is
+  locked. On Android it sits in the app's own storage, encrypted like the app's other
+  data and unreadable after a restart until the first unlock. What takes the share runs
+  outside the lock, so it names no app and holds no node. A new share replaces the file.
+  It's deleted when the picker closes, sent or not, and otherwise the first time
+  Ovenlight runs past 24 hours. The picker shows only past the lock. Only a tap sends,
+  and a share to someone else's app asks first, since that person runs it and can read
+  what's sent. A share goes only to the app's own address (its target is checked again as
+  it's sent), only with its computer answering, and only as a load of the live page.
+  Every way to a Keep Warm copy drops it first, and a failed one isn't tried again or
+  kept. The connector records neither a GET share's address nor the page that GET's own
+  load is redirected to for a copy, but the page a POST redirects to, a later load of a
+  redirect's target, and an address the page puts the words in can be kept unless the app
+  sends them `no-store` ([building-apps.md](building-apps.md#receive-a-share)). On
+  iPhone, the local notification, when notifications are already allowed, says nothing of
+  what was shared.
 - Add App takes only an address on the owner's own tailnet, and none before the owner has
   signed in, so a new app comes from the owner's own computers or from an invite. An app
   of your own goes through the owner's node only when its host is on the owner's own
@@ -1393,8 +1401,8 @@ an image its sender chose, and any text in it is data.
   to a proxy that refuses every connection, and on Android, its route is cleared). The
   closed view's app loads again through its route, at once if it's on screen. A shared
   app always goes through its owner's guest node.
-- Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in a
-  tailnet resolves only among that node's peers, never in public DNS. Any other address
+- Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in
+  a tailnet resolves only among that node's peers, never in public DNS. Any other address
   must be on the internet: the proxy refuses the phone itself, its local networks, the
   network's public address once the node has found it, other tailnets and the ranges that
   aren't globally reachable, NAT64 and IPv4-mapped forms included (on iPhone and on
@@ -1403,40 +1411,42 @@ an image its sender chose, and any text in it is data.
   phone's own network, or the router in front of it at its local address, through
   Ovenlight. Until the node has found the public address, as on a network that blocks its
   UDP, a page can reach the router at that address as it can any address on the internet.
-  On iPhone, WebKit sends a load to one of the phone's own addresses straight out, past the
-  proxy. Content rules block loopback, private and link-local IP literals (outside
+  On iPhone, WebKit sends a load to one of the phone's own addresses straight out, past
+  the proxy. Content rules block loopback, private and link-local IP literals (outside
   Tailscale's fd7a:115c:a1e0::/48), but not the phone's other addresses, so a page can
   still reach the phone itself at one of those, such as a public address, a carrier's in
   100.64.0.0/10 or another VPN's.
 - Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
   proxy: through a TURN relay a page could reach any address it names, the phone's own
   network included. On iPhone it takes WebTransport away too. On iOS 26, WebKit sends
-  WebTransport straight to the address a page names, past the proxy and the content rules,
-  so a page could reach the phone's own network and show a server of its own the phone's
-  public IP address. On iOS 27, and in Android's WebView behind a proxy, WebTransport fails
-  at once and sends nothing. A script at the start of every document removes them, in every
-  frame's page. On iPhone, WebKit runs it in a frame's first `about:blank` document only when
-  the frame is made without an address to load. On Android it doesn't run there: it strips a
-  new `about:blank` frame as it's made. So a page that sets out to can still find WebRTC in
-  a frame's first, empty document before the frame's own page loads, and on iOS 26
-  WebTransport there or in a worker it starts, and use them to reach the phone's own
-  network and show a server the phone's public IP address. No page script can close this:
-  it needs a way to run Ovenlight's script in those documents, which neither WebView offers.
-  On Android the script hides more than WebRTC, and the same gap applies: a frame's
-  first, empty document still has speech recognition and `BarcodeDetector` before its own
-  page loads. A page that sets out to can send the microphone's audio to Google's
-  recognizer (once the page may use the microphone), or run `BarcodeDetector` on Google's
-  Vision library, which reports its use. It can't register a service worker there, since
-  Ovenlight refuses every request a service worker makes, its script included. One
-  registered that way before 1.1.0 stays until the app's data is cleared or the app is
-  removed, and can keep answering the app's pages from its own cache, so the Keep Warm
-  copy doesn't show while its computer is away.
-- A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names they
-  give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops every
-  hint (with preconnects, which went through the proxy anyway, and `<a ping>` reports), and
-  iOS 27 sends none. On Android nothing can stop them: a page can show the phone's DNS
-  resolver (its network's, or its Private DNS server) names the page chooses, and the
-  server that answers for those names sees which resolver asked. Only the lookup goes outside the proxy, never a connection.
+  WebTransport straight to the address a page names, past the proxy and the content
+  rules, so a page could reach the phone's own network and show a server of its own the
+  phone's public IP address. On iOS 27, and in Android's WebView behind a proxy,
+  WebTransport fails at once and sends nothing. A script at the start of every document
+  removes them, in every frame's page. On iPhone, WebKit runs it in a frame's first
+  `about:blank` document only when the frame is made without an address to load. On
+  Android it doesn't run there: it strips a new `about:blank` frame as it's made. So a
+  page that sets out to can still find WebRTC in a frame's first, empty document before
+  the frame's own page loads, and on iOS 26 WebTransport there or in a worker it starts,
+  and use them to reach the phone's own network and show a server the phone's public IP
+  address. No page script can close this: it needs a way to run Ovenlight's script in
+  those documents, which neither WebView offers. On Android the script hides more than
+  WebRTC, and the same gap applies: a frame's first, empty document still has speech
+  recognition and `BarcodeDetector` before its own page loads. A page that sets out to
+  can send the microphone's audio to Google's recognizer (once the page may use the
+  microphone), or run `BarcodeDetector` on Google's Vision library, which reports its
+  use. It can't register a service worker there, since Ovenlight refuses every request a
+  service worker makes, its script included. One registered that way before 1.1.0 stays
+  until the app's data is cleared or the app is removed, and can keep answering the app's
+  pages from its own cache, so the Keep Warm copy doesn't show while its computer is
+  away.
+- A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names
+  they give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops
+  every hint (with preconnects, which went through the proxy anyway, and `<a ping>`
+  reports), and iOS 27 sends none. On Android nothing can stop them: a page can show the
+  phone's DNS resolver (its network's, or its Private DNS server) names the page chooses,
+  and the server that answers for those names sees which resolver asked. Only the lookup
+  goes outside the proxy, never a connection.
 - Passkeys (WebAuthn) send nothing outside the proxy. On iPhone, iOS 26 turns down every
   request before it fetches anything, since Ovenlight isn't associated with any app's
   domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
@@ -1508,9 +1518,9 @@ an image its sender chose, and any text in it is data.
   its public IP address and operating system (on iPhone, its iOS version too). Owners
   whose computers say they have Pilot Light can also match its push token, which goes
   only to computers that say so, as a modified connector can without a purchase.
-- Ovenlight builds Tailscale without its peer API server. Through it, a device of the same
-  user, which an invite's sender can arrange, could ask the phone to look up names on the
-  phone's own networks: its router, Private DNS or a company's DNS.
+- Ovenlight builds Tailscale without its peer API server. Through it, a device of the
+  same user, which an invite's sender can arrange, could ask the phone to look up names
+  on the phone's own networks: its router, Private DNS or a company's DNS.
 - On iPhone, everything Ovenlight keeps but its preferences is excluded from backups,
   iCloud's and a computer's alike: node keys, the app list, each app's web data, copies
   and the mailbox. So node keys don't come back on another phone, and an iPhone restored
@@ -1543,11 +1553,11 @@ an image its sender chose, and any text in it is data.
   Ovenlight knows, but a page can still embed another site's frames, scripts and images,
   which load unchecked. A page that navigates to another site, unless the
   address is one refused above, has it open in an ephemeral Custom Tab where the browser
-  offers one (recent Chrome does), which keeps its own Safe Browsing. Neither the site nor
-  a redirect from it sees the person's browser logins, as with the Safari view on iPhone.
-  Ovenlight's own Tailscale sign-in and Machines tabs keep the browser's normal session
-  on purpose. Where the browser has Custom Tabs but no ephemeral ones, the site's tab
-  shares that session, and with no Custom Tabs at all the site opens in the person's
+  offers one (recent Chrome does), which keeps its own Safe Browsing. Neither the site
+  nor a redirect from it sees the person's browser logins, as with the Safari view on
+  iPhone. Ovenlight's own Tailscale sign-in and Machines tabs keep the browser's normal
+  session on purpose. Where the browser has Custom Tabs but no ephemeral ones, the site's
+  tab shares that session, and with no Custom Tabs at all the site opens in the person's
   normal browser. Either way, a redirect from the site can reach Tailscale's pages signed
   in, as any site the person visits in that browser could. To avoid that, use a browser
   with ephemeral Custom Tabs, or sign out of Tailscale in the browser after connecting.
@@ -1582,9 +1592,9 @@ an image its sender chose, and any text in it is data.
   and drops a tap that passes through another app's window.
 - **Home screen shortcuts.** Add to Home screen, in an app's touch-and-hold menu, pins a
   shortcut that carries only the app's ID and opens it through the lock. Removing the app
-  disables its shortcut, which keeps its name and icon on the home screen until the person
-  removes it, since Android gives apps no way to unpin one. Ovenlight publishes no dynamic
-  shortcuts, which would list apps on its icon outside the lock.
+  disables its shortcut, which keeps its name and icon on the home screen until the
+  person removes it, since Android gives apps no way to unpin one. Ovenlight publishes no
+  dynamic shortcuts, which would list apps on its icon outside the lock.
 - **Links.** On Android 12 and later, an invite link opens Ovenlight only when the site's
   `assetlinks.json` lists the key that signed it. On Android 10 and 11, an app that isn't
   listed can still be offered in the system's chooser. The join page's Open in Ovenlight
@@ -1635,14 +1645,14 @@ an image its sender chose, and any text in it is data.
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
-  of yours, in the admin console (Machines), and with an API credential stored (`ovenlight
-  auth set`) the [sync](#revocation) forgets it within about 6 minutes; then look in `ovenlight guests` for invites and
-  guests you didn't make. Without a working API credential (check with `ovenlight auth
-  status --check`), the computer keeps sending your notifications, sleep alerts and copies
-  to the phone until you store one. A guest's: `ovenlight revoke <device ID>`, then invite
-  them again on their new phone. Either way, the phone keeps its Keep Warm copies until it
-  learns of the removal, for 30 days at most: behind the phone's own lock, and Ovenlight's
-  while it's on.
+  of yours, in the admin console (Machines), and with an API credential stored
+  (`ovenlight auth set`) the [sync](#revocation) forgets it within about 6 minutes; then
+  look in `ovenlight guests` for invites and guests you didn't make. Without a working
+  API credential (check with `ovenlight auth status --check`), the computer keeps sending
+  your notifications, sleep alerts and copies to the phone until you store one. A
+  guest's: `ovenlight revoke <device ID>`, then invite them again on their new phone.
+  Either way, the phone keeps its Keep Warm copies until it learns of the removal, for 30
+  days at most: behind the phone's own lock, and Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines). If the computer ran Tailscale signed in as you, delete
   that Tailscale device there too. Until you do, or until its key expires (with key

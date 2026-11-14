@@ -1,9 +1,9 @@
 # Apps you already run
 
 Any web app that serves plain HTTP on `127.0.0.1` can sit behind Ovenlight, including the
-ones you already self-host. Publish its port, and it opens on your phone full screen, from
-its own icon, off the public internet. This page has recipes for five apps, each tested
-with the connector's own proxy code and the app in Docker Engine on Linux.
+ones you already self-host. Publish its port, and it opens on your phone full screen,
+from its own icon, off the public internet. This page has recipes for five apps, each
+tested with the connector's own proxy code and the app in Docker Engine on Linux.
 
 | App | You sign in | Guests sign in | Tested version |
 |---|---|---|---|
@@ -26,14 +26,14 @@ with the connector's own proxy code and the app in Docker Engine on Linux.
   container running, so there's no `--run`.
 - **Give the app its address.** The connector passes the app's tailnet name as `Host`
   and sends `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. An app that
-  builds links or checks its host name needs `https://<slug>.<your-tailnet>.ts.net` as its
-  base URL. WebSockets pass through.
+  builds links or checks its host name needs `https://<slug>.<your-tailnet>.ts.net` as
+  its base URL. WebSockets pass through.
 - **Check the app's name first.** Before you run a recipe, look for a device with the
   app's name on the Tailscale admin console's
   [Machines](https://console.tailscale.com/admin/machines) page, and rename or remove it.
   Otherwise Tailscale adds a suffix, such as `paperless-1` (`ovenlight status` shows it).
-  An app set to the plain name then builds wrong links, and Paperless-ngx turns away every
-  request.
+  An app set to the plain name then builds wrong links, and Paperless-ngx turns away
+  every request.
 - **Sign in as you do now.** You open the app in Ovenlight and use its own login. Guests
   need accounts in the app too, unless it can sign them in by header (below).
 - **Share it like any app.** Make it shareable with `ovenlight publish --slug <slug>
@@ -80,8 +80,8 @@ Then publish it with `ovenlight publish --port 8123 --name "Home Assistant"`. Yo
 as usual, Ovenlight shows its icon, and the WebSocket its pages use works. Home Assistant
 has no header sign-in, so a guest needs a Home Assistant account of their own.
 
-With host networking, a bridged container couldn't reach Home Assistant. The bridged setup
-was tested on Colima.
+With host networking, a bridged container couldn't reach Home Assistant. The bridged
+setup was tested on Colima.
 
 - **Don't publish a bridged container on every address.** On Colima, a connection to the
   Mac's network address arrived from the same gateway as one from `127.0.0.1`. With that
@@ -100,10 +100,11 @@ was tested on Colima.
 
 ### On a new install
 
-On a new install with host networking, you can set Listen addresses, Trust X-Forwarded-For
-and Trusted proxies in its configuration before its first start instead. Home Assistant
-writes its default `configuration.yaml` only when there's none, so write the whole file,
-its defaults plus the `http:` block, in the folder you mount at `/config`:
+On a new install with host networking, you can set Listen addresses, Trust
+X-Forwarded-For and Trusted proxies in its configuration before its first start instead.
+Home Assistant writes its default `configuration.yaml` only when there's none, so write
+the whole file, its defaults plus the `http:` block, in the folder you mount at
+`/config`:
 
 ```yaml
 default_config:
@@ -133,15 +134,15 @@ through the SSH tunnel above, on a server without one), create the owner account
 choose Confirm. If you miss the five minutes, Home Assistant goes back to
 listening on every address and ignores the block from then on, and its onboarding is
 open to your whole network, where whoever gets there first creates the owner. Set the
-same values in Settings then, and confirm them. Home Assistant reads an `http:` block only
-on a new install's first start, or its first start after upgrading to 2026.8 or later.
-Then publish it as above.
+same values in Settings then, and confirm them. Home Assistant reads an `http:` block
+only on a new install's first start, or its first start after upgrading to 2026.8 or
+later. Then publish it as above.
 
 ## Grafana
 
 Grafana can take its user from a header, but it reads the header before it checks the
-address, so a page on your computer could change its accounts. Leave `GF_AUTH_PROXY_ENABLED`
-off and sign in with its own login. Set `GF_SERVER_ROOT_URL` to
+address, so a page on your computer could change its accounts. Leave
+`GF_AUTH_PROXY_ENABLED` off and sign in with its own login. Set `GF_SERVER_ROOT_URL` to
 `https://grafana.<your-tailnet>.ts.net/`, or the links Grafana builds point to
 `http://localhost:3000`. Publish the port on `127.0.0.1`, for example
 `-p 127.0.0.1:3000:3000`, then run `ovenlight publish --port 3000 --name "Grafana"`.
@@ -158,19 +159,19 @@ connector worked as it does in a browser.
 
 ## Open WebUI
 
-Open WebUI can sign people in from the header `WEBUI_AUTH_TRUSTED_EMAIL_HEADER` names. The
-connector sends your login as `Tailscale-User-Login`, so setting
+Open WebUI can sign people in from the header `WEBUI_AUTH_TRUSTED_EMAIL_HEADER` names.
+The connector sends your login as `Tailscale-User-Login`, so setting
 `WEBUI_AUTH_TRUSTED_EMAIL_HEADER` to `Tailscale-User-Login` would sign you in. Leave the
 variable unset: Open WebUI trusts that header under any `Host` and from any address. In
 testing, a forged header under a foreign `Host` and one from another container were both
 signed in as you.
 
-Set `WEBUI_URL` to `https://open-webui.<your-tailnet>.ts.net` instead, publish the port you
-gave it, for example `ovenlight publish --port 8081 --name "Open WebUI"`, and use its own
-login. Open WebUI reads `WEBUI_URL` only on its first start, so on an existing install,
-change WebUI URL in its admin panel's settings
-([Open WebUI's docs](https://docs.openwebui.com/reference/env-configuration/)). Signing in
-and its WebSocket both worked through the connector.
+Set `WEBUI_URL` to `https://open-webui.<your-tailnet>.ts.net` instead, publish the port
+you gave it, for example `ovenlight publish --port 8081 --name "Open WebUI"`, and use its
+own login. Open WebUI reads `WEBUI_URL` only on its first start, so on an existing
+install, change WebUI URL in its admin panel's settings
+([Open WebUI's docs](https://docs.openwebui.com/reference/env-configuration/)). Signing
+in and its WebSocket both worked through the connector.
 
 ## Signing people in by header
 
@@ -199,9 +200,9 @@ hold:
 - **No one else has an account on your computer, and you run nothing there you don't
   trust.** Anything on your computer that can open `127.0.0.1` and the app's port, such
   as another user, a script or a container with `--network host`, can send the right
-  `Host` and header and be signed in as you. In testing, a `--network host` container was.
-  The [app contract](app-contract.md#guard-requests-that-come-straight-to-the-port) has
-  the same rule.
+  `Host` and header and be signed in as you. In testing, a `--network host` container
+  was. The [app contract](app-contract.md#guard-requests-that-come-straight-to-the-port)
+  has the same rule.
 
 ### On a Mac
 
@@ -213,15 +214,15 @@ sign-in off and use each app's own login.
 
 ## Paperless-ngx
 
-This recipe is for Docker Engine 28 or later installed on Linux itself (not Docker Desktop
-for Linux), with Docker's default network settings. Its header sign-in is safe only there.
-Anywhere else, such as [on a Mac](#on-a-mac), leave out the recipe's
-`PAPERLESS_ENABLE_HTTP_REMOTE_USER` and `PAPERLESS_HTTP_REMOTE_USER_HEADER_NAME` lines and
-use Paperless's own login: set the admin's password with the command in
+This recipe is for Docker Engine 28 or later installed on Linux itself (not Docker
+Desktop for Linux), with Docker's default network settings. Its header sign-in is safe
+only there. Anywhere else, such as [on a Mac](#on-a-mac), leave out the recipe's
+`PAPERLESS_ENABLE_HTTP_REMOTE_USER` and `PAPERLESS_HTTP_REMOTE_USER_HEADER_NAME` lines
+and use Paperless's own login: set the admin's password with the command in
 [The admin password](#the-admin-password), and give each guest an account of their own.
 With header sign-in, you're signed in as Paperless's admin. A guest is signed in as a new
-user named `guest:` and their person ID, which `ovenlight guests` lists under PERSON. That
-user sees nothing until you add it to a group
+user named `guest:` and their person ID, which `ovenlight guests` lists under PERSON.
+That user sees nothing until you add it to a group
 ([Giving guests permissions](#giving-guests-permissions)).
 
 Paperless takes the header from anything that reaches it, so it gets a network shared
@@ -230,10 +231,10 @@ signed in as you, and one on another network couldn't reach its port. Neither ne
 stops a container that comes through your tailnet (the conditions above).
 
 The recipe uses two shell variables. Set `TAILNET` to your tailnet's name,
-as the Tailscale admin console's [DNS](https://console.tailscale.com/admin/dns) page shows
-it, for example `export TAILNET=tail1234.ts.net`. Set `OWNER_LOGIN` to the login you use
-for Tailscale, for example `export OWNER_LOGIN=riley@example.com`. A block run without
-them stops with a message instead of setting up the app wrong.
+as the Tailscale admin console's [DNS](https://console.tailscale.com/admin/dns) page
+shows it, for example `export TAILNET=tail1234.ts.net`. Set `OWNER_LOGIN` to the login
+you use for Tailscale, for example `export OWNER_LOGIN=riley@example.com`. A block run
+without them stops with a message instead of setting up the app wrong.
 
 ```sh
 test -n "${TAILNET:?set TAILNET first}" && test -n "${OWNER_LOGIN:?set OWNER_LOGIN first}" &&
@@ -257,18 +258,20 @@ docker run -d --name paperless --restart unless-stopped --network paperless \
 ovenlight publish --port 8000 --name "Paperless"; unset PL_SECRET PL_ADMIN_PW
 ```
 
-Publish then warns that no phone keeps a copy of Paperless's start page, because Paperless
-marks its login page `no-store`. That's expected, and Paperless needs no change.
+Publish then warns that no phone keeps a copy of Paperless's start page, because
+Paperless marks its login page `no-store`. That's expected, and Paperless needs no
+change.
 
 - `PAPERLESS_ALLOWED_HOSTS` lists the names Paperless accepts, and Paperless adds
-  `localhost` itself. Every other `Host` gets `400`, and a forged header under one created
-  no user. Under `localhost` or `127.0.0.1` a forged header was signed in, which only
-  something already on your computer can send (the third condition above). `127.0.0.1` is
-  in the list so the connector can read the home page for Ovenlight's listing.
+  `localhost` itself. Every other `Host` gets `400`, and a forged header under one
+  created no user. Under `localhost` or `127.0.0.1` a forged header was signed in, which
+  only something already on your computer can send (the third condition above).
+  `127.0.0.1` is in the list so the connector can read the home page for Ovenlight's
+  listing.
 - `PAPERLESS_USE_X_FORWARD_HOST=false` keeps that check on `Host`. With it on, Paperless
   takes the name from `X-Forwarded-Host`, which a page can send too: in testing, a forged
-  header under a foreign `Host` was then signed in as you. The connector keeps the tailnet
-  name in `Host`, so Paperless doesn't need forwarded hosts.
+  header under a foreign `Host` was then signed in as you. The connector keeps the
+  tailnet name in `Host`, so Paperless doesn't need forwarded hosts.
 - Copy `OWNER_LOGIN` exactly as Tailscale shows it. With SQLite, as here, or Postgres,
   Paperless matches the user name case for case, so a login typed in another case signs
   you in as a new user with no permissions. The way back is below. (MariaDB's default
@@ -301,15 +304,15 @@ marks its login page `no-store`. That's expected, and Paperless needs no change.
   they break the conditions above.
 
 To check that Paperless keeps the first condition, send it a made-up ID under a foreign
-`Host`, with `X-Forwarded-Host` set to its tailnet name, straight to its port. This prints
-`400`, then `False`:
+`Host`, with `X-Forwarded-Host` set to its tailnet name, straight to its port. This
+prints `400`, then `False`:
 
 ```sh
 test -n "${TAILNET:?set TAILNET first}" && curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: evil.example' -H "X-Forwarded-Host: paperless.$TAILNET" -H 'Ovenlight-User-Id: probe-check' http://127.0.0.1:8000/ && docker exec --user paperless paperless python3 manage.py shell -v 0 -c "from django.contrib.auth.models import User; print(User.objects.filter(username='probe-check').exists())"
 ```
 
-The `400` shows Paperless kept your data from a foreign page. The `False` shows it made no
-user named `probe-check`, so it didn't act on the header before answering.
+The `400` shows Paperless kept your data from a foreign page. The `False` shows it made
+no user named `probe-check`, so it didn't act on the header before answering.
 
 [Paperless-ngx's configuration docs](https://docs.paperless-ngx.com/configuration/)
 cover the rest.
