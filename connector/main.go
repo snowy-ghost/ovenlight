@@ -25,6 +25,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"tailscale.com/envknob"
 )
 
 const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
@@ -345,11 +346,22 @@ func cmdRun(args []string) error {
 var tsnetEnv = []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE",
 	"TS_CONTROL_URL", "TSNET_FORCE_LOGIN", "TS_LOG_TARGET"}
 
-// clearTSNetEnv unsets them and returns the ones that were set.
+// clearTSNetEnv unsets them and every TS_DEBUG_ knob, and returns the ones that were set.
+// tailscale.com reads most knobs once as it starts, before main, so each goes through
+// envknob.Setenv, which changes what was read too.
 func clearTSNetEnv() []string {
 	var cleared []string
 	for _, name := range tsnetEnv {
 		if _, ok := os.LookupEnv(name); ok {
+			os.Unsetenv(name)
+			cleared = append(cleared, name)
+		}
+	}
+	for _, v := range os.Environ() {
+		name, _, _ := strings.Cut(v, "=")
+		// Windows names, as envknob looks them up there, ignore case.
+		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && (knob == name || runtime.GOOS == "windows") {
+			envknob.Setenv(knob, "")
 			os.Unsetenv(name)
 			cleared = append(cleared, name)
 		}

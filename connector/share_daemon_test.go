@@ -30,6 +30,7 @@ import (
 
 	"github.com/tailscale/hujson"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 
@@ -3146,16 +3147,22 @@ func TestClearTSNetEnv(t *testing.T) {
 	t.Setenv("TS_AUTHKEY", "tskey-auth-x")
 	t.Setenv("TS_CONTROL_URL", "https://evil.example")
 	t.Setenv("TS_DISABLE_PORTMAPPER", "1")
-	if got := clearTSNetEnv(); !reflect.DeepEqual(got, []string{"TS_AUTHKEY", "TS_CONTROL_URL"}) {
+	// A debug knob tailscale.com read as it started, before the connector's main ran.
+	t.Setenv("TS_DEBUG_OVENLIGHT_TEST", "1")
+	knob := envknob.RegisterBool("TS_DEBUG_OVENLIGHT_TEST")
+	if got := clearTSNetEnv(); !reflect.DeepEqual(got, []string{"TS_AUTHKEY", "TS_CONTROL_URL", "TS_DEBUG_OVENLIGHT_TEST"}) {
 		t.Errorf("cleared %v", got)
 	}
-	for _, name := range tsnetEnv {
+	for _, name := range append(tsnetEnv, "TS_DEBUG_OVENLIGHT_TEST") {
 		if _, ok := os.LookupEnv(name); ok {
 			t.Errorf("%s still set", name)
 		}
 	}
+	if knob() {
+		t.Error("the debug knob tailscale.com read at its start is still on")
+	}
 	if os.Getenv("TS_DISABLE_PORTMAPPER") != "1" {
-		t.Error("cleared a variable that isn't a login or log knob")
+		t.Error("cleared a variable that isn't a login, log or debug knob")
 	}
 }
 
