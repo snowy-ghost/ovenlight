@@ -1,0 +1,72 @@
+# What Ovenlight keeps on an Android phone, and whether the launch sweep covers it.
+# Read by LaunchSweepTests.kt, which fails on a store it sweeps that isn't listed as swept, and by
+# android/e2e/seeded-launch.sh, which fails on a file or key the phone holds that isn't listed.
+# Each line: kind, name, then "swept" or why the sweep leaves it out.
+# A file is a path under the app's data folder, where * is one name and ** anything below.
+# A pref is a SharedPreferences file and key, where * is any end of the key.
+
+file files/Ovenlight/apps.json swept
+file files/Ovenlight/memberships.json swept
+file files/Ovenlight/dismissed-hosts.json swept
+file files/Ovenlight/icons/** images, decoded by the platform off the launch path
+file files/profileInstalled AndroidX ProfileInstaller's own mark
+file no_backup/Ovenlight/push-binding.json swept
+file no_backup/Ovenlight/push-keys.json sealed keys, opened only as a whole, never as numbers
+file no_backup/Ovenlight/mailbox.json swept
+file no_backup/Ovenlight/mailbox/** staged mailbox copies, read only by a mailbox fetch, through the copies' checks
+file no_backup/Ovenlight/copies/*/copy.json swept
+file no_backup/Ovenlight/copies/*/made swept
+file no_backup/Ovenlight/copies/** sealed bodies, opened by hash as a page asks
+file no_backup/Ovenlight/copies.refused a launch name and a count, read in runCatching
+file no_backup/Ovenlight/people/* swept
+file no_backup/tailscale/** the Go core's state, outside Ovenlight's own code
+file no_backup/Share/** a shared item, read in runCatching and dropped after a day
+file shared_prefs/settings.xml the prefs listed below
+file shared_prefs/webview.xml the prefs listed below
+file shared_prefs/** the platform's and Firebase's own
+file app_webview/** the web engine's own
+file app_textures/** the web engine's own
+file cache/** the platform's and the web engine's own, never read at launch
+file code_cache/** the platform's own
+file databases/** the platform's and Firebase's own
+
+pref settings/lockBackgroundedAt swept
+pref settings/lockAfterSeconds swept
+pref settings/lockedByHand a boolean
+pref settings/pilotLight.activeComputers swept
+pref settings/pilotLight.nodePins swept
+pref settings/pilotLight.asked written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.cardShown written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.fcmAddress written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.fcmDeleteOwed written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.newest written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.notificationsAsked written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.notifies written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.off written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.pendingOff written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playAcknowledged written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playBought written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playBoughtHere written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playBuying written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playHeardNone written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playLapsed written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playToken written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.push written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.registered written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.seen written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.testOwed written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.testSent written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/keepWarm.misses Ints that wrap without trapping, and the connector drops a negative count
+pref settings/rating.* Ints and strings compared off the launch path
+pref settings/ownTailnet* a boolean and a host name
+pref settings/owner* booleans
+pref settings/tailnetHostName a name the core is handed
+pref settings/controlURL a URL the core is handed
+pref settings/authKey a key the core is handed
+pref settings/relayURL a URL read as one
+pref settings/chromeTipClosed a boolean
+pref settings/feedbackSeenUntil a string compared as one
+pref settings/askedPermission.* booleans
+pref webview/pendingProfileDeletions profile names Ovenlight made, which the web engine reads, outside a test's reach
+pref webview/pendingCacheClears profile names Ovenlight made, which the web engine reads, outside a test's reach
+pref webview/app-* profile names Ovenlight made, which the web engine reads, outside a test's reach
