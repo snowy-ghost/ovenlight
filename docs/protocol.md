@@ -643,8 +643,10 @@ one someone shared, when its host is a `ts.net` name:
   won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one, by the phone's
-  own clock ([security.md](security.md#keep-warm)). On Android, if the key that seals
-  copies stops working, the next fetch deletes every copy and makes a new key.
+  own clock ([security.md](security.md#keep-warm)). One whose page is open as its 30 days
+  end goes when that page next comes on screen, and the app then shows what it shows with
+  no copy. On Android, if the key that seals copies stops working, the next fetch deletes
+  every copy and makes a new key.
 
 ## Pilot Light, on the phone
 
