@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"strconv"
@@ -72,6 +73,14 @@ func (d *daemon) notifyEnv(slug string) []string {
 		p.tokens[token] = slug
 	}
 	return []string{"OVENLIGHT_NOTIFY_URL=" + p.notifyURL, "OVENLIGHT_NOTIFY_TOKEN=" + token}
+}
+
+// keepTokens drops the notify token of every app not in want, so an app published again
+// under its slug gets another, whether or not its node ever started.
+func (p *pilot) keepTokens(want map[string]App) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.DeleteFunc(p.tokens, func(_, slug string) bool { _, ok := want[slug]; return !ok })
 }
 
 // tokenApp is the app a notify token belongs to.

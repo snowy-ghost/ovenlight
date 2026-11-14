@@ -399,6 +399,7 @@ func (d *daemon) reload() error {
 		log.Printf("[%s] unpublished", n.App().Slug)
 		d.background.Go(n.dropUnusedKey)
 	}
+	d.pilot.keepTokens(want)
 	// The apps' own processes start before the new nodes, whose first login can take a while.
 	d.procs.apply(cfg.Apps)
 	for _, app := range added {

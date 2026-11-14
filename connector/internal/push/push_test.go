@@ -732,6 +732,7 @@ func TestCheckProof(t *testing.T) {
 		"apple:eyJhbGciOiJFUzI1NiJ9.e30.sig": nil, "apple:junk": nil, "play:token-from-play.billing_1": nil, "web:license": nil, "play:a:b": nil,
 		"": ErrProof, "token": ErrProof, "play:": ErrProof, ":x": ErrProof, "Play:x": ErrProof, "pl4y:x": ErrProof,
 		"play:a b": ErrProof, "play:x\n": ErrProof, "apple:\tx": ErrProof, "play:x\u00a0y": ErrProof, "play:\ufeffx": ErrProof,
+		"play:x\x00y": ErrProof, "play:x\x7fy": ErrProof, "apple:x\u0080y": ErrProof, // control characters no store's proof has
 		"play:" + strings.Repeat("a", 16<<10): ErrProof,
 	} {
 		if err := CheckProof(proof); !errors.Is(err, want) {
