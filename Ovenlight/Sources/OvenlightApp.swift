@@ -124,8 +124,8 @@ final class Router: ObservableObject {
     private var pendingSince: ContinuousClock.Instant?
     static let linkWait: Duration = .seconds(60)
     /// A tapped notification's app (by host), page and the app node it's from, waiting as
-    /// `pendingName` does.
-    private var pendingPage: (host: String, path: String?, node: String?)?
+    /// `pendingName` does, but `linkWait` from the tap, and only while its app stays listed.
+    private var pendingPage: (host: String, path: String?, node: String?, tapped: ContinuousClock.Instant)?
     /// A tapped notification's app (by host), page and node while a sheet holds it (`held`).
     private var heldPage: (host: String, path: String?, node: String?)?
     private let isLocked: @MainActor () -> Bool
@@ -349,7 +349,7 @@ final class Router: ObservableObject {
         let host = Discovery.normalizedHost(host)
         let apps = self.apps()
         guard apps.contains(where: { Discovery.normalizedHost($0.host) == host }) else { return }
-        pendingPage = (host, path, node)
+        pendingPage = (host, path, node, now())
         pendingName = nil
         appsChanged(apps)
     }
@@ -366,6 +366,10 @@ final class Router: ObservableObject {
     /// True when it opens an app other than the one open.
     @discardableResult
     func appsChanged(_ apps: [WebApp]) -> Bool {
+        // A tapped notification whose app left the list opens nothing, even when it comes back.
+        func listed(_ host: String) -> Bool { apps.contains { Discovery.normalizedHost($0.host) == host } }
+        if let page = heldPage, !listed(page.host) { heldPage = nil }
+        if let page = pendingPage, !listed(page.host) || page.tapped.duration(to: now()) > Self.linkWait { pendingPage = nil }
         if !isLocked(), let page = pendingPage, let app = apps.first(where: { Discovery.normalizedHost($0.host) == page.host }) {
             pendingPage = nil
             if let url = Self.page(page.path, of: app), let node = page.node { openPage(app, url, node) }

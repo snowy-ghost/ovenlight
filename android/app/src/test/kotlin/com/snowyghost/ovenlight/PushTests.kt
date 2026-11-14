@@ -1362,6 +1362,124 @@ class PushTests {
     }
 
     /**
+     * A computer that answers the registration with the address `push: false` and the one without
+     * it `push: true` has its first change taken and the next one only after Ovenlight comes to
+     * the front again: one PUT, and Firebase deleted once and not started again, not at each turn.
+     * The test asks for the registration again after each answer, as registerAll does after each
+     * answer and each PUT. A real change still registers once more and puts the grants once.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAComputerFlippingItsAnswerRegistersAtMostOnceMore() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val relay = FakeRelay()
+        val address = FakeAddress()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, address, { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val pantry = "pantry.example.ts.net"
+        // Another computer's grant keeps the address bound while Chores' goes, and only Chores has something to send.
+        for (host in listOf(chores.host, pantry)) keys.key(host, owner = true, create = true)!!
+        push.replied(pantry, push = false, notifies = true)
+        push.replied(chores.host, push = true)
+        runCurrent()
+        push.cameToFront()
+        runCurrent()
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        assertEquals(2, relay.puts.last()["grants"]?.jsonArray?.size)
+
+        /** Registers as often as one is due, up to ten times, the computer answering `push` by whether the registration has the address: the registrations and PUTs that went. */
+        fun register(answer: (addressed: Boolean) -> Boolean): Pair<Int, Int> {
+            val before = relay.puts.size
+            var posts = 0
+            val send: Send = { request ->
+                posts++
+                val addressed = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())["to"] != null
+                FetchResponse(200, """{"push":${answer(addressed)}}""".toByteArray())
+            }
+            repeat(10) {
+                push.registerIfDue(chores) { send }
+                runCurrent()
+            }
+            return posts to relay.puts.size - before
+        }
+        val (started, deleted) = address.started to address.deleted
+        val (posts, puts) = register { !it }
+        // The change, the one it makes due, and the one each app sends as Firebase's registration goes.
+        assertEquals("registrations", 3, posts)
+        assertEquals("PUTs", 1, puts)
+        assertEquals("Firebase deleted", deleted + 1, address.deleted)
+        assertEquals("and not started again", started, address.started)
+
+        push.cameToFront()
+        runCurrent()
+        val (honestPosts, honestPuts) = register { true }
+        assertEquals("the change, then the address", 2, honestPosts)
+        assertEquals("the grant", 1, honestPuts)
+        assertEquals("Firebase started", started + 1, address.started)
+    }
+
+    /**
+     * Android only, since an iPhone's computer answers `notifies` whatever the registration says: a switch turned off and on
+     * again while its registration is on its way registers again as it is now, and the computer's answer to that is taken, though
+     * the answer before changed `push` the other way.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASwitchTurnedBackOnItsWayIsTaken() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val relay = FakeRelay()
+        val address = FakeAddress()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, address, { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val pantry = "pantry.example.ts.net"
+        for (host in listOf(chores.host, pantry)) keys.key(host, owner = true, create = true)!!
+        push.replied(pantry, push = false, notifies = true)
+        push.replied(chores.host, push = true)
+        runCurrent()
+        push.cameToFront()
+        runCurrent()
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<Unit>(Channel.UNLIMITED)
+        // An honest computer: something to send this phone while its notifications are on.
+        val send: Send = { request ->
+            val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            posted.send(body)
+            answers.receive()
+            FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray())
+        }
+        val started = address.started
+
+        push.setOn(false, chores)
+        push.registerIfDue(chores) { send }
+        assertNotNull("muted, with the address", posted.receive()["to"])
+        push.setOn(true, chores)
+        answers.send(Unit)
+        assertEquals("the switch as it is now", JsonPrimitive(true), posted.receive()["alerts"])
+        answers.send(Unit)
+        // And whatever Firebase's start and the relay's grant send after it.
+        repeat(10) {
+            runCurrent()
+            push.registerIfDue(chores) { send }
+            runCurrent()
+            if (posted.tryReceive().isSuccess) answers.send(Unit)
+        }
+        assertEquals("Firebase started again", started + 1, address.started)
+        assertEquals("the grant", 2, relay.puts.last()["grants"]?.jsonArray?.size)
+    }
+
+    /**
      * Each return to the front registers every app again at its computer's next answer, so what
      * changed there since (Pilot Light bought on another phone) reaches this phone's
      * registration in the same process, not at its next launch.
@@ -1721,7 +1839,7 @@ class PushTests {
 
     /** A registration whose clock is [clock]'s. */
     private fun pinning(
-        clock: PinClock, preferences: KeyValueStore = MemoryStore(), forgetPage: (String) -> Unit = {}, io: CoroutineDispatcher = Dispatchers.IO,
+        clock: PinClock, preferences: KeyValueStore = MemoryStore(), forgetPage: (String, Boolean) -> Unit = { _, _ -> }, io: CoroutineDispatcher = Dispatchers.IO,
         closePages: (Set<String>) -> Unit = {},
     ) = PushRegistration(
         keys, preferences, NodeManager(
@@ -2209,6 +2327,19 @@ class PushTests {
         held()
         assertEquals("dropped, at its start page once Send feedback lets it go", 1, pages.size)
         assertEquals(listOf(chores.host, chores.host), clock.wiped)
+    }
+
+    /** Android only: a tap waiting for the unlock goes as [PushRegistration.forget] drops its host, as its app leaves. */
+    @Test
+    fun testATapWaitingForTheUnlockGoesWhenItsHostIsForgotten() = runTest {
+        var locked = true
+        val router = Router(isLocked = { locked }, apps = { listOf(chores) }, now = { 0L })
+        val push = pinning(PinClock(), forgetPage = router::forgetPage)
+        router.openNotification(chores.host, "/today", "n1")
+        push.forget(chores, apps = emptyList(), send = false)
+        locked = false
+        router.appsChanged(listOf(chores))
+        assertNull(router.openApp.value)
     }
 
     /** A renewal cut short, as when its poll is cancelled during its wipe, leaves the old pin saved, so the next read renews again. */

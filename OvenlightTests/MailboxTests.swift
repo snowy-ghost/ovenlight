@@ -701,6 +701,24 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
+    /// A locked wake counts a body two entries share once against the free space a download
+    /// must leave.
+    func testStagingCountsASharedBodyOnce() async throws {
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(vectors.manifests.first { $0.kind == "copy" }).plain.utf8)) as? [String: Any])
+        var entries = try XCTUnwrap(plain["entries"] as? [[String: Any]])
+        var again = entries[0]
+        again["path"] = "/again"
+        entries.append(again)
+        plain["entries"] = entries
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"1\""], try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+        let size = Int64(try XCTUnwrap(again["size"] as? Int)), saved = DownloadPolicy.freeBytes
+        // Room for the body once, not twice.
+        DownloadPolicy.freeBytes = { DownloadPolicy.freeSpaceFloor + size * 3 / 2 }
+        defer { DownloadPolicy.freeBytes = saved }
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+    }
+
     /// The copy kept is whichever of the direct and mailbox copies was made later.
     func testAnOlderCopyDoesntReplaceANewerOne() async throws {
         try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)

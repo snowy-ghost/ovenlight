@@ -69,8 +69,8 @@ class PushRegistration(
     private val relay: String = PilotLightRelay.PRODUCTION,
     /** A session straight to the relay (PilotLightRelay.session). None reaches it by default, so a test never does. */
     private val relaySession: Send = { null },
-    /** Leaves a tapped notification for the host, not open yet, at its app's start page (Router.forgetPage). */
-    private val forgetPage: (host: String) -> Unit = {},
+    /** Leaves a tapped notification for the host, not open yet, at its app's start page, or drops it once the host is [gone] (Router.forgetPage). */
+    private val forgetPage: (host: String, gone: Boolean) -> Unit = { _, _ -> },
     /** Closes every page at the hosts, as their app node changes ([followNodes]). */
     private val closePages: (hosts: Set<String>) -> Unit = {},
 ) {
@@ -81,6 +81,14 @@ class PushRegistration(
      * another phone, say); a connector doesn't rewrite one that hasn't changed.
      */
     private val sent = ConcurrentHashMap<String, String>()
+
+    /**
+     * The registration whose reply last changed a computer's `push`: a reply to one that differs from it only by the address
+     * can't change it back until one agrees with it or Ovenlight comes to the front again, so a computer that replies to the
+     * registration with the address one way and the one without it the other can't register again, put the grants, and delete and
+     * start Firebase without end. A switch flipped meanwhile changes the registration, and its reply is taken.
+     */
+    private val changedBy = ConcurrentHashMap<String, String>()
 
     /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
     private val sending = mutableMapOf<String, Job>()
@@ -217,6 +225,7 @@ class PushRegistration(
         enabled.value = notices.enabled
         sleepShows.value = sleep()
         sent.clear()
+        changedBy.clear()
         failed = null
         refreshDue = true
         claimDue = true
@@ -350,6 +359,14 @@ class PushRegistration(
      */
     internal fun replied(host: String, push: Boolean, notifies: Boolean = false) {
         val host = Discovery.normalizedHost(host)
+        val body = sent[host].orEmpty()
+        val changer = changedBy[host]
+        val push = when {
+            push == (host in wanted) -> push.also { changedBy.remove(host) }
+            // Not changed back by a reply to the same registration with or without the address ([changedBy]).
+            changer != null && changer != body && unaddressed(changer) == unaddressed(body) -> !push
+            else -> push.also { changedBy[host] = body }
+        }
         val granted = host in wanted || host in notifying
         // A grant new to the set goes with the address once the relay holds it (see [kept]).
         if (fcmAddress != null && push != (host in wanted) && (!push || granted)) {
@@ -362,6 +379,10 @@ class PushRegistration(
         followWanted()
         if (notifies) onNotifies()
     }
+
+    /** A registration without its address and grant. */
+    private fun unaddressed(body: String): String =
+        runCatching { (json.parseToJsonElement(body) as? JsonObject)?.let { JsonObject(it - "to" - "grant").toString() } }.getOrNull() ?: body
 
     /**
      * Firebase gave a new address, or the one a start stopped waiting for while a connector
@@ -676,6 +697,7 @@ class PushRegistration(
     suspend fun forget(app: WebApp, apps: List<WebApp>, send: Boolean = true): List<Job> {
         val host = Discovery.normalizedHost(app.host)
         if (apps.any { Discovery.normalizedHost(it.host) == host }) return emptyList()
+        forgetPage(host, true)
         val through = app.membershipID
         val sends = forget(host, telling = app.hasConnector, through = through, send = send)
         // Its grant leaves the relay now, with its computer asleep or not. A Sign Out puts the set once, for all its apps.
@@ -731,7 +753,7 @@ class PushRegistration(
             wipe { withContext(io) { if (dropping || keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
             // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
             notices.removeShown(host)
-            forgetPage(host)
+            forgetPage(host, false)
             if (dropping && host in notifying) notifying = notifying - host
         }
         // The key the removed device registered is gone, and the new one is owed its removal.
@@ -889,6 +911,7 @@ class PushRegistration(
      */
     private suspend fun forget(host: String, telling: Boolean, through: String?, key: ByteArray? = null, send: Boolean = true): List<Job> {
         sent.remove(host)
+        changedBy.remove(host)
         // An app added at the host later starts with none of these, a hold its key's node left included ([NodePins]).
         misses.forget { it == host }
         if (host in nodePins) nodePins = nodePins - host

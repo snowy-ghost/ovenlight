@@ -242,6 +242,41 @@ class RouterTests {
         }
     }
 
+    /**
+     * A notification tapped while locked waits [Router.LINK_WAIT_MILLIS] from the tap, and only
+     * while its app stays listed: once its app left the list, or the wait ran out, nothing opens
+     * by itself. One held for Send feedback goes with its app too.
+     */
+    @Test
+    fun testATapWhileLockedOpensNothingOnceItsAppLeftOrItsWaitRanOut() {
+        var now = 1_000_000L
+        var locked = true
+        val pages = mutableListOf<String>()
+        val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        val router = Router(isLocked = { locked }, apps = { listOf(notes) }, openPage = { _, url, _ -> pages += url }, now = { now })
+        router.openNotification(notes.host, "/today", "n1")
+        router.closeIfGone(emptyList())
+        router.appsChanged(emptyList())
+        router.appsChanged(listOf(notes))
+        locked = false
+        router.appsChanged(listOf(notes))
+        assertNull("its app left the list", router.openApp.value)
+
+        locked = true
+        router.openNotification(notes.host, "/today", "n1")
+        now += Router.LINK_WAIT_MILLIS + 1
+        locked = false
+        router.appsChanged(listOf(notes))
+        assertNull("the wait ran out under the lock", router.openApp.value)
+
+        val held = router.notification(notes.host, "/today", "n1")
+        router.appsChanged(emptyList())
+        router.appsChanged(listOf(notes))
+        held()
+        assertNull("held, its app left the list", router.openApp.value)
+        assertEquals(emptyList<String>(), pages)
+    }
+
     /** Android only: a tap on an app's notification opens the app at its page, and one for an app not on this phone opens nothing. */
     @Test
     fun testANotificationOpensItsAppAtItsPage() {

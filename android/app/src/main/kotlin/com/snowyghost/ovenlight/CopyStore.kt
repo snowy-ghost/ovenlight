@@ -70,6 +70,12 @@ data class CopyManifest(
         const val MAX_BODY = 8L shl 20
         const val MAX_TOTAL = 64L shl 20
 
+        /**
+         * The most entries a copy may hold: the connector writes one for each path it keeps,
+         * `maxRequests` (256) and the start page, so 257, and 300 leaves a margin.
+         */
+        const val MAX_ENTRIES = 300
+
         /** A control character other than a tab: a header value holding one would split the reply it is written into. */
         private fun splitsAReply(c: Char): Boolean = c != '\t' && Character.getType(c) == Character.CONTROL.toInt()
 
@@ -85,7 +91,7 @@ data class CopyManifest(
 
         /**
          * Decodes and checks a manifest: a known version, and a copy no larger than a copy may
-         * be. An entry this build can't use (a path off the app's own origin, a status a copy
+         * be, in bytes or entries. An entry this build can't use (a path off the app's own origin, a status a copy
          * doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
          * out, and costs only itself. A manifest holding a number no double holds is none, as on
          * the iPhone, which writes its whoami again ([numbersFitDoubles]).
@@ -107,7 +113,7 @@ data class CopyManifest(
                     Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
                     person(json["whoami"]),
                 )
-            }.getOrNull()?.takeIf { it.version == VERSION } ?: return null
+            }.getOrNull()?.takeIf { it.version == VERSION && it.entries.size <= MAX_ENTRIES } ?: return null
             val paths = mutableSetOf<String>()
             val entries = manifest.entries.filter { entry ->
                 entry.path.startsWith("/") && !entry.path.startsWith("//") && entry.status in 200..399 &&
@@ -293,6 +299,12 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     private val locks = ConcurrentHashMap<UUID, Any>()
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
+
+    /** The free space where copies go, which a copy's bodies must leave as a download must ([PageDownloads.FREE_SPACE_FLOOR]). A test swaps it. */
+    var freeBytes: () -> Long = { root.apply { mkdirs() }.usableSpace }
+
+    /** Whether [bytes] more leave the floor free. */
+    fun leavesRoom(bytes: Long): Boolean = freeBytes() - bytes >= PageDownloads.FREE_SPACE_FLOOR
 
     /** How many fetches may be writing to each store (see [fetching]): no age expiry takes one meanwhile. */
     private val fetches = ConcurrentHashMap<UUID, Int>()
@@ -565,7 +577,8 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     /** Deletes the bodies [named] leaves out, once no other fetch is under way: one may have written or counted on them. */
     private fun collectLocked(storeID: UUID, named: Set<String>) {
         if ((fetches[storeID] ?: 0) > 1) return
-        directory(storeID).listFiles()?.filter { it.name !in named + COPY_FILE + MADE_FILE }?.forEach { it.delete() }
+        val kept = named + COPY_FILE + MADE_FILE
+        directory(storeID).listFiles()?.filter { it.name !in kept }?.forEach { it.delete() }
     }
 
     /**
@@ -601,7 +614,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     fun see(person: String, storeID: UUID): Boolean = locked(storeID) {
         val before = person(storeID)
         if (before == person) return false
-        runCatching { write(personFile(storeID), person.toByteArray()) }.onSuccess { persons[storeID] = person }
+        // Taken for them even when the record can't be written, as on a full disk: the copy here is another person's.
+        runCatching { write(personFile(storeID), person.toByteArray()) }
+        persons[storeID] = person
         before != null
     }
 

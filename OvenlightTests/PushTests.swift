@@ -1739,6 +1739,47 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(registration.binding?.grants, [guide])
     }
 
+    /// A computer that answers the registration with the address `notifies: false` and the one
+    /// without it `notifies: true` has its first change taken and the next one only after
+    /// Ovenlight comes to the front again: one registration more and one PUT, not a registration
+    /// and a PUT at each answer. The test asks for the registration again after each answer, as
+    /// `registerIfDue` and each relay 200 do. A real change still registers once more and puts
+    /// the grants once.
+    func testAComputerFlippingItsAnswerRegistersAtMostOnceMore() async throws {
+        let registration = try registration(), session = StubProtocol.session()
+        // Another grant keeps the address bound while Chores' goes.
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        try await bind(registration)
+        registration.registerAgain()
+        await settle(registration)
+        /// Registers as often as one is due, up to ten times, with the computer answering
+        /// `notifies` by whether the registration has the address; the registrations and PUTs that took.
+        func register(answering answer: (_ addressed: Bool) -> Bool) async throws -> (posts: Int, puts: Int) {
+            let before = puts.count
+            var posts = 0
+            while posts < 10, let (body, _) = registration.due(Self.chores) {
+                let addressed = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)["to"] != nil
+                StubProtocol.answers["/__ovenlight/push"] = (200, [:], Data(#"{"notifies":\#(answer(addressed))}"#.utf8))
+                let outcome = await PushRegistration.post(body, to: Self.chores.host, session: session)
+                posts += 1
+                registration.answered(outcome, for: Self.chores.host, body: body, misses: nil)
+                await settle(registration)
+            }
+            return (posts, puts.count - before)
+        }
+        let flipping = try await register { !$0 }
+        XCTAssertEqual(flipping.posts, 2, "registrations")
+        XCTAssertEqual(flipping.puts, 1, "PUTs")
+        XCTAssertFalse(registration.hasPilotLight(Self.chores.host), "the first change stands")
+
+        registration.registerAgain()
+        await settle(registration)
+        let honest = try await register { _ in true }
+        XCTAssertEqual(honest.posts, 2, "the change, then the address")
+        XCTAssertEqual(honest.puts, 1, "the grant")
+        XCTAssertTrue(registration.hasPilotLight(Self.chores.host))
+    }
+
     /// Sign Out takes the grants of the apps found on the owner's computers from the relay
     /// before it's done, and leaves the rest.
     func testSignOutPutsTheSmallerSet() async throws {

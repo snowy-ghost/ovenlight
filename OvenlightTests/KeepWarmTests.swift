@@ -125,6 +125,20 @@ final class CopyManifestTests: XCTestCase {
         XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
     }
 
+    /// More entries than the connector ever writes cost the whole manifest, as more bytes do.
+    func testAManifestWithMoreEntriesThanTheConnectorWritesIsRefused() throws {
+        let answers = (0..<CopyManifest.maxEntries).map { Answer(path: "/\($0)", body: "\($0)") }
+        XCTAssertEqual(CopyManifest.decode(try manifest(answers))?.entries.count, CopyManifest.maxEntries)
+        XCTAssertNil(CopyManifest.decode(try manifest(answers + [Answer(path: "/more", body: "more")])))
+    }
+
+    /// A 204 has no body to send, and a copy never keeps a 304: an entry naming a body for one is left out.
+    func testLeavesOutANoContentEntryWithABody() throws {
+        let entries = CopyManifest.decode(try manifest([Answer(path: "/", body: "x"), Answer(path: "/saved", status: 204, body: ""),
+                                                        Answer(path: "/full", status: 204, body: "y"), Answer(path: "/same", status: 304, body: "z")]))?.entries
+        XCTAssertEqual(entries?.map(\.path), ["/", "/saved"])
+    }
+
     /// A header value with a control character would split the reply it is written into: the
     /// header goes, and the rest of the copy stays. A tab is fine.
     func testDropsAHeaderWhoseValueHoldsAControlCharacter() throws {
@@ -553,6 +567,27 @@ final class CopyFetcherTests: XCTestCase {
         }
     }
 
+    /// A copy whose missing bodies would leave less free than a download must fails as any failed
+    /// fetch does, before asking for a body, and the copy here stays. One without its start page
+    /// still deletes the copy here: the room check never keeps a copy that goes.
+    func testACopyThatWouldFillTheDiskFailsAndAStartlessOneStillDeletes() async throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { DownloadPolicy.freeSpaceFloor }
+        defer { DownloadPolicy.freeBytes = saved }
+        StubProtocol.seen = []
+        try serve(recipeBox.map { var a = $0; a.body += " (new)"; return a })
+        let full = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(full, .failed)
+        XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
+        XCTAssertFalse(StubProtocol.seen.contains { $0.url?.path.hasPrefix("/__ovenlight/copy/") == true }, "a body was asked for")
+        try serve(recipeBox.filter { $0.path != "/" })
+        let startless = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(startless, .removed)
+        XCTAssertNil(store.copy(for: id))
+    }
+
     /// A fetch that fails leaves at most its own manifest's bodies beside the copy here, for its
     /// retry: those of an earlier failed fetch, of a copy since changed, go, as Mailbox.stage
     /// keeps only its own.
@@ -650,6 +685,15 @@ final class CopyResponderTests: XCTestCase {
         let turbo = r.reply(to: request("/recipes", ["sec-fetch-mode": "cors", "accept": "text/vnd.turbo-stream.html, text/html"], method: "POST"))
         XCTAssertEqual(turbo.status, 503)
         XCTAssertEqual(turbo.header("Ovenlight-Error"), "read_only")
+    }
+
+    /// A 204 or 304 has no body, so one held anyway would read as the next answer on the connection.
+    func testANoContentReplySendsNoBody() {
+        for status in [204, 304] {
+            let sent = String(decoding: HTTPReply(status: status, headers: [], body: Data("next".utf8)).encoded(head: false), as: UTF8.self)
+            XCTAssertTrue(sent.hasSuffix("\r\n\r\n"), "\(status)")
+            XCTAssertFalse(sent.contains("Content-Length"), "\(status)")
+        }
     }
 
     func testWhoamiSaysItIsACopy() throws {
@@ -765,37 +809,55 @@ final class CopyCertificateTests: XCTestCase {
         }
     }
 
-    /// A key and certificate left by an open that ended before deleting them go with the next.
-    func testAKeyAndCertificateLeftInTheKeychainGoWithTheNextIdentity() throws {
-        let key = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
-        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, try CopyCertificate.identity(for: appHost).certificate as CFData))
-        let left: [(CFString, Any)] = [(kSecClassKey, key), (kSecClassCertificate, certificate)]
-        defer { left.forEach { SecItemDelete([kSecClass: $0.0, kSecAttrLabel: "left"] as CFDictionary) } }
-        for (kind, value) in left {
-            XCTAssertEqual(SecItemAdd([kSecClass: kind, kSecValueRef: value, kSecAttrLabel: "left"] as CFDictionary, nil), errSecSuccess)
-        }
-        _ = try CopyCertificate.identity(for: appHost)
-        for (kind, _) in left {
-            XCTAssertEqual(SecItemCopyMatching([kSecClass: kind, kSecAttrLabel: "left"] as CFDictionary, nil), errSecItemNotFound, "\(kind)")
+    /// A new certificate, deleted from the Keychain at once, for a test to add as a leftover.
+    private func certificate() throws -> SecCertificate {
+        try XCTUnwrap(SecCertificateCreateWithData(nil, try CopyCertificate.identity(for: appHost).certificate as CFData))
+    }
+
+    /// Adds `items` to the Keychain until the test ends.
+    private func add(_ items: [[CFString: Any]]) {
+        for item in items {
+            XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
+            addTeardownBlock { SecItemDelete(item as CFDictionary) }
         }
     }
 
-    /// The launch sweep takes a key and certificate an open left, and leaves the push keys.
+    /// A key and certificate left by an open that ended before deleting them go with the next,
+    /// and only they: another key stays.
+    func testAKeyAndCertificateLeftInTheKeychainGoWithTheNextIdentity() throws {
+        let left: [[CFString: Any]] = [[kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrLabel: CopyCertificate.label],
+                                       [kSecClass: kSecClassCertificate, kSecValueRef: try certificate(), kSecAttrLabel: CopyCertificate.label]]
+        let other: [CFString: Any] = [kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrLabel: "another"]
+        add(left + [other])
+        _ = try CopyCertificate.identity(for: appHost)
+        for item in left {
+            XCTAssertEqual(SecItemCopyMatching(item as CFDictionary, nil), errSecItemNotFound, "\(item[kSecClass]!)")
+        }
+        XCTAssertEqual(SecItemCopyMatching(other as CFDictionary, nil), errSecSuccess, "another key went")
+    }
+
+    /// The launch sweep takes a key and certificate an open left, and those earlier builds left
+    /// under a UUID, or under the issuer and host with a tagged key. It leaves another key, and
+    /// the push keys.
     func testTheLaunchSweepTakesOnlyALeftoverKeyAndCertificate() throws {
         let host = "swept.tailabc123.ts.net"
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         defer { PushKeys.delete(host: host) }
-        let key = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
-        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, try CopyCertificate.identity(for: appHost).certificate as CFData))
-        let left: [(CFString, Any)] = [(kSecClassKey, key), (kSecClassCertificate, certificate)]
-        defer { left.forEach { SecItemDelete([kSecClass: $0.0, kSecAttrLabel: "left"] as CFDictionary) } }
-        for (kind, value) in left {
-            XCTAssertEqual(SecItemAdd([kSecClass: kind, kSecValueRef: value, kSecAttrLabel: "left"] as CFDictionary, nil), errSecSuccess)
-        }
+        let left: [[CFString: Any]] = [
+            [kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrLabel: CopyCertificate.label],
+            [kSecClass: kSecClassCertificate, kSecValueRef: try certificate(), kSecAttrLabel: CopyCertificate.label],
+            [kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrLabel: UUID().uuidString],
+            [kSecClass: kSecClassCertificate, kSecValueRef: try certificate(), kSecAttrLabel: UUID().uuidString],
+            [kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrApplicationTag: Data("com.snowyghost.ovenlight.keep-warm".utf8)],
+            [kSecClass: kSecClassCertificate, kSecValueRef: try certificate(), kSecAttrLabel: "Ovenlight Keep Warm \(appHost)"],
+        ]
+        let other: [CFString: Any] = [kSecClass: kSecClassKey, kSecValueRef: try key(), kSecAttrLabel: "another"]
+        add(left + [other])
         CopyCertificate.sweepLeftovers()
-        for (kind, _) in left {
-            XCTAssertEqual(SecItemCopyMatching([kSecClass: kind, kSecAttrLabel: "left"] as CFDictionary, nil), errSecItemNotFound, "\(kind)")
+        for (n, item) in left.enumerated() {
+            XCTAssertEqual(SecItemCopyMatching(item as CFDictionary, nil), errSecItemNotFound, "leftover \(n)")
         }
+        XCTAssertEqual(SecItemCopyMatching(other as CFDictionary, nil), errSecSuccess, "another key went")
         XCTAssertTrue(try XCTUnwrap(PushKeys.all()).contains { $0.account == PushKeys.account(host) }, "a push key swept")
     }
 

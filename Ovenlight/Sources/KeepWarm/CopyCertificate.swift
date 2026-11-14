@@ -6,6 +6,8 @@ import Security
 /// while it shows the copy (see `KeepWarmTrust`).
 enum CopyCertificate {
     static let issuer = "Ovenlight Keep Warm"
+    /// What a copy's key and certificate are labelled in the Keychain, and all the sweep deletes.
+    static let label = issuer
 
     enum Failure: Error {
         case keychain(OSStatus)
@@ -17,14 +19,28 @@ enum CopyCertificate {
     /// Held while the Keychain holds a key and certificate, so one open doesn't sweep another's.
     private static let keychain = NSLock()
 
-    /// Deletes every key and certificate in the Keychain. Ovenlight keeps no other key or
-    /// certificate there, so any it finds were left by an open ended before it could delete
-    /// them, and they name the host. Run at launch as well as before each identity is made.
-    static func sweepLeftovers() { keychain.withLock(deleteAll) }
+    /// Deletes the key and certificate an open ended before it could delete them left, which
+    /// name the host, and those earlier builds left: labelled by a UUID, or by the issuer and
+    /// host with a tagged key. Run at launch, so the first launch of this build takes the older
+    /// ones once, and finds none after.
+    static func sweepLeftovers() {
+        keychain.withLock {
+            deleteAll()
+            SecItemDelete([kSecClass: kSecClassKey, kSecAttrApplicationTag: Data("com.snowyghost.ovenlight.keep-warm".utf8)] as CFDictionary)
+            for kind in [kSecClassKey, kSecClassCertificate] {
+                var found: CFTypeRef?
+                guard SecItemCopyMatching([kSecClass: kind, kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true] as CFDictionary, &found) == errSecSuccess else { continue }
+                for case let name? in (found as? [[CFString: Any]] ?? []).map({ $0[kSecAttrLabel] as? String })
+                where UUID(uuidString: name) != nil || name.hasPrefix(issuer + " ") {
+                    SecItemDelete([kSecClass: kind, kSecAttrLabel: name] as CFDictionary)
+                }
+            }
+        }
+    }
 
-    /// With `keychain` held.
+    /// Deletes the copy's key and certificate, by `label`. Run before each identity is made too. With `keychain` held.
     private static func deleteAll() {
-        for kind in [kSecClassKey, kSecClassCertificate] { SecItemDelete([kSecClass: kind] as CFDictionary) }
+        for kind in [kSecClassKey, kSecClassCertificate] { SecItemDelete([kSecClass: kind, kSecAttrLabel: label] as CFDictionary) }
     }
 
     /// A new certificate for `host`, with a new key, and the identity to serve it with. The
@@ -43,7 +59,6 @@ enum CopyCertificate {
             return signature
         }
         guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else { throw Failure.identity }
-        let label = UUID().uuidString
         let items: [[CFString: Any]] = [[kSecClass: kSecClassKey, kSecAttrLabel: label], [kSecClass: kSecClassCertificate, kSecAttrLabel: label]]
         return try keychain.withLock {
             deleteAll()

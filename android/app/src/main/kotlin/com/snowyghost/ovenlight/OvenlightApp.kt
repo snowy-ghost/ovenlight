@@ -682,7 +682,7 @@ class Router(
      */
     private var pending: ((WebApp) -> Boolean)? = null
 
-    /** The page a tapped notification names, by host and the app node it's from, for the app [pending] waits for. */
+    /** A tapped notification's host and the page it names from its app node, for the app [pending] waits for: it waits [LINK_WAIT_MILLIS] from the tap, and only while its app stays listed. */
     private var pendingPage: TappedPage? = null
 
     /** A tapped notification's app and page while Send feedback holds it back ([notification]). */
@@ -841,6 +841,13 @@ class Router(
 
     /** Also called on unlock, for an app a link asked for while locked. */
     fun appsChanged(apps: List<WebApp>) {
+        // A tapped notification whose app left the list opens nothing, even when it comes back.
+        fun listed(host: String) = apps.any { Discovery.normalizedHost(it.host) == host }
+        if (heldPage?.let { listed(it.host) } == false) heldPage = null
+        if (pendingPage?.let { listed(it.host) } == false) {
+            pending = null
+            pendingPage = null
+        }
         if (isLocked() || !webViewReady()) return
         val wanted = pending ?: return
         val since = waitingSince ?: now().also { waitingSince = it }
@@ -862,11 +869,18 @@ class Router(
         return { heldPage?.let { heldPage = null; openNotification(it.host, it.path, it.node) } }
     }
 
-    /** The key of [host] was renewed or went: a tapped notification for it, not open yet, opens at its app's start page. */
-    fun forgetPage(host: String) {
+    /**
+     * The key of [host] was renewed or went: a tapped notification for it, not open yet, opens at its app's start page. With
+     * [gone], its app forgotten, it opens nothing.
+     */
+    fun forgetPage(host: String, gone: Boolean) {
         val host = Discovery.normalizedHost(host)
-        if (heldPage?.host == host) heldPage = TappedPage(host, null, null)
-        if (pendingPage?.host == host) pendingPage = null
+        val left = TappedPage(host, null, null).takeUnless { gone }
+        if (heldPage?.host == host) heldPage = left
+        if (pendingPage?.host == host) {
+            pendingPage = left
+            if (gone) pending = null
+        }
     }
 
     /** A tapped notification: its app, at the page it names from the app node [node], once Ovenlight is unlocked. */
@@ -875,8 +889,8 @@ class Router(
         val apps = this.apps()
         if (apps.none { Discovery.normalizedHost(it.host) == host }) return
         pending = { Discovery.normalizedHost(it.host) == host }
-        pendingPage = if (path != null && node != null) TappedPage(host, path, node) else null
-        waitingSince = null
+        pendingPage = TappedPage(host, path, node)
+        waitingSince = now()
         appsChanged(apps)
     }
 

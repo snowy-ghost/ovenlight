@@ -38,6 +38,8 @@ testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
 testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android's proxy refuses plain HTTP (405, TestOnlyAConnectIsChallenged)
 testParsesARequestHead                          # iPhone only: WebView hands a copy its requests parsed, and Android has no HTTP parser
+testANoContentReplySendsNoBody                  # iPhone only: Android hands WebView each answer and writes no reply bytes
+testLeavesOutANoContentEntryWithABody           # iPhone only, as above: the connector never writes a body for a 204 and keeps no 304
 testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing # iPhone only: UserDefaults can read empty at a prewarmed launch, and Android's binding is one sealed file whose read failure is its own result (testARecordThatWontOpenSendsNothing)
 testABindingWhoseDefaultsWereLostIsTrustedAgainInFront # iPhone only: the binding's defaults flag beside its Keychain item, and Android's binding is one sealed file with no flag to lose
 testABindingThatWontReadNowIsKeptAndClaimsNothing # iPhone only: the Keychain's status split, which Android's sealed binding file covers in testARecordThatWontOpenSendsNothing's binding phase

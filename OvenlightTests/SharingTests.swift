@@ -3623,6 +3623,38 @@ final class RouterTests: XCTestCase {
         XCTAssertNil(router.openApp)
     }
 
+    /// A notification tapped while locked waits `linkWait` from the tap, and only while its app
+    /// stays listed: once its app left the list, or the wait ran out, nothing opens by itself.
+    /// One held behind a sheet goes with its app too.
+    func testATapWhileLockedOpensNothingOnceItsAppLeftOrItsWaitRanOut() {
+        var now = ContinuousClock.now, locked = true, pages: [URL] = []
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.com/")!)
+        defer { WebViewPool.shared.discard(notes.id) }
+        let router = Router(isLocked: { locked }, apps: { [notes] }, now: { now }, openPage: { _, url, _ in pages.append(url) })
+        router.openNotification(host: notes.host, path: "/today", node: "n1")
+        router.appsChanged([])
+        router.appsChanged([notes])
+        locked = false
+        router.appsChanged([notes])
+        XCTAssertNil(router.openApp, "its app left the list")
+
+        locked = true
+        router.openNotification(host: notes.host, path: "/today", node: "n1")
+        now += Router.linkWait + .seconds(1)
+        locked = false
+        router.appsChanged([notes])
+        XCTAssertNil(router.openApp, "the wait ran out under the lock")
+
+        let feedback = UUID()
+        router.hold(feedback, true)
+        router.openNotification(host: notes.host, path: "/today", node: "n1")
+        router.appsChanged([])
+        router.appsChanged([notes])
+        router.hold(feedback, false)
+        XCTAssertNil(router.openApp, "held, its app left the list")
+        XCTAssertEqual(pages, [])
+    }
+
     func testOpeningAnAppFromASheetWaitsForItToClose() {
         let router = Router()
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)

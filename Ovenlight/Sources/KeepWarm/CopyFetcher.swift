@@ -49,8 +49,10 @@ enum CopyFetcher {
     }
 
     /// Fetches each of a copy's bodies, `parallel` at a time, and starts no more once one
-    /// fails. True when every one was fetched. The mailbox's bodies come so too.
+    /// fails. True when every one was fetched. None is fetched when together they'd leave less
+    /// free than a download must. The mailbox's bodies come so too.
     static func fetchBodies(_ bodies: [String: Int], _ fetch: @escaping @Sendable (_ hash: String, _ size: Int) async -> Bool) async -> Bool {
+        guard bodies.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(bodies.values.reduce(0, +))) else { return false }
         var missing = bodies.makeIterator()
         return await withTaskGroup(of: Bool.self) { group in
             func next() -> Bool {

@@ -370,7 +370,7 @@ class Mailbox(
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
         store.collect(storeID, copy)
-        return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
+        return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }, store) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 
     private suspend fun bringBody(hash: String, size: Long, entry: MailboxManifest.Entry, storeID: UUID, fetch: BodyFetch): Boolean {
@@ -389,6 +389,10 @@ class Mailbox(
         val folder = stagingFolder(storeID)
         val missing = copy.entries.filter { !store.hasBody(it.body, storeID) }
         if (!missing.all { it.body in sealedBodies }) return false
+        // Each body once, at its largest, as bring counts them, and none an earlier try staged.
+        val unstaged = missing.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
+            .filterKeys { !File(folder, sealedBodies.getValue(it).chunk).exists() }
+        if (unstaged.isNotEmpty() && !store.leavesRoom(unstaged.values.sum())) return false
         val wanted = missing.mapNotNull { sealedBodies[it.body]?.chunk }.toSet()
         return try {
             // First, since it marks the staging complete.

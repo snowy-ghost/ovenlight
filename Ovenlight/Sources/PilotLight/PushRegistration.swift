@@ -103,6 +103,11 @@ final class PushRegistration: NSObject, ObservableObject {
     /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
     /// connector doesn't rewrite one that hasn't changed.
     private var sent: [String: Data] = [:]
+    /// The registration whose answer last changed a computer's `notifies`: an answer to another
+    /// one can't change it back until one agrees with it or Ovenlight comes to the front again,
+    /// so a computer that answers the registration with the address one way and the one without
+    /// it the other can't register and put the grants again without end.
+    private var changedBy: [String: Data] = [:]
     /// A claim may go from a look (`due`), as once after each launch, return to the front, new
     /// token and binding the relay dropped.
     private var claimDue = true
@@ -239,6 +244,7 @@ final class PushRegistration: NSObject, ObservableObject {
     func registerAgain() {
         takeOwedKeys()
         sent = [:]
+        changedBy = [:]
         claimDue = true
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
@@ -265,7 +271,10 @@ final class PushRegistration: NSObject, ObservableObject {
         // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
         removeShown(of: host)
         router?.forgetPage(of: host)
-        if dropping { remember(notifies: notifies.subtracting([host])) }
+        if dropping {
+            changedBy[host] = nil
+            remember(notifies: notifies.subtracting([host]))
+        }
         syncRelay()
     }
 
@@ -468,6 +477,7 @@ final class PushRegistration: NSObject, ObservableObject {
     private func forget(host: String, telling: Bool, through membershipID: String?, now: Bool = true) {
         let host = PushKeys.normalized(host)
         sent[host] = nil
+        changedBy[host] = nil
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
         // Nor a hold its key's node left (`NodePins`), which would drop a key made later at once.
@@ -633,11 +643,17 @@ final class PushRegistration: NSObject, ObservableObject {
             sent[host] = body
             if !registered.contains(host) { registered.insert(host) }
             if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
-            remember(notifies: on ? notifies.union([host]) : notifies.subtracting([host]))
+            if on == notifies.contains(host) {
+                changedBy[host] = nil
+            } else if (changedBy[host] ?? body) == body {
+                changedBy[host] = body
+                remember(notifies: on ? notifies.union([host]) : notifies.subtracting([host]))
+            }
         case .unsupported:
             // A connector without Pilot Light: asked again at the next look. Copies missed
             // meanwhile aren't owed to the one that comes with the update.
             CopyMisses(defaults: defaults).forget { $0 == host }
+            changedBy[host] = nil
             remember(notifies: notifies.subtracting([host]))
         case .refused(let status, _):
             log.info("notifications: \(host, privacy: .private(mask: .hash)) refused the registration with \(status)")
