@@ -367,6 +367,26 @@ func (sh *sharing) guestFor(deviceID, app string) *Guest {
 	return nil
 }
 
+// removedAt is when the device's latest guest record for the app was removed, zero if it
+// has none or one is active.
+func (sh *sharing) removedAt(deviceID, app string) time.Time {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	var last time.Time
+	for _, g := range sh.st.Guests {
+		if g.DeviceID != deviceID || g.App != app {
+			continue
+		}
+		if g.Active() {
+			return time.Time{}
+		}
+		if g.RemovedAt.After(last) {
+			last = *g.RemovedAt
+		}
+	}
+	return last
+}
+
 // ---------- pure state changes (unit-tested) ----------
 
 func hashKey(key string) string {

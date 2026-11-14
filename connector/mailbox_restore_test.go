@@ -197,6 +197,93 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		r.live(time.Hour)
 		r.samHolds(from)
 	})
+	t.Run("the registry isn't restored", func(t *testing.T) {
+		// Sam's tablet has no registration, as after a push.json lost before the backup, and
+		// the restored ledger holds Sam's copy there, not the removal. A phone with no
+		// registration loses its copy from the relay, but not while it's a guest's in doubt:
+		// that would take the removal with it.
+		r := restoreScene(t, false, "push.json")
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
+	t.Run("the restored ledger's times are a month old", func(t *testing.T) {
+		// What the phone holds may have come up to the removal, long after what the restored
+		// ledger says it was last sent or came to owe, so neither drops the slot by age
+		// while Sam is in doubt.
+		for _, tc := range []struct {
+			name  string
+			leave string
+			age   func(slot *mailbox.Slot, at time.Time)
+		}{
+			{"last sent", "push.json", func(slot *mailbox.Slot, at time.Time) { slot.Sent = at }},
+			{"owed an off", "", func(slot *mailbox.Slot, at time.Time) {
+				slot.Kind, slot.Sum, slot.Owed = mailbox.KindOff, "", at
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := restoreScene(t, false, tc.leave)
+				key := slotOf(t, r.sam.device)
+				if err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+					slot := f.Slots[key]
+					tc.age(&slot, r.clock.now().Add(-31*24*time.Hour))
+					f.Slots[key] = slot
+				}); err != nil {
+					t.Fatal(err)
+				}
+				from := r.requests()
+				r.live(time.Hour)
+				if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved && kind != mailbox.KindOff {
+					t.Errorf("Sam's slot holds %q", kind)
+				}
+				if n := r.pushedTo(r.sam, from); n > 0 && tc.leave != "" {
+					t.Errorf("Sam's tablet was sent %d pushes", n)
+				}
+			})
+		}
+	})
+	t.Run("the owner removes Sam again before a month-old owed off lands", func(t *testing.T) {
+		// The restore step the docs give. What Sam's tablet holds may have come up to the
+		// first removal, so the second's month starts at it, not at the restored ledger's.
+		r := restoreScene(t, false)
+		key := slotOf(t, r.sam.device)
+		if err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+			slot := f.Slots[key]
+			slot.Kind, slot.Sum, slot.Owed = mailbox.KindOff, "", r.clock.now().Add(-31*24*time.Hour)
+			f.Slots[key] = slot
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.refusePut(func(name string, _ []byte) *push.Error {
+			if name == key {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+			}
+			return nil
+		})
+		r.remove(r.d.sh.guestFor(samDev.DeviceID, "coach").Person)
+		r.removalsOnTheClock()
+		from := r.requests()
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
+	t.Run("the ledger is lost after the restore", func(t *testing.T) {
+		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
+		// list ends Sam's record, as with an expired credential. The rebuild's index, which
+		// names only what landed since, names Sam's slot all the same: a guest in doubt's
+		// slot is neither written nor dropped, so the removal stays for Sam's tablet.
+		r := restoreScene(t, false)
+		r.loseLedger()
+		from := r.requests()
+		r.send("coach", kimDev, http.MethodGet, "/", "")
+		r.live(25 * time.Hour) // past the rebuild's day
+		if indexes(r.scene, from) == 0 {
+			t.Fatal("no index went")
+		}
+		r.samHolds(from)
+		if !r.current(r.owner) || !r.current(r.kim) {
+			t.Errorf("Alex's copy %q, Kim's %q", r.start(r.owner), r.start(r.kim))
+		}
+	})
 	t.Run("no list read", func(t *testing.T) {
 		r := restoreScene(t, false)
 		from := r.requests()
@@ -352,6 +439,167 @@ func TestMailboxRestoredStateSendsACanceledInviteNoStarter(t *testing.T) {
 				t.Errorf("after the first list, Lee's starter on the relay: %v", got)
 			}
 		})
+	}
+}
+
+// removalsOnTheClock puts the guest records' removal times, which a removal takes from the
+// wall clock, on the scene's clock.
+func (s *scene) removalsOnTheClock() {
+	now := s.clock.now()
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	for i := range s.d.sh.st.Guests {
+		if g := &s.d.sh.st.Guests[i]; g.RemovedAt != nil && g.RemovedAt.After(now) {
+			g.RemovedAt = &now
+		}
+	}
+}
+
+// indexes is how many indexes went since request from.
+func indexes(s *scene, from int) int {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	n := 0
+	for _, c := range s.relay.requests[from:] {
+		if c.Path == "/v1/box/index" {
+			n++
+		}
+	}
+	return n
+}
+
+// A ledger that starts over at a start, before the tailnet vouches for a guest's device,
+// neither writes nor drops that guest's slot: the relay keeps their copy, bodies and all,
+// until the vouch, and the copy is rewritten after it. A guest in doubt whose slot the
+// relay holds nothing under is named all the same, which neither fails the index nor puts
+// the slot in the ledger.
+func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.converged()
+	kimSlot, samSlot := slotOf(t, kim.device), slotOf(t, sam.device)
+	s.relay.mu.Lock()
+	delete(s.relay.box, samSlot) // lost on the relay's side
+	s.relay.mu.Unlock()
+	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	puts := s.putsTo(kimSlot)
+	s.live(2 * time.Minute)
+	if !s.current(owner) || !s.current(kim) || s.putsTo(kimSlot) != puts {
+		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q, %d puts to Kim's slot", s.start(owner), s.start(kim), s.putsTo(kimSlot)-puts)
+	}
+
+	// Kim's request is the tailnet's word for Kim's phone, not Sam's.
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	from := s.requests()
+	s.live(25 * time.Hour) // past the rebuild's day
+	if !s.current(kim) || s.putsTo(kimSlot) == puts {
+		t.Errorf("after the vouch: Kim's copy %q, %d puts to Kim's slot", s.start(kim), s.putsTo(kimSlot)-puts)
+	}
+	rec := s.d.pilot.box.ledger.Read()
+	if rec.Rebuilding != nil || indexes(s, from) == 0 {
+		t.Fatalf("the rebuild didn't end: %+v, %d indexes", rec.Rebuilding, indexes(s, from))
+	}
+	s.d.pilot.box.mu.Lock()
+	indexed := slices.Contains(s.d.pilot.box.indexed, samSlot)
+	s.d.pilot.box.mu.Unlock()
+	if _, ok := rec.Slots[samSlot]; ok || !indexed || s.relay.object(samSlot) != nil {
+		t.Errorf("Sam's slot: in the ledger %v, named by the last index %v, on the relay %v", ok, indexed, s.relay.object(samSlot) != nil)
+	}
+}
+
+// A guest's phone with no registration loses its copy from the relay, but only once the
+// tailnet vouches for its device since the start: until then its slot is kept as it is,
+// bodies and all.
+func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "c3", true)
+	s.converged()
+	held := s.start(kim)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != kimDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	s.write("coach") // Alex's copy builds before the vouch, which asks again what Kim's slot wants
+	s.live(2 * time.Minute)
+	if !s.current(owner) || s.start(kim) != held {
+		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q", s.start(owner), s.start(kim))
+	}
+
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	s.live(time.Hour)
+	key := slotOf(t, kim.device)
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; s.relay.object(key) != nil || slot.Kind != "" || slot.As == "" {
+		t.Errorf("after the vouch Kim's slot isn't unnamed: on the relay %v, %+v", s.relay.object(key) != nil, slot)
+	}
+}
+
+// A removed guest's slot leaves the mailbox a month after the removal, however often the
+// connector starts again since, each start leaving the guest's device in doubt.
+func TestMailboxARemovedGuestsSlotAgesOutAcrossStarts(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.converged()
+	s.remove(sam)
+	s.removalsOnTheClock()
+	s.round(mailboxPace)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("after the removal Sam's slot holds %q", got)
+	}
+	for range 3 {
+		s.startUnlisted()
+		s.live(20 * 24 * time.Hour)
+	}
+	key := slotOf(t, tablet.device)
+	if slot, ok := s.d.pilot.box.ledger.Read().Slots[key]; ok || s.relay.object(key) != nil {
+		t.Errorf("60 days after the removal: in the ledger %v (%+v), on the relay %v", ok, slot, s.relay.object(key) != nil)
+	}
+}
+
+// A person's phones get off together, their phone in doubt included: the round whose build
+// finds the app keeps them no copy owes it at the slot it holds too.
+func TestMailboxAHeldSlotTakesItsPersonsOff(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	kim := s.guest("coach", "Kim", kimDev)
+	tab := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKimTab", DeviceName: "kim-ipad"}
+	res, err := s.d.createInvite(guestRef{Person: kim}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, tab, link.Key, app); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
+	}
+	phone := s.phone("coach", kimDev, "Kim", "c3", true)
+	tablet := s.phone("coach", tab, "Kim", "d4", true)
+	s.converged()
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != tab.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.startUnlisted()
+	s.send("coach", kimDev, http.MethodGet, "/", "") // the tablet stays in doubt
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Kim"
+	a.mu.Unlock()
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	if got, held := s.manifest(phone).Kind, s.manifest(tablet).Kind; got != mailbox.KindOff || held != mailbox.KindOff {
+		t.Errorf("after the start page was refused: the phone's slot holds %q, the tablet's %q", got, held)
 	}
 }
 

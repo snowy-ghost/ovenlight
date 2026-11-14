@@ -45,7 +45,9 @@ type Record struct {
 	// than the relay holds: the relay's copies name bodies an index would delete, so none
 	// goes until each slot that should hold a copy has landed one since, or until a day
 	// after. That index names only the copies and starters that landed, so the relay drops
-	// the rest whole, and they go again after it.
+	// the rest whole, and they go again after it. A guest's phone the tailnet hasn't vouched
+	// for since the start keeps its slot all the same, as it may hold a removal, so a copy
+	// there keeps its manifest without the bodies the ledger doesn't know.
 	Rebuilding *Rebuild `json:"rebuilding,omitempty"`
 }
 
