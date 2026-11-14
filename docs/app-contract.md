@@ -413,8 +413,11 @@ Google's push service reads none of it ([security.md](security.md#pilot-light)).
 - **From anything else:** `ovenlight notify <slug> --to <person> --title <text>`
   ([connector.md](connector.md#notifications)).
 - **Answers:** 200 `{"devices": n}`, the phones it went to, which is 0 while nobody it's
-  for has a phone that takes the app's notifications. `phoneLimit`, present when any, is
-  the phones it's for that Pilot Light's relay didn't deliver it to: it sends a
+  for has a phone that takes the app's notifications. Each time the connector starts, a
+  guest's phone counts only once the tailnet shows it's still that app's guest. That's
+  usually about 15 seconds after the start, or sooner if the guest uses the app. A
+  message before then skips that phone and isn't sent later. `phoneLimit`, present when
+  any, is the phones it's for that Pilot Light's relay didn't deliver it to: it sends a
   computer's notifications to at most 15 phones in 30 days, with 5 more places kept for
   its sleep alerts, and a phone's place frees up 30 days after its last one, so the owner
   makes room by removing guests who no longer use the app. 400 `bad_request`, 401 for
