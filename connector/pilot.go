@@ -436,6 +436,10 @@ type pilotView struct {
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
 	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
+	// SleepNoPhone is set while Pilot Light is on and the sleep alert is on, but none of
+	// the owner's phones takes it (registered for it with an address), so the relay
+	// watches nothing for it.
+	SleepNoPhone bool `json:"sleepNoPhone,omitempty"`
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
 	// sleep alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
@@ -514,6 +518,10 @@ func (d *daemon) pilotView() pilotView {
 		slugs = append(slugs, app.Slug)
 	}
 	v.Apps, v.TwoOwners = d.pilot.counts.view(slugs), d.oneOwner().two
+	if v.Active && v.Alerts && v.TwoOwners == nil {
+		devices, known := d.ownerDevices()
+		v.SleepNoPhone = known && len(sealable(devices)) == 0 // as the heartbeat finds them
+	}
 	tooLarge := d.pilot.box.tooLargeApps()
 	for i := range v.Apps {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
@@ -601,8 +609,10 @@ func (p *pilot) paid(proof string, err error) {
 // refuseLocked begins a run of refusals for proof, unless one is under way. p.mu is held.
 func (p *pilot) refuseLocked(proof string) {
 	if !p.st.Refusal.of(proof) {
-		if err := p.saveLocked(func(st *pilotState) { st.Refusal = refusalOf(proof, p.now().Round(0)) }); err != nil {
+		at := refusalOf(proof, p.now().Round(0))
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = at }); err != nil {
 			log.Printf("Pilot Light: %v", err)
+			p.st.Refusal = at
 		}
 	}
 }
@@ -902,8 +912,19 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	if reg.Sleep { // only a phone that takes the sleep alert waits on the lid check
 		sleepOn, _ = p.alertsOn()
 	}
-	active := p.active()
-	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || sleepOn || reg.Wakes && copies)})
+	notifies := p.notifies()
+	writeJSON(w, http.StatusOK, map[string]bool{"notifies": notifies, "push": notifies && (reg.Alerts || sleepOn || reg.Wakes && copies)})
+}
+
+// notifies is a registration's notifies: this computer has Pilot Light, or its purchase is
+// in a run of refusals under refusedWhile old. A phone told false lets its address go, so
+// a refusal that clears within the day (a card the store retries, a relay fault) would
+// otherwise leave every phone unreachable until Ovenlight next opens on it.
+func (p *pilot) notifies() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	active, refused := p.standing()
+	return active || refused && p.recentLocked(p.st.Proof, p.now().Round(0))
 }
 
 // active is whether this computer has Pilot Light, as the view's Active.
