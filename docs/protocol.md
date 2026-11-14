@@ -433,7 +433,9 @@ be told from one made after a move back. Its `seq` isn't spent, so it comes in i
 phone's person later agrees. Within one person, a copy fetched directly replaces the one
 held, and a mailbox copy replaces it only under a higher `seq` and when it wasn't made
 before it. The person ID is kept outside the copies, so a relaunch, a 404 or an `off`
-leaves it, and it goes only with the app.
+leaves it, and it goes only with the app. If writing a new person ID fails, a relaunch
+brings back the old one until the phone next reaches the computer, so until then a
+mailbox copy for the old person can come in.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
