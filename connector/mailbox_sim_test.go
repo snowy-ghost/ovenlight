@@ -2019,10 +2019,12 @@ func revoking(kind string) bool {
 // device, so none goes to a device the map held or lacked on one read alone, and the map's
 // lack turns a copy off but never removes the guest. Offs the other rules send are left
 // out where the simulator can't tell them from the map's: a person moved, kept none, or
-// with their start page refused, a slot at a name the node had before, and a phone the
-// connector holds no registration of (desire's off where a revocation landed).
+// with their start page refused, a slot at a name the node had before, and the off desire
+// sends a slot whose revocation landed while the connector holds no registration of its
+// phone, which goes whatever the map says.
 func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	_, absent := m.absentAt(p, 0)
+	slot := m.d.pilot.box.ledger.Read().Slots[slotName(p.device)]
 	round := m.indexes()
 	m.tmu.Lock()
 	again, ok := m.heldAgain[p.dev.DeviceID]
@@ -2032,7 +2034,7 @@ func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	case man.Kind == mailbox.KindCopy && (absent || p.cut):
 		m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case p.person == "" || p.replaced || m.revived[p.person] || p.gone >= 0 && !p.cut || p.host != m.d.node("coach").DNSName() || m.unjudged(p):
-	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && holdsKey(m.d.pilot.reg.All(), p):
+	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && (holdsKey(m.d.pilot.reg.All(), p) || !slot.Revoked && slot.Kind != mailbox.KindOff):
 		m.fail("%s took an off while no two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case man.Kind == mailbox.KindRemoved && (absent || m.lacking(p)):
 		m.fail("%s took a removed record while its person stays a guest: the map's lack turns a copy off, never removes (map)", p.dev.DeviceID)
