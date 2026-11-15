@@ -9558,10 +9558,10 @@ func TestMailboxBudgetKeepsTheGuestsOrderWithNoWordOfTheDay(t *testing.T) {
 		s.live(mailboxPace)
 	}
 	rec := s.d.pilot.box.ledger.Read()
-	sent := func(g *phone) time.Time { return rec.Slots[slotOf(t, g.device)].Sent }
-	order := slices.SortedFunc(slices.Values(guests), func(x, y *phone) int { return sent(x).Compare(sent(y)) })
-	if !sent(order[0]).Before(sent(order[1])) {
-		t.Fatalf("the guests' last copies: %v, %v and %v, want the oldest alone", sent(guests[0]), sent(guests[1]), sent(guests[2]))
+	turn := func(g *phone) int64 { return rec.Slots[slotOf(t, g.device)].Turn }
+	order := slices.SortedFunc(slices.Values(guests), func(x, y *phone) int { return cmp.Compare(turn(x), turn(y)) })
+	if turn(order[0]) >= turn(order[1]) {
+		t.Fatalf("the guests' last copies' turns: %d, %d and %d, want the oldest alone", turn(guests[0]), turn(guests[1]), turn(guests[2]))
 	}
 	// Just past the relay's midnight, no PUT has told this day's writes yet.
 	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second).Sub(s.clock.now()))
@@ -9633,7 +9633,7 @@ func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
 	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
 	rec := s.d.pilot.box.ledger.Read()
 	first, next := 0, 1 // the guest whose last copy is oldest goes first
-	if rec.Slots[slotOf(t, guests[1].device)].Sent.Before(rec.Slots[slotOf(t, guests[0].device)].Sent) {
+	if rec.Slots[slotOf(t, guests[1].device)].Turn < rec.Slots[slotOf(t, guests[0].device)].Turn {
 		first, next = 1, 0
 	}
 	ownerSlot, armed := slotOf(t, owner.device), false
