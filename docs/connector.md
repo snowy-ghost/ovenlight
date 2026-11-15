@@ -694,11 +694,17 @@ tools its command uses; otherwise publish it again from its new folder with `--d
 Each time it starts, the connector sends a guest's device nothing of an app (its Keep
 Warm copies or notifications) until the tailnet shows the device is still that app's
 guest. So after you restore an older backup, a guest you removed since then gets nothing
-back if the removal deleted their device. One who is still a guest of another of this
-computer's apps gets the app you removed them from back, at the first guest sync with a
-working API credential. One whose device the removal never deleted keeps the app. Run
-`ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
-invite you had canceled since the backup. Anyone who joined after it needs a new invite.
+back if the removal deleted their device: within a few minutes the app's node finds the
+device gone, and with Pilot Light any copy their phone still holds is turned off. One who
+is still a guest of another of this computer's apps gets the app you removed them from
+back, at the first guest sync with a working API credential. One whose device the removal
+never deleted keeps the app. Run `ovenlight guests` after a restore, revoke anyone who
+shouldn't be there, and cancel any invite you had canceled since the backup. Anyone who
+joined after it needs a new invite. Leave out the state folder's `mailbox.json` when you
+restore, so the connector rebuilds its record of what it left on Pilot Light's relay for
+phones. Restored with the rest, that older record can leave a phone that hadn't yet taken
+its newest Keep Warm copy on the one before for up to an hour, or until the relay's next
+00:00 UTC on a day whose writes run low.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
@@ -828,6 +834,8 @@ found, or neither finds the problem, look here.
   its first guest sync, then hourly, and before each new invite, and makes no new invites
   until the policy changes. `doctor` names each finding and the edit to make in the admin
   console (Access controls).
+- **A guest stopped getting an app's notifications or copies.** `ovenlight guests` warns
+  when the app's node can't see their device, and says what to check.
 - **A friend can't open an app you shared.** See
   [Support](https://ovenlight.app/support#friend-cant-open).
 

@@ -384,7 +384,8 @@ func (sh *sharing) absent(app, device string) bool {
 
 // awayLocked tells the owner of the guests whose devices are absent from their apps' node
 // maps (see mapRead), "" for none: they get nothing of the app, but stay guests until a
-// guest sync or a revoke removes them. The wording is a placeholder.
+// guest sync or a revoke removes them. guests and status print it as a warning, and
+// doctor as guests-away's message.
 func (sh *sharing) awayLocked() string {
 	var names []string
 	for _, g := range sh.st.Guests {
@@ -395,7 +396,7 @@ func (sh *sharing) awayLocked() string {
 	if len(names) == 0 {
 		return ""
 	}
-	return "the app's node no longer sees " + strings.Join(names, ", ") + ", so they get nothing of it. If you deleted the device in the Tailscale admin console, ovenlight auth set lets the guest sync remove them, or ovenlight revoke <name> does now; if not, the tailnet policy keeps the device from the app (ovenlight doctor)"
+	return "these guests get nothing of their app while its node can't see their device: " + strings.Join(names, ", ") + ". Check each device in the Tailscale admin console (Machines). If it's gone, run `ovenlight revoke <name>`. If its key expired or your tailnet policy keeps it from the app, put that right and the guest gets the app again"
 }
 
 // keyLocked notes that the tailnet showed the invite's key since this start (see keyed).
