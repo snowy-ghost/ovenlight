@@ -11106,10 +11106,10 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 }
 
 // The app refuses Sam, and its off to Sam's phone lands with its answer lost or is refused.
-// A crash comes before the copies store saves that it keeps Sam nothing: with the member
-// file unsavable, with the ledger put back to the file as it was at the off's PUT, or with
-// mailbox.json unsavable too. After a restart with Sam's phone unregistered (or still
-// registered, in the last case), the relay holds the off a day later. The ledger marks the
+// A crash comes before the copies store saves that it keeps Sam nothing: the member file is
+// unsavable, and in one case each the ledger is put back to the file as it was at the off's
+// PUT, or mailbox.json is unsavable too. After a restart with Sam's phone unregistered (or
+// still registered, in the last case), the relay holds the off a day later. The ledger marks the
 // slot Revoked before the off's PUT, and the index keeps an unnamed slot's manifest, so an
 // off that may have landed stays named.
 func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
@@ -11124,7 +11124,7 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			sum := sha256.Sum256([]byte(s.d.pilot.box.ledger.Read().Slots[slot].As))
 			refused := strings.HasPrefix(mode, "off refused")
 			restore, restoreLedger := func() {}, func() {}
-			if mode != "member saved" && !refused {
+			if mode != "member saved" {
 				restore = s.unsavable(filepath.Join("copies", "coach", "members", hex.EncodeToString(sum[:])+".json"))
 			}
 			if mode == "double failure" {
