@@ -245,6 +245,8 @@ type sim struct {
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
+	overstated   bool                         // whether a start from a ledger the simulator's crash or failed save left behind reads more writes left than the relay counts, until the next copy
+	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
 	probeGuessed bool                         // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
@@ -1529,7 +1531,9 @@ func (m *sim) restart(lost, crash bool) {
 	// so starts from its last save, takes what only it kept with it (the day's word of its
 	// writes goes by what reread finds).
 	ledger := filepath.Join(m.d.stateDir, "mailbox.json")
-	if _, failing := m.failing["mailbox.json"]; lost || failing || m.oldSave {
+	_, failing := m.failing["mailbox.json"]
+	behind := failing || m.oldSave || m.cutting
+	if lost || failing || m.oldSave {
 		if lost || failing {
 			m.note("restart without mailbox.json")
 		} else {
@@ -1634,6 +1638,11 @@ func (m *sim) restart(lost, crash bool) {
 	}
 	m.d.sh.mu.Unlock()
 	m.d.sweepPush(nil) // as the daemon's load does
+	now := m.relayNow()
+	left := m.left(now)
+	p.box.mu.Lock()
+	m.overstated = behind && p.box.writes.Day == now.Unix()/86_400 && p.box.writes.Left > left
+	p.box.mu.Unlock()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -1721,8 +1730,9 @@ func (m *sim) cut() {
 	m.loseSeqs(m.cutSeqs)
 	// The probe's answer saved the ledger whole, as the cut comes only while it saves, so
 	// what's lost is the settle's, which unsettled and unlearned note.
-	m.oldSave = false
+	m.oldSave, m.cutting = false, true
 	m.restart(false, true)
+	m.cutting = false
 	m.reading, m.restarts = reading, append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 }
 
@@ -1942,10 +1952,11 @@ func (m *sim) put(name, proof string, object []byte) {
 		switch {
 		case guessed && (!m.probing || m.probeIDs[w.copy]): // the day's first copy, on a day read off the relay's, or a rebuild's (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
-		// resend after a stale refusal too. A restart whose ledger missed writes the relay
-		// counted goes by the ledger's higher word (see reread), and the next answer corrects
-		// it (the redesign doc's residual beside security-2's).
-		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]):
+		// resend after a stale refusal too, and so may the first copy after a start from a
+		// ledger the simulator's own crash before a settle or failed save left with more
+		// writes left than the relay counts (the redesign doc's residual beside security-2's).
+		// A clean start's ledger holds every answer, so its copies get no such pass.
+		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated:
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
@@ -1993,6 +2004,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
+	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind))
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
@@ -3941,6 +3953,43 @@ func TestMailboxSimulatorRestartBeforeASaveCatchesUp(t *testing.T) {
 	m.live(5 * time.Minute)
 	if m.oldSave {
 		t.Errorf("a round settled with mailbox.json saving again, and a start would still count as one from an old save: %v", m.did)
+	}
+}
+
+// A start whose ledger reads more of the day's writes left than the relay counts lets its
+// first copy past a 0 only when the simulator's own failed save or crash before a settle
+// left that ledger (invariant 5's pass): a clean start's ledger holds every answer, so one
+// that overstates is the connector's fault, and its copies get no pass (seed 2003940).
+func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.guest()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	spend := func() { // another computer on the purchase spends all but one of the day's writes
+		day := m.relayNow().UTC().Truncate(24 * time.Hour)
+		m.relay.mu.Lock()
+		m.relay.writes = m.relay.wrote[day] + 1
+		m.relay.mu.Unlock()
+	}
+	spend()
+	m.restart(false, false)
+	if m.overstated {
+		t.Errorf("a clean start's first copy may go past a 0: %v", m.did)
+	}
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.disk("mailbox.json")
+	spend()
+	m.restart(false, true)
+	if !m.overstated {
+		t.Errorf("a start from a failed save, with its ledger past the relay's count, gives its first copy no pass: %v", m.did)
 	}
 }
 
