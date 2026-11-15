@@ -8651,46 +8651,67 @@ func TestMailboxConsoleDeletedGuestGetsAnOffPastAClockSetBack(t *testing.T) {
 
 // An owner's phone with the sleep alert off, or registered with no address, as one is
 // while its computer hasn't said it has Pilot Light, goes the same way: copies and app
-// notifications stop with the sleep alert's registrations.
+// notifications stop with the sleep alert's registrations. So they do with the clock set
+// back between the two reads: the test clock has no monotonic reading, so the phone's
+// registrations then carry a time past the clock's, as ones saved in push.json do after a
+// restart. One the phone writes again while the second sweep reads the maps keeps them
+// until the next.
 func TestSyncForgetsAnOwnerPhoneWithoutTheSleepAlert(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	s.addApp("gym")
-	if err := os.Remove(credentialsPath(s.d.configPath)); err != nil {
-		t.Fatal(err)
-	}
-	alexPhone := Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nAlexPhone", DeviceName: "alex-iphone"}
-	for _, slug := range []string{"coach", "gym"} {
-		s.d.node(slug).lcStat = func(context.Context) (*ipnstate.Status, error) {
-			return &ipnstate.Status{BackendState: "Running", Peer: map[key.NodePublic]*ipnstate.PeerStatus{
-				key.NewNode().Public(): {ID: tailcfg.StableNodeID(ownerID.DeviceID), Online: true},
-			}}, nil
-		}
-	}
-	dv := newDevice(t, "a1")
-	for slug, body := range map[string]string{
-		"coach": fmt.Sprintf(`{"key": %q, "to": %s, "grant": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to(), dv.grant),
-		"gym":   fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key),
-	} {
-		if rec := s.send(slug, alexPhone, http.MethodPost, pushPath, body); rec.Code != 200 {
-			t.Fatalf("registering with %s: %d %s", slug, rec.Code, rec.Body)
-		}
-	}
-	registered := func() (n int) {
-		for _, reg := range s.d.pilot.reg.All() {
-			if reg.Device == alexPhone.DeviceID {
-				n++
+	for _, tc := range []struct {
+		back  time.Duration
+		again bool
+	}{{0, false}, {5 * time.Hour, false}, {0, true}} {
+		t.Run(fmt.Sprintf("set back %v, registering again %v", tc.back, tc.again), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.addApp("gym")
+			if err := os.Remove(credentialsPath(s.d.configPath)); err != nil {
+				t.Fatal(err)
 			}
-		}
-		return n
-	}
-	if registered() != 2 {
-		t.Fatalf("%d registrations of the phone", registered())
-	}
-	s.d.syncOnce()
-	s.clock.add(relistAfter)
-	s.d.syncOnce()
-	if registered() != 0 {
-		t.Fatalf("a phone without the sleep alert gone from every map for relistAfter: %d registrations left", registered())
+			alexPhone := Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nAlexPhone", DeviceName: "alex-iphone"}
+			dv, during := newDevice(t, "a1"), func() {}
+			for _, slug := range []string{"coach", "gym"} {
+				s.d.node(slug).lcStat = func(context.Context) (*ipnstate.Status, error) {
+					during()
+					return &ipnstate.Status{BackendState: "Running", Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+						key.NewNode().Public(): {ID: tailcfg.StableNodeID(ownerID.DeviceID), Online: true},
+					}}, nil
+				}
+			}
+			for slug, body := range map[string]string{
+				"coach": fmt.Sprintf(`{"key": %q, "to": %s, "grant": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to(), dv.grant),
+				"gym":   fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key),
+			} {
+				if rec := s.send(slug, alexPhone, http.MethodPost, pushPath, body); rec.Code != 200 {
+					t.Fatalf("registering with %s: %d %s", slug, rec.Code, rec.Body)
+				}
+			}
+			registered := func() (n int) {
+				for _, reg := range s.d.pilot.reg.All() {
+					if reg.Device == alexPhone.DeviceID {
+						n++
+					}
+				}
+				return n
+			}
+			if registered() != 2 {
+				t.Fatalf("%d registrations of the phone", registered())
+			}
+			s.d.syncOnce()
+			s.clock.step(-tc.back)
+			s.clock.add(relistAfter)
+			if tc.again {
+				during = func() {
+					during = func() {}
+					if rec := s.send("gym", alexPhone, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "alerts": false, "wakes": true, "sleep": false}`, dv.key)); rec.Code != 200 {
+						t.Errorf("registering again: %d %s", rec.Code, rec.Body)
+					}
+				}
+			}
+			s.d.syncOnce()
+			if want := map[bool]int{false: 0, true: 2}[tc.again]; registered() != want {
+				t.Fatalf("a phone without the sleep alert gone from every map for relistAfter: %d registrations left, want %d", registered(), want)
+			}
+		})
 	}
 }
 
