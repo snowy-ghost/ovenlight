@@ -413,6 +413,14 @@ func (p *simPhone) at() string { return p.dev.DeviceID + " " + p.host }
 // reaches the app at.
 func (m *sim) named(p *simPhone) bool { return p.host == m.d.node("coach").DNSName() }
 
+// leftInDoubt is whether object, p's slot as the relay holds it, is a manifest from before
+// a ledger was lost, for a guest's phone the tailnet hasn't vouched for since this start:
+// the index names that slot, which may hold a removal, but not the bodies the ledger never
+// knew (the redesign doc's residual for a guest in doubt a day after a lost ledger).
+func (m *sim) leftInDoubt(p *simPhone, object []byte) bool {
+	return p != nil && p.person != "" && object != nil && m.preLost[sha256.Sum256(object)] && m.d.sh.doubted("coach", p.dev.DeviceID)
+}
+
 // simAgain is a phone that registers again at its next start, the step it comes at.
 type simAgain struct {
 	p    *simPhone
@@ -2067,10 +2075,11 @@ func (m *sim) scan() {
 			continue
 		}
 		if man.Kind == mailbox.KindCopy {
-			p.had = p.had || p.gone < 0 && !m.preLost[sha256.Sum256(m.relay.object(slotOf(m.t, p.device)))]
+			object := m.relay.object(slotOf(m.t, p.device))
+			p.had = p.had || p.gone < 0 && !m.preLost[sha256.Sum256(object)]
 			p.as = m.userID(man)
 			for _, e := range man.Entries {
-				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !m.leftInDoubt(p, object) {
 					m.fail("%s's copy names body %s, which the relay doesn't hold", p.dev.DeviceID, e.Path)
 				}
 			}
@@ -3090,9 +3099,9 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		for _, n := range names {
 			listed[n.(string)] = true
 		}
-		privs := map[string][]byte{}
+		privs, phoneAt := map[string][]byte{}, map[string]*simPhone{}
 		for _, p := range slices.Concat(m.phones, m.replaced) {
-			privs[slotOf(m.t, p.device)] = p.priv
+			privs[slotOf(m.t, p.device)], phoneAt[slotOf(m.t, p.device)] = p.priv, p
 		}
 		for slot, dv := range m.denied {
 			privs[slot] = dv.priv
@@ -3100,7 +3109,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		for slot, priv := range privs {
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(priv, f.box[slot])
-			if f.box[slot] == nil || !listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy {
+			if f.box[slot] == nil || !listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy || m.leftInDoubt(phoneAt[slot], f.box[slot]) {
 				continue
 			}
 			for _, e := range man.Entries {
