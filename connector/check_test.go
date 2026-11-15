@@ -312,7 +312,9 @@ func TestProbeHome(t *testing.T) {
 	const silentWait = 300 * time.Millisecond
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
-	accepting := func(handle func(*net.TCPConn)) int {
+	// accepting serves each connection with handle, first sending its remote address to
+	// accepted, when there is one, in the order the listener accepted them.
+	accepting := func(accepted chan<- string, handle func(*net.TCPConn)) int {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -323,6 +325,9 @@ func TestProbeHome(t *testing.T) {
 				c, err := ln.Accept()
 				if err != nil {
 					return
+				}
+				if accepted != nil {
+					accepted <- c.RemoteAddr().String()
 				}
 				go handle(c.(*net.TCPConn))
 			}
@@ -341,11 +346,11 @@ func TestProbeHome(t *testing.T) {
 		port   int
 		closed bool
 	}{
-		{"closed before the request", accepting(func(c *net.TCPConn) { c.Close() }), true},
-		{"reset", accepting(func(c *net.TCPConn) { c.SetLinger(0); c.Close() }), true},
-		{"closed after the request", accepting(func(c *net.TCPConn) { c.Read(make([]byte, 1024)); c.Close() }), true},
+		{"closed before the request", accepting(nil, func(c *net.TCPConn) { c.Close() }), true},
+		{"reset", accepting(nil, func(c *net.TCPConn) { c.SetLinger(0); c.Close() }), true},
+		{"closed after the request", accepting(nil, func(c *net.TCPConn) { c.Read(make([]byte, 1024)); c.Close() }), true},
 		{"refused", refused.Addr().(*net.TCPAddr).Port, false},
-		{"silent", accepting(func(c *net.TCPConn) { <-hold; c.Close() }), false},
+		{"silent", accepting(nil, func(c *net.TCPConn) { <-hold; c.Close() }), false},
 		{"a byte", appServer(t, goodApp(t)).Port, false},
 		{"TLS only", tlsOnly.Listener.Addr().(*net.TCPAddr).Port, false},
 	} {
@@ -378,7 +383,7 @@ func TestProbeHome(t *testing.T) {
 	mu.Unlock()
 
 	accepted := make(chan string, 8)
-	silent := accepting(func(c *net.TCPConn) { accepted <- c.RemoteAddr().String(); <-hold; c.Close() })
+	silent := accepting(accepted, func(c *net.TCPConn) { <-hold; c.Close() })
 	// The check's own try connects with no deadline, so a busy run's timer can't end it
 	// before the app counts it, then times out at once; a probe after it gets the short wait.
 	appClient = &http.Client{Timeout: silentWait, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
