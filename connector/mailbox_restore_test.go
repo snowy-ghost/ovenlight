@@ -627,6 +627,35 @@ func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
 			t.Errorf("past its month, the ledger holds %+v for Sam's slot, named by the last index %v, on the relay %v", slot, named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
 		}
 	})
+	t.Run("Sam's first copy goes unanswered, then Sam's phone unregisters", func(t *testing.T) {
+		// The copy may have landed, so the slot ages from when it was written ahead, not
+		// from when its recipient was kept, and keeps that recipient past the kept one's
+		// month.
+		r := start(t)
+		kept := r.d.pilot.box.ledger.Read().Slots[r.samSlot].Sent
+		r.live(20 * 24 * time.Hour)
+		r.refusePut(func(name string, _ []byte) *push.Error {
+			if name == r.samSlot {
+				return &push.Error{Status: http.StatusInternalServerError}
+			}
+			return nil
+		})
+		r.send("coach", samDev, http.MethodGet, "/", "")
+		for i := 0; r.d.pilot.box.ledger.Read().Slots[r.samSlot].Kind != mailbox.KindCopy; i++ {
+			if i == 360 {
+				t.Fatal("Sam's first copy wasn't written ahead within an hour of the vouch")
+			}
+			r.tick(10 * time.Second)
+		}
+		r.refusePut(nil)
+		if err := r.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+			t.Fatal(err)
+		}
+		r.live(kept.Add(mailbox.RevocationKept + mailboxBackstop + time.Hour).Sub(r.clock.now()))
+		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !ok || slot.For == nil {
+			t.Errorf("a month after the recipient was kept, the ledger holds %+v for Sam's slot", slot)
+		}
+	})
 	t.Run("the relay holds nothing for Sam", func(t *testing.T) {
 		// Named all the same, which neither fails the index nor puts more than the
 		// recipient in the ledger.

@@ -1448,10 +1448,11 @@ func (r *boxRound) writeAhead() {
 	err := box.ledger.Commit(func(f *mailbox.Record) {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
+			kept := slot.RecipientOnly()
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
-			if slot.Sent.IsZero() || slot.RecipientOnly() {
+			if slot.Sent.IsZero() || kept {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
