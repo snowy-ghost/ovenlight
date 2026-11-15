@@ -1765,6 +1765,21 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
+	// Each revocation's slot is marked Revoked before its PUT, best effort: a lost answer, or
+	// a crash before the round settles, would otherwise leave a ledger that doesn't know the
+	// relay may hold it.
+	if len(revocations) > 0 {
+		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
+			for _, t := range revocations {
+				if slot, ok := f.Slots[t.key]; ok && !slot.Revoked {
+					slot.Revoked = true
+					f.Slots[t.key] = slot
+				}
+			}
+		}); err != nil {
+			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+		}
+	}
 	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
 	for i, t := range queue {
 		var now mailbox.RelayTime // a copy's turn by the relay's clock, which may come well into the round

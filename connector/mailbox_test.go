@@ -11086,6 +11086,81 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 	s.converged()
 }
 
+// The app refuses Sam, the off lands with its answer lost, and a crash comes before the
+// copies store saves that it keeps Sam nothing, in one case before the round settles too.
+// After a restart with Sam's phone unregistered, the off stays on the relay: the ledger
+// marked the slot Revoked before the off's PUT, so the slot stays named.
+func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
+	for _, mode := range []string{"member saved", "member unsavable", "crash before settle"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			slot := slotOf(t, tablet.device)
+			sum := sha256.Sum256([]byte(s.d.pilot.box.ledger.Read().Slots[slot].As))
+			restore := func() {}
+			if mode != "member saved" {
+				restore = s.unsavable(filepath.Join("copies", "coach", "members", hex.EncodeToString(sum[:])+".json"))
+			}
+			ledger := filepath.Join(s.d.stateDir, "mailbox.json")
+			var atPut []byte
+			if mode == "crash before settle" {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == slot && atPut == nil {
+						atPut, _ = os.ReadFile(ledger)
+					}
+					return nil
+				})
+			}
+			s.relay.mu.Lock()
+			s.relay.lose = true
+			s.relay.mu.Unlock()
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.refuses = "Sam"
+			a.mu.Unlock()
+			for range 2 {
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			s.relay.mu.Lock()
+			s.relay.lose = false
+			s.relay.mu.Unlock()
+			if mode == "crash before settle" {
+				s.refusePut(nil)
+				if atPut == nil {
+					t.Fatal("no PUT to Sam's slot")
+				}
+				if err := os.WriteFile(ledger, atPut, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore()
+			s.restartCopies("coach", true)
+			if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
+				t.Fatal(err)
+			}
+			s.restart()
+			// A day of rounds, past the backstop's index more than once: well inside the off's
+			// month.
+			s.round(mailboxRetry + time.Minute)
+			for range 4 {
+				s.round(mailboxBackstop)
+			}
+			got := "nothing"
+			if s.relay.object(slot) != nil {
+				got = s.manifest(tablet).Kind
+			}
+			if got != mailbox.KindOff {
+				after := s.d.pilot.box.ledger.Read().Slots[slot]
+				t.Errorf("a day after the crash, the relay holds %s in Sam's slot; the ledger's slot holds %q, Revoked %v", got, after.Kind, after.Revoked)
+			}
+		})
+	}
+}
+
 // DC-MB11-1: once a node is renamed, a slot whose copy went under the old name keeps it
 // while the app keeps the person a copy at either name, though the start page redirects
 // to the name it was built under: no off goes before a build on the new name, or after.

@@ -120,8 +120,9 @@ type Slot struct {
 	// landed, zero while it owes none. It only ages the revocation: whether one is owed is
 	// worked out each round from what holds then.
 	Owed time.Time `json:"owed,omitzero"`
-	// Revoked is whether a revocation landed there with no copy landed since: the relay may
-	// still hold it under a copy written ahead, which took Kind and As.
+	// Revoked is whether a revocation landed there, or may have, with no copy landed since:
+	// send marks it before the revocation's PUT. The relay may still hold it under a copy
+	// written ahead, which took Kind and As.
 	Revoked bool `json:"revoked,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
