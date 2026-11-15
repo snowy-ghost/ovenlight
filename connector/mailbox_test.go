@@ -10595,6 +10595,8 @@ func TestMailboxWritesSaveTheNewest(t *testing.T) {
 			box.writes.Left = 10
 			// Another save holds the ledger until this one waits on it, then hears a write.
 			holding, heard := make(chan struct{}), make(chan struct{})
+			hear := sync.OnceFunc(func() { close(heard) })
+			t.Cleanup(hear) // a failed wait leaves the ledger held otherwise
 			go box.ledger.Edit(func(f *mailbox.Record) {
 				close(holding)
 				<-heard
@@ -10606,13 +10608,16 @@ func TestMailboxWritesSaveTheNewest(t *testing.T) {
 			<-holding
 			saved := make(chan struct{})
 			go func() { save.run(box); close(saved) }()
-			for waits := false; !waits; time.Sleep(time.Millisecond) {
+			waitFor(t, func() bool {
 				buf := make([]byte, 1<<20)
 				for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-					waits = waits || strings.Contains(g, ")."+save.fn+"(") && strings.Contains(g, "(*Ledger).Edit(")
+					if strings.Contains(g, ")."+save.fn+"(") && strings.Contains(g, "(*Ledger).Edit(") {
+						return true
+					}
 				}
-			}
-			close(heard)
+				return false
+			}, save.fn+" to wait on the ledger")
+			hear()
 			<-saved
 			if box, err = openMailbox(dir); err != nil {
 				t.Fatal(err)
