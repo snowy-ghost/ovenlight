@@ -644,10 +644,10 @@ one someone shared, when its host is a `ts.net` name:
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one, by the phone's
   own clock ([security.md](security.md#keep-warm)). One whose page is open as its 30 days
-  end stays until that page closes or next comes on screen. Then it goes, once no fetch
-  is writing a new one, and an app on screen shows what it shows with no copy. On
-  Android, if the key that seals copies stops working, the next fetch deletes every copy
-  and makes a new key.
+  end stays until that page closes or comes on screen again, or Ovenlight next comes to
+  the front. Then it goes, once no fetch is writing a new one, and an app on screen shows
+  what it shows with no copy. On Android, if the key that seals copies stops working, the
+  next fetch deletes every copy and makes a new key.
 
 ## Pilot Light, on the phone
 
