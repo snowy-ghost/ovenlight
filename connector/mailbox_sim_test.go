@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -216,6 +216,8 @@ type sim struct {
 	lack       map[string]time.Time
 	absentFrom map[string]int
 	heldAgain  map[string]int
+	// keepOffs is the keep's offs owed, by slot, under tmu (see noteKeepOffs).
+	keepOffs map[string]int64
 	// moved is the people a move took a phone from or to (see move), whose phones take offs
 	// mapChecks can't tell from a false one.
 	moved  map[string]bool
@@ -841,7 +843,12 @@ func (m *sim) keepsNone(p *simPhone) bool {
 	m.pages.Lock()
 	unseen := m.unseen[m.personOf(p)]
 	m.pages.Unlock()
-	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || unseen || m.foundNone(m.personOf(p))
+	return m.keptOut(p) || unseen || m.foundNone(m.personOf(p))
+}
+
+// keptOut is whether Keep Warm leaves p's person out.
+func (m *sim) keptOut(p *simPhone) bool {
+	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != ""
 }
 
 // foundNone is whether the app's answers to the copies as person end their copy, which the
@@ -1992,6 +1999,7 @@ func (m *sim) live(d time.Duration) {
 		m.fresh = true
 		m.relay.mu.Unlock()
 		round := m.tick(time.Minute)
+		m.noteKeepOffs()
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
 		// takes it, unless its index fails other than by a rate limit, which only a relay down
 		// or cut does (spent rate-limits it, busy and lose answer it): a round that sends none
@@ -2034,6 +2042,33 @@ func revoking(kind string) bool {
 	return kind == mailbox.KindRemoved || kind == mailbox.KindOff || kind == simEmpty
 }
 
+// noteKeepOffs notes each slot whose phone may hold a copy while the app keeps its person
+// none (see keepsNone), and that the round left owing a revocation or Keep Warm leaves out,
+// which a round that fails at its index owes too, with the relay's seq there then: the
+// keep's off, which stays owed until it lands, even once Keep Warm takes the person back, as
+// the copies store keeps them nothing until a build. A note goes once a newer manifest lands
+// there, the off or a copy.
+func (m *sim) noteKeepOffs() {
+	rec, now := m.d.pilot.box.ledger.Read(), m.clock.now()
+	var owed []string
+	for _, p := range m.phones {
+		if slot := rec.Slots[slotName(p.device)]; p.person != "" && slot.MayHold(now) && m.keepsNone(p) && (!slot.Owed.IsZero() || m.keptOut(p)) {
+			owed = append(owed, slotName(p.device))
+		}
+	}
+	m.relay.mu.Lock()
+	seqs := maps.Clone(m.relay.seqs)
+	m.relay.mu.Unlock()
+	m.tmu.Lock()
+	defer m.tmu.Unlock()
+	maps.DeleteFunc(m.keepOffs, func(name string, seq int64) bool { return seqs[name] > seq })
+	for _, name := range owed {
+		if _, ok := m.keepOffs[name]; !ok {
+			m.keepOffs[name] = seqs[name]
+		}
+	}
+}
+
 // mapChecks checks a manifest landing at p's slot against the app node's map (see lack): a
 // device absent from it takes no copy, and its off or removed record comes only by the
 // rules. A guest's off by the map goes only once two reads relistAfter apart lacked the
@@ -2042,20 +2077,21 @@ func revoking(kind string) bool {
 // out where the simulator can't tell them from the map's: a person moved, kept none, or
 // with their start page refused, a slot at a name the node had before, and the off desire
 // sends a slot whose revocation landed while the connector holds no registration of its
-// phone, which goes whatever the map says.
+// phone, which goes whatever the map says, and a keep's off still owed (see noteKeepOffs).
 func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	_, absent := m.absentAt(p, 0)
 	slot := m.d.pilot.box.ledger.Read().Slots[slotName(p.device)]
 	round := m.indexes()
 	m.tmu.Lock()
 	again, ok := m.heldAgain[p.dev.DeviceID]
+	_, keepOff := m.keepOffs[slotName(p.device)]
 	m.tmu.Unlock()
 	absent = absent || man.Kind == mailbox.KindOff && ok && again == round
 	switch {
 	case man.Kind == mailbox.KindCopy && (absent || p.cut):
 		m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case p.person == "" || p.replaced || m.revived[p.person] || p.gone >= 0 && !p.cut || p.host != m.d.node("coach").DNSName() || m.unjudged(p):
-	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && (holdsKey(m.d.pilot.reg.All(), p) || !slot.Revoked && slot.Kind != mailbox.KindOff):
+	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p) || !slot.Revoked && slot.Kind != mailbox.KindOff):
 		m.fail("%s took an off while no two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case man.Kind == mailbox.KindRemoved && (absent || m.lacking(p)):
 		m.fail("%s took a removed record while its person stays a guest: the map's lack turns a copy off, never removes (map)", p.dev.DeviceID)
@@ -4688,4 +4724,57 @@ func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
 		t.Fatalf("setup: %d removals landed after the busy wait, want one in each of the three slots: %v", len(removals), m.did)
 	}
 	m.live(time.Hour)
+}
+
+// A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
+// the guest is owed waits: Keep Warm owner-only with the relay busy (seed 3003487), or off
+// with the relay down and push.json lost, so the slot isn't live (seed 3004053). Keep Warm
+// goes back to everyone and the guest opens / before the relay answers again. The copies
+// store keeps the guest nothing until a build, so the keep's off still lands, and the map
+// check takes it for the keep's, not the map's.
+func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name, keep, mode string
+		lose             bool
+	}{
+		{"owner-only, relay busy", keepWarmOwner, "busy", false},
+		{"off, relay down, push.json lost", keepWarmOff, "down", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			m.startAt = "/"
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+				t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+			}
+			m.setRelay(tc.mode)
+			if tc.lose {
+				m.losePush()
+			}
+			m.setKeepWarm(tc.keep)
+			m.setKeepWarm(keepWarmEveryone)
+			m.opens(g)
+			if m.keepsNone(g) || tc.lose == holdsKey(m.d.pilot.reg.All(), g) {
+				t.Fatalf("setup: the app keeps the guest none after they opened / with Keep Warm everyone, or their registration is %v: %v", !tc.lose, m.did)
+			}
+			puts := len(m.puts)
+			m.setRelay("")
+			m.live(mailboxRetry + time.Minute)
+			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 {
+				t.Fatalf("setup: the keep's off never landed once the relay answered: %v", m.did)
+			}
+			m.tmu.Lock()
+			_, noted := m.keepOffs[slotName(g.device)]
+			m.tmu.Unlock()
+			if noted {
+				t.Errorf("the keep's off stays noted after it landed, so it would excuse a later off: %v", m.did)
+			}
+		})
+	}
 }
