@@ -1454,6 +1454,14 @@ func (m *sim) restoreFolder() {
 	}
 	m.backup = nil
 	m.note("restore the state folder from before %s's removal", b.person)
+	// It undoes a rename made since the backup, so each phone expects the name its restored record holds.
+	for _, w := range was.Guests {
+		for _, p := range m.phones {
+			if p.dev.DeviceID == w.DeviceID {
+				p.name = w.Name
+			}
+		}
+	}
 	m.d.node("coach").copies.Flush()
 	for _, f := range []string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")} {
 		os.RemoveAll(filepath.Join(m.d.stateDir, f))
