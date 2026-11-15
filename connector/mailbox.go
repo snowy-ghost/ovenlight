@@ -121,6 +121,8 @@ type mailboxState struct {
 	began   time.Time        // when the first round since the start was planned (see aged)
 	indexed []string         // the names it last indexed: a round is due when they change
 
+	// mu is taken under the ledger's lock, by a save of the writes, and never held while
+	// reaching the ledger.
 	mu       sync.Mutex
 	hold     mailbox.RelayTime // in the relay's time, no round before this, or for a pause no copies or starters (see failed)
 	holdCode string            // the relay's code for the hold (see refusalCode)
@@ -2202,11 +2204,14 @@ func (b *mailboxState) went(now mailbox.RelayTime, guest bool) {
 // saveWrites saves the relay's word on the day's writes and the pace's floors ahead of the
 // round's settle, so a restart before it neither asks the relay again nor spends a floor
 // twice. One that can't be saved is kept, and the next save takes it (see Ledger.Edit).
+// It reads them under the ledger's lock, as settle does, so whichever save goes last saves
+// the newest: a starter's PUT is answered alongside a round.
 func (b *mailboxState) saveWrites() {
-	b.mu.Lock()
-	writes := b.writes
-	b.mu.Unlock()
-	if err := b.ledger.Edit(func(f *mailbox.Record) { f.Writes = writes }); err != nil {
+	if err := b.ledger.Edit(func(f *mailbox.Record) {
+		b.mu.Lock()
+		f.Writes = b.writes
+		b.mu.Unlock()
+	}); err != nil {
 		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 	}
 }
@@ -2275,11 +2280,10 @@ func (b *mailboxState) copies(now mailbox.RelayTime, proof string) string {
 // no slot names go.
 func (r *boxRound) settle(lost map[string]bool) {
 	box := r.d.pilot.box
-	box.mu.Lock()
-	writes, seq := box.writes, box.seq
-	box.mu.Unlock()
 	err := box.ledger.Edit(func(f *mailbox.Record) {
-		f.Writes, f.Seq = writes, max(f.Seq, seq)
+		box.mu.Lock()
+		f.Writes, f.Seq = box.writes, max(f.Seq, box.seq)
+		box.mu.Unlock()
 		if rb := f.Rebuilding; rb != nil && r.cleared {
 			f.Rebuilding = nil
 		} else if rb != nil {

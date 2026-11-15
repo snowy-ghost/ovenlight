@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -10572,6 +10573,54 @@ func TestMailboxReservedStarterSavesTheDaysWrites(t *testing.T) {
 	s.relay.mu.Unlock()
 	if box.writes.Left != left {
 		t.Errorf("the restart reads %d of the day's writes left, and the relay counts %d", box.writes.Left, left)
+	}
+}
+
+// A save of the day's writes that waits on another reads them as it goes, so whichever goes
+// last saves the newest: a starter's PUT is answered and saved alongside a round's settle.
+func TestMailboxWritesSaveTheNewest(t *testing.T) {
+	for _, save := range []struct {
+		fn  string
+		run func(*mailboxState)
+	}{
+		{"settle", func(box *mailboxState) { (&boxRound{d: &daemon{pilot: &pilot{box: box}}}).settle(nil) }},
+		{"saveWrites", (*mailboxState).saveWrites},
+	} {
+		t.Run(save.fn, func(t *testing.T) {
+			dir := t.TempDir()
+			box, err := openMailbox(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			box.writes.Left = 10
+			// Another save holds the ledger until this one waits on it, then hears a write.
+			holding, heard := make(chan struct{}), make(chan struct{})
+			go box.ledger.Edit(func(f *mailbox.Record) {
+				close(holding)
+				<-heard
+				box.mu.Lock()
+				box.writes.Left--
+				f.Writes = box.writes
+				box.mu.Unlock()
+			})
+			<-holding
+			saved := make(chan struct{})
+			go func() { save.run(box); close(saved) }()
+			for waits := false; !waits; time.Sleep(time.Millisecond) {
+				buf := make([]byte, 1<<20)
+				for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+					waits = waits || strings.Contains(g, ")."+save.fn+"(") && strings.Contains(g, "(*Ledger).Edit(")
+				}
+			}
+			close(heard)
+			<-saved
+			if box, err = openMailbox(dir); err != nil {
+				t.Fatal(err)
+			}
+			if box.writes.Left != 9 {
+				t.Errorf("mailbox.json saves %d of the day's writes left over the 9 saved before it", box.writes.Left)
+			}
+		})
 	}
 }
 
