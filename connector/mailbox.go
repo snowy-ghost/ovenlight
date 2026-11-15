@@ -2055,8 +2055,8 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
 // the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
 // so are the writes left once they fall to 0, by an answer or a refusal charged, which
-// holds copies for the rest of the day. Outside a round every answer and charge is saved
-// at once, since no settle follows to save it, and a restart before the next round's would
+// holds copies for the rest of the day. Outside a round every answer and charge is saved,
+// since no settle follows to save it, and a restart before the next round's would
 // otherwise read more writes left than the relay counts.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
 	p := r.d.pilot
@@ -2070,7 +2070,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
-		save := !r.settles || pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
+		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For, p.box.writes.Computers = left, day, proofSum(r.proof), computers
 		p.box.mu.Unlock()
 		if save {
@@ -2081,15 +2081,18 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		// No word of what's left: it's charged as the write it was.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
-		save := false
+		zero := false
 		if p.box.knowsLocked(now, r.proof) {
-			save = p.box.writes.Left == 1 || !r.settles
+			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
 		p.box.mu.Unlock()
-		if save {
+		if zero {
 			p.box.saveWrites()
 		}
+	}
+	if !r.settles && (left >= 0 || charged(err)) {
+		p.box.saveWrites()
 	}
 	return err
 }
