@@ -176,6 +176,7 @@ type sim struct {
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
 	names   []string             // the names the node has had, the first first, set under mu
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
+	lostAt  time.Time            // the last restart without the ledger
 	changed map[string]time.Time // by device, when its access or its person's keep last changed, in real time
 	prints  map[string]string    // by device, its access and its person's keep as scan last saw them
 	did     []string             // each step, for a failure's report
@@ -414,11 +415,14 @@ func (p *simPhone) at() string { return p.dev.DeviceID + " " + p.host }
 func (m *sim) named(p *simPhone) bool { return p.host == m.d.node("coach").DNSName() }
 
 // leftInDoubt is whether object, p's slot as the relay holds it, is a manifest from before
-// a ledger was lost, for a guest's phone the tailnet hasn't vouched for since this start:
-// the index names that slot, which may hold a removal, but not the bodies the ledger never
-// knew (the redesign doc's residual for a guest in doubt a day after a lost ledger).
+// a ledger was lost, for a guest's phone the tailnet hasn't vouched for since this start,
+// a day or more after the loss: the index that ends the rebuild names that slot, which
+// may hold a removal, but not the bodies the ledger never knew (the redesign doc's
+// residual for a guest in doubt a day after a lost ledger). The rebuild's day runs from
+// its first round, at the loss or after it.
 func (m *sim) leftInDoubt(p *simPhone, object []byte) bool {
-	return p != nil && p.person != "" && object != nil && m.preLost[sha256.Sum256(object)] && m.d.sh.doubted("coach", p.dev.DeviceID)
+	return p != nil && p.person != "" && object != nil && m.preLost[sha256.Sum256(object)] &&
+		!m.clock.now().Before(m.lostAt.Add(24*time.Hour)) && m.d.sh.doubted("coach", p.dev.DeviceID)
 }
 
 // simAgain is a phone that registers again at its next start, the step it comes at.
@@ -2276,6 +2280,7 @@ func (m *sim) untaken(h *simHeld, man mailbox.Manifest) (kept, made bool) {
 // lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
 // copy held, and each a slot holds.
 func (m *sim) lostLedger() {
+	m.lostAt = m.clock.now()
 	for _, h := range m.holding {
 		h.old, h.took = h.old || h.person != "", false
 	}
