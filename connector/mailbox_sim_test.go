@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -73,6 +73,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
 	m.relay.mu.Lock()
 	m.relay.putHook, m.relay.date, m.relay.boot, m.relay.writes = m.put, m.relayNow, m.clock.sinceBoot, 30+m.rng.IntN(300)
+	m.relay.indexHook = m.noteMarks
 	m.relay.refuseFor = m.gate("")
 	m.relay.mu.Unlock()
 	m.proof = m.proofNow()
@@ -219,6 +220,9 @@ type sim struct {
 	// keepOffs is the keep's offs owed, by slot, each with the relay's seq there when noted,
 	// under tmu (see noteKeepOffs).
 	keepOffs map[string]int64
+	// marked is the slots the ledger held Revoked or an off at as desire last read it, before
+	// a round's mark (see noteMarks), under tmu.
+	marked map[string]bool
 	// moved is the people a move took a phone from or to (see move), whose phones take offs
 	// mapChecks can't tell from a false one.
 	moved  map[string]bool
@@ -2002,6 +2006,7 @@ func (m *sim) live(d time.Duration) {
 		m.relay.mu.Unlock()
 		round := m.tick(time.Minute)
 		m.noteKeepOffs()
+		m.noteMarks()
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
 		// takes it, unless its index fails other than by a rate limit, which only a relay down
 		// or cut does (spent rate-limits it, busy and lose answer it): a round that sends none
@@ -2073,6 +2078,21 @@ func (m *sim) noteKeepOffs() {
 	}
 }
 
+// noteMarks notes the slots the ledger holds Revoked or an off at, as desire reads them
+// before a round marks its revocations' slots: at the round's index, which outside a
+// rebuild comes before send, and after each tick, for a rebuild's round.
+func (m *sim) noteMarks() {
+	rec := m.d.pilot.box.ledger.Read()
+	m.tmu.Lock()
+	defer m.tmu.Unlock()
+	clear(m.marked)
+	for name, slot := range rec.Slots {
+		if slot.Revoked || slot.Kind == mailbox.KindOff {
+			m.marked[name] = true
+		}
+	}
+}
+
 // mapChecks checks a manifest landing at p's slot against the app node's map (see lack): a
 // device absent from it takes no copy, and its off or removed record comes only by the
 // rules. A guest's off by the map goes only once two reads relistAfter apart lacked the
@@ -2080,22 +2100,23 @@ func (m *sim) noteKeepOffs() {
 // lack turns a copy off but never removes the guest. Offs the other rules send are left
 // out where the simulator can't tell them from the map's: a person moved, kept none, or
 // with their start page refused, a slot at a name the node had before, and the off desire
-// sends a slot whose revocation landed while the connector holds no registration of its
-// phone, which goes whatever the map says, and a keep's off still owed (see noteKeepOffs).
+// sends a slot that held Revoked or an off before the round marked it (see noteMarks) while
+// the connector holds no registration of its phone, which goes whatever the map says, and a
+// keep's off still owed (see noteKeepOffs).
 func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	_, absent := m.absentAt(p, 0)
-	slot := m.d.pilot.box.ledger.Read().Slots[slotName(p.device)]
 	round := m.indexes()
 	m.tmu.Lock()
 	again, ok := m.heldAgain[p.dev.DeviceID]
 	_, keepOff := m.keepOffs[slotName(p.device)]
+	marked := m.marked[slotName(p.device)]
 	m.tmu.Unlock()
 	absent = absent || man.Kind == mailbox.KindOff && ok && again == round
 	switch {
 	case man.Kind == mailbox.KindCopy && (absent || p.cut):
 		m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case p.person == "" || p.replaced || m.revived[p.person] || p.gone >= 0 && !p.cut || p.host != m.d.node("coach").DNSName() || m.unjudged(p):
-	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p) || !slot.Revoked && slot.Kind != mailbox.KindOff):
+	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p) || !marked):
 		m.fail("%s took an off while no two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case man.Kind == mailbox.KindRemoved && (absent || m.lacking(p)):
 		m.fail("%s took a removed record while its person stays a guest: the map's lack turns a copy off, never removes (map)", p.dev.DeviceID)
@@ -4795,5 +4816,115 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 				t.Errorf("the keep's off stays noted after it landed, so it would excuse a later off: %v", m.did)
 			}
 		})
+	}
+}
+
+// A guest's device leaves the app node's map, so its slot's off goes, and the relay
+// answers busy: the slot is marked Revoked all the same. The map holds the device again
+// and push.json is lost, so the connector holds no registration of the phone, and the off
+// goes again once the relay answers, as the relay may hold it. The map check takes that
+// off for desire's, by the mark the refused round left.
+func TestMailboxSimulatorOffRefusedGoesAgainUnregistered(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	m.setRelay("busy")
+	puts := len(m.puts)
+	m.tmu.Lock()
+	m.hidden[g.dev.DeviceID] = m.clock.now().Add(20 * time.Minute)
+	m.tmu.Unlock()
+	m.live(25 * time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == g.dev.DeviceID && w.kind == mailbox.KindOff }) {
+		t.Fatalf("setup: no off went while the map lacked the guest's device: %v", m.did)
+	}
+	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(g.device)]; !slot.Revoked || slot.Kind == mailbox.KindOff {
+		t.Fatalf("setup: the guest's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
+	}
+	m.losePush()
+	if holdsKey(m.d.pilot.reg.All(), g) || m.isUnmapped(g) {
+		t.Fatalf("setup: the connector holds the guest's registration, or the map lacks the device: %v", m.did)
+	}
+	puts = len(m.puts)
+	m.setRelay("")
+	m.live(mailboxRetry + time.Minute)
+	if len(m.landedFor(g, mailbox.KindOff, puts)) == 0 {
+		t.Fatalf("setup: the off never went again once the relay answered: %v", m.did)
+	}
+}
+
+// Two guests' devices leave the app node's map, so both slots' offs go in one round, each
+// slot marked Revoked first, and the relay goes down at the first PUT, so the other off
+// never goes. The maps hold both devices again, push.json is lost, and once the relay
+// answers both offs go, as the relay may hold either. The map check takes the unsent one
+// for desire's, by the mark the round that never sent it left.
+func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g, h := m.guest(), m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	for _, p := range []*simPhone{g, h} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+		}
+	}
+	down := false
+	m.relay.mu.Lock()
+	m.relay.refusePut = func(name string, raw []byte) *push.Error {
+		if down || !strings.HasPrefix(name, push.BoxManifest+"/") {
+			return nil
+		}
+		down, m.mode = true, "down" // as setRelay("down") has it, which takes the relay's lock held here
+		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+		return m.relay.refuse
+	}
+	m.relay.mu.Unlock()
+	puts := len(m.puts)
+	m.tmu.Lock()
+	m.hidden[g.dev.DeviceID] = m.clock.now().Add(20 * time.Minute)
+	m.hidden[h.dev.DeviceID] = m.hidden[g.dev.DeviceID]
+	m.tmu.Unlock()
+	for end := m.clock.now().Add(20 * time.Minute); !down && m.clock.now().Before(end); {
+		m.live(time.Minute)
+	}
+	m.relay.mu.Lock()
+	m.relay.refusePut = nil
+	m.relay.mu.Unlock()
+	m.setRelay("down")
+	var unsent *simPhone
+	for _, p := range []*simPhone{g, h} {
+		if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
+			unsent = p
+		}
+	}
+	if unsent == nil {
+		t.Fatalf("setup: both offs went before the relay went down: %v", m.did)
+	}
+	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(unsent.device)]; !slot.Revoked || slot.Kind == mailbox.KindOff {
+		t.Fatalf("setup: the unsent off's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
+	}
+	m.live(25 * time.Minute)
+	m.losePush()
+	if holdsKey(m.d.pilot.reg.All(), unsent) || m.isUnmapped(unsent) {
+		t.Fatalf("setup: the connector holds %s's registration, or the map lacks the device: %v", unsent.dev.DeviceID, m.did)
+	}
+	puts = len(m.puts)
+	m.setRelay("")
+	m.live(mailboxRetry + time.Minute)
+	if len(m.landedFor(unsent, mailbox.KindOff, puts)) == 0 {
+		t.Fatalf("setup: the unsent off never went once the relay answered: %v", m.did)
 	}
 }
