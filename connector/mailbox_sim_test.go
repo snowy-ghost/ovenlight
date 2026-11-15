@@ -205,8 +205,8 @@ type sim struct {
 	// unmapped is the guests' devices deleted in the admin console with no working API
 	// credential, so no guest sync finds them (see unmap).
 	unmapped map[string]bool
-	// lack is, for each guest's device the last sweep's read lacked, the first read in a
-	// row since the start that lacked it; absentFrom, for each one two reads relistAfter or
+	// lack is, for each guest's device the last sweep's read lacked, when on the boot clock
+	// the first read in a row since the start lacked it; absentFrom, for each one two reads relistAfter or
 	// more apart lacked, the request the second came at: from then on it takes an off where
 	// its slot may hold a copy, and neither copy nor notification (see mapRead); heldAgain, for
 	// each one a read held again, the index calls before that read, as a round planned
@@ -1602,7 +1602,7 @@ func (m *sim) absentAt(p *simPhone, at int) (by, absent bool) {
 // deleted has its phones lose the app once it is absent (see simPhone.cut). A gap's devices
 // come back as their gap ends, and blink's after one read.
 func (m *sim) mapRead() {
-	now, from := m.clock.now(), m.requests()
+	now, boot, from := m.clock.now(), time.Time{}.Add(m.clock.sinceBoot()), m.requests()
 	for _, p := range m.phones {
 		dev := p.dev.DeviceID
 		first, seen := m.lack[dev]
@@ -1615,8 +1615,8 @@ func (m *sim) mapRead() {
 			delete(m.lack, dev)
 			delete(m.absentFrom, dev)
 		case !seen:
-			m.lack[dev] = now
-		case now.Sub(first) >= relistAfter:
+			m.lack[dev] = boot
+		case boot.Sub(first) >= relistAfter:
 			if _, ok := m.absentFrom[dev]; !ok {
 				m.absentFrom[dev] = from
 			}
