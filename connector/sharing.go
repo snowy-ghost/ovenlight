@@ -213,8 +213,10 @@ type sharing struct {
 	// mapMissed is when a read of each app node's map first lacked each of its guests'
 	// devices, of the reads in a row that did, by the time since boot (see leftMaps), and
 	// away the devices a read relistAfter or more later lacked too (see mapRead). Only a read
-	// that holds the device again clears them: a list or a request vouches for it as before,
-	// but the map is what its phone reaches the app through.
+	// that holds the device again clears them, a removed guest's too, so a guest invited
+	// again on the device is away, or away at the first read lacking it, until one holds it:
+	// a list or a request vouches for it as before, but the map is what its phone reaches the
+	// app through.
 	mapMissed map[[2]string]time.Time
 	away      map[[2]string]bool
 	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, and
