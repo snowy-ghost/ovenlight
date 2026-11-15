@@ -225,6 +225,8 @@ class LaunchSweepTests {
                 File(root.parentFile, "people").resolve(folder.name).writeBytes(DAMAGED[i % DAMAGED.size])
             }
         }
+        // Stamped on java.time's clock, as saveCopy stamps a copy, since warm ages a store by its files' times too.
+        root.walk().forEach { it.setLastModified(now.toEpochMilli()) }
         case("warm over hostile copies") { store.warm(now) }
         for ((i, id) in hostile.withIndex()) {
             case("hostile copy $i") {
