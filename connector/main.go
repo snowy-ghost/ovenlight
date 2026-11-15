@@ -25,7 +25,6 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
-	"tailscale.com/envknob"
 )
 
 const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
@@ -314,6 +313,20 @@ func cmdRun(args []string) error {
 		for _, name := range clearTSNetEnv() {
 			log.Printf("ignoring %s from the environment (it takes OVENLIGHT_DEV=1)", name)
 		}
+		// tailscale.com reads most of its debug settings as it starts, before main, so
+		// unsetting one now wouldn't undo it.
+		if knobs := tsDebugEnv(); len(knobs) > 0 {
+			what, them := "is a Tailscale debug setting", "it"
+			if len(knobs) > 1 {
+				what, them = "are Tailscale debug settings", "them"
+			}
+			err := fmt.Errorf("%s %s, for development against a local control server: unset %s and start the connector again", andList(knobs, 0), what, them)
+			serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
+			if *logFile != "" {
+				log.Printf("stopped: %v", err) // main prints it to standard error too
+			}
+			return err
+		}
 	}
 
 	var dev devOptions
@@ -346,22 +359,25 @@ func cmdRun(args []string) error {
 var tsnetEnv = []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE",
 	"TS_CONTROL_URL", "TSNET_FORCE_LOGIN", "TS_LOG_TARGET"}
 
-// clearTSNetEnv unsets them and every TS_DEBUG_ knob, and returns the ones that were set.
-// tailscale.com reads most knobs once as it starts, before main, so each goes through
-// envknob.Setenv, which changes what was read too.
+// tsDebugEnv is the names of the TS_DEBUG_ variables set in the environment, sorted. On
+// Windows, where tailscale.com finds them whatever their case, it counts any case.
+func tsDebugEnv() []string {
+	var names []string
+	for _, v := range os.Environ() {
+		name, _, _ := strings.Cut(v, "=")
+		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && (knob == name || runtime.GOOS == "windows") {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// clearTSNetEnv unsets them and returns the ones that were set.
 func clearTSNetEnv() []string {
 	var cleared []string
 	for _, name := range tsnetEnv {
 		if _, ok := os.LookupEnv(name); ok {
-			os.Unsetenv(name)
-			cleared = append(cleared, name)
-		}
-	}
-	for _, v := range os.Environ() {
-		name, _, _ := strings.Cut(v, "=")
-		// Windows names, as envknob looks them up there, ignore case.
-		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && (knob == name || runtime.GOOS == "windows") {
-			envknob.Setenv(knob, "")
 			os.Unsetenv(name)
 			cleared = append(cleared, name)
 		}

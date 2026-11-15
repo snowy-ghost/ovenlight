@@ -30,7 +30,6 @@ import (
 
 	"github.com/tailscale/hujson"
 	"tailscale.com/client/tailscale/apitype"
-	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 
@@ -3147,22 +3146,37 @@ func TestClearTSNetEnv(t *testing.T) {
 	t.Setenv("TS_AUTHKEY", "tskey-auth-x")
 	t.Setenv("TS_CONTROL_URL", "https://evil.example")
 	t.Setenv("TS_DISABLE_PORTMAPPER", "1")
-	// A debug knob tailscale.com read as it started, before the connector's main ran.
-	t.Setenv("TS_DEBUG_OVENLIGHT_TEST", "1")
-	knob := envknob.RegisterBool("TS_DEBUG_OVENLIGHT_TEST")
-	if got := clearTSNetEnv(); !reflect.DeepEqual(got, []string{"TS_AUTHKEY", "TS_CONTROL_URL", "TS_DEBUG_OVENLIGHT_TEST"}) {
+	if got := clearTSNetEnv(); !reflect.DeepEqual(got, []string{"TS_AUTHKEY", "TS_CONTROL_URL"}) {
 		t.Errorf("cleared %v", got)
 	}
-	for _, name := range append(tsnetEnv, "TS_DEBUG_OVENLIGHT_TEST") {
+	for _, name := range tsnetEnv {
 		if _, ok := os.LookupEnv(name); ok {
 			t.Errorf("%s still set", name)
 		}
 	}
-	if knob() {
-		t.Error("the debug knob tailscale.com read at its start is still on")
-	}
 	if os.Getenv("TS_DISABLE_PORTMAPPER") != "1" {
-		t.Error("cleared a variable that isn't a login, log or debug knob")
+		t.Error("cleared a variable that isn't a login or log knob")
+	}
+}
+
+// run won't start while a Tailscale debug setting is in its environment, since
+// tailscale.com read most of them before main. A release on trial rolls back at once with
+// the refusal as the reason, which status and doctor show, rather than at its next start
+// blaming a crash.
+func TestRunRefusesTailscaleDebugSettings(t *testing.T) {
+	t.Setenv("OVENLIGHT_DEV", "")
+	t.Setenv("TS_DEBUG_OVENLIGHT_TEST", "1")
+	t.Setenv("TS_DEBUG_MAP", "2")
+	tr, dir, installed := startTrialing(t)
+	was := serviceTrial
+	serviceTrial = tr.trial
+	t.Cleanup(func() { serviceTrial = was })
+	want := "TS_DEBUG_MAP and TS_DEBUG_OVENLIGHT_TEST are Tailscale debug settings, for development against a local control server: unset them and start the connector again"
+	if err := cmdRun([]string{"--config", filepath.Join(dir, "config.json"), "--state", dir, "--service"}); err == nil || err.Error() != want {
+		t.Fatalf("run: %v, want %s", err, want)
+	}
+	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
 	}
 }
 
