@@ -415,8 +415,8 @@ type simPhone struct {
 	// replaced is whether its phone took a new key since (see rekey).
 	replaced bool
 	// cut is whether it lost the app as unmap's device: the app's node map lacked it on
-	// two sweeps, an off is as good as its removed record, and no copy or notification
-	// goes to it from gone on.
+	// two sweeps, so no copy or notification goes to it from gone on. The copy it holds
+	// stays until the guest sync can remove its person: the map's lack only holds what goes.
 	cut bool
 	// host is the name the phone holds the app at: the node's as it registered, which no
 	// phone ever changes.
@@ -1731,7 +1731,7 @@ func (m *sim) restart(lost, crash bool) {
 	// load's sweep reads the app node's map, which vouches for the devices the tailnet holds.
 	// What the maps lacked before the start counts again from the start's first read.
 	m.d.sh.mu.Lock()
-	m.d.sh.vouched, m.d.sh.lacked, m.d.sh.keyed = nil, nil, nil
+	m.d.sh.vouched, m.d.sh.lacked, m.d.sh.keyed, m.d.sh.mapMissed, m.d.sh.away = nil, nil, nil, nil, nil
 	for _, inv := range m.d.sh.st.Invites {
 		if inv.open() {
 			m.d.sh.keyLocked(inv.ID)
@@ -1977,7 +1977,7 @@ func (m *sim) put(name, proof string, object []byte) {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
 				if man.Kind == mailbox.KindCopy && p.cut {
-					m.fail("%s took a copy after two sweeps' maps lacked its device", p.dev.DeviceID)
+					m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 				}
 			}
 		}
@@ -2139,7 +2139,7 @@ func (m *sim) scan() {
 		for _, to := range pushed {
 			for _, p := range m.phones {
 				if p.gone >= 0 && at >= p.gone && tokenOf(to) == p.token {
-					m.fail("%s got %s after it lost the app", p.dev.DeviceID, c.Path)
+					m.fail("%s got %s after it lost the app%s", p.dev.DeviceID, c.Path, map[bool]string{true: ", as two sweeps' maps lacked its device (map)"}[p.cut])
 				}
 			}
 		}
@@ -2230,7 +2230,7 @@ func (m *sim) answered() {
 			continue
 		}
 		switch {
-		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		case p.gone >= 0 && p.had && !p.cut && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
 				w.stale && w.kind == mailbox.KindRemoved && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
@@ -2430,7 +2430,7 @@ func (m *sim) checkHeld() {
 			continue
 		}
 		switch {
-		case p.gone >= 0 && h.person != "":
+		case p.gone >= 0 && h.person != "" && !p.cut:
 			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
 		case p.gone >= 0 && h.took && !h.removed && !p.cut:
 			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
@@ -2567,7 +2567,7 @@ func (m *sim) settle() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
-		case p.gone >= 0 && !p.had:
+		case p.gone >= 0 && (!p.had || p.cut):
 		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
@@ -2943,7 +2943,7 @@ func (m *sim) converge(ran time.Duration) {
 		wrong[p] = p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p)
 		switch {
 		case p.gone >= 0:
-			if p.had && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) {
+			if p.had && !p.cut && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) {
 				owes[p] = map[bool]string{false: "its removed record", true: "its off or removed record"}[p.cut]
 			}
 		case p.had && m.keepsNone(p):

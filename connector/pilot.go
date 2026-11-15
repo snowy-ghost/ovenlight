@@ -1301,7 +1301,7 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 				vouched = append(vouched, p.ID)
 			}
 		}
-		freed = d.sh.vouch(d.sh.now(), n.App().Slug, vouched...) || freed
+		freed = d.sh.mapRead(now, n.App().Slug, vouched) || freed
 	}
 	if freed {
 		d.pilot.pokeMailbox()

@@ -210,6 +210,13 @@ type sharing struct {
 	// a starter goes to.
 	vouched, lacked map[[2]string]time.Time
 	keyed           map[string]bool
+	// mapMissed is when a read of each app node's map first lacked each of its guests'
+	// devices, of the reads in a row that did, by the reads' own clock, and away the
+	// devices a read relistAfter or more later lacked too (see mapRead). Only a read that
+	// holds the device again clears them: a list or a request vouches for it as before, but
+	// the map is what its phone reaches the app through.
+	mapMissed map[[2]string]time.Time
+	away      map[[2]string]bool
 	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, and
 	// policyErr why the last check couldn't read it (see checkPolicy). policyRead is when
 	// the policy behind the answer held was fetched, zero when nothing was checked: an
@@ -336,6 +343,43 @@ func (sh *sharing) vouchLocked(at time.Time, app string, devices ...string) (fre
 	return freed
 }
 
+// mapRead notes a read, at at, of app's node map, which held the devices in held unexpired:
+// they're vouched for, and each other guest device of the app is absent once a read
+// relistAfter or more after the first in a row that lacked it lacks it too. It reports
+// whether a device was freed or newly absent, for which the mailbox has work.
+func (sh *sharing) mapRead(at time.Time, app string, held []string) (changed bool) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	changed = sh.vouchLocked(sh.now(), app, held...)
+	if sh.mapMissed == nil {
+		sh.mapMissed, sh.away = map[[2]string]time.Time{}, map[[2]string]bool{}
+	}
+	for _, g := range sh.st.Guests {
+		key := [2]string{app, g.DeviceID}
+		first, missed := sh.mapMissed[key]
+		switch {
+		case g.App != app:
+		case slices.Contains(held, g.DeviceID):
+			changed = changed || sh.away[key]
+			delete(sh.mapMissed, key)
+			delete(sh.away, key)
+		case !g.Active() || sh.away[key]:
+		case !missed:
+			sh.mapMissed[key] = at
+		case at.Sub(first) >= relistAfter:
+			sh.away[key], changed = true, true
+		}
+	}
+	return changed
+}
+
+// absent is whether the app node's map found the device absent as app's guest (see mapRead).
+func (sh *sharing) absent(app, device string) bool {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	return sh.away[[2]string{app, device}]
+}
+
 // keyLocked notes that the tailnet showed the invite's key since this start (see keyed).
 func (sh *sharing) keyLocked(invite string) {
 	if sh.keyed == nil {
@@ -345,15 +389,15 @@ func (sh *sharing) keyLocked(invite string) {
 }
 
 // doubted is whether the tailnet hasn't vouched for the device as app's guest since this
-// start, or not since the latest list that lacked it so: the guest's copies and
-// notifications of the app wait, and revocations still go, until it vouches again or the
-// next list removes the guest.
+// start, or not since the latest list that lacked it so, or the app node's map finds it
+// absent: the guest's copies and notifications of the app wait, and revocations still go,
+// until it vouches again or the next list removes the guest.
 func (sh *sharing) doubted(app, device string) bool {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	key := [2]string{app, device}
 	at, ok := sh.vouched[key]
-	return !ok || !at.After(sh.lacked[key])
+	return !ok || !at.After(sh.lacked[key]) || sh.away[key]
 }
 
 // guestFor returns a copy of the active guest record for this device and app.
