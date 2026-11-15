@@ -4426,8 +4426,9 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A guest app's page from the pool, on screen and showing its copy, a minute short of its
     /// age as it opens, by the clock: the copy file keeps whole seconds, so a second short could
-    /// be past it by then. `aged` is a minute on, past it. `node` is the app's, down.
-    private func agedCopyOnScreen() async throws -> (app: WebApp, coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, aged: Date) {
+    /// be past it by then. `aged` is a minute on, past it. `node` is the app's, down. With
+    /// `tapped`, the page is live first, and a notification's tap there fails into the copy.
+    private func agedCopyOnScreen(tapped: URL? = nil) async throws -> (app: WebApp, coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, aged: Date) {
         try await waitOutTheLaunchSweep()
         let (app, node) = try await guestApp()
         let aged = Date.now.addingTimeInterval(61)
@@ -4436,7 +4437,22 @@ final class KeepWarmSessionTests: XCTestCase {
         addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
         coordinator.gateTask?.cancel()
         inWindow(webView)
-        try await showDownAppsCopy(coordinator, in: webView)
+        guard let tapped else {
+            try await showDownAppsCopy(coordinator, in: webView)
+            return (app, coordinator, webView, node, aged)
+        }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        // Failed once WebKit has asked about the tap's load, which counts it as the person's own.
+        let loads = MainFrameRequests(coordinator)
+        webView.navigationDelegate = loads
+        WebViewPool.shared.open(app, at: tapped, node: "n1")
+        for _ in 0..<50 where !loads.requests.contains(where: { $0.url == tapped }) { try await Task.sleep(for: .milliseconds(100)) }
+        webView.navigationDelegate = coordinator
+        coordinator.webView(webView, didFailProvisionalNavigation: nil,
+                            withError: URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: tapped]))
+        for _ in 0..<100 where !(coordinator.copyMade != nil && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "the tap's load didn't fail into the copy")
         return (app, coordinator, webView, node, aged)
     }
 
@@ -4521,15 +4537,19 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(page === coordinator, "the aged copy's view stayed in the pool")
     }
 
-    /// A notification tapped onto an app whose pooled view shows an aged copy: the view goes as
-    /// it appears, and the new one holds the tapped page, which it opens from the tapped node
-    /// once the app answers.
+    /// A notification tapped onto an app whose pooled view shows an aged copy, or onto its live
+    /// page, whose load of the tapped page fails into the copy: the view goes as it appears, and
+    /// the new one holds the tapped page, which it opens from the tapped node once the app answers.
     func testANotificationTapOntoAnAgedCopyOpensItsPageInTheNewView() async throws {
-        let (app, coordinator, _, node, aged) = try await agedCopyOnScreen()
-        let id = app.dataStoreID
         let tapped = try XCTUnwrap(URL(string: "https://\(appHost)/list"))
+        for overLive in [false, true] { try await tapOntoAnAgedCopy(tapped, overLive: overLive) }
+    }
+
+    private func tapOntoAnAgedCopy(_ tapped: URL, overLive: Bool) async throws {
+        let (app, coordinator, _, node, aged) = try await agedCopyOnScreen(tapped: overLive ? tapped : nil)
+        let id = app.dataStoreID
         // As OvenlightApp opens a tapped notification: the page, then the app.
-        WebViewPool.shared.open(app, at: tapped, node: "n1")
+        if !overLive { WebViewPool.shared.open(app, at: tapped, node: "n1") }
         coordinator.pageAppeared(now: aged)
         let (newView, page) = WebViewPool.shared.webView(for: app)
         page.gateTask?.cancel()
@@ -4547,7 +4567,7 @@ final class KeepWarmSessionTests: XCTestCase {
             loads.requests.contains { $0.url?.path == "/list" && $0.value(forHTTPHeaderField: WebCoordinator.nodeHeader) == "n1" }
         }
         for _ in 0..<100 where !opened() { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertTrue(opened(), "the new view lost the tapped page: \(loads.requests.compactMap(\.url))")
+        XCTAssertTrue(opened(), "the new view lost the tapped page, tapped over \(overLive ? "the live page" : "the copy"): \(loads.requests.compactMap(\.url))")
     }
 
     /// A delete elsewhere can hold the lock the store counts its fetches under: opening and

@@ -524,7 +524,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Handed on, not failed.
             pendingShare = nil
             WebViewPool.shared.replace(self)
-            if let firstPage { WebViewPool.shared.open(app, at: firstPage, node: pinnedTap?.node) }
+            if let page = firstPage ?? pinnedTap?.page { WebViewPool.shared.open(app, at: page, node: pinnedTap?.node) }
             if let share { WebViewPool.shared.share(share, to: app) }
             return
         }
@@ -1232,7 +1232,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if let words = shareFailureOwed, isOnScreen { sayShareFailed(words) }
         if copyMade != nil, keepWarm?.goesForAge(now: now) == true {
             WebViewPool.shared.replace(self)
-            if let firstPage { WebViewPool.shared.open(app, at: firstPage, node: pinnedTap?.node) }
+            if let page = firstPage ?? pinnedTap?.page { WebViewPool.shared.open(app, at: page, node: pinnedTap?.node) }
             return
         }
         guard isOnScreen, !rendererEnds.stopped else { return }

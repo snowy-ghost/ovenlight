@@ -167,7 +167,8 @@ final class KeepWarmSession {
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: appName, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
-            Self.stopShowing(id)
+            // An aged copy goes once its last view lets go of it, whichever closes last.
+            Self.stopShowing(id, expiring: .now)
             return nil
         }
         // Closed meanwhile, as when the pool drops the view: the address stays as it is,
@@ -202,15 +203,15 @@ final class KeepWarmSession {
         server.stop()
     }
 
-    /// The copy no longer shows, and with `aged`, goes once no fetch may be writing to it, as
-    /// `CopyStore.warm` would take it then.
+    /// The copy no longer shows, and if it is past its age at `aged` by the store's own test,
+    /// goes once no fetch may be writing to it, as `CopyStore.warm` would take it then.
     private static func stopShowing(_ id: UUID, expiring aged: Date? = nil) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
         // Off the main actor: the count's lock can wait on a delete. A count that falls late
         // only delays a deletion.
         Task.detached {
             CopyStore.shared.fetching(id, false)
-            if let aged { CopyStore.shared.expire(id, now: aged) }
+            if let aged, CopyStore.shared.hasAged(id, now: aged) { CopyStore.shared.expire(id, now: aged) }
         }
         if showing[id] == nil { closed.removeValue(forKey: id)?.values.forEach { $0.resume() } }
     }
