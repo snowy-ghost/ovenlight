@@ -63,7 +63,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -204,7 +204,6 @@ type sim struct {
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
 	forgot   map[string]bool // the starter names whose holds a lost ledger took with it
-	owed     map[string]bool // the starters a lost ledger forgot, each owed one turn on the guests' floor
 	// lostSeqs is the seq the relay held for each box object as a ledger lost its word of it:
 	// while the relay holds no later one, a stale refusal under it is the lost ledger's.
 	lostSeqs map[string]int64
@@ -1561,10 +1560,10 @@ func (m *sim) restart(lost, crash bool) {
 		// And the holds of the starters made so far, and of those built at another name the
 		// node had, which only the ledger keeps: the next index drops them.
 		for key := range m.starters {
-			m.forgot[key], m.owed[key] = true, true
+			m.forgot[key] = true
 		}
 		for key := range m.held {
-			m.forgot[key], m.owed[key] = true, true
+			m.forgot[key] = true
 		}
 		clear(m.held)
 		m.loseSeqs(nil)
@@ -2632,11 +2631,10 @@ func (m *sim) watch() {
 			continue
 		}
 		m.landed = true
-		// A starter a lost ledger forgot, or a copy the ledger lost the landing of, takes a turn
-		// once as a stale slot's does: each slot of its kind waiting behind it waits a pace more
-		// (invariant 2). Any other starter or resend earns none.
-		if w.kind == mailbox.KindStarter && m.owed[w.slot] || m.unsettled[w.slot] {
-			delete(m.owed, w.slot)
+		// A copy the ledger lost the landing of takes a turn once as a stale slot's does: each
+		// slot of its kind waiting behind it waits a pace more (invariant 2). No starter or other
+		// resend earns one.
+		if m.unsettled[w.slot] {
 			for key, o := range m.slots {
 				if key != w.slot && o.guest == w.guest && !o.since.IsZero() {
 					o.behind++
@@ -2748,7 +2746,8 @@ func (m *sim) watch() {
 		}
 		// Bounded wait (invariant 2): G+2 paces for a guest, and for an owner's phone 1 more
 		// than the owner's phones stale, since a spent budget's floor is one owner copy a pace,
-		// each the most stale at once while it waited.
+		// each the most stale at once while it waited. G counts guests' phones alone: send
+		// orders them ahead of starters, so a starter takes no turn from one.
 		ahead, n := owners, 1
 		if s.guest {
 			ahead, n = guests, 2

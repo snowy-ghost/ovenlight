@@ -9244,6 +9244,25 @@ func TestMailboxBudgetSendsAGuestsFirstCopyBeforeAnotherAgain(t *testing.T) {
 	t.Errorf("two paces since Kim's phone registered: %v's copies went, Kim's none", went)
 }
 
+// On a short day a guest's phone goes before an invite's starter, whatever their last
+// copies: the starter takes the guests' floor only in a round with no guest's copy due.
+// From the second pace on, Lee's starter, named before Sam's last copy went, has waited
+// longer.
+func TestMailboxBudgetFloorGoesToAGuestsPhoneBeforeAStarter(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam")
+	lee := s.invite("coach", "Lee")
+	sam := slotOf(t, guests[0].device)
+	for pace := range 3 {
+		s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		from, starters := s.requests(), s.putsTo(lee.object)
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		if !slices.Contains(s.manifestPuts(from), sam) {
+			t.Fatalf("pace %d: Sam's copy didn't go, Lee's starter took %d tries", pace, s.putsTo(lee.object)-starters)
+		}
+	}
+}
+
 // A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
 // pace's guest floor to the next guest's.
 func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
