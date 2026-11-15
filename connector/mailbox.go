@@ -469,6 +469,9 @@ type boxRound struct {
 	outcome map[string]int
 	undone  bool // whether the round left something undone (see mailboxRetry)
 	jumped  bool // whether a stale manifest or index moved the seqs ahead this round (see jump)
+	// settles is whether this is a mailbox round, whose settle saves the writes left its
+	// PUTs heard. A PUT outside one, as an invite's starter name goes, saves them itself.
+	settles bool
 	// wanted are the slots the plan has hold a copy or starter, of nodes that are up,
 	// rebuilding whether one of them hasn't landed since the ledger started over, within a
 	// day of it, so no index goes, and cleared whether the index that ends it went (see
@@ -652,7 +655,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -2052,7 +2055,9 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
 // the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
 // so are the writes left once they fall to 0, by an answer or a refusal charged, which
-// holds copies for the rest of the day.
+// holds copies for the rest of the day. Outside a round every answer and charge is saved
+// at once, since no settle follows to save it, and a restart before the next round's would
+// otherwise read more writes left than the relay counts.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
 	p := r.d.pilot
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
@@ -2065,7 +2070,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
-		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
+		save := !r.settles || pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For, p.box.writes.Computers = left, day, proofSum(r.proof), computers
 		p.box.mu.Unlock()
 		if save {
@@ -2076,13 +2081,13 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		// No word of what's left: it's charged as the write it was.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
-		zero := false
+		save := false
 		if p.box.knowsLocked(now, r.proof) {
-			zero = p.box.writes.Left == 1
+			save = p.box.writes.Left == 1 || !r.settles
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
 		p.box.mu.Unlock()
-		if zero {
+		if save {
 			p.box.saveWrites()
 		}
 	}
