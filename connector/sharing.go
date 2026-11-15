@@ -390,13 +390,13 @@ func (sh *sharing) awayLocked() string {
 	var names []string
 	for _, g := range sh.st.Guests {
 		if g.Active() && sh.away[[2]string{g.App, g.DeviceID}] {
-			names = append(names, fmt.Sprintf("%s (%s, %s)", g.Name, g.DeviceName, g.App))
+			names = append(names, fmt.Sprintf("%s (%s, %s, device ID %s)", g.Name, g.DeviceName, g.App, g.DeviceID))
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return "these guests get nothing of their app while its node can't see their device: " + strings.Join(names, ", ") + ". Check each device in the Tailscale admin console (Machines). If it's gone, run `ovenlight revoke <name>`. If its key expired or your tailnet policy keeps it from the app, put that right and the guest gets the app again"
+	return "these guests get nothing of their app while its node can't see their device: " + strings.Join(names, ", ") + ". Check each device in the Tailscale admin console (Machines). If it's gone, or its key expired (as when the guest leaves or signs out), run `ovenlight revoke <device ID>`, which takes back only that device. If your tailnet policy keeps it from the app, put that right and the guest gets the app again"
 }
 
 // keyLocked notes that the tailnet showed the invite's key since this start (see keyed).

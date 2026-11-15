@@ -433,10 +433,10 @@ tailnet's devices:
   seconds apart gets nothing more of that app: no new copy, no notification, and with
   Pilot Light its phone's copy is turned off. The guest stays listed, and `guests`,
   `status` and `doctor` name them, until a guest sync with a working credential removes
-  them or you run `revoke`. A read that holds the device again ends it, and the copies go
-  again. A node that isn't running, or a read that fails, changes nothing. So a policy
-  change that keeps a guest's device from an app turns their copy off too, within about 6
-  minutes, until the policy lets it back;
+  them or you run `revoke`. Once a read holds the device again, its copies and
+  notifications go again. A node that isn't running, or a read that fails, changes
+  nothing. So a policy change that keeps a guest's device from an app turns their copy
+  off too, within about 6 minutes, until the policy lets it back;
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
 - a group link is canceled once more unclaimed guest devices joined after it was made

@@ -8608,7 +8608,7 @@ func TestMailboxConsoleDeletedGuestGetsAnOff(t *testing.T) {
 	}
 	s.d.sh.mu.Lock()
 	defer s.d.sh.mu.Unlock()
-	if away := s.d.sh.awayLocked(); !strings.Contains(away, "Sam (sam-iphone, coach)") {
+	if away := s.d.sh.awayLocked(); !strings.Contains(away, "Sam (sam-iphone, coach, device ID ") {
 		t.Errorf("status says %q", away)
 	}
 }
