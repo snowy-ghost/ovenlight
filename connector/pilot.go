@@ -242,7 +242,7 @@ type pilot struct {
 	// maps, of the sweeps in a row that did, by the time since boot (see leftMaps), kept in
 	// memory: a restart waits for one more.
 	mapMissed map[string]time.Time
-	// regs counts the registrations written in this run, which a sweep's owner pass
+	// regs counts the owner registrations written in this run, which a sweep's owner pass
 	// compares across its reads rather than any saved time with the clock (see leftMaps).
 	regs atomic.Uint64
 	// refused is a purchase whose check-in the relay turned down (403 or 402, say): asked
@@ -900,7 +900,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		old.Updated = reg.Updated
 		return reflect.DeepEqual(old, reg) && reg.Updated.Sub(at) < 24*time.Hour
 	}); len(same) == 0 || p.reg.Unsaved() {
-		p.regs.Add(1) // before the write, which a sweep's Keep may follow at once
+		if reg.Owner {
+			p.regs.Add(1) // before the write, which a sweep's Keep may follow at once
+		}
 		err := p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()
@@ -1316,23 +1318,25 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 	if freed {
 		d.pilot.pokeMailbox()
 	}
-	// Every owner registration, not only the sleep alert's (see Owners): app notifications
-	// and copies go to the rest too. One written since the reads began, which may have
-	// missed its device, puts the owner pass off to the next sweep, here and up to Keep.
-	regs := d.pilot.reg.All()
-	if !read || d.pilot.regs.Load() != sets {
+	if !read {
 		return func(push.Registration) bool { return false }
 	}
+	// Every owner registration, not only the sleep alert's (see Owners): app notifications
+	// and copies go to the rest too. One written since the reads began, which may have
+	// missed its device, starts every owner device's count again, here and up to Keep.
+	regs := d.pilot.reg.All()
 	gone, missed := map[string]bool{}, map[string]time.Time{}
 	d.pilot.mu.Lock()
-	for _, reg := range regs {
-		if !reg.Owner || held[reg.Device] {
-			continue
-		}
-		if first, seen := d.pilot.mapMissed[reg.Device]; seen && at.Sub(first) >= relistAfter {
-			gone[reg.Device] = true
-		} else {
-			missed[reg.Device] = cmp.Or(first, at)
+	if d.pilot.regs.Load() == sets {
+		for _, reg := range regs {
+			if !reg.Owner || held[reg.Device] {
+				continue
+			}
+			if first, seen := d.pilot.mapMissed[reg.Device]; seen && at.Sub(first) >= relistAfter {
+				gone[reg.Device] = true
+			} else {
+				missed[reg.Device] = cmp.Or(first, at)
+			}
 		}
 	}
 	d.pilot.mapMissed = missed
