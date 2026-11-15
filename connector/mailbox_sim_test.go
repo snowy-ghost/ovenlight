@@ -1376,6 +1376,7 @@ func (m *sim) remove() {
 // taken just before person's removal holds them.
 type simBackup struct {
 	dir, person string
+	names       map[string]string // each phone's name by device as the backup was taken
 }
 
 func (m *sim) backUp(person string) {
@@ -1385,7 +1386,11 @@ func (m *sim) backUp(person string) {
 			copyTree(m.t, filepath.Join(m.d.stateDir, f), filepath.Join(dir, f))
 		}
 	}
-	m.backup = &simBackup{dir, person}
+	names := map[string]string{}
+	for _, p := range m.phones {
+		names[p.dev.DeviceID] = p.name
+	}
+	m.backup = &simBackup{dir, person, names}
 }
 
 // simRestored is a whole-folder restore's guest brought back (see restoreFolder).
@@ -1454,12 +1459,10 @@ func (m *sim) restoreFolder() {
 	}
 	m.backup = nil
 	m.note("restore the state folder from before %s's removal", b.person)
-	// It undoes a rename made since the backup, so each phone expects the name its restored record holds.
-	for _, w := range was.Guests {
-		for _, p := range m.phones {
-			if p.dev.DeviceID == w.DeviceID {
-				p.name = w.Name
-			}
+	// It undoes a rename made since the backup, so each phone expects the name it had as the backup was taken.
+	for _, p := range m.phones {
+		if name, ok := b.names[p.dev.DeviceID]; ok {
+			p.name = name
 		}
 	}
 	m.d.node("coach").copies.Flush()
