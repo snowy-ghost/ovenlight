@@ -67,7 +67,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -272,6 +272,15 @@ type sim struct {
 	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
+	// backAcross counts the probes each relay day is owed by the relay's clock stepping back
+	// across 00:00, each step once a day (see put): the day before's, when a probe asks for it
+	// while the connector's word is for the day after, and that day's asked again once a write
+	// in the step back replaced its word. crossed is when the relay's day last went back,
+	// beforeAt and againAt the steps (crossed) last credited, and backDay the word's day a
+	// write in the step back went under.
+	backAcross                 map[time.Time]int
+	crossed, beforeAt, againAt time.Time
+	backDay                    int64
 	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
@@ -548,7 +557,7 @@ func (m *sim) step() {
 			d = -d
 		}
 		m.note("the relay's clock drifts %v", d)
-		m.skew, m.drifted = m.skew+d, m.relayNow()
+		m.drift(d)
 		for _, h := range m.holding {
 			h.lag = max(h.lag, -m.skew)
 		}
@@ -2237,12 +2246,25 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
-	// the ledger, each probe whose answer never came and each new proof.
+	// the ledger, each probe whose answer never came, each new proof and each step back
+	// across 00:00 that asks for the day again (see backAcross). That last is the redesign
+	// doc's own allowance, not an excuse: 2026-10-27-mailbox-redesign.md lines 336 ("a step
+	// back across 00:00 asks once for the day before's, and again for the next day's") and
+	// 630-634, the residual "The day's first copy goes alone" (seed 2000317).
 	box := m.d.pilot.box
 	box.mu.Lock()
 	sameDay := box.writes.Day == connDay.Unix()/86_400
 	knows := sameDay && box.writes.For == proofSum(proof)
+	wordDay, wordFor := box.writes.Day, box.writes.For
 	box.mu.Unlock()
+	if wordFor == proofSum(proof) && wordDay < m.backDay && m.againAt != m.crossed {
+		m.againAt = m.crossed
+		m.backAcross[time.Unix(m.backDay*86_400, 0).UTC()]++
+	}
+	m.backDay = 0
+	if wordFor == proofSum(proof) && wordDay > day.Unix()/86_400 {
+		m.backDay = wordDay
+	}
 	if !revoking(w.kind) && (!knows || rebuild) && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy], m.probeGuessed = true, true, false, day, true, guessed
 		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
@@ -2251,10 +2273,14 @@ func (m *sim) put(name, proof string, object []byte) {
 			m.guessed[day]++
 		} else {
 			m.probes[day]++
+			if m.backDay != 0 && m.beforeAt != m.crossed {
+				m.beforeAt = m.crossed
+				m.backAcross[day]++
+			}
 		}
-		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
-			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on a day read off the relay's (probe invariant)",
-				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.guessed[day])
+		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day]+m.backAcross[day] {
+			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs, %d steps back across 00:00 and %d on a day read off the relay's (probe invariant)",
+				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.backAcross[day], m.guessed[day])
 		}
 		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
@@ -3988,6 +4014,179 @@ func TestMailboxSimulatorRelayStepBackAfterARevocationAnswer(t *testing.T) {
 	if !m.current(g) {
 		t.Errorf("%s's slot doesn't hold the written copy two paces on: %v", g.dev.DeviceID, m.did)
 	}
+}
+
+// The relay's clock steps back 25 minutes from the second day's 00:10, so the round's index
+// dates the day before against a word for the day after, and a new owner's phone takes a
+// copy: the connector asks for the day before again, and for the day after once its clock
+// is back there. The probe invariant owes each its probe (the redesign doc's allowance for
+// a step back across 00:00), where the day before isn't the run's first.
+func TestMailboxSimulatorStepBackAsksForTheDayBeforeAgain(t *testing.T) {
+	m, _, _, mid := secondDayIn(t)
+	m.stepBackAcross(mid, 15*time.Minute)
+	m.newOwnerPhone()
+	m.live(3 * time.Minute)
+	if before := mid.Add(-24 * time.Hour); m.backAcross[before] != 1 {
+		t.Errorf("the day before took %d probes for the step back, not 1", m.backAcross[before])
+	}
+	now := m.relayNow()
+	m.live(mid.Add(20 * time.Minute).Sub(now))
+	m.write("coach")
+	m.live(20 * time.Minute)
+}
+
+// The day before is spent at 23:40. After 00:00 the relay's clock steps back 25 minutes,
+// and a new owner's phone's body is refused for the day's cap: the 429's spend sets the
+// connector's word to the day before, as an answer would, so the day after is asked for
+// again once the relay's clock is back there.
+func TestMailboxSimulatorStepBackReplacesTheWordBySpend(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.guest()
+	m.guest()
+	m.write("coach")
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	mid := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	m.live(mid.Add(-20 * time.Minute).Sub(now))
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[mid.Add(-24*time.Hour)] // the day before is spent
+	m.relay.mu.Unlock()
+	now = m.relayNow()
+	m.live(mid.Add(2 * time.Minute).Sub(now))
+	m.write("coach")
+	m.live(8 * time.Minute)
+	m.stepBackAcross(mid, 15*time.Minute)
+	m.newOwnerPhone()
+	m.live(3 * time.Minute)
+	now = m.relayNow()
+	m.live(mid.Add(20 * time.Minute).Sub(now))
+	m.write("coach")
+	m.live(20 * time.Minute)
+	if m.backAcross[mid] != 1 {
+		t.Errorf("the day after took %d probes for the step back, not 1", m.backAcross[mid])
+	}
+}
+
+// One step back across 00:00 replaces the connector's word twice: a removal's answer dates
+// the day before while mailbox.json can't be saved, a restart reads the day after's word
+// back, and the next removal's answer replaces it again. The step owes the day after one
+// probe, not one for each replacement, and the day before none, since no probe asks for it.
+func TestMailboxSimulatorStepBackCountsOnce(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g, h := m.guest(), m.guest()
+	m.guest()
+	m.write("coach")
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	mid := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	m.live(mid.Add(2 * time.Minute).Sub(now))
+	m.write("coach")
+	m.live(8 * time.Minute)
+	m.stepBackAcross(mid, 20*time.Minute)
+	m.disk("mailbox.json")
+	m.drop(g)
+	m.live(2 * time.Minute)
+	m.restart(false, false)
+	m.drop(h)
+	m.live(2 * time.Minute)
+	m.disk("mailbox.json")
+	now = m.relayNow()
+	m.live(mid.Add(20 * time.Minute).Sub(now))
+	m.write("coach")
+	m.live(20 * time.Minute)
+	if before := mid.Add(-24 * time.Hour); m.backAcross[before] != 0 {
+		t.Errorf("the day before, never asked for again, took %d probes for the step back", m.backAcross[before])
+	}
+	if m.backAcross[mid] != 1 {
+		t.Errorf("the day after took %d probes for one step back, not 1", m.backAcross[mid])
+	}
+}
+
+// The relay's clock steps back 20 minutes from the second day's 00:10 and the first write
+// is a removal, which goes as no probe: the day before is owed nothing for the step until a
+// probe asks for it.
+func TestMailboxSimulatorStepBackOwesTheDayBeforeOnlyAProbe(t *testing.T) {
+	m, g, _, mid := secondDayIn(t)
+	before := mid.Add(-24 * time.Hour)
+	probes := m.probes[before]
+	m.stepBackAcross(mid, 20*time.Minute)
+	m.drop(g)
+	m.live(4 * time.Minute)
+	if asked := m.probes[before] - probes; m.backAcross[before] > asked {
+		t.Errorf("the day before took %d probes for the step back, asked for %d times", m.backAcross[before], asked)
+	}
+}
+
+// The relay's clock steps back 25 minutes from the second day's 00:10 and a removal's answer
+// is lost, then it drifts a minute on, still behind 00:00, before the next removal: one step
+// back across 00:00 owes each day one probe at most, however the clock drifts after.
+func TestMailboxSimulatorStepBackOwesOnceThroughADrift(t *testing.T) {
+	m, g, h, mid := secondDayIn(t)
+	m.stepBackAcross(mid, 25*time.Minute)
+	m.setRelay("lose")
+	m.drop(g)
+	m.live(2 * time.Minute)
+	m.drift(time.Minute)
+	m.drop(h)
+	m.live(7 * time.Minute)
+	m.setRelay("")
+	m.live(5 * time.Minute)
+	for _, day := range []time.Time{mid.Add(-24 * time.Hour), mid} {
+		if m.backAcross[day] > 1 {
+			t.Errorf("%s took %d probes for one step back", day.Format("Jan 2"), m.backAcross[day])
+		}
+	}
+}
+
+// secondDayIn runs an owner with three guests to the second day's 00:10, writing each day,
+// and returns two of the guests and that day's 00:00.
+func secondDayIn(t *testing.T) (*sim, *simPhone, *simPhone, time.Time) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g, h := m.guest(), m.guest()
+	m.guest()
+	m.write("coach")
+	m.live(5 * time.Minute)
+	for range 2 {
+		now := m.relayNow()
+		m.live(now.UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 2*time.Minute).Sub(now))
+		m.write("coach")
+		m.live(8 * time.Minute)
+	}
+	return m, g, h, m.relayNow().UTC().Truncate(24 * time.Hour)
+}
+
+// stepBackAcross sets the relay's clock back across mid, the 00:00 it passed, to by before it.
+func (m *sim) stepBackAcross(mid time.Time, by time.Duration) {
+	m.note("the relay's clock steps back across 00:00")
+	m.drift(-m.relayNow().Sub(mid) - by)
+}
+
+// drift moves the relay's clock by d, noting a step back across 00:00 when its day goes back.
+func (m *sim) drift(d time.Duration) {
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.skew, m.drifted = m.skew+d, m.relayNow()
+	if m.relayNow().UTC().Truncate(24 * time.Hour).Before(day) {
+		m.crossed = m.drifted
+	}
+}
+
+// newOwnerPhone has the owner write and then register a new phone, which is owed a copy.
+func (m *sim) newOwnerPhone() {
+	m.write("coach")
+	m.made++
+	m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
 }
 
 // While the ledger rebuilds after a start without mailbox.json, no index dates the relay's
