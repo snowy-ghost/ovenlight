@@ -1103,9 +1103,9 @@ use too.
 - `ovenlight run` clears the environment variables that would set tsnet's login, control
   server or log target, unless `OVENLIGHT_DEV=1`. The apps it runs never get them from
   your login shell. Without `OVENLIGHT_DEV=1` it also won't start while a Tailscale debug
-  setting (`TS_DEBUG_`) is set, since Tailscale's code reads those before the connector's
-  own runs, so clearing them couldn't undo them, and some write every network map into
-  the log. It names each one to unset.
+  setting (`TS_DEBUG_`) has a value, since Tailscale's code reads those before the
+  connector's own runs, so clearing them couldn't undo them, and some write every network
+  map into the log. It names each one to unset.
 - **App addresses** are publicly listed. Each app node's HTTPS certificate is recorded in
   public Certificate Transparency logs, so anyone can look up its
   `<slug>.<tailnet>.ts.net` name. Every invite link carries that name too. Choose app
