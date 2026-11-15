@@ -663,6 +663,15 @@ again.
 
 When `status` or `doctor` says your release needs its install script, run the
 [install command](#install) again.
+
+The connector won't start while a Tailscale debug setting has a value in its environment,
+a variable whose name starts with `TS_DEBUG_` (on Windows, in any letter case), since
+Tailscale's code reads those as the connector starts, before it could clear them. It
+names each one and stops: unset them and start it again. Where the service's environment
+sets one, an update from an earlier release goes back at once, `status` and `doctor` give
+the reason, and it tries again each night. The service takes its environment from your
+account's saved environment variables on Windows, and on a Mac or Linux from launchd's or
+systemd's own for your user, not from your shell. Other commands run as before.
 [Install a release by hand](#install-a-release-by-hand) covers checking a release
 yourself and staying on an older one.
 
