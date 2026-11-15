@@ -345,6 +345,21 @@ func cmdRun(args []string) error {
 var tsnetEnv = []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE",
 	"TS_CONTROL_URL", "TSNET_FORCE_LOGIN", "TS_LOG_TARGET"}
 
+// tsDebugEnv is the names of the TS_DEBUG_ variables set in the environment, sorted, but
+// for those set empty, which tailscale.com takes as unset. On Windows, where it finds them
+// whatever their case, it counts any case.
+func tsDebugEnv() []string {
+	var names []string
+	for _, v := range os.Environ() {
+		name, value, _ := strings.Cut(v, "=")
+		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && value != "" && (knob == name || runtime.GOOS == "windows") {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // clearTSNetEnv unsets them and returns the ones that were set.
 func clearTSNetEnv() []string {
 	var cleared []string

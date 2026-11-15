@@ -3159,6 +3159,28 @@ func TestClearTSNetEnv(t *testing.T) {
 	}
 }
 
+// run won't start while a Tailscale debug setting is in its environment, since
+// tailscale.com read most of them before main. A release on trial rolls back at once with
+// the refusal as the reason, which status and doctor show, rather than at its next start
+// blaming a crash.
+func TestRunRefusesTailscaleDebugSettings(t *testing.T) {
+	t.Setenv("OVENLIGHT_DEV", "")
+	t.Setenv("TS_DEBUG_OVENLIGHT_TEST", "1")
+	t.Setenv("TS_DEBUG_MAP", "2")
+	t.Setenv("TS_DEBUG_SET_EMPTY", "") // tailscale.com takes it as unset
+	tr, dir, installed := startTrialing(t)
+	was := serviceTrial
+	serviceTrial = tr.trial
+	t.Cleanup(func() { serviceTrial = was })
+	want := "TS_DEBUG_MAP and TS_DEBUG_OVENLIGHT_TEST are set in the connector's environment, Tailscale debug settings it can't clear in time: unset them and start the connector again"
+	if err := cmdRun([]string{"--config", filepath.Join(dir, "config.json"), "--state", dir, "--service"}); err == nil || err.Error() != want {
+		t.Fatalf("run: %v, want %s", err, want)
+	}
+	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
+		t.Errorf("the failure: %+v, want %s", f, want)
+	}
+}
+
 // A full log moves to path.1, replacing the one before, so the lines leading up to a
 // problem survive the start over.
 func TestBackendLogStartsOverWhileRunning(t *testing.T) {
