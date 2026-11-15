@@ -773,7 +773,9 @@ func (r *boxRound) plan() {
 // hasn't vouched for as the app's guest since this start (see doubtedGuest): its slot takes
 // no copy and isn't dropped (see held), as it may hold a removal from before a restore
 // that landed with its answer lost or before the ledger started over. A revocation still
-// goes, and a removal it holds stays over the off a guest invited again would take.
+// goes, and a removal it holds stays over the off a guest invited again would take. One
+// the app node's map found absent (see sharing.absent) turns off what its slot may hold:
+// its device left the tailnet, which a guest sync with no working credential never finds.
 func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 	w, person = r.desire(key, slot)
 	delete(r.held, key)
@@ -786,6 +788,9 @@ func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 			w = mailbox.KindRemoved
 		}
 	case mailbox.KindCopy, wantUnnamed, "":
+		if slot.For != nil && slot.MayHold(r.now) && r.d.sh.absent(slot.App, slot.For.Device) {
+			return mailbox.KindOff, person
+		}
 		r.held[key] = true
 		if w == wantUnnamed {
 			w = "" // a want of its own would leave its slot out of the ledger (see settle)
