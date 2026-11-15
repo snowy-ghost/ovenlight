@@ -2375,9 +2375,9 @@ func (m *sim) costs() {
 // that one is the change's, whenever it lands, as a busy answer or a relay down holds it
 // past the change's minute (seed 2000305). A change comes between two scans, so its first
 // landings are the first from the puts the scan before it saw. Every later one in the slot
-// counts, across a start too. This is a different gap from 1013378's (see oldSave): that one excuses real
-// resends across a start that read an old save, and this one gives a change its own first
-// landings.
+// counts, across a start too. This is a different gap from 1013378's (see oldSave): that
+// one excuses real resends across a start that read an old save, and this one gives a
+// change its own first landings.
 func (m *sim) took(now time.Time) map[string]int {
 	from := 0
 	if len(m.restarts) > 0 {
