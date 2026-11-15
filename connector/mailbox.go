@@ -1676,9 +1676,9 @@ func (r *boxRound) goes(t *boxTarget) bool {
 // outlast the room kept for the purchase's other computers' (see budget), but never past
 // them, since the relay would let a small one into the room it keeps for revocations: one
 // held back waits for the next pace (see hold). With no word for today, one goes alone,
-// and its answer gives the word. What the relay doesn't take of a copy fails its job, or waits until the
-// app changes if it was refused for what it holds, and holds back nothing else. A
-// revocation or an empty starter it refuses for good waits an hour, and an empty
+// and its answer gives the word. What the relay doesn't take of a copy fails its job, or
+// waits until the app changes if it was refused for what it holds, and holds back nothing
+// else. A revocation or an empty starter it refuses for good waits an hour, and an empty
 // starter's 429 holds it alone until its Retry-After. A failure of the relay itself ends
 // the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
@@ -1698,14 +1698,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	}
 	// The owner's go first, so a short budget reaches them, then guests' phones', then
 	// starters, so a guest's phone never waits behind an invite's: a starter takes the
-	// guests' floor only when no guest's copy is due in its round. Each by its last copy, the
-	// longest waiting first, so a short budget goes round them: a slot's last confirmed one,
-	// or for a slot the relay holds no copy of as far as the round knows, the copy last
-	// tried for its phone (see pace and charge), none since the start the longest wait: both
-	// on the computer's clock as it read then, as the ledger saves Sent. Its Sent may be
-	// only a write-ahead's stamp then. Of two with the same last copy, one the relay holds no
-	// copy of goes first. Then what uploads the fewest bytes: with the box full, a smaller
-	// body may still fit where a larger one didn't, and what uploads none surely does.
+	// guests' floor only when no guest's copy due in its round can go. Each by its last
+	// copy, the longest waiting first, so a short budget goes round them: a slot's last
+	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
+	// copy last tried for its phone (see pace and charge), none since the start the longest
+	// wait: both on the computer's clock as it read then, as the ledger saves Sent. Its Sent
+	// may be only a write-ahead's stamp then. Of two with the same last copy, one the relay
+	// holds no copy of goes first. Then what uploads the fewest bytes: with the box full, a
+	// smaller body may still fit where a larger one didn't, and what uploads none surely
+	// does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -2171,8 +2172,8 @@ func proofSum(proof string) string {
 
 // floor is whether none of the owner's copies, or none of guests' copies and starters,
 // went in the pace at now, so one may whatever the budget, and went notes one went: a
-// starter takes the guests' only when no guest's copy is due in its round, since send
-// orders those first. short notes a guest's held back for the budget.
+// starter takes the guests' only when no guest's copy due in its round can go, since send
+// orders those first. short notes a copy or starter held back for the budget.
 func (b *mailboxState) floor(now mailbox.RelayTime, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
