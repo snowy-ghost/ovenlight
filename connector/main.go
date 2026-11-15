@@ -1019,6 +1019,7 @@ type sharingSummary struct {
 	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
 	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
 	Away           []awayGuest    `json:"away,omitempty"`          // guests absent from their apps' node maps
+	AwayWarning    string         `json:"awayWarning,omitempty"`   // the warning of them, from the names as fenced (see fenceStatus)
 	StateError     string         `json:"stateError,omitempty"`    // sharing.json couldn't be read
 }
 

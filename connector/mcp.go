@@ -490,7 +490,8 @@ type feedbackItem struct {
 // guests and their devices, each node's Tailscale user and name, which whoever signed
 // the node in chose (a leaked login link's taker, say), as are the logins that leave the
 // computer two owners, and the names of the devices Tailnet Lock keeps from an app. Only
-// the owner recorded in the config, and that login's name, go unfenced.
+// the owner recorded in the config, and that login's name, go unfenced. It builds the
+// away guests' warning from their names as fenced.
 func fenceStatus(out *statusOut, f *fence) {
 	owner := out.Sharing.Owner
 	for i, fb := range out.Sharing.LatestFeedback {
@@ -499,6 +500,9 @@ func fenceStatus(out *statusOut, f *fence) {
 	for i := range out.Sharing.Away {
 		g := &out.Sharing.Away[i]
 		g.Name, g.DeviceName = f.wrap(g.Name), f.wrap(g.DeviceName)
+	}
+	if len(out.Sharing.Away) > 0 {
+		out.Sharing.AwayWarning = awayWarning(out.Sharing.Away, func(s string) string { return s })
 	}
 	for i := range out.Apps {
 		a := &out.Apps[i]

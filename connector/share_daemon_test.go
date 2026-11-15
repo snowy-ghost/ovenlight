@@ -3037,6 +3037,17 @@ func TestAwayWarningFencesGuestNames(t *testing.T) {
 		t.Errorf("doctor doesn't give the warning as written:\n%s", out)
 	}
 
+	// The JSON forms give the sentence beside the data, built from the names as fenced.
+	sentence := func(v any) string {
+		b, _ := json.Marshal(v)
+		var s struct {
+			Sharing struct {
+				AwayWarning string `json:"awayWarning"`
+			} `json:"sharing"`
+		}
+		json.Unmarshal(b, &s)
+		return s.Sharing.AwayWarning
+	}
 	out, f = cli(cmdStatus, "--json")
 	var st statusOut
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
@@ -3045,6 +3056,9 @@ func TestAwayWarningFencesGuestNames(t *testing.T) {
 	want := []awayGuest{{f.wrap(name), f.wrap(device), "coach", "nSam"}}
 	if !reflect.DeepEqual(st.Sharing.Away, want) {
 		t.Errorf("status --json's away: %+v", st.Sharing.Away)
+	}
+	if s := sentence(st); s != warning(f) {
+		t.Errorf("status --json's awayWarning: %q", s)
 	}
 
 	p := &paths{config: d.configPath, state: state}
@@ -3057,6 +3071,9 @@ func TestAwayWarningFencesGuestNames(t *testing.T) {
 	if want := []awayGuest{{f.wrap(name), f.wrap(device), "coach", "nSam"}}; !reflect.DeepEqual(mcp.Sharing.Away, want) {
 		t.Errorf("MCP status's away: %+v", mcp.Sharing.Away)
 	}
+	if s := sentence(mcp); s != warning(f) {
+		t.Errorf("MCP status's awayWarning: %q", s)
+	}
 	res, err = callTool("doctor", nil, p)
 	if err != nil {
 		t.Fatal(err)
@@ -3066,6 +3083,19 @@ func TestAwayWarningFencesGuestNames(t *testing.T) {
 	f = tagIn("MCP doctor", notice)
 	if away := findCheck(t, doc["checks"].([]Check), "guests-away"); away.Message != warning(f) {
 		t.Errorf("MCP doctor's guests-away: %q", away.Message)
+	}
+
+	// With no guest away, neither JSON form gives the sentence.
+	d.sh.mu.Lock()
+	clear(d.sh.away)
+	d.sh.mu.Unlock()
+	out, _, err = captureOutput(t, func() error { return cmdStatus([]string{"--config", d.configPath, "--state", state, "--json"}) })
+	var none statusOut
+	if err != nil || json.Unmarshal([]byte(out), &none) != nil || none.Sharing.Away != nil || sentence(none) != "" || !strings.Contains(out, `"sharing"`) {
+		t.Errorf("status --json with no guest away: %v\n%s", err, out)
+	}
+	if res, err = callTool("status", nil, p); err != nil || sentence(res) != "" || res.(*statusOut).Sharing.Away != nil {
+		t.Errorf("MCP status with no guest away: %v, %q", err, sentence(res))
 	}
 }
 
