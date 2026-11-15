@@ -174,8 +174,10 @@ func printReviewInvite(res *shareResult) {
 		return
 	}
 	inv := res.Invite
+	fence := newFence(othersChose) // as share --cancel fences them
+	defer fence.noticeTo(os.Stderr)
 	fmt.Printf("Review invite %s: %s can open %s on up to %d devices. Expires %s.\n",
-		inv.ID, inv.To, res.AppName, reviewInviteDevices, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
+		inv.ID, fence.invitee(inv), res.AppName, reviewInviteDevices, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 	fmt.Printf("Revoke it once the review is done: ovenlight revoke %s (ovenlight share --cancel %s only stops more devices from joining).\n", inv.ID, inv.ID)
 	for _, e := range res.TagErrors {
 		fmt.Printf("Warning: %s\n", e)
@@ -208,16 +210,18 @@ func printInvite(res *shareResult) {
 		return
 	}
 	inv := res.Invite
+	fence := newFence(othersChose) // as share --cancel fences them
+	defer fence.noticeTo(os.Stderr)
 	if inv.Group {
 		fmt.Printf("Group invite %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
 			inv.places(), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 		fmt.Printf("To stop more people joining: ovenlight share --cancel %s (those who joined keep the app).\n", inv.ID)
 	} else {
-		fmt.Printf("Invite %s: %s can open %s. Single use, expires %s.\n", inv.ID, inv.To, res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
+		fmt.Printf("Invite %s: %s can open %s. Single use, expires %s.\n", inv.ID, fence.invitee(inv), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 	}
 	if len(res.Devices) > 0 {
 		fmt.Printf("%s already has %s in your tailnet for another of your apps; it adds %s when the link is opened there.\n",
-			inv.To, strings.Join(res.Devices, ", "), res.AppName)
+			fence.invitee(inv), strings.Join(views(res.Devices, fence.wrap), ", "), res.AppName)
 	}
 	for _, e := range res.TagErrors {
 		fmt.Printf("Warning: %s\n", e)

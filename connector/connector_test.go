@@ -1698,7 +1698,7 @@ func TestDoctorCredentialAndKeyExpiry(t *testing.T) {
 	d, f := testDaemon(t)
 	cfg := &Config{Owner: "alex@example.com", Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}}
 	credential := func() Check {
-		for _, c := range sharingChecks(cfg, d.configPath, d.stateDir, nil) {
+		for _, c := range sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee) {
 			if c.ID == "sharing-credential" {
 				return c
 			}
@@ -1820,7 +1820,7 @@ func TestAnOAuthClientLeftStored(t *testing.T) {
 		{Owner: "alex@example.com", Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}},
 		{Apps: []App{{Name: "Notes", Slug: "notes", Port: 4400}}}, // stored only for key expiry
 	} {
-		checks := sharingChecks(cfg, d.configPath, d.stateDir, nil)
+		checks := sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee)
 		if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" && c.Status == statusFail }); i < 0 {
 			t.Errorf("doctor with owner %q: no failed credential check in %+v", cfg.Owner, checks)
 		} else {

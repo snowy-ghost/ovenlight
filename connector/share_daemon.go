@@ -422,7 +422,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
 	case len(risks) > 0:
 		d.sh.mu.Lock()
-		fix := policyFix(&d.sh.st, risks)
+		fix := policyFix(&d.sh.st, risks, func(inv Invite) string { return inv.To }) // for the terminal
 		d.sh.mu.Unlock()
 		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
 	}
@@ -1441,8 +1441,9 @@ const phonePolicyWarning = "Your tailnet policy lets guest devices reach more th
 // policyFix is the manual edit that keeps guest devices to their apps again, for the risks
 // policy.GuestExposure found, naming the open links anyone holding them can join with. A
 // policy with no rules has one way out: revoking the guests can't clear it while an app is
-// shareable, since the check counts that app's next guests (prospectiveTags).
-func policyFix(st *sharingState, risks []string) string {
+// shareable, since the check counts that app's next guests (prospectiveTags). invitee
+// prints who each link is for, fencing it where agents read it.
+func policyFix(st *sharingState, risks []string, invitee func(Invite) string) string {
 	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
 	if slices.Contains(risks, policy.NoRulesReason) {
 		fix = "In the Tailscale admin console (Access controls), add the rule a new tailnet starts with, " + policy.AllowAllGrant +
@@ -1458,7 +1459,7 @@ func policyFix(st *sharingState, risks []string) string {
 		if inv.Group {
 			kind = "group invite"
 		}
-		links = append(links, fmt.Sprintf("%s %s (%s)", kind, inv.ID, inv.To))
+		links = append(links, fmt.Sprintf("%s %s (%s)", kind, inv.ID, invitee(inv)))
 	}
 	if len(links) > 0 {
 		fix += " Anyone holding these open links can still join: " + strings.Join(links, ", ") +
