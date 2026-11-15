@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -29,6 +30,9 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 )
 
 // TestMailboxSimulator drives the mailbox through random sequences of what happens around
@@ -61,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]time.Time{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -79,6 +83,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	srv := httptest.NewServer(m.serve(a))
 	t.Cleanup(srv.Close)
 	n := m.d.node("coach")
+	n.lcStat = m.netmap
 	app := n.App()
 	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
 	n.setApp(app)
@@ -171,6 +176,7 @@ type sim struct {
 	arng    *rand.Rand           // and a phone's adding the app again at a new name (see readd)
 	srng    *rand.Rand           // and the start page each phone opens the app at (see register)
 	brng    *rand.Rand           // and a restore from a backup (see restoreRemoved)
+	crng    *rand.Rand           // and a guest's device deleted in the admin console (see unmap)
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -188,6 +194,16 @@ type sim struct {
 	refused string               // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration        // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool      // devices deleted from the tailnet, which each guest sync finds
+	// tailnet is the devices the tailnet holds, which the app node's map lists (see netmap),
+	// under tmu: a phone's joins as it first registers, and leaves at its person's removal,
+	// at lose and at unmap.
+	tailnet map[string]bool
+	tmu     sync.Mutex
+	// unmapped is, by device, the guests' devices deleted in the admin console with no
+	// working API credential, so no guest sync finds them (see unmap), and when the first
+	// sweep since the connector started read a map that lacked it, zero before one did. A
+	// sweep relistAfter or more later has its phones lose the app (see mapRead).
+	unmapped map[string]time.Time
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
 	seen    int                    // relay requests checked
@@ -398,6 +414,10 @@ type simPhone struct {
 	as     string // whose copy its slot last held, which a move leaves it owed an off over
 	// replaced is whether its phone took a new key since (see rekey).
 	replaced bool
+	// cut is whether it lost the app as unmap's device: the app's node map lacked it on
+	// two sweeps, an off is as good as its removed record, and no copy or notification
+	// goes to it from gone on.
+	cut bool
 	// host is the name the phone holds the app at: the node's as it registered, which no
 	// phone ever changes.
 	host string
@@ -454,6 +474,9 @@ func (m *sim) step() {
 	m.tapRoot()
 	if m.brng.IntN(20) == 0 {
 		m.restoreRemoved()
+	}
+	if m.crng.IntN(20) == 0 {
+		m.unmap()
 	}
 	switch k := m.rng.IntN(32); {
 	case k < 4:
@@ -587,7 +610,7 @@ func (m *sim) rename() {
 func (m *sim) readd() {
 	var at []*simPhone
 	for _, p := range m.phones {
-		if p.gone < 0 && p.had && p.person != "" && !m.named(p) {
+		if p.gone < 0 && p.had && p.person != "" && !m.named(p) && !m.isUnmapped(p) {
 			at = append(at, p)
 		}
 	}
@@ -723,7 +746,7 @@ func (m *sim) another(p *simPhone) {
 	}
 	var sibs []*simPhone
 	for _, q := range m.phones {
-		if q != p && q.gone < 0 && m.personOf(q) == m.personOf(p) && m.named(q) {
+		if q != p && q.gone < 0 && m.personOf(q) == m.personOf(p) && m.named(q) && !m.isUnmapped(q) {
 			sibs = append(sibs, q)
 		}
 	}
@@ -1065,6 +1088,9 @@ func (m *sim) register(dev Identity, name, person string) *simPhone {
 	if m.startAt != "" {
 		p.start = m.startAt
 	}
+	m.tmu.Lock()
+	m.tailnet[dev.DeviceID] = true
+	m.tmu.Unlock()
 	rec := m.send("coach", dev, http.MethodPost, pushPath, dv.body(true))
 	m.note("%s registers %s: %d", name, dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
@@ -1202,7 +1228,7 @@ func (m *sim) unsavedRegistration() {
 func (m *sim) pick(guest bool) *simPhone {
 	var out []*simPhone
 	for _, p := range m.phones {
-		if p.gone < 0 && (p.person != "") == guest {
+		if p.gone < 0 && (p.person != "") == guest && !m.isUnmapped(p) {
 			out = append(out, p)
 		}
 	}
@@ -1219,9 +1245,12 @@ func (m *sim) drop(p *simPhone) {
 	m.backUp(p.person)
 	from := m.requests()
 	m.scene.remove(p.person)
+	m.tmu.Lock()
+	defer m.tmu.Unlock()
 	for _, q := range m.phones {
 		if q.person == p.person && q.gone < 0 {
 			q.gone, q.want = from, mailbox.KindRemoved
+			delete(m.tailnet, q.dev.DeviceID)
 		}
 	}
 }
@@ -1433,12 +1462,92 @@ func (m *sim) lose() {
 		}
 	}
 	m.lost[p.dev.DeviceID] = true
+	m.tmu.Lock()
+	delete(m.tailnet, p.dev.DeviceID)
+	m.tmu.Unlock()
 	m.sync()
 }
 
 // sync is the guest sync's sweep, as every 3 minutes.
 func (m *sim) sync() {
 	m.d.sweepPush(func(reg push.Registration) bool { return !m.lost[reg.Device] })
+	m.mapRead()
+}
+
+// unmap has the owner delete a guest's device in the admin console while the connector
+// holds no working API credential: the tailnet lets the device go, so the app node's map
+// lacks it, but no guest sync removes the guest. The phone, logged out of the tailnet,
+// reaches the app no more but still reads its slot.
+func (m *sim) unmap() {
+	var out []*simPhone
+	for _, p := range m.phones {
+		if p.gone < 0 && p.person != "" && !m.isUnmapped(p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return
+	}
+	p := out[m.crng.IntN(len(out))]
+	m.note("the admin console deletes %s, with no working API credential", p.dev.DeviceID)
+	m.unmapped[p.dev.DeviceID] = time.Time{}
+	m.tmu.Lock()
+	delete(m.tailnet, p.dev.DeviceID)
+	m.tmu.Unlock()
+}
+
+// isUnmapped is whether unmap deleted p's device.
+func (m *sim) isUnmapped(p *simPhone) bool {
+	_, ok := m.unmapped[p.dev.DeviceID]
+	return ok
+}
+
+// mapRead follows a sweep, which read the app node's map: each device unmap deleted that
+// the first sweep since the start lacked, relistAfter or more ago, has its phones lose the
+// app (see simPhone.cut), as leftMaps' two reads in a row allow.
+func (m *sim) mapRead() {
+	now, from := m.clock.now(), m.requests()
+	for dev, first := range m.unmapped {
+		if first.IsZero() {
+			m.unmapped[dev] = now
+			continue
+		}
+		if now.Sub(first) < relistAfter {
+			continue
+		}
+		for _, q := range m.phones {
+			if q.dev.DeviceID == dev && q.gone < 0 {
+				q.gone, q.want, q.cut = from, mailbox.KindOff, true
+				m.note("%s lost the app: two sweeps' maps lacked it", q.dev.DeviceID)
+			}
+		}
+	}
+}
+
+// netmap is the app node's map: the devices the tailnet holds, as peers (see appNode.peers).
+func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
+	m.tmu.Lock()
+	defer m.tmu.Unlock()
+	st := &ipnstate.Status{BackendState: "Running", Peer: map[key.NodePublic]*ipnstate.PeerStatus{}}
+	for dev := range m.tailnet {
+		sum := sha256.Sum256([]byte(dev))
+		var k key.NodePublic
+		if err := k.UnmarshalText([]byte("nodekey:" + hex.EncodeToString(sum[:]))); err != nil {
+			return nil, err
+		}
+		st.Peer[k] = &ipnstate.PeerStatus{ID: tailcfg.StableNodeID(dev), Online: true}
+	}
+	return st, nil
+}
+
+// send is scene.send, but a device unmap deleted reaches no app.
+func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
+	if _, ok := m.unmapped[who.DeviceID]; ok {
+		rec := httptest.NewRecorder()
+		rec.Code = http.StatusBadGateway
+		return rec
+	}
+	return m.scene.send(slug, who, method, path, body)
 }
 
 // disk has the state file fail every save from now on, as a full disk or a scanner
@@ -1618,22 +1727,22 @@ func (m *sim) restart(lost, crash bool) {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
 	_, m.oldSave = m.failing["mailbox.json"] // the new start's ledger is what it read
-	// The start's first list: the tailnet holds every device that still reaches the app,
-	// and shows every open invite's key (see sharing.doubted).
+	// The start's first list shows every open invite's key (see sharing.doubted), and the
+	// load's sweep reads the app node's map, which vouches for the devices the tailnet holds.
+	// What the maps lacked before the start counts again from the start's first read.
 	m.d.sh.mu.Lock()
 	m.d.sh.vouched, m.d.sh.lacked, m.d.sh.keyed = nil, nil, nil
-	for _, q := range m.phones {
-		if q.gone < 0 {
-			m.d.sh.vouchLocked(m.d.sh.now(), "coach", q.dev.DeviceID)
-		}
-	}
 	for _, inv := range m.d.sh.st.Invites {
 		if inv.open() {
 			m.d.sh.keyLocked(inv.ID)
 		}
 	}
 	m.d.sh.mu.Unlock()
+	for dev := range m.unmapped {
+		m.unmapped[dev] = time.Time{}
+	}
 	m.d.sweepPush(nil) // as the daemon's load does
+	m.mapRead()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -1866,6 +1975,9 @@ func (m *sim) put(name, proof string, object []byte) {
 				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
+				}
+				if man.Kind == mailbox.KindCopy && p.cut {
+					m.fail("%s took a copy after two sweeps' maps lacked its device", p.dev.DeviceID)
 				}
 			}
 		}
@@ -2118,7 +2230,7 @@ func (m *sim) answered() {
 			continue
 		}
 		switch {
-		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
 				w.stale && w.kind == mailbox.KindRemoved && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
@@ -2175,7 +2287,7 @@ func (m *sim) heldOf(p *simPhone) *simHeld {
 // someone else than it named before, the phone drops a copy held of anyone but them
 // (Guests.swift's onPersonID, CopyStore.see and KeepWarmSession.dropCopy, and their twins).
 func (m *sim) opens(p *simPhone) {
-	if !m.named(p) {
+	if !m.named(p) || m.isUnmapped(p) {
 		return
 	}
 	m.send("coach", p.dev, http.MethodGet, p.start, "")
@@ -2320,7 +2432,7 @@ func (m *sim) checkHeld() {
 		switch {
 		case p.gone >= 0 && h.person != "":
 			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
-		case p.gone >= 0 && h.took && !h.removed:
+		case p.gone >= 0 && h.took && !h.removed && !p.cut:
 			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
 		case p.gone >= 0 || h.person == "":
 		case h.person != m.personOf(p):
@@ -2456,7 +2568,7 @@ func (m *sim) settle() {
 		man, ok := m.open(p)
 		switch {
 		case p.gone >= 0 && !p.had:
-		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)):
+		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
 			// A removed record a wake carried before the phone registered again, with no copy
@@ -2701,7 +2813,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && p.gone < 0 && m.named(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
+		free := clean && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
@@ -2831,14 +2943,14 @@ func (m *sim) converge(ran time.Duration) {
 		wrong[p] = p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p)
 		switch {
 		case p.gone >= 0:
-			if p.had && (!ok || man.Kind != mailbox.KindRemoved && !(m.revived[p.person] && man.Kind == mailbox.KindOff)) {
-				owes[p] = "its removed record"
+			if p.had && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) {
+				owes[p] = map[bool]string{false: "its removed record", true: "its off or removed record"}[p.cut]
 			}
 		case p.had && m.keepsNone(p):
 			if !m.isOff(p, man, ok, m.relay.object(slot)) {
 				owes[p] = "off"
 			}
-		case m.named(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
+		case m.named(p) && !m.isUnmapped(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
 			if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
