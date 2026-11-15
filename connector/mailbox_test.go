@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -10510,6 +10511,121 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	}
 	if box.floor(now, false) {
 		t.Error("the restart lost the owner's copy of the pace, so another goes on the floor")
+	}
+}
+
+// A round's revocation that hears the relay's new day saves the day's word as it comes: a
+// revocation takes no floor, so the floor's save doesn't carry it, and a restart before
+// the round's settle would otherwise find no word of the day and send a copy as a probe.
+func TestMailboxRevocationSavesTheDaysWord(t *testing.T) {
+	s, _, phones, people := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	// The process dies as the round's second removal goes, after the first heard the day.
+	path, slots := filepath.Join(s.d.stateDir, "mailbox.json"), []string{slotOf(t, phones[0].device), slotOf(t, phones[1].device)}
+	var first string
+	var died []byte
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		switch {
+		case !slices.Contains(slots, name):
+		case first == "":
+			first = name
+		case name != first && died == nil:
+			died, _ = os.ReadFile(path)
+		}
+		return nil
+	})
+	s.remove(people[0])
+	s.remove(people[1])
+	s.round(time.Minute)
+	if died == nil {
+		t.Fatal("no second removal went in the round that heard the day")
+	}
+	if err := os.WriteFile(path, died, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.heard = true // the restart's index, which goes first, answered (see knowsLocked)
+	proof, _ := s.d.pilot.current()
+	if _, _, _, known := box.budget(s.d.pilot.relayTime(s.clock.now()), proof); !known {
+		t.Error("the restart lost the day's word the first removal heard, so a copy goes alone to hear it again")
+	}
+}
+
+// An invite's starter name is reserved outside any round, so no settle saves the write it
+// charged: a clean restart before the next round still finds the day's writes left as the
+// relay counts them, so no copy trusts a write the relay already spent.
+func TestMailboxReservedStarterSavesTheDaysWrites(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	puts := s.relay.puts()
+	s.invite("coach", "Lee")
+	if s.relay.puts() == puts {
+		t.Fatal("the invite reserved no starter name")
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.relay.mu.Lock()
+	left := s.relay.writes - s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	if box.writes.Left != left {
+		t.Errorf("the restart reads %d of the day's writes left, and the relay counts %d", box.writes.Left, left)
+	}
+}
+
+// A save of the day's writes that waits on another reads them as it goes, so whichever goes
+// last saves the newest: a starter's PUT is answered and saved alongside a round's settle.
+func TestMailboxWritesSaveTheNewest(t *testing.T) {
+	for _, save := range []struct {
+		fn  string
+		run func(*mailboxState)
+	}{
+		{"settle", func(box *mailboxState) { (&boxRound{d: &daemon{pilot: &pilot{box: box}}}).settle(nil) }},
+		{"saveWrites", (*mailboxState).saveWrites},
+	} {
+		t.Run(save.fn, func(t *testing.T) {
+			dir := t.TempDir()
+			box, err := openMailbox(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			box.writes.Left = 10
+			// Another save holds the ledger until this one waits on it, then hears a write.
+			holding, heard := make(chan struct{}), make(chan struct{})
+			hear := sync.OnceFunc(func() { close(heard) })
+			t.Cleanup(hear) // a failed wait leaves the ledger held otherwise
+			go box.ledger.Edit(func(f *mailbox.Record) {
+				close(holding)
+				<-heard
+				box.mu.Lock()
+				box.writes.Left--
+				f.Writes = box.writes
+				box.mu.Unlock()
+			})
+			<-holding
+			saved := make(chan struct{})
+			go func() { save.run(box); close(saved) }()
+			waitFor(t, func() bool {
+				buf := make([]byte, 1<<20)
+				for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+					if strings.Contains(g, ")."+save.fn+"(") && strings.Contains(g, "(*Ledger).Edit(") {
+						return true
+					}
+				}
+				return false
+			}, save.fn+" to wait on the ledger")
+			hear()
+			<-saved
+			if box, err = openMailbox(dir); err != nil {
+				t.Fatal(err)
+			}
+			if box.writes.Left != 9 {
+				t.Errorf("mailbox.json saves %d of the day's writes left over the 9 saved before it", box.writes.Left)
+			}
+		})
 	}
 }
 
