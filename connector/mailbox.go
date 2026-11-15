@@ -1670,15 +1670,15 @@ func (r *boxRound) goes(t *boxTarget) bool {
 
 // send uploads revocations first, then empty starters, then the copies and starters that
 // changed, that the relay lost, or that are due for a refresh, the owner's first, then
-// guests', each by its last copy, after the bodies it names that the relay lacks. Copies
-// and starters go while the pace's budget lasts, and one of the owner's and one of guests'
-// a pace whatever is left of it while the day's writes left outlast the room kept for the
-// purchase's other computers' (see budget), but never past them, since the relay
-// would let a small one into the room it keeps for revocations: one held back waits
-// for the next pace (see hold). With no word for today, one goes alone, and its answer
-// gives the word. What the relay doesn't take of a copy fails its job, or waits until the
-// app changes if it was refused for what it holds, and holds back nothing else. A
-// revocation or an empty starter it refuses for good waits an hour, and an empty
+// guests' phones', then starters, each by its last copy, after the bodies it names that the
+// relay lacks. Copies and starters go while the pace's budget lasts, and one of the
+// owner's and one of guests' a pace whatever is left of it while the day's writes left
+// outlast the room kept for the purchase's other computers' (see budget), but never past
+// them, since the relay would let a small one into the room it keeps for revocations: one
+// held back waits for the next pace (see hold). With no word for today, one goes alone,
+// and its answer gives the word. What the relay doesn't take of a copy fails its job, or
+// waits until the app changes if it was refused for what it holds, and holds back nothing
+// else. A revocation or an empty starter it refuses for good waits an hour, and an empty
 // starter's 429 holds it alone until its Retry-After. A failure of the relay itself ends
 // the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
@@ -1696,7 +1696,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			r.fare(t.job, jobDone) // the relay holds it as built
 		}
 	}
-	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
+	// The owner's go first, so a short budget reaches them, then guests' phones', then
+	// starters, so a guest's phone never waits behind an invite's: a starter takes the
+	// guests' floor only when no guest's copy due in its round can go. Each by its last
 	// copy, the longest waiting first, so a short budget goes round them: a slot's last
 	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
 	// copy last tried for its phone (see pace and charge), none since the start the longest
@@ -1725,6 +1727,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return 1
 	}
+	starter := func(t *boxTarget) int {
+		if t.man.Kind == mailbox.KindStarter {
+			return 1
+		}
+		return 0
+	}
 	last := func(t *boxTarget) time.Time {
 		if fresh(t) == 1 {
 			return p.box.paced[t.job.paced(t.key)].tried
@@ -1732,7 +1740,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return r.rec.Slots[t.key].Sent
 	}
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
-		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
+		return cmp.Or(cmp.Compare(guest(x), guest(y)), cmp.Compare(starter(x), starter(y)), last(x).Compare(last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
 	})
 	r.uploaded = map[string]error{}
 	uploaded := r.uploaded
@@ -2163,8 +2171,9 @@ func proofSum(proof string) string {
 }
 
 // floor is whether none of the owner's copies, or none of guests' copies and starters,
-// went in the pace at now, so one may whatever the budget, and went notes one went. short
-// notes a guest's held back for the budget.
+// went in the pace at now, so one may whatever the budget, and went notes one went: a
+// starter takes the guests' only when no guest's copy due in its round can go, since send
+// orders those first. short notes a copy or starter held back for the budget.
 func (b *mailboxState) floor(now mailbox.RelayTime, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
