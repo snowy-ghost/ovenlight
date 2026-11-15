@@ -503,7 +503,7 @@ func TestOwnerLabelFollowsTheNameRules(t *testing.T) {
 	if _, label, err := chooseOwner("", "", saved, nil); err != nil || label != "\u3164" {
 		t.Errorf("a saved label: %q %v", label, err)
 	}
-	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil), "sharing-owner-label")
+	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil, testFence().invitee), "sharing-owner-label")
 	if c.Status != statusWarn || !strings.Contains(c.Message, "no visible characters") || !strings.Contains(c.Fix, "--owner-label") {
 		t.Errorf("doctor: %+v", c)
 	}
