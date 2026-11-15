@@ -3649,11 +3649,13 @@ func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
 			m.stepBack(5 * time.Minute)
 			move := func(ref guestRef) {
 				t.Helper()
+				from := m.personOf(g)
 				res, err := m.d.moveDevice(g.dev.DeviceID, ref)
 				if err != nil {
 					t.Fatal(err)
 				}
 				g.person, g.name = res.Person, res.To
+				m.moved[from], m.moved[m.personOf(g)] = true, true
 				m.live(time.Minute)
 			}
 			if chain {
@@ -3663,6 +3665,7 @@ func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
 				if _, err := m.d.moveDevice(other.dev.DeviceID, guestRef{Person: g.person}); err != nil {
 					t.Fatal(err)
 				}
+				m.moved[m.personOf(other)], m.moved[m.personOf(g)] = true, true
 				other.person = g.person
 				move(guestRef{To: "M362"})
 			}
