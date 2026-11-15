@@ -382,21 +382,36 @@ func (sh *sharing) absent(app, device string) bool {
 	return sh.away[[2]string{app, device}]
 }
 
-// awayLocked tells the owner of the guests whose devices are absent from their apps' node
-// maps (see mapRead), "" for none: they get nothing of the app, but stay guests until a
-// guest sync or a revoke removes them. guests and status print it as a warning, and
-// doctor as guests-away's message.
-func (sh *sharing) awayLocked() string {
-	var names []string
+// awayGuest is a guest whose device is absent from its app's node map (see mapRead).
+type awayGuest struct {
+	Name       string `json:"name"`
+	DeviceName string `json:"deviceName"`
+	App        string `json:"app"`
+	DeviceID   string `json:"deviceId"`
+}
+
+// awayLocked is the guests whose devices are absent from their apps' node maps (see
+// mapRead): they get nothing of the app, but stay guests until a guest sync or a revoke
+// removes them. guests, status and doctor's guests-away check warn of them (see
+// awayWarning).
+func (sh *sharing) awayLocked() []awayGuest {
+	var away []awayGuest
 	for _, g := range sh.st.Guests {
 		if g.Active() && sh.away[[2]string{g.App, g.DeviceID}] {
-			names = append(names, fmt.Sprintf("%s (%s, %s, device ID %s)", g.Name, g.DeviceName, g.App, g.DeviceID))
+			away = append(away, awayGuest{g.Name, g.DeviceName, g.App, g.DeviceID})
 		}
 	}
-	if len(names) == 0 {
-		return ""
+	return away
+}
+
+// awayWarning tells the owner of the away guests, with each name a guest or their device
+// chose put through name, which fences it.
+func awayWarning(away []awayGuest, name func(string) string) string {
+	items := make([]string, len(away))
+	for i, g := range away {
+		items[i] = fmt.Sprintf("%s (%s, %s, device ID %s)", name(g.Name), name(g.DeviceName), g.App, g.DeviceID)
 	}
-	return "these guests get nothing of their app while its node can't see their device: " + strings.Join(names, ", ") + ". Check each device in the Tailscale admin console (Machines). If it's gone, or its key expired (as when the guest leaves or signs out), run `ovenlight revoke <device ID>`, which takes back only that device. If your tailnet policy keeps it from the app, put that right and the guest gets the app again"
+	return "these guests get nothing of their app while its node can't see their device: " + strings.Join(items, ", ") + ". Check each device in the Tailscale admin console (Machines). If it's gone, or its key expired (as when the guest leaves or signs out), run `ovenlight revoke <device ID>`, which takes back only that device. If your tailnet policy keeps it from the app, put that right and the guest gets the app again"
 }
 
 // keyLocked notes that the tailnet showed the invite's key since this start (see keyed).

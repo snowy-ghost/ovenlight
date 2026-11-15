@@ -1018,7 +1018,8 @@ type sharingSummary struct {
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
 	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
 	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
-	Away           string         `json:"away,omitempty"`          // guests absent from their apps' node maps
+	Away           []awayGuest    `json:"away,omitempty"`          // guests absent from their apps' node maps
+	AwayWarning    string         `json:"awayWarning,omitempty"`   // the warning of them, from the names as fenced (see fenceStatus)
 	StateError     string         `json:"stateError,omitempty"`    // sharing.json couldn't be read
 }
 
@@ -1286,8 +1287,8 @@ func cmdStatus(args []string) error {
 		if s.PolicyWarning != "" {
 			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)
 		}
-		if s.Away != "" {
-			fmt.Printf("  Warning: %s.\n", s.Away)
+		if len(s.Away) > 0 {
+			fmt.Printf("  Warning: %s.\n", awayWarning(s.Away, f.wrap))
 		}
 	}
 	if s.CredentialErr != "" {

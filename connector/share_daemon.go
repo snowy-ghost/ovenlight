@@ -714,7 +714,7 @@ type guestList struct {
 	Tagged       *taggedDevices `json:"taggedDevices,omitempty"`
 	LastSync     time.Time      `json:"lastSync,omitzero"`
 	SyncError    string         `json:"syncError,omitempty"`
-	Away         string         `json:"away,omitempty"` // see sharing.awayLocked
+	Away         []awayGuest    `json:"away,omitempty"` // see sharing.awayLocked
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps,
 	// as of the last check (see checkPolicy).
 	PolicyWarning string `json:"policyWarning,omitempty"`
