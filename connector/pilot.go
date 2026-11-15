@@ -1323,7 +1323,8 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 	}
 	// Every owner registration, not only the sleep alert's (see Owners): app notifications
 	// and copies go to the rest too. One written since the reads began, which may have
-	// missed its device, starts every owner device's count again, here and up to Keep.
+	// missed its device, starts every owner device's count again, and one written after
+	// this pass keeps every registration at Keep.
 	regs := d.pilot.reg.All()
 	gone, missed := map[string]bool{}, map[string]time.Time{}
 	d.pilot.mu.Lock()
