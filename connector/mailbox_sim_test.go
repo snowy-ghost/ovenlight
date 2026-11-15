@@ -67,7 +67,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -227,6 +227,10 @@ type sim struct {
 	// restored is the phones of the guest a whole-folder restore brought back, until each
 	// took its revocation (see restoreFolder).
 	restored *simRestored
+	// unbacked is the bodies the relay held as a whole-folder restore put mailbox.json back
+	// that the restored ledger doesn't name, until one is put again, and redropped those of
+	// them an index dropped while a phone's copy still named them (see gate). Under relay.mu.
+	unbacked, redropped map[string]bool
 	// moved is the people a move took a phone from or to (see move), whose phones take offs
 	// mapChecks can't tell from a false one.
 	moved  map[string]bool
@@ -1457,6 +1461,24 @@ func (m *sim) restoreFolder() {
 			copyTree(m.t, filepath.Join(b.dir, f), filepath.Join(m.d.stateDir, f))
 		}
 	}
+	// The restored ledger predates the bodies that landed since the backup, so its first
+	// index drops those the relay still holds, and the copies that name them go again.
+	var rec mailbox.Record
+	if data, err := os.ReadFile(filepath.Join(m.d.stateDir, "mailbox.json")); err == nil {
+		json.Unmarshal(data, &rec)
+	}
+	backed := map[string]bool{}
+	for _, c := range rec.Bodies {
+		backed[push.BoxBody+"/"+c.Name] = true
+	}
+	m.relay.mu.Lock()
+	m.unbacked = map[string]bool{}
+	for name := range m.relay.box {
+		if strings.HasPrefix(name, push.BoxBody+"/") && !backed[name] {
+			m.unbacked[name] = true
+		}
+	}
+	m.relay.mu.Unlock()
 	// The connector starts again from what the folder holds now.
 	st, err := loadSharingState(filepath.Join(m.d.stateDir, sharingFileName))
 	if err != nil {
@@ -2294,6 +2316,9 @@ const simEmpty = "empty starter"
 func (m *sim) put(name, proof string, object []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.relay.mu.Lock()
+	delete(m.unbacked, name) // written ahead, so the ledger names it now
+	m.relay.mu.Unlock()
 	// The connector stops between the probe's answer and the round's settle: what the
 	// round saves from here on is lost.
 	if m.crash == 1 && m.probing && m.heard {
@@ -2645,7 +2670,7 @@ func (m *sim) scan() {
 			forgiven := m.leftInDoubt(p, object) || m.bodiless[sha256.Sum256(object)]
 			m.relay.mu.Unlock()
 			for _, e := range man.Entries {
-				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !forgiven {
+				if name := push.BoxBody + "/" + e.Chunk; m.relay.object(name) == nil && !forgiven && !m.isRedropped(name) {
 					m.fail("%s's copy names body %s, which the relay doesn't hold", p.dev.DeviceID, e.Path)
 				}
 			}
@@ -3553,9 +3578,38 @@ func (m *sim) indexAhead() bool {
 	return m.relay.indexed[conn] > reach
 }
 
+// isRedropped is whether name is a body an index dropped after a whole-folder restore,
+// while a phone's copy named it, that the relay hasn't held since (see gate).
+func (m *sim) isRedropped(name string) bool {
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	return m.redropped[name] && m.relay.box[name] == nil
+}
+
+// redroppedIn is the path of the first body in man that isRedropped, "" for none.
+func (m *sim) redroppedIn(man mailbox.Manifest) string {
+	for _, e := range man.Entries {
+		if m.isRedropped(push.BoxBody + "/" + e.Chunk) {
+			return e.Path
+		}
+	}
+	return ""
+}
+
+// ledgerNames is whether the connector's ledger names the body object name.
+func (m *sim) ledgerNames(name string) bool {
+	for _, c := range m.d.pilot.box.ledger.Read().Bodies {
+		if push.BoxBody+"/"+c.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // converge checks convergence (invariant 8) after each minute of the loop: once saves work
 // and the relay answers, within an hour every phone that reaches the app holds its
-// person's current copy, and every lost phone holds its record. It goes by the time the
+// person's current copy, with every body it names (a whole-folder restore's index may drop
+// one, see gate), and every lost phone holds its record. It goes by the time the
 // loop ran on the simulator's clock and by what the relay holds, never by what the
 // connector schedules, so one that runs no round fails it too. A phone's hour starts over
 // when what it is owed changes, as with a write or a move. A copy waits out what the
@@ -3587,7 +3641,12 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = "off"
 			}
 		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
-			if !m.currentIn(p, man, ok, m.relay.object(slot)) {
+			// A copy whose body a restore's index dropped is owed again from then, whatever the
+			// app writes since: its build changed since the restored ledger's, or lost marks it.
+			if path := m.redroppedIn(man); path != "" {
+				copies = append(copies, p)
+				owes[p] = fmt.Sprintf("its copy again, whose body for %s an index dropped after a whole-folder restore", path)
+			} else if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
 			}
@@ -3892,10 +3951,19 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				continue
 			}
 			for _, e := range man.Entries {
-				if name := push.BoxBody + "/" + e.Chunk; f.box[name] != nil && !listed[name] {
-					m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
-					return nil
+				name := push.BoxBody + "/" + e.Chunk
+				if f.box[name] == nil || listed[name] {
+					continue
 				}
+				// A body the whole-folder restore's ledger never knew may go while a phone's copy
+				// names it: that copy goes again with it, within convergence's hour for a phone the
+				// simulator follows (see converge). A replaced phone's old slot nobody reads.
+				if m.unbacked[name] && !m.ledgerNames(name) {
+					m.redropped[name] = true
+					continue
+				}
+				m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
+				return nil
 			}
 		}
 		// The record invariant: an index never drops a revocation record its phone is still
