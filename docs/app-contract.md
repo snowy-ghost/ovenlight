@@ -335,8 +335,10 @@ What a copy keeps:
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
   out. With Pilot Light, the person's phones lose a path that drops out at the mailbox's
-  pace, about 15 minutes, even while the app fails its builds. Once the day's writes are
-  spent, they lose it at the relay's next 00:00 UTC.
+  pace, about 15 minutes, even while the app fails its builds. When the day's writes run
+  low, each pace still sends a copy to one of the owner's phones and to one guest's
+  phone, so a phone can wait as many paces as there are phones of its kind waiting, and
+  two more. Once the writes are spent, that wait starts at the relay's next 00:00 UTC.
 - **The start page (`/`):** once the person has opened it, it doesn't drop out when the
   app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
   206), a redirect or a 304, `no-store` or not, even one a copy can't keep, so opening a
