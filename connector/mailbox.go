@@ -707,6 +707,7 @@ func (r *boxRound) plan() {
 	}
 	slices.Sort(keys)
 	people := map[string]map[string][]keyed{} // by app, then person
+	var kept []string
 	for _, key := range keys {
 		slot, had := r.rec.Slots[key]
 		if reg, isLive := r.live[key]; isLive {
@@ -719,6 +720,15 @@ func (r *boxRound) plan() {
 			// A slot's host is the name its phone registered through, which its key is for:
 			// it never moves, so all its manifests go where the phone takes them.
 			slot.App, slot.Host = reg.App, reg.Host
+			if !had && r.rec.Rebuilding != nil {
+				// A ledger that started over doesn't know the slot, but the phone may hold a copy
+				// from before: its recipient is kept from the registration, as an unnamed slot's
+				// is, and saved before anything goes, so a revocation is still sealed for it once
+				// the registration goes.
+				slot.Sent = r.now
+				r.rec.Slots[key] = slot
+				kept = append(kept, key)
+			}
 		}
 		w, person := r.wantOf(key, slot)
 		if r.wants(key, slot, w, person); w != mailbox.KindCopy {
@@ -734,6 +744,17 @@ func (r *boxRound) plan() {
 			people[slot.App] = map[string][]keyed{}
 		}
 		people[slot.App][person] = append(people[slot.App][person], r.live[key])
+	}
+	if len(kept) > 0 {
+		if err := d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+			for _, key := range kept {
+				if _, ok := f.Slots[key]; !ok {
+					f.Slots[key] = r.rec.Slots[key]
+				}
+			}
+		}); err != nil {
+			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+		}
 	}
 	for _, slug := range slices.Sorted(maps.Keys(people)) {
 		n := nodes[slug]
@@ -1427,14 +1448,15 @@ func (r *boxRound) writeAhead() {
 	err := box.ledger.Commit(func(f *mailbox.Record) {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
+			kept := slot.RecipientOnly()
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
-			slot.Seq = box.nextSeq(slot.Seq, r.now)
-			t.seq, t.added, t.unsent = slot.Seq, nil, nil
-			if slot.Sent.IsZero() {
+			if slot.Sent.IsZero() || kept {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
+			slot.Seq = box.nextSeq(slot.Seq, r.now)
+			t.seq, t.added, t.unsent = slot.Seq, nil, nil
 			slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool {
 				if !slices.Contains(slot.Unsent, h) {
 					return false

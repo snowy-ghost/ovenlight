@@ -270,7 +270,9 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		// The ledger starts over, so it doesn't know Sam's slot holds the removal, and no
 		// list ends Sam's record, as with an expired credential. The rebuild's index, which
 		// names only what landed since, names Sam's slot all the same: a guest in doubt's
-		// slot is neither written nor dropped, so the removal stays for Sam's tablet.
+		// slot is neither written nor dropped, so the removal stays for Sam's tablet. Once
+		// the owner revokes Sam again, the restore step the docs give, the removal goes
+		// again, sealed for the recipient the ledger kept from Sam's registration.
 		r := restoreScene(t, false)
 		r.loseLedger()
 		from := r.requests()
@@ -282,6 +284,13 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		r.samHolds(from)
 		if !r.current(r.owner) || !r.current(r.kim) {
 			t.Errorf("Alex's copy %q, Kim's %q", r.start(r.owner), r.start(r.kim))
+		}
+		r.remove(r.d.sh.guestFor(samDev.DeviceID, "coach").Person)
+		r.removalsOnTheClock()
+		puts := r.putsTo(slotOf(t, r.sam.device))
+		r.live(time.Hour)
+		if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved || r.putsTo(slotOf(t, r.sam.device)) == puts {
+			t.Errorf("after the revoke Sam's slot holds %q, with %d puts to it", kind, r.putsTo(slotOf(t, r.sam.device))-puts)
 		}
 	})
 	t.Run("no list read", func(t *testing.T) {
@@ -469,49 +478,197 @@ func indexes(s *scene, from int) int {
 }
 
 // A ledger that starts over at a start, before the tailnet vouches for a guest's device,
-// neither writes nor drops that guest's slot: the relay keeps their copy, bodies and all,
-// until the vouch, and the copy is rewritten after it. A guest in doubt whose slot the
-// relay holds nothing under is named all the same, which neither fails the index nor puts
-// the slot in the ledger.
+// neither writes nor drops that guest's slot, and keeps its recipient from the
+// registration. The index past the rebuild's day names the slot, so a removal there stays,
+// but a copy there loses the bodies the ledger never knew (the redesign doc's residual):
+// the phone keeps the copy it holds, and the slot takes a new one once the tailnet vouches
+// for the guest.
 func TestMailboxARebuildKeepsADoubtedGuestsSlot(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	owner := s.phone("coach", ownerID, "Alex", "a1", true)
-	s.guest("coach", "Kim", kimDev)
-	kim := s.phone("coach", kimDev, "Kim", "c3", true)
-	s.guest("coach", "Sam", samDev)
-	sam := s.phone("coach", samDev, "Sam", "b2", true)
-	s.converged()
-	kimSlot, samSlot := slotOf(t, kim.device), slotOf(t, sam.device)
-	s.relay.mu.Lock()
-	delete(s.relay.box, samSlot) // lost on the relay's side
-	s.relay.mu.Unlock()
-	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
-		t.Fatal(err)
+	type rebuild struct {
+		*scene
+		owner, kim, sam *phone
+		samSlot         string
+		from            int // the relay's requests as Kim's vouch came
 	}
-	s.startUnlisted()
-	puts := s.putsTo(kimSlot)
-	s.live(2 * time.Minute)
-	if !s.current(owner) || !s.current(kim) || s.putsTo(kimSlot) != puts {
-		t.Fatalf("before the vouch: Alex's copy %q, Kim's %q, %d puts to Kim's slot", s.start(owner), s.start(kim), s.putsTo(kimSlot)-puts)
+	start := func(t *testing.T) *rebuild {
+		s := newScene(t, keepWarmEveryone)
+		r := &rebuild{scene: s, owner: s.phone("coach", ownerID, "Alex", "a1", true)}
+		s.guest("coach", "Kim", kimDev)
+		r.kim = s.phone("coach", kimDev, "Kim", "c3", true)
+		s.guest("coach", "Sam", samDev)
+		r.sam = s.phone("coach", samDev, "Sam", "b2", true)
+		s.converged()
+		kimSlot := slotOf(t, r.kim.device)
+		r.samSlot = slotOf(t, r.sam.device)
+		if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+			t.Fatal(err)
+		}
+		s.startUnlisted()
+		puts := s.putsTo(kimSlot)
+		s.live(2 * time.Minute)
+		if !s.current(r.owner) || !s.current(r.kim) || s.putsTo(kimSlot) != puts {
+			t.Fatalf("before the vouch: Alex's copy %q, Kim's %q, %d puts to Kim's slot", s.start(r.owner), s.start(r.kim), s.putsTo(kimSlot)-puts)
+		}
+		// Kim's request is the tailnet's word for Kim's phone, not Sam's.
+		s.send("coach", kimDev, http.MethodGet, "/", "")
+		r.from = s.requests()
+		s.live(time.Hour)
+		if !s.current(r.kim) || s.putsTo(kimSlot) == puts {
+			t.Fatalf("after the vouch: Kim's copy %q, %d puts to Kim's slot", s.start(r.kim), s.putsTo(kimSlot)-puts)
+		}
+		if kept := s.d.pilot.box.ledger.Read().Slots[r.samSlot]; !kept.RecipientOnly() || kept.For == nil {
+			t.Fatalf("the ledger holds %+v for Sam's slot", kept)
+		}
+		return r
+	}
+	// whole is whether the relay holds p's copy as the app answers it now, with every body
+	// its manifest names.
+	whole := func(r *rebuild, p *phone) bool {
+		man := r.manifest(p)
+		return man.Kind == mailbox.KindCopy && !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool {
+			return r.relay.object(push.BoxBody+"/"+e.Chunk) == nil
+		}) && r.current(p)
+	}
+	// ended fails unless the rebuild ended with an index since Kim's vouch.
+	ended := func(t *testing.T, r *rebuild) {
+		t.Helper()
+		if rec := r.d.pilot.box.ledger.Read(); rec.Rebuilding != nil || indexes(r.scene, r.from) == 0 {
+			t.Fatalf("the rebuild didn't end: rebuilding %v, %d indexes", rec.Rebuilding != nil, indexes(r.scene, r.from))
+		}
+	}
+	// named is whether the last index named key.
+	named := func(r *rebuild, key string) bool {
+		r.d.pilot.box.mu.Lock()
+		defer r.d.pilot.box.mu.Unlock()
+		return slices.Contains(r.d.pilot.box.indexed, key)
 	}
 
-	// Kim's request is the tailnet's word for Kim's phone, not Sam's.
-	s.send("coach", kimDev, http.MethodGet, "/", "")
-	from := s.requests()
-	s.live(25 * time.Hour) // past the rebuild's day
-	if !s.current(kim) || s.putsTo(kimSlot) == puts {
-		t.Errorf("after the vouch: Kim's copy %q, %d puts to Kim's slot", s.start(kim), s.putsTo(kimSlot)-puts)
-	}
-	rec := s.d.pilot.box.ledger.Read()
-	if rec.Rebuilding != nil || indexes(s, from) == 0 {
-		t.Fatalf("the rebuild didn't end: %+v, %d indexes", rec.Rebuilding, indexes(s, from))
-	}
-	s.d.pilot.box.mu.Lock()
-	indexed := slices.Contains(s.d.pilot.box.indexed, samSlot)
-	s.d.pilot.box.mu.Unlock()
-	if _, ok := rec.Slots[samSlot]; ok || !indexed || s.relay.object(samSlot) != nil {
-		t.Errorf("Sam's slot: in the ledger %v, named by the last index %v, on the relay %v", ok, indexed, s.relay.object(samSlot) != nil)
-	}
+	t.Run("Sam stays in doubt", func(t *testing.T) {
+		r := start(t)
+		chunks := r.manifest(r.sam).Entries
+		r.live(24 * time.Hour) // past the rebuild's day
+		ended(t, r)
+		if !whole(r, r.owner) || !whole(r, r.kim) {
+			t.Errorf("Alex's copy whole %v, Kim's %v", whole(r, r.owner), whole(r, r.kim))
+		}
+		if !named(r, r.samSlot) || r.relay.object(r.samSlot) == nil {
+			t.Errorf("Sam's slot: named by the last index %v, on the relay %v", named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
+		}
+		if r.relay.object(push.BoxBody+"/"+chunks[0].Chunk) != nil {
+			t.Error("the relay still holds the start page of Sam's copy from before")
+		}
+	})
+	t.Run("Sam is vouched for later", func(t *testing.T) {
+		r := start(t)
+		r.live(3 * 24 * time.Hour)
+		ended(t, r)
+		puts := r.putsTo(r.samSlot)
+		r.send("coach", samDev, http.MethodGet, "/", "")
+		r.live(time.Hour)
+		if r.putsTo(r.samSlot) == puts || !whole(r, r.sam) {
+			t.Fatalf("after Sam's vouch: %d puts to Sam's slot, copy whole %v", r.putsTo(r.samSlot)-puts, whole(r, r.sam))
+		}
+		for _, e := range r.manifest(r.sam).Entries {
+			if !named(r, push.BoxBody+"/"+e.Chunk) {
+				t.Errorf("the index left out Sam's %s", e.Path)
+			}
+		}
+		if !named(r, r.samSlot) {
+			t.Error("the index left out Sam's slot")
+		}
+	})
+	t.Run("the owner removes Sam", func(t *testing.T) {
+		// The removal takes Sam's registration with it, and the ledger that started over
+		// never knew Sam's slot: the recipient it kept for the slot is what seals the
+		// removal, which the index names from then on.
+		r := start(t)
+		r.live(2 * 24 * time.Hour)
+		guest := r.d.sh.guestFor(samDev.DeviceID, "coach")
+		r.remove(guest.Person)
+		r.live(time.Hour)
+		if kind, _ := r.slotHolds(r.sam); kind != mailbox.KindRemoved || !named(r, r.samSlot) {
+			t.Errorf("after Sam's removal, Sam's slot holds %q, named by the last index %v", kind, named(r, r.samSlot))
+		}
+	})
+	t.Run("the owner removes Sam after the first round", func(t *testing.T) {
+		// The first round writes Alex's copy ahead, and the recipient is on record before
+		// then, so a removal right after it is still sealed for Sam's phone.
+		s := newScene(t, keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.guest("coach", "Sam", samDev)
+		sam := s.phone("coach", samDev, "Sam", "b2", true)
+		s.converged()
+		if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+			t.Fatal(err)
+		}
+		s.startUnlisted()
+		s.round(time.Minute)
+		s.remove(s.d.sh.guestFor(samDev.DeviceID, "coach").Person)
+		s.live(2 * time.Hour)
+		if kind, _ := s.slotHolds(sam); kind != mailbox.KindRemoved {
+			t.Errorf("after Sam's removal, Sam's slot holds %q", kind)
+		}
+	})
+	t.Run("Sam's phone unregisters", func(t *testing.T) {
+		// Its recipient stays while the phone may hold a copy from before the ledger
+		// started over, as an unnamed slot's does, and goes a month from when it was kept,
+		// with the next round, and the slot with it.
+		r := start(t)
+		kept := r.d.pilot.box.ledger.Read().Slots[r.samSlot]
+		if err := r.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+			t.Fatal(err)
+		}
+		r.live(kept.Sent.Add(mailbox.RevocationKept - time.Hour).Sub(r.clock.now()))
+		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !ok || slot.For == nil {
+			t.Errorf("an hour before its month, the ledger holds %+v for Sam's slot", slot)
+		}
+		r.live(time.Hour + mailboxBackstop) // past its month, and a round that drops it
+		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; ok || named(r, r.samSlot) || r.relay.object(r.samSlot) != nil {
+			t.Errorf("past its month, the ledger holds %+v for Sam's slot, named by the last index %v, on the relay %v", slot, named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
+		}
+	})
+	t.Run("Sam's first copy goes unanswered, then Sam's phone unregisters", func(t *testing.T) {
+		// The copy may have landed, so the slot ages from when it was written ahead, not
+		// from when its recipient was kept, and keeps that recipient past the kept one's
+		// month.
+		r := start(t)
+		kept := r.d.pilot.box.ledger.Read().Slots[r.samSlot].Sent
+		r.live(20 * 24 * time.Hour)
+		r.refusePut(func(name string, _ []byte) *push.Error {
+			if name == r.samSlot {
+				return &push.Error{Status: http.StatusInternalServerError}
+			}
+			return nil
+		})
+		r.send("coach", samDev, http.MethodGet, "/", "")
+		for i := 0; r.d.pilot.box.ledger.Read().Slots[r.samSlot].Kind != mailbox.KindCopy; i++ {
+			if i == 360 {
+				t.Fatal("Sam's first copy wasn't written ahead within an hour of the vouch")
+			}
+			r.tick(10 * time.Second)
+		}
+		r.refusePut(nil)
+		if err := r.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+			t.Fatal(err)
+		}
+		r.live(kept.Add(mailbox.RevocationKept + mailboxBackstop + time.Hour).Sub(r.clock.now()))
+		if slot, ok := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !ok || slot.For == nil {
+			t.Errorf("a month after the recipient was kept, the ledger holds %+v for Sam's slot", slot)
+		}
+	})
+	t.Run("the relay holds nothing for Sam", func(t *testing.T) {
+		// Named all the same, which neither fails the index nor puts more than the
+		// recipient in the ledger.
+		r := start(t)
+		r.relay.mu.Lock()
+		delete(r.relay.box, r.samSlot) // lost on the relay's side
+		r.relay.mu.Unlock()
+		r.live(25 * time.Hour)
+		ended(t, r)
+		if slot := r.d.pilot.box.ledger.Read().Slots[r.samSlot]; !slot.RecipientOnly() || !named(r, r.samSlot) || r.relay.object(r.samSlot) != nil {
+			t.Errorf("Sam's slot: the ledger holds %+v, named by the last index %v, on the relay %v", slot, named(r, r.samSlot), r.relay.object(r.samSlot) != nil)
+		}
+	})
 }
 
 // A guest's phone with no registration loses its copy from the relay, but only once the
@@ -623,5 +780,38 @@ func copyTree(t *testing.T, from, to string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A guest's slot nothing went to since the ledger started over holds only the recipient
+// kept from the registration, and a short budget orders it as a phone with no slot: Al's
+// and Bartholomew's copies have waited as long, so Al's, the smaller, goes first.
+func TestMailboxAKeptRecipientOrdersAsANewPhone(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al")
+	s.keepWarm("coach", keepWarmOwner)
+	s.live(time.Hour)
+	s.loseLedger()
+	s.live(time.Hour)
+	al := slotOf(t, guests[0].device)
+	if rec := s.d.pilot.box.ledger.Read(); rec.Rebuilding != nil || !rec.Slots[al].RecipientOnly() || rec.Slots[al].For == nil {
+		t.Fatalf("setup: rebuilding %v, Al's slot %+v", rec.Rebuilding != nil, rec.Slots[al])
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nGb", DeviceName: "guest-b-iphone"}
+	s.guest("coach", "Bartholomew Maximilian Fitzgerald-Longworth", dev)
+	bart := s.phone("coach", dev, "Bartholomew Maximilian Fitzgerald-Longworth", "c0b0", true)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 6
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace) // a pace to hear the writes left
+	now := s.clock.now()
+	s.clock.add(relayPace(now).Add(mailboxPace + time.Minute).Sub(now))
+	s.keepWarm("coach", keepWarmEveryone)
+	s.send("coach", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0", DeviceName: "guest-0-iphone"}, http.MethodGet, "/", "")
+	s.send("coach", dev, http.MethodGet, "/", "")
+	s.live(2 * time.Minute)
+	if s.relay.object(al) == nil || s.relay.object(slotOf(t, bart.device)) != nil {
+		t.Errorf("Al's copy went %v, Bartholomew's %v: want Al's alone", s.relay.object(al) != nil, s.relay.object(slotOf(t, bart.device)) != nil)
 	}
 }

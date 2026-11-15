@@ -47,7 +47,9 @@ type Record struct {
 	// after. That index names only the copies and starters that landed, so the relay drops
 	// the rest whole, and they go again after it. A guest's phone the tailnet hasn't vouched
 	// for since the start keeps its slot all the same, as it may hold a removal, so a copy
-	// there keeps its manifest without the bodies the ledger doesn't know.
+	// there keeps its manifest without the bodies the ledger doesn't know. Each live slot
+	// keeps its recipient from the registration, so a revocation reaches a phone whose copy
+	// came from before.
 	Rebuilding *Rebuild `json:"rebuilding,omitempty"`
 }
 
@@ -132,6 +134,10 @@ type Slot struct {
 func (s Slot) MayHold(now time.Time) bool {
 	return s.As != "" && (s.Kind != "" || now.Sub(s.Sent) < RevocationKept)
 }
+
+// RecipientOnly is whether the slot holds only its recipient: nothing was written there
+// under this ledger, as when one that started over keeps it from the registration.
+func (s Slot) RecipientOnly() bool { return s.Kind == "" && s.Seq == 0 }
 
 // Recipient is the phone a manifest slot is for, recorded before its first copy goes, so
 // its revocation can be sealed and woken once its access ends, with or without its
