@@ -116,8 +116,12 @@ class WebViewPool(
         page(app).share(request)
     }
 
-    /** Ovenlight came back to the front: the page on screen looks for its computer, or checks it's still there. */
+    /**
+     * Ovenlight came back to the front: a page off screen whose copy is past its age goes
+     * ([AppPage.dropIfAged]), and the page on screen looks for its computer, or checks it's still there.
+     */
     fun cameToFront() {
+        pages.values.filter { it.app.id != onScreen }.forEach { it.dropIfAged() }
         onScreen?.let { pages[it]?.appeared(cameToFront = true) }
     }
 

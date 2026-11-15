@@ -4424,33 +4424,150 @@ final class KeepWarmSessionTests: XCTestCase {
         session.close()
     }
 
-    /// A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
-    /// front deletes no copy a page is showing.
-    func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
-        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        // A minute short of its age as the open reads it, by the clock: the copy file keeps
-        // whole seconds, so a second short could be past it by then. Past it a minute on.
+    /// A guest app's page from the pool, on screen and showing its copy, a minute short of its
+    /// age as it opens, by the clock: the copy file keeps whole seconds, so a second short could
+    /// be past it by then. `aged` is a minute on, past it. `node` is the app's, down. With
+    /// `tapped`, the page is live first, and a notification's tap there fails into the copy.
+    private func agedCopyOnScreen(tapped: URL? = nil) async throws -> (app: WebApp, coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, aged: Date) {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
         let aged = Date.now.addingTimeInterval(61)
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: aged.addingTimeInterval(-1 - CopyStore.maxAge))
-        defer { CopyStore.shared.remove(app.dataStoreID) }
-        let node = MembershipNode(id: "keep-warm-session-test") { nil }
-        let started = await node.front.ensureRunning()
-        XCTAssertTrue(started)
-        defer { node.front.stop() }
-        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opened = await session.open(appName: app.name)
-        XCTAssertNotNil(opened)
-        CopyStore.shared.warm(now: aged)
-        XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
-        session.close()
-        // The count of fetches falls off the main actor (see `stopShowing`).
-        var gone = false
-        for _ in 0..<50 where !gone {
-            CopyStore.shared.warm(now: aged)
-            gone = !CopyStore.shared.exists(app.dataStoreID)
-            if !gone { try await Task.sleep(for: .milliseconds(100)) }
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
+        coordinator.gateTask?.cancel()
+        inWindow(webView)
+        guard let tapped else {
+            try await showDownAppsCopy(coordinator, in: webView)
+            return (app, coordinator, webView, node, aged)
         }
-        XCTAssertTrue(gone, "the copy outlived its age once the page left it")
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        // Failed once WebKit has asked about the tap's load, which counts it as the person's own.
+        let loads = MainFrameRequests(coordinator)
+        webView.navigationDelegate = loads
+        WebViewPool.shared.open(app, at: tapped, node: "n1")
+        for _ in 0..<50 where !loads.requests.contains(where: { $0.url == tapped }) { try await Task.sleep(for: .milliseconds(100)) }
+        webView.navigationDelegate = coordinator
+        coordinator.webView(webView, didFailProvisionalNavigation: nil,
+                            withError: URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: tapped]))
+        for _ in 0..<100 where !(coordinator.copyMade != nil && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "the tap's load didn't fail into the copy")
+        return (app, coordinator, webView, node, aged)
+    }
+
+    /// A copy on screen as it turns 30 days old stays while its page does, and goes as the page
+    /// next appears: the view closes, then the copy goes, and the app's screen gets a new view,
+    /// which finds none, so its computer out of reach shows Can't Reach. Before its age, or with
+    /// the clock set back inside the day the store allows, an appearance changes nothing, and
+    /// coming to the front deletes no file a page shows.
+    func testACopyOnScreenPastItsAgeGoesWhenItsPageAppears() async throws {
+        let (app, coordinator, webView, _, aged) = try await agedCopyOnScreen()
+        let id = app.dataStoreID
+        for now in [aged.addingTimeInterval(-120), aged.addingTimeInterval(-1 - CopyStore.maxAge - 12 * 3600)] {
+            coordinator.pageAppeared(cameToFront: true, now: now)
+            XCTAssertNotNil(KeepWarmSession.showing[id], "the copy closed before its age, at \(now)")
+        }
+        // On screen through the deadline.
+        CopyStore.shared.warm(now: aged)
+        XCTAssertTrue(CopyStore.shared.exists(id), "coming to the front took the files of a copy on screen")
+        XCTAssertNotNil(coordinator.copyMade)
+        XCTAssertNotNil(webView.window)
+
+        coordinator.pageAppeared(cameToFront: true, now: aged)
+        XCTAssertNil(KeepWarmSession.showing[id], "the aged copy's view stayed open")
+        XCTAssertNil(webView.window, "the aged copy's page stayed on screen")
+        // The view's count falls, and the copy goes, off the main actor (see `stopShowing`).
+        for _ in 0..<50 where CopyStore.shared.exists(id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(id), "the copy outlived its age")
+        // The new view, whose pages don't load either, has no copy to show.
+        let (newView, page) = WebViewPool.shared.webView(for: app)
+        XCTAssertFalse(page === coordinator, "the aged copy's view stayed in the pool")
+        page.gateTask?.cancel()
+        inWindow(newView)
+        for _ in 0..<3 { page.webView(newView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(page.loadError, page.cantReachDetail, "the new view doesn't say it can't reach the computer")
+        XCTAssertNil(page.copyMade)
+    }
+
+    /// A fetch or the mailbox writing to the store as its aged copy's page appears: the view
+    /// closes, and the store stays until the write ends. The copy it lands is new, and stays.
+    func testAWriteUnderWayKeepsAnAgedCopysStore() async throws {
+        let (app, coordinator, webView, _, aged) = try await agedCopyOnScreen()
+        let id = app.dataStoreID
+        // Counted as CopyFetcher and the mailbox count theirs.
+        CopyStore.shared.fetching(id, true)
+        var writing = true
+        defer { if writing { CopyStore.shared.fetching(id, false) } }
+        coordinator.pageAppeared(cameToFront: true, now: aged)
+        XCTAssertNil(KeepWarmSession.showing[id], "the aged copy's view stayed open")
+        XCTAssertNil(webView.window, "the aged copy's page stayed on screen")
+        // Long enough for the view's count to fall, and its expiry to run (see `stopShowing`).
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(CopyStore.shared.exists(id), "the store went under a write")
+        }
+        CopyStore.shared.warm(now: aged)
+        XCTAssertTrue(CopyStore.shared.exists(id), "coming to the front took the store under a write")
+        try saveCopy(recipeBox, in: .shared, id: id)
+        CopyStore.shared.fetching(id, false)
+        writing = false
+        CopyStore.shared.warm(now: aged)
+        XCTAssertNotNil(CopyStore.shared.stamp(for: id, now: aged), "the copy the write landed went")
+    }
+
+    /// A copy view the pool keeps off screen, as the person went back to the launcher, closes
+    /// once past its age as Ovenlight comes to the front, and its copy goes: no page shows it.
+    /// Before its age, it stays.
+    func testAPooledCopyOffScreenPastItsAgeGoesWhenOvenlightComesToTheFront() async throws {
+        let (app, coordinator, webView, _, aged) = try await agedCopyOnScreen()
+        let id = app.dataStoreID
+        webView.removeFromSuperview()
+        WebViewPool.shared.pagesAppeared(cameToFront: true, now: aged.addingTimeInterval(-120))
+        XCTAssertNotNil(KeepWarmSession.showing[id], "the copy closed before its age")
+        XCTAssertTrue(WebViewPool.shared.webView(for: app).1 === coordinator, "the view went before its age")
+
+        WebViewPool.shared.pagesAppeared(cameToFront: true, now: aged)
+        XCTAssertNil(KeepWarmSession.showing[id], "the aged copy's view stayed open off screen")
+        for _ in 0..<50 where CopyStore.shared.exists(id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(id), "the copy outlived its age off screen")
+        let (_, page) = WebViewPool.shared.webView(for: app)
+        page.gateTask?.cancel()
+        XCTAssertFalse(page === coordinator, "the aged copy's view stayed in the pool")
+    }
+
+    /// A notification tapped onto an app whose pooled view shows an aged copy, or onto its live
+    /// page, whose load of the tapped page fails into the copy: the view goes as it appears, and
+    /// the new one holds the tapped page, which it opens from the tapped node once the app answers.
+    func testANotificationTapOntoAnAgedCopyOpensItsPageInTheNewView() async throws {
+        let tapped = try XCTUnwrap(URL(string: "https://\(appHost)/list"))
+        for overLive in [false, true] { try await tapOntoAnAgedCopy(tapped, overLive: overLive) }
+    }
+
+    private func tapOntoAnAgedCopy(_ tapped: URL, overLive: Bool) async throws {
+        let (app, coordinator, _, node, aged) = try await agedCopyOnScreen(tapped: overLive ? tapped : nil)
+        let id = app.dataStoreID
+        // As OvenlightApp opens a tapped notification: the page, then the app.
+        if !overLive { WebViewPool.shared.open(app, at: tapped, node: "n1") }
+        coordinator.pageAppeared(now: aged)
+        let (newView, page) = WebViewPool.shared.webView(for: app)
+        page.gateTask?.cancel()
+        XCTAssertFalse(page === coordinator, "the aged copy's view stayed in the pool")
+        for _ in 0..<50 where CopyStore.shared.exists(id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(id), "the copy outlived its age")
+        inWindow(newView)
+        let loads = MainFrameRequests(page)
+        newView.navigationDelegate = loads
+        defer { newView.navigationDelegate = page }
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        page.reload()
+        func opened() -> Bool {
+            loads.requests.contains { $0.url?.path == "/list" && $0.value(forHTTPHeaderField: WebCoordinator.nodeHeader) == "n1" }
+        }
+        for _ in 0..<100 where !opened() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(opened(), "the new view lost the tapped page, tapped over \(overLive ? "the live page" : "the copy"): \(loads.requests.compactMap(\.url))")
     }
 
     /// A delete elsewhere can hold the lock the store counts its fetches under: opening and

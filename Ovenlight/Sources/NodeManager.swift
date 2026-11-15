@@ -1593,7 +1593,13 @@ final class NodeManager: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// Whether a unit test host runs the app. Tests run Debug builds, so a release build has
+    /// no such switch for its environment to turn.
+    #if DEBUG
     nonisolated static var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+    #else
+    nonisolated static var isRunningTests: Bool { false }
+    #endif
 
     /// Brings every node up, checking each live one's listener (see `MembershipNode`), and
     /// reads the copies' stamps.

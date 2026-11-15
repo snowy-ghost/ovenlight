@@ -370,10 +370,12 @@ class AppPage(
      * copy when it's due, and checks that its computer is still there. A copy that doesn't look
      * by itself looks only as the app opens and at Try Again, as the error screen it stands in
      * for did: back from another app, one whose pages won't load with the app up would only
-     * fail again. A download that leaving Ovenlight ended says so now.
+     * fail again. A download that leaving Ovenlight ended says so now. A copy past its age goes
+     * ([dropIfAged]).
      */
     internal fun appeared(cameToFront: Boolean = false) {
         downloads.returned()
+        if (dropIfAged()) return
         if (copyMade.value != null) {
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
@@ -381,6 +383,18 @@ class AppPage(
             checkStillLive()
             if (mutableCalls.value.missedSince != null) watchCalls()
         }
+    }
+
+    /**
+     * Drops the page when the copy it shows is past its age (see [KeepWarmSession.goesForAge]),
+     * on screen or kept off it: the pool's new page finds no copy, and shows what an app without
+     * one shows, at the page a notification asked for meanwhile.
+     */
+    internal fun dropIfAged(): Boolean {
+        if (copyMade.value == null || keepWarm?.goesForAge() != true) return false
+        pool.replace(this)
+        pinnedTap?.let { tap -> pool.page(app).open(firstPage ?: tap.page, tap.node) }
+        return true
     }
 
     // Loading

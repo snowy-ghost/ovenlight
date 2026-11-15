@@ -133,10 +133,10 @@ final class WebViewPool: ObservableObject {
         coordinators.values.forEach { $0.presentWaitingDownloads() }
     }
 
-    /// Unlocked, or back in front: the page on screen carries on as when it appears (see
-    /// `WebCoordinator.pageAppeared`).
-    func pagesAppeared(cameToFront: Bool) {
-        coordinators.values.forEach { $0.pageAppeared(cameToFront: cameToFront) }
+    /// Unlocked, or back in front: the page on screen carries on as when it appears, and a copy
+    /// past its age goes from every view (see `WebCoordinator.pageAppeared`).
+    func pagesAppeared(cameToFront: Bool, now: Date = .now) {
+        coordinators.values.forEach { $0.pageAppeared(cameToFront: cameToFront, now: now) }
     }
 
     /// Where opening the app is, while it has a view, for Report a Problem.
@@ -524,7 +524,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Handed on, not failed.
             pendingShare = nil
             WebViewPool.shared.replace(self)
-            if let firstPage { WebViewPool.shared.open(app, at: firstPage, node: pinnedTap?.node) }
+            if let page = firstPage ?? pinnedTap?.page { WebViewPool.shared.open(app, at: page, node: pinnedTap?.node) }
             if let share { WebViewPool.shared.share(share, to: app) }
             return
         }
@@ -1224,9 +1224,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// doesn't look by itself looks on reopen and unlock, as the error screen it stands in
     /// for tried again, and at Try Again. Its look can't tell a page that won't load from a
     /// live app, and would hand over to it, so back in front it looks only to carry on a Try
-    /// Again the app switcher cut short, while Try Again still says it's looking.
-    func pageAppeared(cameToFront: Bool = false) {
+    /// Again the app switcher cut short, while Try Again still says it's looking. A copy past
+    /// its age at `now` goes with its view, on screen or kept off it, which the pool replaces:
+    /// the new one finds no copy, and shows what an app without one shows, at the page a
+    /// notification asked for meanwhile (see `KeepWarmSession.goesForAge`).
+    func pageAppeared(cameToFront: Bool = false, now: Date = .now) {
         if let words = shareFailureOwed, isOnScreen { sayShareFailed(words) }
+        if copyMade != nil, keepWarm?.goesForAge(now: now) == true {
+            WebViewPool.shared.replace(self)
+            if let page = firstPage ?? pinnedTap?.page { WebViewPool.shared.open(app, at: page, node: pinnedTap?.node) }
+            return
+        }
         guard isOnScreen, !rendererEnds.stopped else { return }
         if endedUnseen {
             endedUnseen = false

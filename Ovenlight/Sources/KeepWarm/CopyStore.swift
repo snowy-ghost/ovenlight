@@ -281,9 +281,16 @@ struct CopyStore: Sendable {
         }
     }
 
+    /// Whether the store's copy, as `warm` read it or a commit since said, is past its age
+    /// (`young`).
+    func hasAged(_ storeID: UUID, now: Date) -> Bool {
+        guard case .copy(let stamp)? = stamps.withLock({ $0[storeID] }) else { return false }
+        return !Self.young(stamp.fetched, now: now)
+    }
+
     /// Deletes a store's copy or files that have aged, unless a fetch may be writing to it, or
     /// has made a new copy since they were found.
-    private func expire(_ storeID: UUID, now: Date) {
+    func expire(_ storeID: UUID, now: Date) {
         fetches.withLock { if $0[storeID] == nil, stamp(for: storeID, now: now) == nil { remove(storeID) } }
     }
 

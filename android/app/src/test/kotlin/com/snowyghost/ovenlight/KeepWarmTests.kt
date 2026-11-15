@@ -1334,21 +1334,71 @@ class KeepWarmTests {
     }
 
     /**
-     * A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
-     * front deletes no copy a page is showing.
+     * A copy on screen as it turns 30 days old stays while its page does, and goes as the page
+     * next appears: the page drops its view (AppPage.appeared), whose close then deletes the copy,
+     * and the app's screen gets a new page, which finds none. Before its age, or with the clock
+     * set back inside the day the store allows, an appearance changes nothing, and coming to the
+     * front deletes no file a page shows.
      */
     @Test
-    fun testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() = runTest {
+    fun testACopyOnScreenPastItsAgeGoesWhenItsPageAppears() = runTest {
         val app = sessionApp
+        val id = app.dataStoreID
         val now = Instant.now()
-        saveCopy(recipeBox, shared, app.dataStoreID, fetched = now - CopyStore.maxAge.toJavaDuration() + java.time.Duration.ofMinutes(1))
+        val fetched = now - CopyStore.maxAge.toJavaDuration() + java.time.Duration.ofMinutes(1)
+        saveCopy(recipeBox, shared, id, fetched = fetched)
         val session = KeepWarmSession(app, { null }, this)
         assertNotNull(session.open(app.name))
-        shared.warm(now + java.time.Duration.ofMinutes(2))
-        assertTrue("the copy on screen went for its age", shared.exists(app.dataStoreID))
-        session.close()
-        shared.warm(now + java.time.Duration.ofMinutes(2))
-        assertFalse("the copy outlived its age once the page left it", shared.exists(app.dataStoreID))
+        for (at in listOf(now, fetched - java.time.Duration.ofHours(12))) assertFalse("past its age at $at", session.goesForAge(at))
+        val aged = now + java.time.Duration.ofMinutes(2)
+        // On screen through the deadline.
+        shared.warm(aged)
+        assertTrue("coming to the front took the files of a copy on screen", shared.exists(id))
+        assertTrue(session.isOpen)
+
+        assertTrue("past its age, the copy stays", session.goesForAge(aged))
+        // As the pool drops its page (WebViewPool.replace).
+        session.drop()
+        testScheduler.advanceUntilIdle()
+        assertFalse("the aged copy's view stayed open", session.isOpen)
+        assertFalse(KeepWarmSession.isShowing(id))
+        // It goes off the main thread.
+        repeat(50) { if (shared.exists(id)) Thread.sleep(100) }
+        assertFalse("the copy outlived its age", shared.exists(id))
+        assertNull("a new page would show it", KeepWarmSession(app, { null }, this).open(app.name))
+    }
+
+    /**
+     * A fetch or the mailbox writing to the store as its aged copy's page appears: the view
+     * closes, and the store stays until the write ends. The copy it lands is new, and stays.
+     */
+    @Test
+    fun testAWriteUnderWayKeepsAnAgedCopysStore() = runTest {
+        val app = sessionApp
+        val id = app.dataStoreID
+        val now = Instant.now()
+        saveCopy(recipeBox, shared, id, fetched = now - CopyStore.maxAge.toJavaDuration() + java.time.Duration.ofMinutes(1))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNotNull(session.open(app.name))
+        val aged = now + java.time.Duration.ofMinutes(2)
+        // Counted as CopyFetcher and the mailbox count theirs.
+        shared.fetching(id, true)
+        try {
+            assertTrue("past its age, the copy stays", session.goesForAge(aged))
+            session.drop()
+            testScheduler.advanceUntilIdle()
+            assertFalse("the aged copy's view stayed open", session.isOpen)
+            // Long enough for the close's expiry, off the main thread.
+            Thread.sleep(1_000)
+            assertTrue("the store went under a write", shared.exists(id))
+            shared.warm(aged)
+            assertTrue("coming to the front took the store under a write", shared.exists(id))
+            saveCopy(recipeBox, shared, id)
+        } finally {
+            shared.fetching(id, false)
+        }
+        shared.warm(aged)
+        assertNotNull("the copy the write landed went", shared.stamp(id, aged))
     }
 
     /** A wake's revocation that comes while the copy opens waits for the open to end, and then has the store to itself. */
