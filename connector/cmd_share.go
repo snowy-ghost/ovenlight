@@ -369,8 +369,8 @@ func cmdGuests(args []string) error {
 	if list.PolicyWarning != "" {
 		fmt.Printf("\nWarning: %s (ovenlight doctor says what to change).\n", list.PolicyWarning)
 	}
-	if list.Away != "" {
-		fmt.Printf("\nWarning: %s.\n", list.Away)
+	if len(list.Away) > 0 {
+		fmt.Printf("\nWarning: %s.\n", awayWarning(list.Away, fence.wrap))
 	}
 	return nil
 }

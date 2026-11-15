@@ -734,8 +734,8 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
 		checks = append(checks, clockChecks(status.PilotLight)...)
-		if status.Away != "" {
-			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: status.Away, Actor: actorPerson})
+		if len(status.Away) > 0 {
+			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
