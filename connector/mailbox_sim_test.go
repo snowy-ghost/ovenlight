@@ -63,7 +63,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -241,6 +241,10 @@ type sim struct {
 	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
+	// backAcross counts, for each relay day, the answers under the same proof dated a day
+	// before it that replaced the connector's word for it: the relay's clock stepped back
+	// across 00:00, so the day is owed a probe again once the clock is back there.
+	backAcross map[time.Time]int
 	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
@@ -1965,12 +1969,20 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
-	// the ledger, each probe whose answer never came and each new proof.
+	// the ledger, each probe whose answer never came, each new proof and each step back
+	// across 00:00 that replaced the day's word. That last is the redesign doc's own
+	// allowance, not an excuse: 2026-10-27-mailbox-redesign.md lines 336 ("a step back
+	// across 00:00 asks once for the day before's, and again for the next day's") and
+	// 631-634, the residual "The day's first copy goes alone" (seed 2000317).
 	box := m.d.pilot.box
 	box.mu.Lock()
 	sameDay := box.writes.Day == connDay.Unix()/86_400
 	knows := sameDay && box.writes.For == proofSum(proof)
+	wordDay, wordFor := box.writes.Day, box.writes.For
 	box.mu.Unlock()
+	if answered && wordFor == proofSum(proof) && wordDay > day.Unix()/86_400 {
+		m.backAcross[time.Unix(wordDay*86_400, 0).UTC()]++
+	}
 	if !revoking(w.kind) && (!knows || rebuild) && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy], m.probeGuessed = true, true, false, day, true, guessed
 		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
@@ -1980,9 +1992,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		} else {
 			m.probes[day]++
 		}
-		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
-			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on a day read off the relay's (probe invariant)",
-				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.guessed[day])
+		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day]+m.backAcross[day] {
+			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs, %d steps back across 00:00 and %d on a day read off the relay's (probe invariant)",
+				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.backAcross[day], m.guessed[day])
 		}
 		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
