@@ -714,6 +714,7 @@ type guestList struct {
 	Tagged       *taggedDevices `json:"taggedDevices,omitempty"`
 	LastSync     time.Time      `json:"lastSync,omitzero"`
 	SyncError    string         `json:"syncError,omitempty"`
+	Away         string         `json:"away,omitempty"` // see sharing.awayLocked
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps,
 	// as of the last check (see checkPolicy).
 	PolicyWarning string `json:"policyWarning,omitempty"`
@@ -723,7 +724,7 @@ func (d *daemon) guestList() guestList {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
 	l := buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.now())
-	l.PolicyWarning = policyWarning(d.sh.policyRisks)
+	l.PolicyWarning, l.Away = policyWarning(d.sh.policyRisks), d.sh.awayLocked()
 	return l
 }
 

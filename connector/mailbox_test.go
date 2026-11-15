@@ -8582,6 +8582,74 @@ func TestSyncForgetsAnOwnerPhoneTheMapsLetGo(t *testing.T) {
 	}
 }
 
+// A guest's device deleted in the admin console while the connector holds no API
+// credential leaves the app node's map, and no guest sync removes the guest. Once two reads
+// relistAfter apart lack it, its phone gets an off with its wake, and then neither copy nor
+// notification, and status names the guest.
+func TestMailboxConsoleDeletedGuestGetsAnOff(t *testing.T) {
+	s, tablet, peers := consoleGuest(t)
+	clear(peers)
+	from := s.requests()
+	s.d.syncOnce()
+	s.clock.add(relistAfter)
+	s.d.syncOnce()
+	s.live(mailboxPace)
+	if man := s.manifest(tablet); man.Kind != mailbox.KindOff || len(s.wakesOf(tablet, from)) == 0 {
+		t.Fatalf("after two reads lacked Sam's tablet its slot holds %q, with %d wakes", man.Kind, len(s.wakesOf(tablet, from)))
+	}
+	puts, from := s.putsTo(slotOf(t, tablet.device)), s.requests()
+	s.write("coach")
+	if sent, err := s.d.notify(context.Background(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 0 {
+		t.Errorf("a notification went to %d phones: %v", sent.Devices, err)
+	}
+	s.live(2 * mailboxPace)
+	if n := s.putsTo(slotOf(t, tablet.device)); n != puts || len(s.wakesOf(tablet, from)) > 0 {
+		t.Errorf("after the off Sam's slot took %d puts and %d wakes", n-puts, len(s.wakesOf(tablet, from)))
+	}
+	s.d.sh.mu.Lock()
+	defer s.d.sh.mu.Unlock()
+	if away := s.d.sh.awayLocked(); !strings.Contains(away, "Sam (sam-iphone, coach)") {
+		t.Errorf("status says %q", away)
+	}
+}
+
+// consoleGuest is Sam's tablet with a copy of coach, whose node map holds it in peers, on a
+// connector with no API credential.
+func consoleGuest(t *testing.T) (*scene, *phone, map[key.NodePublic]*ipnstate.PeerStatus) {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	if err := os.Remove(credentialsPath(s.d.configPath)); err != nil {
+		t.Fatal(err)
+	}
+	peers := map[key.NodePublic]*ipnstate.PeerStatus{key.NewNode().Public(): {ID: tailcfg.StableNodeID(samDev.DeviceID), Online: true}}
+	s.d.node("coach").lcStat = func(context.Context) (*ipnstate.Status, error) {
+		return &ipnstate.Status{BackendState: "Running", Peer: peers}, nil
+	}
+	s.d.syncOnce()
+	s.live(mailboxPace)
+	if man := s.manifest(tablet); man.Kind != mailbox.KindCopy {
+		t.Fatalf("before the deletion Sam's slot holds %q", man.Kind)
+	}
+	return s, tablet, peers
+}
+
+// The computer's clock set back five hours between the two reads that lack a guest's
+// device doesn't hold its off back: the reads are relistAfter apart since boot.
+func TestMailboxConsoleDeletedGuestGetsAnOffPastAClockSetBack(t *testing.T) {
+	s, tablet, peers := consoleGuest(t)
+	clear(peers)
+	s.d.syncOnce()
+	s.clock.step(-5 * time.Hour)
+	s.clock.add(relistAfter)
+	s.d.syncOnce()
+	s.live(mailboxPace)
+	if man := s.manifest(tablet); man.Kind != mailbox.KindOff {
+		t.Fatalf("after two reads relistAfter apart lacked Sam's tablet, the clock set back between, its slot holds %q", man.Kind)
+	}
+}
+
 // An owner's phone with the sleep alert off, or registered with no address, as one is
 // while its computer hasn't said it has Pilot Light, goes the same way: copies and app
 // notifications stop with the sleep alert's registrations.

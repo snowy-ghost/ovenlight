@@ -197,6 +197,30 @@ func TestMailboxRestoredStateSendsARemovedGuestNoCopy(t *testing.T) {
 		r.live(time.Hour)
 		r.samHolds(from)
 	})
+	t.Run("the ledger isn't restored, and the map lacks the device", func(t *testing.T) {
+		// Sam's device is absent from coach's node map as well: the removal stays, as the
+		// map's off goes only where a copy would.
+		r := restoreScene(t, false, "mailbox.json")
+		if err := os.Remove(credentialsPath(r.d.configPath)); err != nil {
+			t.Fatal(err)
+		}
+		peers := map[key.NodePublic]*ipnstate.PeerStatus{}
+		for _, dev := range []string{ownerID.DeviceID, kimDev.DeviceID} {
+			peers[key.NewNode().Public()] = &ipnstate.PeerStatus{ID: tailcfg.StableNodeID(dev), Online: true}
+		}
+		r.d.node("coach").lcStat = func(context.Context) (*ipnstate.Status, error) {
+			return &ipnstate.Status{BackendState: "Running", Peer: peers}, nil
+		}
+		from := r.requests()
+		r.d.syncOnce()
+		r.clock.add(relistAfter)
+		r.d.syncOnce()
+		if !r.d.sh.absent("coach", samDev.DeviceID) {
+			t.Fatal("two reads relistAfter apart lacked Sam's device, which isn't absent")
+		}
+		r.live(time.Hour)
+		r.samHolds(from)
+	})
 	t.Run("the registry isn't restored", func(t *testing.T) {
 		// Sam's tablet has no registration, as after a push.json lost before the backup, and
 		// the restored ledger holds Sam's copy there, not the removal. A phone with no

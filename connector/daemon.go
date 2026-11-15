@@ -718,6 +718,9 @@ type controlReply struct {
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
 	// of the last check (see checkPolicy).
 	PolicyWarning string `json:"policyWarning,omitempty"`
+	// Away is, in a status reply, the guests absent from their apps' node maps (see
+	// sharing.awayLocked).
+	Away string `json:"away,omitempty"`
 	// Processes are the supervised apps' processes, by slug, in every status reply.
 	Processes map[string]ProcessStatus `json:"processes"`
 	// EnvError is why the login shell's environment can't be read for the apps' commands,
@@ -821,7 +824,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		}
 	case "status":
 		d.sh.mu.Lock()
-		reply.SyncError, reply.PolicyWarning = d.sh.syncErr, policyWarning(d.sh.policyRisks)
+		reply.SyncError, reply.PolicyWarning, reply.Away = d.sh.syncErr, policyWarning(d.sh.policyRisks), d.sh.awayLocked()
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()

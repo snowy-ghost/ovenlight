@@ -1283,6 +1283,12 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 func (d *daemon) leftMaps() func(push.Registration) bool {
 	now, held, read := d.pilot.now(), map[string]bool{}, false
 	freed := false
+	// The guests' reads go by the time since boot where there is one, which a clock set back
+	// doesn't move (see bootSince).
+	at := now
+	if boot := d.pilot.wake.bootNow(); boot > 0 {
+		at = time.Time{}.Add(boot)
+	}
 	for _, n := range d.snapshot() {
 		if n.status().Backend != "Running" {
 			continue
@@ -1301,7 +1307,7 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 				vouched = append(vouched, p.ID)
 			}
 		}
-		freed = d.sh.vouch(d.sh.now(), n.App().Slug, vouched...) || freed
+		freed = d.sh.mapRead(at, n.App().Slug, vouched) || freed
 	}
 	if freed {
 		d.pilot.pokeMailbox()

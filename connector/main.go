@@ -1018,6 +1018,7 @@ type sharingSummary struct {
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
 	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
 	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
+	Away           string         `json:"away,omitempty"`          // guests absent from their apps' node maps
 	StateError     string         `json:"stateError,omitempty"`    // sharing.json couldn't be read
 }
 
@@ -1054,7 +1055,7 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	if reply != nil {
 		processes = reply.Processes
 		out.PID, out.Dev, out.DaemonVersion, out.LoginEnvError = reply.PID, reply.Dev, reply.Version, reply.EnvError
-		out.Sharing.SyncError, out.Sharing.PolicyWarning = reply.SyncError, reply.PolicyWarning
+		out.Sharing.SyncError, out.Sharing.PolicyWarning, out.Sharing.Away = reply.SyncError, reply.PolicyWarning, reply.Away
 		out.PilotLight = reply.PilotLight
 		for _, st := range reply.Apps {
 			live[st.Slug] = st
@@ -1284,6 +1285,9 @@ func cmdStatus(args []string) error {
 		}
 		if s.PolicyWarning != "" {
 			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)
+		}
+		if s.Away != "" {
+			fmt.Printf("  Warning: %s.\n", s.Away)
 		}
 	}
 	if s.CredentialErr != "" {
