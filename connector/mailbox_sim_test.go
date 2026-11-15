@@ -292,7 +292,7 @@ type sim struct {
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
-	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until the next copy or answered revocation
+	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until an answer says what's left
 	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
@@ -381,6 +381,11 @@ type simPut struct {
 	// reading is the connector's reading of the relay's clock as the write went, zero for a
 	// revocation's and before any answer since a start (see sim.connectorReading).
 	reading time.Time
+	// overstated is whether it went while the ledger read more writes left than the relay
+	// counts (see sim.overstated), and word the writes left the connector read then, -1 for
+	// no word of the day.
+	overstated bool
+	word       int
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -2210,6 +2215,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
+	w.overstated, w.word = m.overstated, -1
+	if m.reading.ok && m.reading.day.Equal(day) {
+		w.word = m.reading.left
+	}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
 		// A manifest the relay refused stale goes again at once, as the same copy.
@@ -2402,7 +2411,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind) && !answered) // an answer corrects the count
+	// Only an answer that says what's left corrects the count, a 200 or a 429: a refusal the
+	// relay charges says nothing (push.Relay.Put), so a run of them keeps the count the
+	// ledger overstated (the redesign doc's residual for a crash before a settle, :648).
+	m.overstated = m.overstated && !answered && !w.refused
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
@@ -3472,7 +3484,10 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // first copy does, so each probe copy in a pace after its first is charged none, and so is
 // a new proof's on a day the connector had word of: it may follow a copy that went on a
 // reading another computer already spent, the one overdraw the largest copy allows (the
-// redesign doc's pace rules).
+// redesign doc's pace rules). A pace that copies while the ledger overstates the day's
+// writes left after the simulator's own fault takes its share of the connector's word as
+// its first copy went, as budget does, and is left out only with no word to take (the
+// redesign doc's residual for a crash before a settle, :648).
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
@@ -3480,6 +3495,7 @@ func (m *sim) paced() {
 		skip                      bool
 		of                        map[int]int // each copy's writes in the pace
 		probe                     int         // the pace's first probe copy, or -1
+		word                      int         // the connector's word as its first copy went while the ledger overstated, or -1
 	}
 	guests := map[int]bool{}
 	for _, w := range m.puts {
@@ -3518,7 +3534,7 @@ func (m *sim) paced() {
 		reached = at
 		s := stats[at]
 		if s == nil {
-			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
+			s = &stat{left: w.left, of: map[int]int{}, probe: -1, word: -1}
 			stats[at], order = s, append(order, at)
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
@@ -3534,6 +3550,9 @@ func (m *sim) paced() {
 			} else if s.probe != w.copy {
 				continue
 			}
+		}
+		if s.writes == 0 && w.overstated {
+			s.word, s.skip = w.word, s.skip || w.word < 0
 		}
 		s.writes++
 		s.of[w.copy]++
@@ -3552,7 +3571,11 @@ func (m *sim) paced() {
 		}
 	}
 	for _, at := range order {
-		if s := stats[at]; !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
+		s := stats[at]
+		if s.word >= 0 {
+			s.left = s.word
+		}
+		if !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
 			m.fail("pace %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
 				paceName(at), s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
 		}
@@ -4656,6 +4679,55 @@ func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 	m.restart(false, true)
 	if !m.overstated {
 		t.Errorf("a start from a failed save, with its ledger past the relay's count, gives its first copy no pass: %v", m.did)
+	}
+}
+
+// A start from a ledger the simulator's own failed save left overstated keeps that word of
+// the day's writes until an answer says what's left (seed 3200340). Bodies answered busy are
+// charged and say nothing, so the count stays overstated, and each pace while it lasts
+// spends no more than its share of the connector's word. A body that lands ends it.
+func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	left := func(n int) {
+		m.relay.mu.Lock()
+		m.relay.writes = m.relay.wrote[day] + n
+		m.relay.mu.Unlock()
+	}
+	left(100_000)
+	for range 12 {
+		m.guest()
+	}
+	m.write("coach")
+	m.live(20 * time.Minute)
+	left(50)
+	m.guest()
+	m.live(5 * time.Minute) // its starter and copy save the relay's word of the day
+	m.disk("mailbox.json")
+	left(25) // the relay counts writes the ledger missed
+	m.restart(false, true)
+	if !m.overstated {
+		t.Fatalf("setup: the start from a failed save doesn't read more writes left than the relay counts: %v", m.did)
+	}
+	m.disk("mailbox.json") // saving again, so changed copies go
+	m.setRelay("busy")
+	m.write("coach")
+	m.live(30 * time.Minute)
+	m.mu.Lock()
+	busy := slices.ContainsFunc(m.puts, func(w simPut) bool { return w.busy && w.overstated && w.slot == "" })
+	m.mu.Unlock()
+	if !busy {
+		t.Fatalf("setup: no body went busy while the ledger overstated: %v", m.did)
+	}
+	if !m.overstated {
+		t.Errorf("bodies answered busy, which say nothing of the day, ended the overstated count: %v", m.did)
+	}
+	m.paced()
+	m.setRelay("")
+	m.live(10 * time.Minute)
+	if m.overstated {
+		t.Errorf("writes answered with what's left kept the count overstated: %v", m.did)
 	}
 }
 
