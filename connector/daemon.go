@@ -120,6 +120,17 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	// Signals are caught from the start, so a SIGHUP while starting doesn't kill it.
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	// tailscale.com reads most of its debug settings as it starts, before main, so
+	// unsetting one now wouldn't undo it.
+	if knobs := tsDebugEnv(); len(knobs) > 0 && os.Getenv("OVENLIGHT_DEV") != "1" {
+		what, them := "is set in the connector's environment, a Tailscale debug setting it can't clear in time", "it"
+		if len(knobs) > 1 {
+			what, them = "are set in the connector's environment, Tailscale debug settings it can't clear in time", "them"
+		}
+		err := fmt.Errorf("%s %s: unset %s and start the connector again", andList(knobs, 0), what, them)
+		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
+		return err
+	}
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}

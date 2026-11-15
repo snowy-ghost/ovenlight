@@ -313,20 +313,6 @@ func cmdRun(args []string) error {
 		for _, name := range clearTSNetEnv() {
 			log.Printf("ignoring %s from the environment (it takes OVENLIGHT_DEV=1)", name)
 		}
-		// tailscale.com reads most of its debug settings as it starts, before main, so
-		// unsetting one now wouldn't undo it.
-		if knobs := tsDebugEnv(); len(knobs) > 0 {
-			what, them := "is a Tailscale debug setting", "it"
-			if len(knobs) > 1 {
-				what, them = "are Tailscale debug settings", "them"
-			}
-			err := fmt.Errorf("%s %s, for development against a local control server: unset %s and start the connector again", andList(knobs, 0), what, them)
-			serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
-			if *logFile != "" {
-				log.Printf("stopped: %v", err) // main prints it to standard error too
-			}
-			return err
-		}
 	}
 
 	var dev devOptions
@@ -359,13 +345,14 @@ func cmdRun(args []string) error {
 var tsnetEnv = []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE",
 	"TS_CONTROL_URL", "TSNET_FORCE_LOGIN", "TS_LOG_TARGET"}
 
-// tsDebugEnv is the names of the TS_DEBUG_ variables set in the environment, sorted. On
-// Windows, where tailscale.com finds them whatever their case, it counts any case.
+// tsDebugEnv is the names of the TS_DEBUG_ variables set in the environment, sorted, but
+// for those set empty, which tailscale.com takes as unset. On Windows, where it finds them
+// whatever their case, it counts any case.
 func tsDebugEnv() []string {
 	var names []string
 	for _, v := range os.Environ() {
-		name, _, _ := strings.Cut(v, "=")
-		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && (knob == name || runtime.GOOS == "windows") {
+		name, value, _ := strings.Cut(v, "=")
+		if knob := strings.ToUpper(name); strings.HasPrefix(knob, "TS_DEBUG_") && value != "" && (knob == name || runtime.GOOS == "windows") {
 			names = append(names, name)
 		}
 	}

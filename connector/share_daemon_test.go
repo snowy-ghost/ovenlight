@@ -3167,11 +3167,12 @@ func TestRunRefusesTailscaleDebugSettings(t *testing.T) {
 	t.Setenv("OVENLIGHT_DEV", "")
 	t.Setenv("TS_DEBUG_OVENLIGHT_TEST", "1")
 	t.Setenv("TS_DEBUG_MAP", "2")
+	t.Setenv("TS_DEBUG_SET_EMPTY", "") // tailscale.com takes it as unset
 	tr, dir, installed := startTrialing(t)
 	was := serviceTrial
 	serviceTrial = tr.trial
 	t.Cleanup(func() { serviceTrial = was })
-	want := "TS_DEBUG_MAP and TS_DEBUG_OVENLIGHT_TEST are Tailscale debug settings, for development against a local control server: unset them and start the connector again"
+	want := "TS_DEBUG_MAP and TS_DEBUG_OVENLIGHT_TEST are set in the connector's environment, Tailscale debug settings it can't clear in time: unset them and start the connector again"
 	if err := cmdRun([]string{"--config", filepath.Join(dir, "config.json"), "--state", dir, "--service"}); err == nil || err.Error() != want {
 		t.Fatalf("run: %v, want %s", err, want)
 	}
