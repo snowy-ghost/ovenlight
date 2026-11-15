@@ -245,7 +245,7 @@ type sim struct {
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
-	overstated   bool                         // whether a start from a ledger the simulator's crash or failed save left behind reads more writes left than the relay counts, until the next copy
+	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until the next copy or answered revocation
 	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
@@ -1955,7 +1955,8 @@ func (m *sim) put(name, proof string, object []byte) {
 		// resend after a stale refusal too, and so may the first copy after a start from a
 		// ledger the simulator's own crash before a settle or failed save left with more
 		// writes left than the relay counts (the redesign doc's residual beside security-2's).
-		// A clean start's ledger holds every answer, so its copies get no such pass.
+		// A clean start gets no such pass: with one computer and no fault of the simulator's,
+		// a ledger that overstates is the connector's fault.
 		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated:
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
@@ -2004,7 +2005,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind))
+	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind) && !answered) // an answer corrects the count
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
@@ -3958,8 +3959,9 @@ func TestMailboxSimulatorRestartBeforeASaveCatchesUp(t *testing.T) {
 
 // A start whose ledger reads more of the day's writes left than the relay counts lets its
 // first copy past a 0 only when the simulator's own failed save or crash before a settle
-// left that ledger (invariant 5's pass): a clean start's ledger holds every answer, so one
-// that overstates is the connector's fault, and its copies get no pass (seed 2003940).
+// left that ledger (invariant 5's pass). spend stands in for writes the ledger missed: in
+// the one-computer simulator only a fault leaves a clean start's ledger overstated, so a
+// clean start gets no pass (seed 2003940).
 func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -3969,7 +3971,7 @@ func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 	m.guest()
 	m.write("coach")
 	m.live(20 * time.Minute)
-	spend := func() { // another computer on the purchase spends all but one of the day's writes
+	spend := func() { // the relay counts all but one of the day's writes, which the ledger missed
 		day := m.relayNow().UTC().Truncate(24 * time.Hour)
 		m.relay.mu.Lock()
 		m.relay.writes = m.relay.wrote[day] + 1
