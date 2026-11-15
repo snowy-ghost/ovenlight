@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
@@ -300,7 +301,12 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
 
-    /** The free space where copies go, which a copy's bodies must leave as a download must ([PageDownloads.FREE_SPACE_FLOOR]). A test swaps it. */
+    /**
+     * The free space where copies go, which a copy's bodies must leave as a download must ([PageDownloads.FREE_SPACE_FLOOR]),
+     * measured as [DownloadShelf.freeBytes] measures it: what's free now. StorageManager's allocatable bytes count caches
+     * Android could clear, which a copy's plain writes never ask it to. A test swaps it.
+     */
+    @SuppressLint("UsableSpace")
     var freeBytes: () -> Long = { root.apply { mkdirs() }.usableSpace }
 
     /** Whether [bytes] more leave the floor free. */
