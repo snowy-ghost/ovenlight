@@ -761,6 +761,25 @@ func (s *scene) greeting(slug, name string) string {
 
 func (s *scene) manifest(p *phone) mailbox.Manifest { return openSlot(s.t, s.relay, p.device) }
 
+// unnamed is whether the phone's slot went unnamed: the ledger's slot keeps As with no
+// Kind, and the relay keeps the copy's manifest but none of the bodies only it names.
+func (s *scene) unnamed(p *phone) bool {
+	s.t.Helper()
+	key := slotOf(s.t, p.device)
+	rec := s.d.pilot.box.ledger.Read()
+	if slot, ok := rec.Slots[key]; !ok || slot.Kind != "" || slot.As == "" || s.relay.object(key) == nil {
+		return false
+	}
+	man := s.manifest(p)
+	return man.Kind == mailbox.KindCopy && !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool {
+		shared := false
+		for k, other := range rec.Slots {
+			shared = shared || k != key && slices.Contains(other.Bodies, e.Body)
+		}
+		return !shared && s.relay.object(push.BoxBody+"/"+e.Chunk) != nil
+	})
+}
+
 // start is the start page the relay holds for the phone.
 func (s *scene) start(p *phone) string {
 	s.t.Helper()
@@ -5849,8 +5868,8 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 	}
 	unnamedNow := func(w world) {
 		w.t.Helper()
-		if got := w.d.pilot.box.ledger.Read().Slots[w.slot]; w.relay.object(w.slot) != nil || got.Kind != "" || got.As == "" {
-			w.t.Fatalf("Sam's slot isn't unnamed: %+v", got)
+		if !w.unnamed(w.phone) {
+			w.t.Fatalf("Sam's slot isn't unnamed: %+v", w.d.pilot.box.ledger.Read().Slots[w.slot])
 		}
 	}
 	restart := func(w world) {
@@ -6028,8 +6047,8 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			s.live(time.Hour)
 			slot, held := s.d.pilot.box.ledger.Read().Slots[w.slot]
 			switch {
-			case tc.want == unnamed && (s.relay.object(w.slot) != nil || !held || slot.Kind != "" || slot.As == ""):
-				t.Errorf("Sam's slot isn't unnamed: on the relay %v, %+v", s.relay.object(w.slot) != nil, slot)
+			case tc.want == unnamed && !s.unnamed(w.phone):
+				t.Errorf("Sam's slot isn't unnamed: %+v", slot)
 			case tc.want == unnamed:
 			case tc.want == dropped && (s.relay.object(w.slot) != nil || held):
 				t.Errorf("Sam's slot wasn't dropped: on the relay %v, %+v", s.relay.object(w.slot) != nil, slot)
@@ -6127,8 +6146,8 @@ func TestMailboxOffMatrix(t *testing.T) {
 			unregister()
 			registered = false
 			s.live(10 * time.Minute)
-			if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
-				t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+			if !s.unnamed(ph) {
+				t.Fatalf("setup: Sam's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[slot])
 			}
 			if state == unnamedOld {
 				s.clock.add(mailbox.RevocationKept)
@@ -11086,12 +11105,15 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 	s.converged()
 }
 
-// The app refuses Sam, the off lands with its answer lost, and a crash comes before the
-// copies store saves that it keeps Sam nothing, in one case before the round settles too.
-// After a restart with Sam's phone unregistered, the off stays on the relay: the ledger
-// marked the slot Revoked before the off's PUT, so the slot stays named.
+// The app refuses Sam, and its off to Sam's phone lands with its answer lost or is refused.
+// A crash comes before the copies store saves that it keeps Sam nothing: with the member
+// file unsavable, with the ledger put back to the file as it was at the off's PUT, or with
+// mailbox.json unsavable too. After a restart with Sam's phone unregistered (or still
+// registered, in the last case), the relay holds the off a day later. The ledger marks the
+// slot Revoked before the off's PUT, and the index keeps an unnamed slot's manifest, so an
+// off that may have landed stays named.
 func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
-	for _, mode := range []string{"member saved", "member unsavable", "crash before settle"} {
+	for _, mode := range []string{"member saved", "member unsavable", "crash before settle", "double failure", "off refused", "off refused, phone registered"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
@@ -11100,22 +11122,34 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			s.round(0)
 			slot := slotOf(t, tablet.device)
 			sum := sha256.Sum256([]byte(s.d.pilot.box.ledger.Read().Slots[slot].As))
-			restore := func() {}
-			if mode != "member saved" {
+			refused := strings.HasPrefix(mode, "off refused")
+			restore, restoreLedger := func() {}, func() {}
+			if mode != "member saved" && !refused {
 				restore = s.unsavable(filepath.Join("copies", "coach", "members", hex.EncodeToString(sum[:])+".json"))
+			}
+			if mode == "double failure" {
+				restoreLedger = s.unsavable("mailbox.json")
 			}
 			ledger := filepath.Join(s.d.stateDir, "mailbox.json")
 			var atPut []byte
-			if mode == "crash before settle" {
+			switch {
+			case mode == "crash before settle":
 				s.refusePut(func(name string, _ []byte) *push.Error {
 					if name == slot && atPut == nil {
 						atPut, _ = os.ReadFile(ledger)
 					}
 					return nil
 				})
+			case refused:
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == slot {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+					}
+					return nil
+				})
 			}
 			s.relay.mu.Lock()
-			s.relay.lose = true
+			s.relay.lose = !refused
 			s.relay.mu.Unlock()
 			a := s.apps["coach"]
 			a.mu.Lock()
@@ -11128,8 +11162,8 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			s.relay.mu.Lock()
 			s.relay.lose = false
 			s.relay.mu.Unlock()
+			s.refusePut(nil)
 			if mode == "crash before settle" {
-				s.refusePut(nil)
 				if atPut == nil {
 					t.Fatal("no PUT to Sam's slot")
 				}
@@ -11138,9 +11172,12 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 				}
 			}
 			restore()
+			restoreLedger()
 			s.restartCopies("coach", true)
-			if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
-				t.Fatal(err)
+			if mode != "off refused, phone registered" {
+				if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
+					t.Fatal(err)
+				}
 			}
 			s.restart()
 			// A day of rounds, past the backstop's index more than once: well inside the off's
@@ -11157,6 +11194,55 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 				after := s.d.pilot.box.ledger.Read().Slots[slot]
 				t.Errorf("a day after the crash, the relay holds %s in Sam's slot; the ledger's slot holds %q, Revoked %v", got, after.Kind, after.Revoked)
 			}
+		})
+	}
+}
+
+// Sam's phone unregisters, so its slot goes unnamed: the relay keeps the copy's manifest
+// and drops its bodies. When the phone registers again, the copy goes again with its
+// bodies, also after a crash put back the ledger from before the unnaming, whose slot
+// still names those bodies: the relay lacks them, so the slot isn't current.
+func TestMailboxAnUnnamedSlotGetsItsCopyBackWhenItsPhoneRegistersAgain(t *testing.T) {
+	for _, mode := range []string{"settled", "settle lost"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			slot := slotOf(t, tablet.device)
+			ledger := filepath.Join(s.d.stateDir, "mailbox.json")
+			before, err := os.ReadFile(ledger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
+				t.Fatal(err)
+			}
+			s.round(mailboxPace)
+			if !s.unnamed(tablet) {
+				t.Fatalf("Sam's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[slot])
+			}
+			if mode == "settle lost" {
+				if err := os.WriteFile(ledger, before, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				s.restart()
+			}
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, tablet.device.body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+			}
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			puts := s.putsTo(slot)
+			s.round(mailboxPace)
+			s.round(mailboxPace)
+			if n := s.putsTo(slot) - puts; n != 1 {
+				t.Errorf("%d PUTs to Sam's slot once it registered again, want 1", n)
+			}
+			if !s.current(tablet) {
+				t.Error("Sam's phone, registered again, doesn't hold its copy as the app answers it")
+			}
+			s.converged()
 		})
 	}
 }
@@ -11806,8 +11892,8 @@ func TestMailboxIndexKeepsAnOffInDoubtOverAnUnnamedSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.live(20 * time.Minute)
-	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
-		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	if !s.unnamed(sam) {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[slot])
 	}
 	s.relay.mu.Lock()
 	s.relay.lose = true
@@ -11850,8 +11936,8 @@ func TestMailboxOffOverAnUnnamedSlotWhoseGuestRegistersAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.live(20 * time.Minute)
-	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
-		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	if !s.unnamed(sam) {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[slot])
 	}
 	a := s.apps["coach"]
 	a.mu.Lock()
@@ -11884,8 +11970,8 @@ func TestMailboxOffInDoubtOverAnUnnamedSlotStaysWhenItsGuestRegistersAgain(t *te
 		t.Fatal(err)
 	}
 	s.live(20 * time.Minute)
-	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
-		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	if !s.unnamed(sam) {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[slot])
 	}
 	a := s.apps["coach"]
 	a.mu.Lock()

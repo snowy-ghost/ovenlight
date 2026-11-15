@@ -450,8 +450,9 @@ type boxRound struct {
 	// want is what each slot should hold this round, by key (see desire): a kind, or
 	// wantGone or wantUnnamed. The index, the revocations, the jobs and settle all read it.
 	want map[string]string
-	// unindexed is a round no index the relay answered has left its gone and unnamed slots
-	// out of, so the relay may still hold what they name: they stay in the ledger.
+	// unindexed is a round no index the relay answered has left its gone slots and its
+	// unnamed slots' bodies out of, so the relay may still hold what they name: they stay in
+	// the ledger.
 	unindexed bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
 	// registered for each app, by app, device and host (see plan).
@@ -499,7 +500,7 @@ const (
 // What a slot may want besides a kind it may hold.
 const (
 	wantGone    = "gone"    // the slot leaves the ledger once an index the relay answered leaves it out
-	wantUnnamed = "unnamed" // its copy leaves the relay, and the slot keeps its recipient and As
+	wantUnnamed = "unnamed" // its bodies leave the relay, its manifest stays, and the slot keeps its recipient and As
 )
 
 // owes is the revocation the slot owes its phone this round, or "".
@@ -510,9 +511,9 @@ func (r *boxRound) owes(key string) string {
 	return ""
 }
 
-// leaves is whether the round takes a slot off the relay: one gone, or a copy unnamed.
-// A slot that names nothing there (see onRelay) takes nothing off it, so it defers no
-// build.
+// leaves is whether the round takes a slot off the relay: one gone, or an unnamed copy's
+// bodies. A slot that names nothing there (see onRelay) takes nothing off it, so it defers
+// no build.
 func (r *boxRound) leaves(unnamed bool) bool {
 	for key, w := range r.want {
 		if slot := r.rec.Slots[key]; onRelay(slot) && (w == wantGone || unnamed && w == wantUnnamed) {
@@ -877,8 +878,9 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		return wantGone, person
 	case !isLive:
 		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
-		// was lost): its copy goes, but the slot keeps its recipient while the phone may
-		// keep the copy, so a removal or move later still reaches it.
+		// was lost): its copy's bodies go, but its manifest stays (see named), and the slot
+		// keeps its recipient while the phone may keep the copy, so a removal or move later
+		// still reaches it.
 		return wantUnnamed, person
 	case byConfig:
 		return "", person // nothing of the person's to hold, and nothing to take back
@@ -1386,7 +1388,7 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 func (r *boxRound) fit() {
 	held := map[string]bool{} // the bodies the index names already, as names() keeps them
 	for key, slot := range r.rec.Slots {
-		if r.named(key) {
+		if r.named(key) && r.want[key] != wantUnnamed {
 			for _, h := range slot.Bodies {
 				if _, ok := r.rec.Bodies[h]; ok {
 					held[h] = true
@@ -1593,6 +1595,9 @@ func (r *boxRound) names() []string {
 			continue
 		}
 		names = append(names, key)
+		if r.want[key] == wantUnnamed {
+			continue // its manifest stays, and its bodies go
+		}
 		for _, h := range r.rec.Slots[key].Bodies {
 			if c, ok := r.rec.Bodies[h]; ok && !seen[h] {
 				seen[h] = true
@@ -1621,7 +1626,9 @@ func (r *boxRound) reserved() {
 // While the ledger rebuilds, a copy or starter is named only once its slot landed
 // something since: the relay may hold one from before there, whose bodies the ledger
 // doesn't know. A guest in doubt's slot is named, whatever the ledger knows of it: it may
-// hold a removal from before a restore.
+// hold a removal from before a restore. An unnamed slot is named until it's gone, while the
+// ledger rebuilds too: only its bodies leave the relay, so whatever its manifest is stays
+// there, the copy or a revocation whose answer was lost.
 func (r *boxRound) named(key string) bool {
 	if r.held[key] {
 		return true
@@ -1631,7 +1638,10 @@ func (r *boxRound) named(key string) bool {
 	// Outside the rebuild, a slot this round owes a revocation is named whatever its Kind:
 	// one sent with no answer may have landed, over a copy that went unnamed too.
 	w := r.want[key]
-	return ok && w != wantGone && w != wantUnnamed && (rb == nil && r.owes(key) != "" || slot.Kind != "" &&
+	if w == wantUnnamed {
+		return ok
+	}
+	return ok && w != wantGone && (rb == nil && r.owes(key) != "" || slot.Kind != "" &&
 		(rb == nil || rb.Slots[key] || slot.Kind == mailbox.KindRemoved || slot.Kind == mailbox.KindOff))
 }
 

@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -299,6 +299,7 @@ type sim struct {
 	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
 	unlearned    map[string]bool              // the slots whose last landing the connector never learned: after it, or answered lost
 	dropped      map[string]int               // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
+	bodiless     map[[32]byte]bool            // the copy manifests an index kept without their bodies (see gate)
 	behind       map[string]simBehind         // by slot, what its phone is owed for convergence, and for how long (see converge)
 	atProbe      simReading                   // the day's writes left as the probe's answer said
 	holds        map[string]mailbox.RelayTime // each hold's paced stamp, by paced key, as watch last saw it
@@ -2424,7 +2425,7 @@ func (m *sim) scan() {
 			p.had = p.had || p.gone < 0 && !m.preLost[sha256.Sum256(object)]
 			p.as = m.userID(man)
 			m.relay.mu.Lock()
-			forgiven := m.leftInDoubt(p, object)
+			forgiven := m.leftInDoubt(p, object) || m.bodiless[sha256.Sum256(object)]
 			m.relay.mu.Unlock()
 			for _, e := range man.Entries {
 				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !forgiven {
@@ -3500,6 +3501,13 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(priv, f.box[slot])
 			if f.box[slot] == nil || !listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy || m.leftInDoubt(phoneAt[slot], f.box[slot]) {
+				continue
+			}
+			// A copy whose phone the connector holds no registration of went unnamed: the
+			// index keeps its manifest and drops its bodies, and the phone keeps the copy it
+			// took. A later PUT there is a new manifest, which the scan checks again.
+			if p := phoneAt[slot]; p != nil && !holdsKey(m.d.pilot.reg.All(), p) {
+				m.bodiless[sha256.Sum256(f.box[slot])] = true
 				continue
 			}
 			for _, e := range man.Entries {

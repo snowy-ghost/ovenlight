@@ -91,7 +91,8 @@ type Slot struct {
 	For *Recipient `json:"for,omitempty"`
 	// Kind is what the relay may hold there, and As whose it is, by user ID: who a copy or
 	// starter was built as, empty for a revocation or an empty starter. A slot whose copy
-	// went unnamed has no Kind and keeps As: the phone may still hold that person's copy.
+	// went unnamed has no Kind and keeps As: the relay keeps its manifest without its
+	// bodies, and the phone may still hold that person's copy.
 	Kind string `json:"kind"`
 	As   string `json:"as,omitempty"`
 	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
