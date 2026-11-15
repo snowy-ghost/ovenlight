@@ -4732,8 +4732,8 @@ func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
 // the guest is owed waits: Keep Warm owner-only with the relay busy (seed 3003487), or off
 // with the relay down and push.json lost, so the slot isn't live (seed 3004053). Keep Warm
-// goes back to everyone and the guest opens / before the relay answers again, or it then
-// stores the off but loses the answer, so the off goes again. The copies store keeps the
+// goes back to everyone and the guest opens / before the relay answers again, or the relay
+// then stores the off but loses the answer, so the off goes again. The copies store keeps the
 // guest nothing until a build, so the keep's off still lands, and the map check takes each
 // of its PUTs for the keep's, not the map's.
 func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
