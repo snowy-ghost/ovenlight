@@ -10513,6 +10513,28 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	}
 }
 
+// An invite's starter name is reserved outside any round, so no settle saves the write it
+// charged: a clean restart before the next round still finds the day's writes left as the
+// relay counts them, so no copy trusts a write the relay already spent.
+func TestMailboxReservedStarterSavesTheDaysWrites(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	puts := s.relay.puts()
+	s.invite("coach", "Lee")
+	if s.relay.puts() == puts {
+		t.Fatal("the invite reserved no starter name")
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.relay.mu.Lock()
+	left := s.relay.writes - s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	if box.writes.Left != left {
+		t.Errorf("the restart reads %d of the day's writes left, and the relay counts %d", box.writes.Left, left)
+	}
+}
+
 // The ledger keeps the day's word on the relay's writes by the proof's SHA-256, never the
 // proof, a bearer credential that would outlive the purchase there.
 func TestMailboxLedgerKeepsNoProof(t *testing.T) {
