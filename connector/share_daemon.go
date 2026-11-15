@@ -422,7 +422,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
 	case len(risks) > 0:
 		d.sh.mu.Lock()
-		fix := policyFix(&d.sh.st, risks, func(inv Invite) string { return inv.To }) // for the terminal
+		fix := policyFix(&d.sh.st, risks, nil)
 		d.sh.mu.Unlock()
 		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
 	}
@@ -1442,7 +1442,8 @@ const phonePolicyWarning = "Your tailnet policy lets guest devices reach more th
 // policy.GuestExposure found, naming the open links anyone holding them can join with. A
 // policy with no rules has one way out: revoking the guests can't clear it while an app is
 // shareable, since the check counts that app's next guests (prospectiveTags). invitee
-// prints who each link is for, fencing it where agents read it.
+// prints who each link is for, fencing it where agents read it. With invitee nil, the fix
+// leaves the links to doctor, which lists them fenced.
 func policyFix(st *sharingState, risks []string, invitee func(Invite) string) string {
 	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. "
 	if slices.Contains(risks, policy.NoRulesReason) {
@@ -1453,8 +1454,12 @@ func policyFix(st *sharingState, risks []string, invitee func(Invite) string) st
 		}
 	}
 	fix += "Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
+	open := st.openLinks()
+	if len(open) > 0 && invitee == nil {
+		return fix + " Anyone holding one of your open links can still join: run `ovenlight doctor` to see which links are open, and cancel any whose holders you don't all know (`ovenlight share --cancel <id>`)."
+	}
 	var links []string
-	for _, inv := range st.openLinks() {
+	for _, inv := range open {
 		kind := "review invite"
 		if inv.Group {
 			kind = "group invite"
