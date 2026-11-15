@@ -309,10 +309,10 @@ within 30 days.
   guests claimed makes their devices count too. `guests` and Ovenlight's People & Sharing
   show why it was canceled. The connector doesn't delete those devices: Tailscale doesn't
   say which key a device joined with, so it can't tell a stranger's from a phone that
-  joined with another invite and hasn't claimed yet, or from a guest's whose claim a
-  restore lost. They stay listed as unclaimed for you to remove in the admin console, and
-  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
-  allowance, which charges for more, until you remove it.
+  joined with another invite and hasn't claimed yet, or from the phone of a guest whose
+  claim a restore lost. They stay listed as unclaimed for you to remove in the admin
+  console, and reach nothing meanwhile. Each counts as a tagged device toward your
+  Tailscale plan's allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -523,22 +523,24 @@ kept as carefully as the app's own:
   its own clock from when it fetched the copy. A copy from the mailbox counts from when
   the app's computer made it, if that's earlier. The phone keeps a copy only while its
   clock reads between a day before the moment it counts from and 30 days after, so each
-  time someone sets the clock back, the copy stays that much longer. It still holds only
-  what the app's computer already sent that phone. On iPhone it's readable only while the
-  phone is unlocked. A plain note beside it says when it was made, which the phone can
-  read from the first unlock after a restart. On Android, the copy and each of its bodies
-  are sealed (AES-GCM, each under its own name) with a key in Android Keystore, and a
-  plain note beside them says when it was made, which the phone can read from the first
-  unlock after a restart. From Android 15 that key works only while the phone is
-  unlocked. Android advises against such a key on earlier versions, so on Android 10 to
-  14 a copy is protected like its app's data: encrypted, and readable from the first
-  unlock after a restart. After an update to Android 15, Ovenlight's first launch deletes
-  the copies made before it and makes the new key. If that key stops working, the next
-  fetch deletes every copy and makes a new key. Until a copy from the mailbox is kept,
-  whether it's waiting on the relay or staged while the phone is locked, it opens with
-  the phone's push key for the app, which works from the first unlock after a restart, on
-  both phones. A guest keeps their copy until Ovenlight on their phone next goes online
-  and learns of it, 30 days at most by its clock.
+  time someone sets the clock back, the copy stays that much longer. One whose page is
+  open as its 30 days end stays until that page closes or comes on screen again, or
+  Ovenlight next comes to the front, so nothing is taken away mid-read. It still holds
+  only what the app's computer already sent that phone. On iPhone it's readable only
+  while the phone is unlocked. A plain note beside it says when it was made, which the
+  phone can read from the first unlock after a restart. On Android, the copy and each of
+  its bodies are sealed (AES-GCM, each under its own name) with a key in Android
+  Keystore, and a plain note beside them says when it was made, which the phone can read
+  from the first unlock after a restart. From Android 15 that key works only while the
+  phone is unlocked. Android advises against such a key on earlier versions, so on
+  Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
+  the first unlock after a restart. After an update to Android 15, Ovenlight's first
+  launch deletes the copies made before it and makes the new key. If that key stops
+  working, the next fetch deletes every copy and makes a new key. Until a copy from the
+  mailbox is kept, whether it's waiting on the relay or staged while the phone is locked,
+  it opens with the phone's push key for the app, which works from the first unlock after
+  a restart, on both phones. A guest keeps their copy until Ovenlight on their phone next
+  goes online and learns of it, 30 days at most by its clock.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -755,9 +757,10 @@ message.
   each of that person's devices the mailbox holds a copy for, and turning copies off
   seals an `off` record naming the person the phone reaches the app as. A phone with only
   a direct copy (of an app the mailbox leaves out, or before its first mailbox copy)
-  drops it when Ovenlight next goes online, 30 days at most by its clock
-  ([Keep Warm](#keep-warm)). So does a phone no `off` reaches because this computer lost
-  its mailbox ledger before the change and has sent that phone nothing through the
+  drops it, 30 days at most by its clock ([Keep Warm](#keep-warm)): after a removal, when
+  Ovenlight next goes online, and after copies are turned off, when it next reaches this
+  computer, whose 404 deletes it. So does a phone no `off` reaches because this computer
+  lost its mailbox ledger before the change and has sent that phone nothing through the
   mailbox since. Each record is kept for 30 days, and the wake that tells a phone of it
   carries the record itself, so the phone can act on it with no network. A wake that
   carries a record differs from one that announces a copy, so the relay can tell that a
