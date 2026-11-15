@@ -61,7 +61,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -178,6 +178,8 @@ type sim struct {
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
 	until   time.Time            // the end of the last lost ledger's rebuild, as its ledger last said, zero until it says, under relay.mu
 	changed map[string]time.Time // by device, when its access or its person's keep last changed, in real time
+	since   map[string]int       // by device, the puts there were at the scan before the one that saw its last change (see took)
+	scanned int                  // the puts there were at the last scan
 	prints  map[string]string    // by device, its access and its person's keep as scan last saw them
 	did     []string             // each step, for a failure's report
 	failing map[string][]byte    // state files that can't be saved, each with what it held as last saved
@@ -2347,13 +2349,12 @@ func (m *sim) checkHeld() {
 }
 
 // costs checks the cost property: a device's revocations the relay took number at most 2 in
-// any hour in which neither its access nor its person's keep changed. Like invariants 6 and
-// 7 it holds between restarts, here each start that forgets what landed (m.restarts).
+// any hour in which neither its access nor its person's keep changed, but for the change's
+// own (see took). Like invariants 6 and 7 it holds between restarts, here each start that
+// forgets what landed (m.restarts).
 func (m *sim) costs() {
-	now, regs, from := m.clock.now().Add(m.back), m.d.pilot.reg.All(), 0
-	if len(m.restarts) > 0 {
-		from = m.restarts[len(m.restarts)-1].puts
-	}
+	now, regs, prev := m.clock.now().Add(m.back), m.d.pilot.reg.All(), m.scanned
+	m.scanned = len(m.puts)
 	states := map[string]string{} // by device, each phone's on it, as one device holds the app at each name it was added at
 	for _, p := range m.phones {
 		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name && m.page == "/", slotOf(m.t, p.device), holdsKey(regs, p))
@@ -2366,29 +2367,49 @@ func (m *sim) costs() {
 	}
 	for dev, state := range states {
 		if m.prints[dev] != state {
-			m.prints[dev], m.changed[dev] = state, now
+			m.prints[dev], m.changed[dev], m.since[dev] = state, now, prev
 		}
 	}
 	for dev := range m.prints {
 		if _, seen := states[dev]; !seen {
 			delete(m.prints, dev)
-			m.changed[dev] = now
+			m.changed[dev], m.since[dev] = now, prev
 		}
 	}
-	took := map[string]int{}
-	for _, w := range slices.Backward(m.puts[from:]) {
-		if w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
-			break
-		}
-		if (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved) && w.counts && !w.refused && !w.stale && !w.busy && w.mode != "lose" {
-			took[w.who]++
-		}
-	}
-	for dev, n := range took {
+	for dev, n := range m.took(now) {
 		if n > 2 && m.changed[dev].Before(now.Add(-time.Hour)) {
 			m.fail("%s took %d revocations in the hour, with neither its access nor its person's keep changed (cost property)", dev, n)
 		}
 	}
+}
+
+// took is each device's revocations the relay took in the hour to now since the last start
+// that forgets what landed, but for the first in each slot since the device's last change:
+// that one is the change's, whenever it lands, as a busy answer or a relay down holds it
+// past the change's minute (seed 2000305). A change comes between two scans, so its first
+// landings are the first from the puts the scan before it saw. Every later one in the slot
+// counts, across a start too. This is a different gap from 1013378's (see oldSave): that
+// one excuses real resends across a start that read an old save, and this one gives a
+// change its own first landings.
+func (m *sim) took(now time.Time) map[string]int {
+	from := 0
+	if len(m.restarts) > 0 {
+		from = m.restarts[len(m.restarts)-1].puts
+	}
+	took, first := map[string]int{}, map[string]bool{} // first: the slots whose change's landing went
+	for i, w := range m.puts {
+		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.counts || w.refused || w.stale || w.busy || w.mode == "lose" {
+			continue
+		}
+		if i >= m.since[w.who] && !first[w.slot] {
+			first[w.slot] = true
+			continue
+		}
+		if i >= from && !w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
+			took[w.who]++
+		}
+	}
+	return took
 }
 
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
@@ -4088,4 +4109,101 @@ func TestMailboxSimulatorStartElsewhereTapsARefusedRoot(t *testing.T) {
 	if h := m.heldOf(g); h.person != m.personOf(g) || !m.current(g) {
 		t.Errorf("the guest's phone holds %q's copy, their slot current %v, 18 minutes after they opened a refused /: %v", h.person, m.current(g), m.did)
 	}
+}
+
+// atThreeNames is a scene's sequence with one guest whose phone holds the app, and a copy,
+// at three of the node's names.
+func atThreeNames(t *testing.T) (*sim, *simPhone) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	for range 2 {
+		m.write("coach")
+		m.live(20 * time.Minute)
+		for n := len(m.names); len(m.names) == n; {
+			m.rename() // to a name the node never had
+		}
+		m.newKey(g)
+	}
+	m.write("coach")
+	m.live(20 * time.Minute)
+	return m, g
+}
+
+// landedFor is the revocations of kind that landed for p's device from the put at index from.
+func (m *sim) landedFor(p *simPhone, kind string, from int) []simPut {
+	var landed []simPut
+	for _, w := range m.puts[from:] {
+		if w.who == p.dev.DeviceID && w.kind == kind && w.counts && !w.refused && !w.busy && !w.stale && w.mode != "lose" {
+			landed = append(landed, w)
+		}
+	}
+	return landed
+}
+
+// A guest's phone holds the app at three of the node's names when the guest is removed,
+// while the relay answers busy (seed 2000305). Each slot's removal goes again after
+// mailboxRetry and lands then, past the change's minute: the three are the change's, and
+// the cost property counts none of them. A second landing in a slot after the same change
+// still counts, so a connector that resent each would break it, a start between or not.
+func TestMailboxSimulatorCostCountsFromAChangesFirstLandings(t *testing.T) {
+	m, g := atThreeNames(t)
+	m.setRelay("busy")
+	m.drop(g)
+	m.live(2 * time.Minute)
+	m.setRelay("")
+	puts := len(m.puts)
+	m.live(mailboxRetry + time.Minute)
+	landed := m.landedFor(g, mailbox.KindRemoved, puts)
+	if len(landed) != 3 {
+		t.Fatalf("setup: %d removals landed after the busy wait, want one in each of the three slots: %v", len(landed), m.did)
+	}
+	now, dev := m.clock.now().Add(m.back), g.dev.DeviceID
+	if n := m.took(now)[dev]; n != 0 {
+		t.Errorf("the cost property counts %d of the removal's first landings, want none", n)
+	}
+	puts, restarts := len(m.puts), len(m.restarts)
+	for _, start := range []bool{false, true} {
+		if start {
+			m.restarts = append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
+		}
+		for _, w := range landed {
+			w.clock = m.clock.now()
+			m.puts = append(m.puts, w)
+		}
+		if n := m.took(now)[dev]; n != 3 {
+			t.Errorf("the cost property counts %d of three second landings after one change, a start that forgets between %v, want 3", n, start)
+		}
+		m.puts, m.restarts = m.puts[:puts], m.restarts[:restarts]
+	}
+	m.live(time.Hour)
+}
+
+// Keep Warm keeps guests none, so the guest's three slots take off, and a minute later the
+// guest is removed while the relay answers busy. Each slot's removal is that change's first
+// landing, past an hour after the off's change, and the cost property counts none: the
+// off's landings are the earlier change's.
+func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
+	m, g := atThreeNames(t)
+	puts := len(m.puts)
+	m.setKeepWarm(keepWarmOwner)
+	m.scan()
+	m.live(time.Minute)
+	if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) != 3 {
+		t.Fatalf("setup: %d offs landed, want one in each of the three slots: %v", len(offs), m.did)
+	}
+	m.setRelay("busy")
+	m.drop(g)
+	m.scan()
+	m.live(65 * time.Minute)
+	m.setRelay("")
+	puts = len(m.puts)
+	m.live(mailboxRetry + time.Minute)
+	if removals := m.landedFor(g, mailbox.KindRemoved, puts); len(removals) != 3 {
+		t.Fatalf("setup: %d removals landed after the busy wait, want one in each of the three slots: %v", len(removals), m.did)
+	}
+	m.live(time.Hour)
 }
