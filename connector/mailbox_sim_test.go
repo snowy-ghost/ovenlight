@@ -216,7 +216,8 @@ type sim struct {
 	lack       map[string]time.Time
 	absentFrom map[string]int
 	heldAgain  map[string]int
-	// keepOffs is the keep's offs owed, by slot, under tmu (see noteKeepOffs).
+	// keepOffs is the keep's offs owed, by slot, each with the relay's seq there when noted,
+	// under tmu (see noteKeepOffs).
 	keepOffs map[string]int64
 	// moved is the people a move took a phone from or to (see move), whose phones take offs
 	// mapChecks can't tell from a false one.
@@ -2043,11 +2044,13 @@ func revoking(kind string) bool {
 }
 
 // noteKeepOffs notes each slot whose phone may hold a copy while the app keeps its person
-// none (see keepsNone), and that the round left owing a revocation or Keep Warm leaves out,
-// which a round that fails at its index owes too, with the relay's seq there then: the
-// keep's off, which stays owed until it lands, even once Keep Warm takes the person back, as
-// the copies store keeps them nothing until a build. A note goes once a newer manifest lands
-// there, the off or a copy.
+// none (see keepsNone), and whose slot owes a revocation, or whose person Keep Warm leaves
+// out (a round that fails at its index sets no Owed): the keep's off, which the connector
+// owes until it lands, even once Keep Warm takes the person back, as the copies store keeps
+// them nothing until a build. While the note stands, mapChecks excuses every off PUT there,
+// refused, stale or stored. It goes once the relay stores a newer manifest there that the
+// ledger's Seq has reached, the off landed or a copy written ahead, so it stays while its
+// off is in doubt.
 func (m *sim) noteKeepOffs() {
 	rec, now := m.d.pilot.box.ledger.Read(), m.clock.now()
 	var owed []string
@@ -2061,7 +2064,7 @@ func (m *sim) noteKeepOffs() {
 	m.relay.mu.Unlock()
 	m.tmu.Lock()
 	defer m.tmu.Unlock()
-	maps.DeleteFunc(m.keepOffs, func(name string, seq int64) bool { return seqs[name] > seq })
+	maps.DeleteFunc(m.keepOffs, func(name string, seq int64) bool { return seqs[name] > seq && rec.Slots[name].Seq >= seqs[name] })
 	for _, name := range owed {
 		if _, ok := m.keepOffs[name]; !ok {
 			m.keepOffs[name] = seqs[name]
@@ -4729,16 +4732,19 @@ func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
 // the guest is owed waits: Keep Warm owner-only with the relay busy (seed 3003487), or off
 // with the relay down and push.json lost, so the slot isn't live (seed 3004053). Keep Warm
-// goes back to everyone and the guest opens / before the relay answers again. The copies
-// store keeps the guest nothing until a build, so the keep's off still lands, and the map
-// check takes it for the keep's, not the map's.
+// goes back to everyone and the guest opens / before the relay answers again, or it then
+// stores the off but loses the answer, so the off goes again. The copies store keeps the
+// guest nothing until a build, so the keep's off still lands, and the map check takes each
+// of its PUTs for the keep's, not the map's.
 func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 	for _, tc := range []struct {
 		name, keep, mode string
-		lose             bool
+		lose             bool          // push.json
+		losing           time.Duration // the relay stores but loses its answers, from the opening
 	}{
-		{"owner-only, relay busy", keepWarmOwner, "busy", false},
-		{"off, relay down, push.json lost", keepWarmOff, "down", true},
+		{"owner-only, relay busy", keepWarmOwner, "busy", false, 0},
+		{"off, relay down, push.json lost", keepWarmOff, "down", true, 0},
+		{"owner-only, relay busy, then losing answers", keepWarmOwner, "busy", false, mailboxRetry + time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newSim(t, 1)
@@ -4764,6 +4770,10 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 				t.Fatalf("setup: the app keeps the guest none after they opened / with Keep Warm everyone, or their registration is %v: %v", !tc.lose, m.did)
 			}
 			puts := len(m.puts)
+			if tc.losing > 0 {
+				m.setRelay("lose")
+				m.live(tc.losing)
+			}
 			m.setRelay("")
 			m.live(mailboxRetry + time.Minute)
 			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 {
