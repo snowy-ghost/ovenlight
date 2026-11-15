@@ -176,7 +176,7 @@ type sim struct {
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
 	names   []string             // the names the node has had, the first first, set under mu
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
-	lostAt  time.Time            // the last restart without the ledger
+	until   time.Time            // the end of the last lost ledger's rebuild, as its ledger last said, zero until it says, under relay.mu
 	changed map[string]time.Time // by device, when its access or its person's keep last changed, in real time
 	prints  map[string]string    // by device, its access and its person's keep as scan last saw them
 	did     []string             // each step, for a failure's report
@@ -416,13 +416,17 @@ func (m *sim) named(p *simPhone) bool { return p.host == m.d.node("coach").DNSNa
 
 // leftInDoubt is whether object, p's slot as the relay holds it, is a manifest from before
 // a ledger was lost, for a guest's phone the tailnet hasn't vouched for since this start,
-// a day or more after the loss: the index that ends the rebuild names that slot, which
+// once the rebuild's day is over: the index that ends the rebuild names that slot, which
 // may hold a removal, but not the bodies the ledger never knew (the redesign doc's
-// residual for a guest in doubt a day after a lost ledger). The rebuild's day runs from
-// its first round, at the loss or after it.
+// residual for a guest in doubt a day after a lost ledger). The day is kept as the ledger
+// last said it, so the checks after the rebuild ends still have it. Bodies go only by an
+// index, which gate sees while the ledger still says it rebuilds. relay.mu is held.
 func (m *sim) leftInDoubt(p *simPhone, object []byte) bool {
+	if rb := m.d.pilot.box.ledger.Read().Rebuilding; rb != nil && !rb.Until.IsZero() {
+		m.until = rb.Until
+	}
 	return p != nil && p.person != "" && object != nil && m.preLost[sha256.Sum256(object)] &&
-		!m.clock.now().Before(m.lostAt.Add(24*time.Hour)) && m.d.sh.doubted("coach", p.dev.DeviceID)
+		!m.until.IsZero() && !m.clock.now().Before(m.until) && m.d.sh.doubted("coach", p.dev.DeviceID)
 }
 
 // simAgain is a phone that registers again at its next start, the step it comes at.
@@ -2082,8 +2086,11 @@ func (m *sim) scan() {
 			object := m.relay.object(slotOf(m.t, p.device))
 			p.had = p.had || p.gone < 0 && !m.preLost[sha256.Sum256(object)]
 			p.as = m.userID(man)
+			m.relay.mu.Lock()
+			forgiven := m.leftInDoubt(p, object)
+			m.relay.mu.Unlock()
 			for _, e := range man.Entries {
-				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !m.leftInDoubt(p, object) {
+				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !forgiven {
 					m.fail("%s's copy names body %s, which the relay doesn't hold", p.dev.DeviceID, e.Path)
 				}
 			}
@@ -2280,12 +2287,12 @@ func (m *sim) untaken(h *simHeld, man mailbox.Manifest) (kept, made bool) {
 // lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
 // copy held, and each a slot holds.
 func (m *sim) lostLedger() {
-	m.lostAt = m.clock.now()
 	for _, h := range m.holding {
 		h.old, h.took = h.old || h.person != "", false
 	}
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
+	m.until = time.Time{}
 	for name, object := range m.relay.box {
 		if strings.HasPrefix(name, push.BoxManifest+"/") {
 			m.preLost[sha256.Sum256(object)] = true
