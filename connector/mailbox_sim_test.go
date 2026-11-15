@@ -268,6 +268,7 @@ type sim struct {
 	// kept in memory go again.
 	oldSave  bool
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
+	lostDay  time.Time          // the day of this round's such write while no answer since said what's left, zero for none
 	restarts []simRestart       // each start that forgets what landed: without the ledger, from a save older than what landed (see oldSave), or with the round before its settle lost
 	wiped    map[time.Time]int  // the starts each relay day without the day's word saved, with the ledger or without
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
@@ -2166,8 +2167,9 @@ const simEmpty = "empty starter"
 
 // put notes a box PUT as it comes, and checks that a copy's writes trust the day: none
 // goes once the day's writes read 0 but the rest of the probe's own copy (invariant 5),
-// and none past the cap but one probe a day with no reading of it, so none is 429'd for
-// them or lands on the room kept for revocations (invariant 4).
+// and none past the cap but one probe a day with no reading of it, and one more each later
+// round while the last one's answer says nothing of what's left, so none is 429'd for them
+// or lands on the room kept for revocations (invariant 4).
 func (m *sim) put(name, proof string, object []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2338,9 +2340,10 @@ func (m *sim) put(name, proof string, object []byte) {
 		switch {
 		case guessed && (!m.probing || m.probeIDs[w.copy]): // the day's first copy, on a day read off the relay's, or a rebuild's (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
-		// resend after a stale refusal too, and so may the first copy after a start from a
-		// ledger the simulator's own crash before a settle or failed save left with more
-		// writes left than the relay counts (the redesign doc's residual beside security-2's).
+		// resend after a stale refusal too, and so may a copy after a start from a ledger the
+		// simulator's own crash before a settle or failed save left with more writes left than
+		// the relay counts, until an answer says what's left (the redesign doc's residual
+		// beside security-2's, :648).
 		// A clean start gets no such pass: with one computer and no fault of the simulator's,
 		// a ledger that overstates is the connector's fault.
 		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated:
@@ -2348,11 +2351,14 @@ func (m *sim) put(name, proof string, object []byte) {
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
 		case over && !read:
-			m.probed[day] = true
+			m.probed[day], m.lostDay = true, day
 		}
 	}
 	w.busy = m.mode == "busy" && !w.refused
 	answered := w.counts && !w.refused && !w.stale && !w.busy && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
+	if answered || w.refused {
+		m.lostDay = time.Time{} // a 200 or a 429 says what's left
+	}
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
 		_, m.unsaved = m.failing["mailbox.json"]
@@ -3043,6 +3049,12 @@ func (m *sim) watch() {
 		m.cutRow = 0 // the probe's round went uncut
 	}
 	m.probing, m.probeCopy = false, false
+	// A round's probe past the cap whose answer was lost, or said nothing, lets the next
+	// round's go too (the redesign doc's residual "The day's first copy goes alone", :632).
+	if !m.lostDay.IsZero() {
+		delete(m.probed, m.lostDay)
+		m.lostDay = time.Time{}
+	}
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
@@ -4728,6 +4740,51 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	m.live(10 * time.Minute)
 	if m.overstated {
 		t.Errorf("writes answered with what's left kept the count overstated: %v", m.did)
+	}
+}
+
+// A new proof comes on a day whose writes are spent, so the connector has no word of the
+// day under it, and the relay loses answers: the probe's manifest lands in the room kept
+// for revocations unanswered, and the next round's probe may go past the cap too, though
+// no second write in the same round may (seed 3300399, the redesign doc's residual "The
+// day's first copy goes alone", :632). Once a probe's answer says what's left, none goes
+// past the cap again that day.
+func TestMailboxSimulatorLostProbeAnswerLetsTheNextRoundProbe(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.owner() // its copy's bodies are the ones the owner's next phones' copies name
+	g := m.guest()
+	m.live(20 * time.Minute)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] // the day's writes are spent, its room for revocations isn't
+	m.relay.mu.Unlock()
+	m.renew()
+	m.drop(g) // its removed record's answer hands on the new proof
+	m.live(5 * time.Minute)
+	m.setRelay("lose")
+	m.owner() // two more: only their copies' manifests go
+	m.owner()
+	m.live(15 * time.Minute)
+	m.mu.Lock()
+	lost := map[time.Time]bool{} // the rounds, by their minute
+	for _, w := range m.puts {
+		if w.kept && w.mode == "lose" && !revoking(w.kind) {
+			lost[w.at.Truncate(time.Minute)] = true
+		}
+	}
+	m.mu.Unlock()
+	if len(lost) < 2 {
+		t.Fatalf("setup: no two rounds sent a probe that landed in the kept room unanswered: %v", m.did)
+	}
+	m.setRelay("")
+	m.owner()
+	m.live(10 * time.Minute)
+	if !m.probed[day] {
+		t.Errorf("after a probe's answer said what's left, another copy may still go past the cap: %v", m.did)
 	}
 }
 
