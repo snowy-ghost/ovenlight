@@ -3490,13 +3490,14 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		for _, n := range names {
 			listed[n.(string)] = true
 		}
-		privs, phoneAt := map[string][]byte{}, map[string]*simPhone{}
+		privs, phoneAt, keys := map[string][]byte{}, map[string]*simPhone{}, map[string]string{}
 		for _, p := range slices.Concat(m.phones, m.replaced) {
-			privs[slotOf(m.t, p.device)], phoneAt[slotOf(m.t, p.device)] = p.priv, p
+			privs[slotOf(m.t, p.device)], phoneAt[slotOf(m.t, p.device)], keys[slotOf(m.t, p.device)] = p.priv, p, p.key
 		}
 		for slot, dv := range m.denied {
-			privs[slot] = dv.priv
+			privs[slot], keys[slot] = dv.priv, dv.key
 		}
+		regs := m.d.pilot.reg.All()
 		for slot, priv := range privs {
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(priv, f.box[slot])
@@ -3506,7 +3507,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			// A copy whose phone the connector holds no registration of went unnamed: the
 			// index keeps its manifest and drops its bodies, and the phone keeps the copy it
 			// took. A later PUT there is a new manifest, which the scan checks again.
-			if p := phoneAt[slot]; p != nil && !holdsKey(m.d.pilot.reg.All(), p) {
+			if !slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == keys[slot] }) {
 				m.bodiless[sha256.Sum256(f.box[slot])] = true
 				continue
 			}
