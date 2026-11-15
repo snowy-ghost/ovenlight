@@ -425,9 +425,18 @@ tailnet's), `revoke` and a removal on the phone say so instead of reporting it d
 Every 3 minutes, and on `guests --sync`, the connector compares its guests with the
 tailnet's devices:
 
-- a device deleted in the admin console removes that guest once two device lists in a row
-  both lack it, the second fetched at least half a sync interval after the first (within
-  about 6 minutes);
+- with a working API credential, a device deleted in the admin console removes that guest
+  once two device lists in a row both lack it, the second fetched at least half a sync
+  interval after the first (within about 6 minutes);
+- with or without one, each running app's node reads its own network map, and a guest
+  device the map lacks, or holds only with an expired key, on two reads at least 90
+  seconds apart gets nothing more of that app: no new copy, no notification, and with
+  Pilot Light its phone's copy is turned off. The guest stays listed, and `guests`,
+  `status` and `doctor` name them, until a guest sync with a working credential removes
+  them or you run `revoke`. Once a read holds the device again, its copies and
+  notifications go again. A node that isn't running, or a read that fails, changes
+  nothing. So a policy change that keeps a guest's device from an app turns their copy
+  off too, within about 6 minutes, until the policy lets it back;
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
 - a group link is canceled once more unclaimed guest devices joined after it was made
@@ -754,23 +763,24 @@ message.
   Another computer's copies and removals can still wait for a later wake, or until the
   phone next opens. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for
-  each of that person's devices the mailbox holds a copy for, and turning copies off
-  seals an `off` record naming the person the phone reaches the app as. A phone with only
-  a direct copy (of an app the mailbox leaves out, or before its first mailbox copy)
-  drops it, 30 days at most by its clock ([Keep Warm](#keep-warm)): after a removal, when
-  Ovenlight next goes online, and after copies are turned off, when it next reaches this
-  computer, whose 404 deletes it. So does a phone no `off` reaches because this computer
-  lost its mailbox ledger before the change and has sent that phone nothing through the
-  mailbox since. Each record is kept for 30 days, and the wake that tells a phone of it
-  carries the record itself, so the phone can act on it with no network. A wake that
-  carries a record differs from one that announces a copy, so the relay can tell that a
-  computer revoked something on that phone, and Apple or Google that the phone had
-  something revoked, though not what or for which app. A phone takes a `removed` by its
-  sequence number alone, and an `off` naming anyone but its own person however it's
-  dated, so a computer clock set back can't keep either out. An `off` for the phone's own
-  person (copies turned off, or the app keeping that person none) is refused if it was
-  made before the copy held, so only with this computer's clock set back past that copy,
-  and the relay's time not correcting it, can that person's own copy stay until the phone
+  each of that person's devices the mailbox holds a copy for, and turning copies off, or
+  an app's node losing sight of a guest's device ([Revocation](#revocation)), seals an
+  `off` record naming the person the phone reaches the app as. A phone with only a direct
+  copy (of an app the mailbox leaves out, or before its first mailbox copy) drops it, 30
+  days at most by its clock ([Keep Warm](#keep-warm)): after a removal, when Ovenlight
+  next goes online, and after copies are turned off, when it next reaches this computer,
+  whose 404 deletes it. So does a phone no `off` reaches because this computer lost its
+  mailbox ledger before the change and has sent that phone nothing through the mailbox
+  since. Each record is kept for 30 days, and the wake that tells a phone of it carries
+  the record itself, so the phone can act on it with no network. A wake that carries a
+  record differs from one that announces a copy, so the relay can tell that a computer
+  revoked something on that phone, and Apple or Google that the phone had something
+  revoked, though not what or for which app. A phone takes a `removed` by its sequence
+  number alone, and an `off` naming anyone but its own person however it's dated, so a
+  computer clock set back can't keep either out. An `off` for the phone's own person
+  (copies turned off, or the app keeping that person none) is refused if it was made
+  before the copy held, so only with this computer's clock set back past that copy, and
+  the relay's time not correcting it, can that person's own copy stay until the phone
   next reaches this computer, 30 days at most by the phone's clock. A relay that holds
   back an `off` and everything after it for that phone, then serves the `off` later, can
   have it wipe a copy the phone fetched directly since. One naming anyone but the phone's
