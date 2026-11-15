@@ -239,9 +239,12 @@ type pilot struct {
 	// clock is the relay's time, as its last answer put it (see dated).
 	clock relayClock
 	// mapMissed is when a sweep first found each owner device gone from the app nodes'
-	// maps, of the sweeps in a row that did (see leftMaps), kept in memory: a restart waits
-	// for one more.
+	// maps, of the sweeps in a row that did, by the time since boot (see leftMaps), kept in
+	// memory: a restart waits for one more.
 	mapMissed map[string]time.Time
+	// regs counts the owner registrations written in this run, which a sweep's owner pass
+	// compares across its reads rather than any saved time with the clock (see leftMaps).
+	regs atomic.Uint64
 	// refused is a purchase whose check-in the relay turned down (403 or 402, say): asked
 	// again only hourly, or once it changes or the owner's devices do. While the relay may
 	// hold a watch, it's asked every minute for refusedWhile (see heartbeat).
@@ -897,6 +900,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		old.Updated = reg.Updated
 		return reflect.DeepEqual(old, reg) && reg.Updated.Sub(at) < 24*time.Hour
 	}); len(same) == 0 || p.reg.Unsaved() {
+		if reg.Owner {
+			p.regs.Add(1) // before the write, which a sweep's Keep may follow at once
+		}
 		err := p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()
@@ -1282,9 +1288,9 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 // answers.
 func (d *daemon) leftMaps() func(push.Registration) bool {
 	now, held, read := d.pilot.now(), map[string]bool{}, false
-	freed := false
-	// The guests' reads go by the time since boot where there is one, which a clock set back
-	// doesn't move (see bootSince).
+	freed, sets := false, d.pilot.regs.Load()
+	// The reads go by the time since boot where there is one, which a clock set back doesn't
+	// move (see bootSince).
 	at := now
 	if boot := d.pilot.wake.bootNow(); boot > 0 {
 		at = time.Time{}.Add(boot)
@@ -1316,23 +1322,27 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 		return func(push.Registration) bool { return false }
 	}
 	// Every owner registration, not only the sleep alert's (see Owners): app notifications
-	// and copies go to the rest too.
+	// and copies go to the rest too. One written since the reads began, which may have
+	// missed its device, starts every owner device's count again, and one written after
+	// this pass keeps every registration at Keep.
 	regs := d.pilot.reg.All()
 	gone, missed := map[string]bool{}, map[string]time.Time{}
 	d.pilot.mu.Lock()
-	for _, reg := range regs {
-		if !reg.Owner || held[reg.Device] || reg.Updated.After(now) {
-			continue
-		}
-		if first, seen := d.pilot.mapMissed[reg.Device]; seen && now.Sub(first) >= relistAfter {
-			gone[reg.Device] = true
-		} else {
-			missed[reg.Device] = cmp.Or(first, now)
+	if d.pilot.regs.Load() == sets {
+		for _, reg := range regs {
+			if !reg.Owner || held[reg.Device] {
+				continue
+			}
+			if first, seen := d.pilot.mapMissed[reg.Device]; seen && at.Sub(first) >= relistAfter {
+				gone[reg.Device] = true
+			} else {
+				missed[reg.Device] = cmp.Or(first, at)
+			}
 		}
 	}
 	d.pilot.mapMissed = missed
 	d.pilot.mu.Unlock()
-	return func(reg push.Registration) bool { return reg.Owner && gone[reg.Device] && !reg.Updated.After(now) }
+	return func(reg push.Registration) bool { return reg.Owner && gone[reg.Device] && d.pilot.regs.Load() == sets }
 }
 
 // startHeartbeat starts the heartbeat loop, whose last request awaitHeartbeatEnd waits
