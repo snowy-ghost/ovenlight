@@ -2164,8 +2164,10 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // that goes as a pace ends is charged where its writes land. A new proof on the same day
 // doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
-// the next pace. A write refused busy or stale counts in the pace (see budget), since the
-// relay keeps it charged once the day's refunds are spent and says nothing either way. The
+// the next pace. A write refused busy or stale counts in the pace (see budget), not in the
+// writes left, and no refusal says which: the relay gives one back only when it refused it
+// before any put, and while the day's refunds last, so one past them, or a busy from the
+// put, stays charged, and the writes left read one high for it until the next answer. The
 // first answer for a day or proof is saved at once (see saveWrites), and so are the writes
 // left once they fall to 0, by an answer or a refusal charged, which holds copies for the
 // rest of the day. Outside a round every answer and refusal is saved, since no settle
@@ -2181,6 +2183,10 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
+			// A refusal says nothing of what's left, so it never starts a pace here: one
+			// answered just past a pace's start counts in the pace before, which budget's
+			// reset drops, as it drops a charged one's fall in Left. A busy ends its copy's
+			// body loop, so that's one write a copy at most.
 			p.box.writes.PaceAt, p.box.writes.PaceLeft, p.box.writes.PaceRefused = paceOf(now), left+1, 0
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
@@ -3052,8 +3058,10 @@ func objectRefused(err error) bool {
 }
 
 // boxRefused is a write the box refused, which may have spent one of the day's writes:
-// charged, or refused busy or stale, which the relay gives back only while the purchase's
-// refunds for the day last (relay src/purchase.ts, refundWrite).
+// charged, or refused busy or stale, which the relay gives back only when it refused it
+// before any put to R2, and while the purchase's refunds for the day last (relay
+// src/index.ts, store, and src/purchase.ts, refundWrite). A busy from the put stays charged,
+// and the answer doesn't tell the two apart.
 func boxRefused(err error) bool {
 	switch relayCode(err) {
 	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
