@@ -2339,13 +2339,14 @@ func (m *sim) put(name, proof string, object []byte) {
 		switch {
 		case guessed && (!m.probing || m.probeIDs[w.copy]): // the day's first copy, on a day read off the relay's, or a rebuild's (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
-		// resend after a stale refusal too, and so may a copy after a start from a ledger the
-		// simulator's own crash before a settle or failed save left with more writes left than
-		// the relay counts, until an answer says what's left, and the rest of the copy that
-		// answer came in (the redesign doc's residual for a crash before a settle).
+		// resend after a stale refusal too, and so may the rest of the copy whose answer ended
+		// an overstated count, after a start from a ledger the simulator's own crash before a
+		// settle or failed save left with more writes left than the relay counts (the redesign
+		// doc's residual for a crash before a settle). A 0 the connector reached by charging
+		// busy answers gets no such pass.
 		// A clean start gets no such pass: with one computer and no fault of the simulator's,
 		// a ledger that overstates is the connector's fault.
-		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated && w.copy != m.overCopy:
+		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && w.copy != m.overCopy:
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
@@ -2416,13 +2417,13 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	// Only an answer that says what's left corrects the count, a 200 or a 429: a refusal the
-	// relay charges says nothing (push.Relay.Put), so a run of them keeps the count the
-	// ledger overstated (the redesign doc's residual for a crash before a settle, :648).
-	if m.overstated && (answered || w.refused) {
-		m.overCopy = w.copy
+	// Only an answer that says what's left corrects the count, a 200 or a copy's 429: a
+	// refusal the relay charges says nothing (push.Relay.Put), and the connector takes no
+	// revocation's 429 as the day spent (boxRound.send), so a run of either keeps the count
+	// the ledger overstated (the redesign doc's residual for a crash before a settle).
+	if m.overstated && (answered || w.refused && !revoking(w.kind)) {
+		m.overstated, m.overCopy = false, w.copy
 	}
-	m.overstated = m.overstated && !answered && !w.refused
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
