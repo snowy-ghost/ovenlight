@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +69,13 @@ func TestVectorsForThePhone(t *testing.T) {
 			Key2     string `json:"key2"`
 			Resealed string `json:"resealed"`
 		} `json:"starter"`
+		// Padded is the copy and the starter as the connector sends them, padded past Small
+		// (see Pad), the starter sealed as its object is: the phone opens and reads each as
+		// the unpadded one.
+		Padded struct {
+			Copy    sealedManifest `json:"copy"`
+			Starter sealedManifest `json:"starter"`
+		} `json:"padded"`
 	}
 	b64 := base64.StdEncoding
 	pair, err := hpke.DHKEM(ecdh.X25519()).DeriveKeyPair([]byte("ovenlight mailbox test vectors, not a real key"))
@@ -80,6 +89,13 @@ func TestVectorsForThePhone(t *testing.T) {
 	forger := ed25519.NewKeyFromSeed(forgeSeed[:])
 	pub := pair.PublicKey().Bytes()
 	host := "chores.tailabc123.ts.net"
+	decode := func(s string) []byte {
+		b, err := b64.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
 	if *update {
 		var f file
 		f.Comment = "Test vectors for Pilot Light's mailbox. Every key here is a test key and opens nothing real. Binary values are standard base64, names unpadded base64url."
@@ -127,6 +143,14 @@ func TestVectorsForThePhone(t *testing.T) {
 		resealed, _ := seal.SealBody(key2, signed)
 		s.Key2, s.Resealed = b64.EncodeToString(key2), b64.EncodeToString(resealed)
 
+		copyPlain := []byte(f.Manifests[0].Plain)
+		padded := Pad(copyPlain, len(decode(f.Manifests[0].Sealed)))
+		sealed, _ := seal.SealManifest(pub, padded)
+		f.Padded.Copy = sealedManifest{Kind: KindCopy, Plain: string(padded), Sealed: b64.EncodeToString(sealed)}
+		padded = Pad(plain, len(object))
+		sealed, _ = seal.SealStarter(key, signer, padded)
+		f.Padded.Starter = sealedManifest{Kind: KindStarter, Plain: string(padded), Sealed: b64.EncodeToString(sealed)}
+
 		var data bytes.Buffer
 		enc := json.NewEncoder(&data)
 		enc.SetEscapeHTML(false)
@@ -147,13 +171,6 @@ func TestVectorsForThePhone(t *testing.T) {
 	}
 	if f.Device.PublicKey != b64.EncodeToString(pub) || f.Device.Slot != seal.SlotName(pub) {
 		t.Fatal("the vectors' device key or slot isn't the one derived from the seed")
-	}
-	decode := func(s string) []byte {
-		b, err := b64.DecodeString(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
 	}
 	for _, m := range f.Manifests {
 		if got, err := seal.OpenManifest(priv, decode(m.Sealed)); err != nil || string(got) != m.Plain {
@@ -189,6 +206,24 @@ func TestVectorsForThePhone(t *testing.T) {
 	if err != nil || s.Key2 != b64.EncodeToString(key2) || json.Unmarshal(got, &man) != nil || man.Invite == s.Invite2 {
 		t.Errorf("the resealed starter: %v, naming %q", err, man.Invite)
 	}
+	same := func(what, padded, plain string) {
+		var got, want Manifest
+		if json.Unmarshal([]byte(padded), &got) != nil || json.Unmarshal([]byte(plain), &want) != nil || !strings.Contains(padded, `"pad":"`) {
+			t.Errorf("the padded %s: %s", what, padded)
+		}
+		if g, w := fmt.Sprint(got), fmt.Sprint(want); g != w {
+			t.Errorf("the padded %s reads %s, the unpadded %s", what, g, w)
+		}
+	}
+	p := f.Padded
+	if got, err := seal.OpenManifest(priv, decode(p.Copy.Sealed)); err != nil || string(got) != p.Copy.Plain || len(decode(p.Copy.Sealed)) != Small+1 {
+		t.Errorf("the padded copy opened as %s, %v, sealed in %d bytes", got, err, len(decode(p.Copy.Sealed)))
+	}
+	same("copy", p.Copy.Plain, f.Manifests[0].Plain)
+	if got, err := seal.OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(p.Starter.Sealed)); err != nil || string(got) != p.Starter.Plain || len(decode(p.Starter.Sealed)) != Small+1 {
+		t.Errorf("the padded starter opened as %s, %v, sealed in %d bytes", got, err, len(decode(p.Starter.Sealed)))
+	}
+	same("starter", p.Starter.Plain, s.Plain)
 }
 
 func TestLedger(t *testing.T) {
@@ -266,5 +301,20 @@ func TestLedger(t *testing.T) {
 	}
 	if kept, err := os.ReadFile(path + ".damaged"); err != nil || string(kept) != "{" {
 		t.Errorf("the damaged ledger isn't kept aside: %q %v", kept, err)
+	}
+}
+
+// Pad lands a manifest that seals to Small or less on Small+1 sealed bytes, or past it by
+// the fewest the pad field's own bytes allow, and leaves one past Small as it is.
+func TestPad(t *testing.T) {
+	plain := []byte(`{"kind":"copy"}`)
+	for _, tc := range []struct{ sealed, want int }{{100, Small + 1}, {Small - 9, Small + 1}, {Small - 8, Small + 2}, {Small, Small + 10}, {Small + 1, Small + 1}} {
+		got := Pad(plain, tc.sealed)
+		if n := tc.sealed + len(got) - len(plain); n != tc.want || !json.Valid(got) {
+			t.Errorf("sealed in %d: %s, %d sealed, not %d", tc.sealed, got, n, tc.want)
+		}
+	}
+	if string(plain) != `{"kind":"copy"}` {
+		t.Errorf("Pad wrote into plain: %s", plain)
 	}
 }

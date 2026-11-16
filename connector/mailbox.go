@@ -1694,8 +1694,8 @@ func (r *boxRound) goes(t *boxTarget) bool {
 // relay lacks. Copies and starters go while the pace's budget lasts, and one of the
 // owner's and one of guests' a pace whatever is left of it while the day's writes left
 // outlast the room kept for the purchase's other computers' (see budget), but never past
-// them, since the relay would let a small one into the room it keeps for revocations: one
-// held back waits for the next pace (see hold). With no word for today, one goes alone,
+// them, since the relay refuses each past them: one held back waits for the next pace (see
+// hold). With no word for today, one goes alone,
 // and its answer gives the word. What the relay doesn't take of a copy fails its job, or
 // waits until the app changes if it was refused for what it holds, and holds back nothing
 // else. A revocation or an empty starter it refuses for good waits an hour, and an empty
@@ -1982,6 +1982,14 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	object, err := t.seal(plain)
 	if err != nil {
 		return err
+	}
+	// Only revocations and empty starters go at mailbox.Small or less: a copy or a job's
+	// starter is padded past it, in what goes and never in t.man, so sum is unchanged
+	// (2026-10-27-mailbox-redesign.md, Pacing :327-334).
+	if len(object) <= mailbox.Small && !t.revocation() && !t.placeholder() {
+		if object, err = t.seal(mailbox.Pad(plain, len(object))); err != nil {
+			return err
+		}
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true

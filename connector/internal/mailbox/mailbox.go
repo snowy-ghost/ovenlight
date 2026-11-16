@@ -16,6 +16,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -55,6 +57,25 @@ type Entry struct {
 	copies.Entry
 	Chunk string `json:"chunk"`
 	Key   string `json:"key"` // 32 bytes, standard base64
+}
+
+// Small is the most bytes the relay may let a manifest or starter in at past a day's writes,
+// on the room it keeps for revocations (relay src/index.ts, isRevocation).
+const Small = 1 << 10
+
+// Pad is plain, a manifest's JSON that sealed to sealed bytes, with a "pad" field after its
+// last that takes it past Small sealed the same way, so the relay never lets it into that
+// room (2026-10-27-mailbox-redesign.md, Pacing :327-334). The seal's overhead is fixed, so
+// it lands on Small+1, or, when even one byte of padding and the field's own 9 overshoot
+// that, on the fewest bytes past it, Small+10 at most. Plain as it is when it's past Small
+// already.
+func Pad(plain []byte, sealed int) []byte {
+	short := Small + 1 - sealed
+	if short <= 0 {
+		return plain
+	}
+	field := len(`,"pad":""`)
+	return fmt.Appendf(plain[:len(plain)-1:len(plain)-1], `,"pad":"%s"}`, strings.Repeat("0", max(short-field, 1)))
 }
 
 // NewName is a random object name, a body's.
