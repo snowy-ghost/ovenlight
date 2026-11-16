@@ -11488,6 +11488,58 @@ func TestMailboxTwoPhonesOneUnnamedThenNoCopyEndsBothCopies(t *testing.T) {
 	}
 }
 
+// Sam's two phones hold the same copy, so their slots name the same bodies. The
+// registration goes of the phone whose slot sorts last, so the index the relay last
+// answered already names what it should. A round is due until one unnames that slot, and
+// not after.
+func TestMailboxAnUnnamedSlotWhoseBodiesAnotherNamesIsDueUntilItSettles(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	first := s.phone("coach", samDev, "Sam", "b2", true)
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSam2", DeviceName: "sam-ipad"}
+	if code, out := claimApp(t, s.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("the second phone's claim: %d %v", code, out)
+	}
+	second := s.phone("coach", ipad, "Sam", "c3", true)
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	gone, kept := first, second
+	if slotOf(t, gone.device) < slotOf(t, kept.device) {
+		gone, kept = kept, gone
+	}
+	key := slotOf(t, gone.device)
+	rec := s.d.pilot.box.ledger.Read()
+	if g, k := rec.Slots[key], rec.Slots[slotOf(t, kept.device)]; g.Kind != mailbox.KindCopy || len(g.Bodies) == 0 || !slices.Equal(g.Bodies, k.Bodies) {
+		t.Fatalf("setup: the phones' slots don't name the same bodies: %+v and %+v", g, k)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Key != gone.device.key }); err != nil {
+		t.Fatal(err)
+	}
+	s.clock.add(time.Minute)
+	if s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot()) == nil {
+		t.Fatal("no round is due for the slot whose registration went")
+	}
+	indexes := len(s.relay.calls("/v1/box/index"))
+	s.d.mailboxRound()
+	if got := s.d.pilot.box.ledger.Read().Slots[key]; got.Kind != "" || got.As == "" {
+		t.Fatalf("the round left the slot whose registration went holding %+v, not unnamed", got)
+	}
+	if n := len(s.relay.calls("/v1/box/index")) - indexes; n != 0 {
+		t.Errorf("the round that unnamed the slot sent %d indexes: the last one already named what it should", n)
+	}
+	s.clock.add(time.Minute)
+	if s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot()) != nil {
+		t.Error("a round is still due a minute after the slot went unnamed")
+	}
+}
+
 // DC-MB11B-M1: once the node is renamed, the owner's phone adds the app again at the new
 // name, as a tile of its own with its own key. The old tile keeps no copy to open, and the
 // new one takes the copy.

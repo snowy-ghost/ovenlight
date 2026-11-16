@@ -1080,11 +1080,13 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 	}
 }
 
-// due is whether the round has anything to do: a revocation to send, a slot to drop, a
-// recipient to save, a job to build, names to take off the relay, a wake owed that the
-// hour allows, or the backstop. Slots to drop, names and the backstop, which need an
-// index, wait out a rate limit's pause. After a round that left something undone, only a
-// poke brings one before mailboxRetry.
+// due is whether the round has anything to do: a revocation to send, a slot to drop or a
+// copy to unname (the redesign doc's step 9: "a slot should go"), a recipient to save, a
+// job to build, names to take off the relay, a wake owed that the hour allows, or the
+// backstop. A copy to unname is due even when the last index already left its bodies out,
+// as when another slot names them, until settle unnames it (see leaves). Slots to drop or
+// unname, names and the backstop, which need an index, wait out a rate limit's pause.
+// After a round that left something undone, only a poke brings one before mailboxRetry.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -1093,7 +1095,7 @@ func (r *boxRound) due() bool {
 		return slot.Wake != nil && r.asked(box.asked[slot.Wake.To.ID()]) < 2
 	})
 	jobs := slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(r.jobs))...), func(j *job) bool { return !j.refresh })
-	indexed := !r.leaves(false) && slices.Equal(r.names(), box.indexed) && box.last != 0 && r.boot-box.last < mailboxBackstop
+	indexed := !r.leaves(true) && slices.Equal(r.names(), box.indexed) && box.last != 0 && r.boot-box.last < mailboxBackstop
 	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || r.rebuilding || indexed) {
 		return false
 	}
