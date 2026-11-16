@@ -9236,6 +9236,44 @@ func TestMailboxBusyCopyIsRefundedAsTheRelayCountsIt(t *testing.T) {
 	}
 }
 
+// The relay gives a busy write back to the day that admitted it only while that day is
+// still its today (relay src/purchase.ts, refundWrite), so a busy answer after its
+// midnight leaves the write charged to the day before, in the fake relay as in the relay.
+func TestMailboxBusyAnswerPastMidnightStaysCharged(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	busy := 0
+	var ahead atomic.Int64 // how far the relay's clock runs ahead of the scene's
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(ahead.Load())) }
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot || busy > 0 {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == slot && ahead.Load() == 0 { // after its admission, before its answer
+			ahead.Store(int64(day.Add(24 * time.Hour).Sub(s.clock.now())))
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace)
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if busy != 1 {
+		t.Fatalf("setup: %d copies came back busy, want 1", busy)
+	}
+	if n := s.relay.refunds[day]; n != 0 {
+		t.Errorf("the day before the relay's midnight gave back %d busy writes answered after it, want none", n)
+	}
+}
+
 // A copy the relay answers busy may have spent a day's write, past the relay's refunds, so
 // a second within its phone's pace counts against that pace as one in doubt does: a phone
 // whose copy landed, then whose next copy came back busy, takes no third within the pace.
