@@ -293,7 +293,7 @@ type sim struct {
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
 	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until an answer says what's left
-	overCopy     int                          // the copy whose write had the answer that ended overstated, the rest of which may go past the 0 it read, -1 for none
+	overCopy     int                          // the copy whose write had the answer that ended overstated, the rest of which may go past the 0 it read in that round, -1 for none
 	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
@@ -2412,11 +2412,12 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	// Only an answer that says what's left corrects the count, a 200 or a copy's 429: a
-	// refusal the relay charges says nothing (push.Relay.Put), and the connector takes no
-	// revocation's 429 as the day spent (boxRound.send), so a run of either keeps the count
-	// the ledger overstated (the redesign doc's residual for a crash before a settle).
-	if m.overstated && (answered || w.refused && !revoking(w.kind)) {
+	// Only an answer that says what's left corrects the count, a 200 or a 429 on anything
+	// but a revocation, an off or a removed record, which the connector takes as the day
+	// spent (boxRound.send): a refusal the relay charges says nothing (push.Relay.Put), so a
+	// run of them or of revocations' 429s keeps the count the ledger overstated (the
+	// redesign doc's residual for a crash before a settle).
+	if m.overstated && (answered || w.refused && w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved) {
 		m.overstated, m.overCopy = false, w.copy
 	}
 	m.puts = append(m.puts, w)
@@ -3046,7 +3047,7 @@ func (m *sim) watch() {
 	if m.probing && m.crash != 2 {
 		m.cutRow = 0 // the probe's round went uncut
 	}
-	m.probing, m.probeCopy = false, false
+	m.probing, m.probeCopy, m.overCopy = false, false, -1 // overCopy's pass ends with its round
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
