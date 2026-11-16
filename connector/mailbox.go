@@ -1797,10 +1797,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// with its sum, so a resend goes under the same seq, and a revocation's slot is marked
 	// Revoked with no Sum: a lost answer or a crash before settle leaves a ledger that knows
 	// the relay may hold it, so a start sends it again rather than match the record it last
-	// confirmed there. Best effort: one goes even while the save fails (the redesign doc's
-	// step 4).
+	// confirmed there. Best effort for a lane item: one goes even while the save fails. A
+	// copy or starter whose seq is drawn here doesn't, and its job waits as one writeAhead
+	// can't save does (the redesign doc's step 4).
 	r.marked = map[string][2]mailbox.Slot{}
 	if len(queue) > 0 {
+		var drawn []*boxTarget
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
 			for _, t := range queue {
 				slot, ok := f.Slots[t.key]
@@ -1808,6 +1810,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 					if t.seq == 0 { // not written ahead
 						t.seq = p.box.nextSeq(slot.Seq, r.now)
 						f.Seq = max(f.Seq, t.seq)
+						if !lane {
+							drawn = append(drawn, t)
+						}
 					}
 					continue
 				}
@@ -1826,7 +1831,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				f.Slots[t.key] = slot
 			}
 		}); err != nil {
-			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+			log.Printf("Pilot Light: the mailbox's ledger can't be saved, so only revocations and empty starters go: %v", err)
+			queue = slices.DeleteFunc(queue, func(t *boxTarget) bool { return slices.Contains(drawn, t) })
+			for _, t := range drawn {
+				r.fare(t.job, jobFailed)
+			}
 		}
 	}
 	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer

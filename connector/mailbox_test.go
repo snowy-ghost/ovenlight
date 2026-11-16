@@ -14361,3 +14361,73 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 		t.Errorf("an hour after Sam's removal the relay holds %s at his slot at seq %d (the removal's first seq %d, the copy's %d), the ledger %+v", got, u.seq(u.slot), first, copied, u.mem(u.slot))
 	}
 }
+
+// Sam is removed, and his removal's first PUT is answered busy. As it goes again, Alex's
+// copy is 12 hours old, so its refresh goes in the same round, unchanged, under a seq send
+// draws, while mailbox.json can't be saved. Only the removal goes: the copy's seq can't be
+// saved before its PUT, so its job waits as a copy writeAhead can't save does, and once
+// saving works it goes after that wait, under a seq the save holds (the redesign doc's
+// step 4).
+func TestMailboxACopyWhoseSeqCantBeSavedWaits(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	var saved []byte
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == u.oslot {
+			saved, _ = os.ReadFile(path) // as the copy's PUT goes
+		}
+	}
+	s.relay.mu.Unlock()
+	u.removeSam()
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == u.slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	s.round(mailboxRefresh - mailboxRetry)
+	s.refusePut(nil)
+	if u.kind(u.slot) != mailbox.KindCopy {
+		t.Fatalf("setup: Sam's slot holds %s after his removal's busy", u.kind(u.slot))
+	}
+	back := s.unsavable("mailbox.json")
+	puts := s.putsTo(u.oslot)
+	s.round(mailboxRetry)
+	if u.kind(u.slot) != mailbox.KindRemoved {
+		t.Errorf("while the ledger can't be saved, Sam's removal didn't land: his slot holds %s", u.kind(u.slot))
+	}
+	if n := s.putsTo(u.oslot) - puts; n != 0 {
+		t.Errorf("while the ledger can't be saved, Alex's refresh went %d times", n)
+	}
+	var waits []wait
+	for key, w := range s.d.pilot.box.waits {
+		if strings.HasPrefix(key, "coach ") {
+			waits = append(waits, w)
+		}
+	}
+	if len(waits) != 1 || waits[0].wait != mailboxRetry || waits[0].lasting || waits[0].kind != "" {
+		t.Errorf("the refresh's job waits %+v, not mailboxRetry as a copy writeAhead can't save", waits)
+	}
+	back()
+	s.round(mailboxRetry - time.Second)
+	if n := s.putsTo(u.oslot) - puts; n != 0 {
+		t.Errorf("Alex's refresh went within its job's wait")
+	}
+	s.round(time.Second)
+	if s.putsTo(u.oslot)-puts != 1 || u.kind(u.oslot) != mailbox.KindCopy {
+		t.Fatalf("once the ledger saved again, Alex's refresh went %d times after its job's wait, and his slot holds %s", s.putsTo(u.oslot)-puts, u.kind(u.oslot))
+	}
+	f := filepath.Join(t.TempDir(), "mailbox.json")
+	if err := os.WriteFile(f, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := mailbox.OpenLedger(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, mark := u.seq(u.oslot), l.Read().Seq; mark < got {
+		t.Errorf("Alex's refresh went at seq %d while the save held seqs up to %d", got, mark)
+	}
+}
