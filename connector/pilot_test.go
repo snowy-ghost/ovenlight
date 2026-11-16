@@ -105,9 +105,9 @@ type fakeRelay struct {
 	// wrote is what each day spent, kept what it spent past its writes, and writers the
 	// connectors that wrote in it, which each answer counts as the purchase's computers.
 	// refunds is the writes each day gave back, a box PUT refused stale or busy before
-	// storing or whose reservation threw, at most fakeRefunds a day (relay src/purchase.ts,
-	// refundWrite). refunded, when putHook sets it, is where the box PUT it ran for is told
-	// the relay gave its write back.
+	// storing or whose reservation threw, at most fakeRefunds a day and only while that day
+	// is the relay's today (relay src/purchase.ts, refundWrite). refunded, when putHook sets
+	// it, is where the box PUT it ran for is told the relay gave its write back.
 	writes   int
 	wrote    map[time.Time]int
 	kept     map[time.Time]int
@@ -237,10 +237,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					f.kept[day]++
 				}
 				// The day it was admitted on takes it back, kept room too when it was past the
-				// day's writes, while that day has refunds left (relay src/purchase.ts,
-				// refundWrite). The answer's writes left stay as admitted.
+				// day's writes, while that day is still the relay's and has refunds left (relay
+				// src/purchase.ts, refundWrite). The answer's writes left stay as admitted.
 				refund = func() {
-					if f.refunds[day] < fakeRefunds {
+					if f.refunds[day] < fakeRefunds && clock().UTC().Truncate(24*time.Hour).Equal(day) {
 						f.refunds[day]++
 						f.wrote[day]--
 						if past {
