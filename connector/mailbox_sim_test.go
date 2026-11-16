@@ -2360,7 +2360,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		// an overstated count, after a start from a ledger the simulator's own crash before a
 		// settle or failed save left with more writes left than the relay counts (the redesign
 		// doc's residual for a crash before a settle). A 0 the connector reached by charging
-		// busy answers gets no such pass.
+		// refusals gets no such pass.
 		// A clean start gets no such pass: with one computer and no fault of the simulator's,
 		// a ledger that overstates is the connector's fault.
 		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && w.copy != m.overCopy:
@@ -2429,9 +2429,9 @@ func (m *sim) put(name, proof string, object []byte) {
 	m.probeCopy = m.probeCopy && w.slot == ""
 	// Only an answer that says what's left corrects the count, a 200 or a 429 on anything
 	// but a revocation, an off or a removed record, which the connector takes as the day
-	// spent (boxRound.send): a refusal the relay charges says nothing (push.Relay.Put), so a
-	// run of them or of revocations' 429s keeps the count the ledger overstated (the
-	// redesign doc's residual for a crash before a settle).
+	// spent (boxRound.send): any other refusal says nothing (push.Relay.Put), charged or
+	// given back, so a run of them or of revocations' 429s keeps the count the ledger
+	// overstated (the redesign doc's residual for a crash before a settle).
 	if m.overstated && (answered || w.refused && w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved) {
 		m.overstated, m.overCopy = false, w.copy
 	}
@@ -3224,8 +3224,8 @@ func (m *sim) watch() {
 			m.unlearned[w.slot] = w.mode == "lose"
 			delete(m.dropped, w.slot)
 		}
-		// A body the relay charged and refused, over quota while full or busy, takes the pace's
-		// floor as one that went (see boxRound.send), so the pace held nothing (invariant 1).
+		// A body refused over quota while full, or answered busy, takes the pace's floor as one
+		// that went (see boxRound.send), so the pace held nothing (invariant 1).
 		if w.kind == "body" && w.counts && !w.refused && (w.busy || w.mode == "full") {
 			m.landed = true
 		}
@@ -4790,10 +4790,10 @@ func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 }
 
 // A start from a ledger the simulator's own failed save left overstated keeps that word of
-// the day's writes until an answer says what's left (seed 3200340). Writes answered busy are
-// charged and say nothing, so the count stays overstated through a new phone's copy, whose
-// manifest names bodies the relay holds, and through bodies, and each pace while it lasts
-// spends no more than its share of the connector's word. A write that lands ends it.
+// the day's writes until an answer says what's left (seed 3200340). Writes answered busy say
+// nothing, so the count stays overstated through a new phone's copy, whose manifest names
+// bodies the relay holds, and through bodies, and each pace while it lasts spends no more
+// than its share of the connector's word. A write that lands ends it.
 func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
