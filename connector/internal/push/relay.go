@@ -77,6 +77,7 @@ type Error struct {
 	Code       string
 	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
+	Seq        int64 // a stale answer's: the seq the relay holds, 0 when it doesn't say
 }
 
 // WroteNothing is whether the relay answered that it wrote nothing, so still holds what it
@@ -287,6 +288,16 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second
+		}
+		// A box PUT's stale names the seq the relay holds, a whole number within a double's
+		// exact range. Read apart from the code, so a malformed seq can't lose it.
+		var named struct {
+			Seq json.Number `json:"seq"`
+		}
+		if e.Code == CodeStale && json.Unmarshal(answer, &named) == nil {
+			if seq, err := strconv.ParseInt(string(named.Seq), 10, 64); err == nil && seq > 0 && seq <= 1<<53-1 {
+				e.Seq = seq
+			}
 		}
 		return e
 	}

@@ -21,10 +21,10 @@ func TestRelayTimeSavesAsTimeDid(t *testing.T) {
 				Sent: time.Date(2026, 11, 12, 9, 30, 0, 0, east), Owed: time.Date(2026, 11, 1, 0, 0, 0, 5, time.UTC),
 				Hold: RelayDate(time.Date(2027, 1, 2, 3, 4, 5, 0, east))}},
 			Writes: Writes{Left: 900, Day: 20404, For: "ab", Computers: 2, PaceAt: RelayDate(time.Date(2026, 11, 12, 14, 45, 0, 123456789, time.UTC)),
-				PaceLeft: 910, OwnerAt: RelayDate(time.Date(2026, 11, 12, 14, 30, 0, 0, time.UTC))},
+				PaceLeft: 910, OwnerAt: RelayDate(time.Date(2026, 11, 12, 14, 30, 0, 0, time.UTC)), PaceRefused: 3},
 			Rebuilding: &Rebuild{Until: time.Date(2026, 11, 13, 1, 2, 3, 400000000, east), Slots: map[string]bool{}, Bodies: map[string]bool{}},
 		},
-		golden: `{"bodies":{},"slots":{"s/a":{"app":"a","host":"a.ts.net","kind":"starter","seq":7,"sent":"2026-11-12T09:30:00-05:00","owed":"2026-11-01T00:00:00.000000005Z","hold":"2027-01-02T03:04:05-05:00"}},"writes":{"left":900,"day":20404,"for":"ab","computers":2,"paceAt":"2026-11-12T14:45:00.123456789Z","paceLeft":910,"ownerAt":"2026-11-12T14:30:00Z"},"rebuilding":{"until":"2026-11-13T01:02:03.4-05:00","slots":{},"bodies":{}}}`,
+		golden: `{"bodies":{},"slots":{"s/a":{"app":"a","host":"a.ts.net","kind":"starter","seq":7,"sent":"2026-11-12T09:30:00-05:00","owed":"2026-11-01T00:00:00.000000005Z","hold":"2027-01-02T03:04:05-05:00"}},"writes":{"left":900,"day":20404,"for":"ab","computers":2,"paceAt":"2026-11-12T14:45:00.123456789Z","paceLeft":910,"ownerAt":"2026-11-12T14:30:00Z","paceRefused":3},"rebuilding":{"until":"2026-11-13T01:02:03.4-05:00","slots":{},"bodies":{}}}`,
 	}, {
 		rec:    Record{Slots: map[string]Slot{"m/b": {App: "b", Kind: KindCopy, Seq: 1}}},
 		golden: `{"bodies":null,"slots":{"m/b":{"app":"b","host":"","kind":"copy","seq":1}}}`,

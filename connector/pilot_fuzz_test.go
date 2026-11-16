@@ -104,9 +104,11 @@ func FuzzMailboxLedger(f *testing.F) {
 		if paces < 1 || paces > 96 {
 			t.Fatalf("%d paces to 00:00 at %s from %s", paces, now, box.writes.PaceAt)
 		}
-		// The connector writes Left and Computers within 2^31 (see push.Relay.Put) and
-		// PaceLeft at most Left+1; past that the file was edited by hand.
-		if w.Left < 0 || w.Left > math.MaxInt32 || w.Computers < 0 || w.Computers > math.MaxInt32 || box.writes.PaceLeft < 0 || box.writes.PaceLeft > math.MaxInt32+1 {
+		// The connector writes Left and Computers within 2^31 (see push.Relay.Put), PaceLeft
+		// at most Left+1 and PaceRefused counting up from 0; past that the file was edited by
+		// hand.
+		if w.Left < 0 || w.Left > math.MaxInt32 || w.Computers < 0 || w.Computers > math.MaxInt32 || box.writes.PaceLeft < 0 || box.writes.PaceLeft > math.MaxInt32+1 ||
+			box.writes.PaceRefused < 0 || box.writes.PaceRefused > math.MaxInt32 {
 			return
 		}
 		room := new(big.Int).Mul(big.NewInt(int64(4*paces)), big.NewInt(int64(max(w.Computers-1, 0))))

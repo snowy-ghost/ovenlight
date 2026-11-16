@@ -352,14 +352,12 @@ type boxTarget struct {
 	to      *mailbox.Recipient // a copy's or revocation's phone, to wake once it lands
 	job     *job               // a copy's or starter's
 	changed bool               // whether it differs from what the relay was confirmed to hold
-	seq     int64              // a changed one's, written ahead
+	seq     int64              // a changed one's, written ahead, and a revocation's or empty starter's, saved before its PUT (see send)
+	reused  bool               // a lane item's seq is the one its slot saved for this same record: a stale answer at it means it landed
 	added   []string           // the bodies writeAhead added to its slot
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
 	landed  bool
-	// unmark is a revocation's slot as send's mark left it, once the relay answered its PUT
-	// that it wrote nothing: settle takes the mark back.
-	unmark *mailbox.Slot
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -489,6 +487,9 @@ type boxRound struct {
 	// neither writes them nor drops them, so the index names them, known or not, and the
 	// ledger's rebuild waits for them as for the slots it wants.
 	held map[string]bool
+	// marked is each revocation's slot as it was before send's mark and as the mark left
+	// it, by key: settle puts back what a revocation the relay can't hold changed.
+	marked map[string][2]mailbox.Slot
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -795,6 +796,15 @@ func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 	switch w {
 	case mailbox.KindOff:
 		if slot.Kind == mailbox.KindRemoved {
+			if slot.Sum == "" {
+				// The relay may hold an off over the removal: neither goes until the guest is
+				// vouched for, removed again, or the slot ages out (the redesign doc's step 4).
+				if r.aged(key, slot, person, slot.Sent) {
+					return wantGone, person
+				}
+				r.held[key] = true
+				return "", person
+			}
 			w = mailbox.KindRemoved
 		}
 	case mailbox.KindCopy, wantUnnamed, "":
@@ -1467,6 +1477,8 @@ func (r *boxRound) writeAhead() {
 			slot := f.Slots[t.key]
 			kept := slot.RecipientOnly()
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
+			// Another record now: a stale answer at RevSeq says nothing of the next revocation.
+			slot.RevSeq, slot.RevSum = 0, ""
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
 			if slot.Sent.IsZero() || kept {
@@ -1780,20 +1792,50 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
-	// Each revocation's slot is marked Revoked before its PUT, best effort: a lost answer, or
-	// a crash before the round settles, would otherwise leave a ledger that doesn't know the
-	// relay may hold it. marked is each slot the mark changed, as it left it.
-	marked := map[string]mailbox.Slot{}
-	if len(revocations) > 0 {
+	// Every seq is saved before its PUT, so a start never hands out one that went: a seq
+	// a lane item reuses then names no other record at its slot. Each lane item's is saved
+	// with its sum, so a resend goes under the same seq, and a revocation's slot is marked
+	// Revoked with no Sum: a lost answer or a crash before settle leaves a ledger that knows
+	// the relay may hold it, so a start sends it again rather than match the record it last
+	// confirmed there. Best effort for a lane item: one goes even while the save fails. A
+	// copy or starter whose seq is drawn here doesn't, and its job waits as one writeAhead
+	// can't save does (the redesign doc's step 4).
+	r.marked = map[string][2]mailbox.Slot{}
+	if len(queue) > 0 {
+		var drawn []*boxTarget
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
-			for _, t := range revocations {
-				if slot, ok := f.Slots[t.key]; ok && !slot.Revoked {
-					slot.Revoked = true
-					f.Slots[t.key], marked[t.key] = slot, slot
+			for _, t := range queue {
+				slot, ok := f.Slots[t.key]
+				if lane := t.revocation() || t.placeholder(); !lane || !ok {
+					if t.seq == 0 { // not written ahead
+						t.seq = p.box.nextSeq(slot.Seq, r.now)
+						f.Seq = max(f.Seq, t.seq)
+						if !lane {
+							drawn = append(drawn, t)
+						}
+					}
+					continue
 				}
+				if sum := t.sum(); slot.RevSum != sum || slot.RevSeq == 0 {
+					slot.RevSeq, slot.RevSum = p.box.nextSeq(slot.Seq, r.now), sum
+					f.Seq = max(f.Seq, slot.RevSeq)
+				} else {
+					t.reused = true
+				}
+				t.seq = slot.RevSeq
+				if t.revocation() {
+					before := f.Slots[t.key]
+					slot.Revoked, slot.Sum = true, ""
+					r.marked[t.key] = [2]mailbox.Slot{before, slot}
+				}
+				f.Slots[t.key] = slot
 			}
 		}); err != nil {
-			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+			log.Printf("Pilot Light: the mailbox's ledger can't be saved, so only revocations and empty starters go: %v", err)
+			queue = slices.DeleteFunc(queue, func(t *boxTarget) bool { return slices.Contains(drawn, t) })
+			for _, t := range drawn {
+				r.fare(t.job, jobFailed)
+			}
 		}
 	}
 	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
@@ -1843,8 +1885,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
-				if !ok && charged(err) {
-					// Charged all the same (see store), so it takes the floor as one that went.
+				if !ok && boxRefused(err) {
+					// The relay counted it, or gives it back only while the day's refunds last
+					// (see store), so it takes the floor as one that went.
 					p.box.went(p.relayTime(p.now()), asGuest)
 				}
 				// Another connector took its name, as someone who learned it from their own
@@ -1863,18 +1906,36 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if err == nil {
 			if !lane {
-				// Only one that goes, or whose body was charged (above), takes the floor, of the
-				// pace its manifest lands in.
+				// Only one that goes, or whose body the box refused (above), takes the floor, of
+				// the pace its manifest lands in.
 				p.box.went(p.relayTime(p.now()), asGuest)
 			}
 			err = r.put(ctx, conn, t)
-			if relayCode(err) == push.CodeStale && strings.HasPrefix(t.key, push.BoxManifest+"/") {
-				// The relay holds a seq never noted, sent before a restart that lost it, then the
-				// clock was set back: it goes again a day ahead, a day more each round refused.
+			if relayCode(err) == push.CodeStale {
+				// The relay holds a later seq than the connector noted, one a restart or an
+				// unsaved ledger lost: it goes again at once past the one the relay names, or a
+				// day ahead when it names none in reach, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
-				r.jump()
-				t.seq = p.box.nextSeq(t.seq, r.now)
-				err = r.put(ctx, conn, t)
+				r.overtake(t, err)
+				seq, sum := t.seq, t.sum()
+				unsaved := p.box.ledger.Edit(func(f *mailbox.Record) {
+					f.Seq = max(f.Seq, seq)
+					if slot, ok := f.Slots[t.key]; lane && ok && slot.RevSum == sum {
+						slot.RevSeq = seq
+						f.Slots[t.key] = slot
+						if m, ok := r.marked[t.key]; ok {
+							r.marked[t.key] = [2]mailbox.Slot{m[0], slot} // so settle's restore still matches
+						}
+					}
+				})
+				if unsaved != nil {
+					log.Printf("Pilot Light: saving the mailbox's ledger: %v", unsaved)
+				}
+				if unsaved == nil || lane {
+					// A copy or starter goes only under a seq the save holds, as before the PUTs:
+					// else it fails with its stale answer.
+					err = r.put(ctx, conn, t)
+				}
 			}
 		}
 		if err == nil {
@@ -1885,11 +1946,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if t.revocation() || t.placeholder() {
 			lost[t.key] = true // the relay may hold it
-		}
-		if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
-			if slot, ok := marked[t.key]; ok {
-				t.unmark = &slot
-			}
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
 		// object alone, where any other 5xx is the relay's own failure.
@@ -1956,8 +2012,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	}
 }
 
-// jump moves the seqs a day ahead of the clock, once a round, after the relay refused a
-// manifest or an index stale.
+// jump moves the seqs a day ahead of the clock, once a round, after the relay refused an
+// index stale, or a manifest or starter stale naming no seq in reach (see overtake).
 func (r *boxRound) jump() {
 	if !r.jumped {
 		box := r.d.pilot.box
@@ -1965,15 +2021,27 @@ func (r *boxRound) jump() {
 	}
 }
 
-// put sends the manifest or starter, under the seq written ahead for a changed one and
-// the next for the rest, and notes what the slot now holds: a revocation owes its phone a
-// wake carrying the record, until it goes (see wake).
+// overtake moves the seqs past the one a stale answer names, when it names one no more
+// than mailbox.RevocationKept past the clock, and else a day ahead (see jump), and gives t
+// the next seq: the redesign doc's step 4.
+func (r *boxRound) overtake(t *boxTarget, err error) {
+	box := r.d.pilot.box
+	if e := (*push.Error)(nil); errors.As(err, &e) && e.Seq > 0 && e.Seq <= r.now.Add(mailbox.RevocationKept).UnixMilli() {
+		box.seq = max(box.seq, e.Seq)
+	} else {
+		r.jump()
+	}
+	t.seq, t.reused = box.nextSeq(t.seq, r.now), false
+}
+
+// put sends the manifest or starter under the seq saved for it (see writeAhead and send),
+// and notes what the slot now holds: a revocation owes its phone a wake carrying
+// the record, until it goes (see wake). A resend under a seq saved for this same record
+// that the relay answers stale at that seq landed before, with its answer lost: it's noted
+// as landing now.
 func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	slot := r.rec.Slots[t.key]
 	seq := t.seq
-	if !t.changed || t.placeholder() {
-		seq = r.d.pilot.box.nextSeq(slot.Seq, r.now)
-	}
 	man := t.man
 	man.Seq = seq
 	if man.Made.IsZero() {
@@ -1996,7 +2064,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	// Only revocations and empty starters go at mailbox.Small or less: a copy or a job's
 	// starter is padded past it, in what goes and never in t.man, so sum is unchanged
-	// (2026-10-27-mailbox-redesign.md, Pacing :327-334).
+	// (the redesign doc's Pacing).
 	if len(object) <= mailbox.Small && !t.revocation() && !t.placeholder() {
 		if object, err = t.seal(mailbox.Pad(plain, len(object))); err != nil {
 			return err
@@ -2006,15 +2074,22 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
 		var e *push.Error
-		if errors.As(err, &e) && e.WroteNothing() {
-			t.sent = false // the relay still holds what it held
-			if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) {
-				r.charge(t)
+		if !(errors.As(err, &e) && e.Code == push.CodeStale && t.reused && e.Seq == seq) {
+			if errors.As(err, &e) && e.WroteNothing() {
+				t.sent = false // the relay still holds what it held
+				if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) {
+					r.charge(t)
+				}
+			} else if t.job != nil {
+				r.pace(t, false) // no answer, or one in doubt: it may have landed
 			}
-		} else if t.job != nil {
-			r.pace(t, false) // no answer, or one in doubt: it may have landed
+			return err
 		}
-		return err
+		// Sent before under this seq with its answer lost: the relay holds this record. Reading
+		// it as landed leaves the ledger, the relay and the phone where that first answer
+		// arriving would have, but for a later Sent and Owed and a wake carrying this round's
+		// made: so RevSeq clears at every write that takes the slot to another record (the
+		// redesign doc's step 4).
 	}
 	t.landed = true
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
@@ -2046,7 +2121,7 @@ func (r *boxRound) pace(t *boxTarget, refused bool) {
 }
 
 // charge counts a copy the relay answered busy or over quota, which landed nothing but
-// spent a write all the same (see store), as one that went for the next copy's pace: a
+// may have spent a write (see store), as one that went for the next copy's pace: a
 // second within the pace holds the next to the pace after (see pace), while a first leaves
 // its job's wait to bring the next try.
 func (r *boxRound) charge(t *boxTarget) {
@@ -2104,11 +2179,15 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // that goes as a pace ends is charged where its writes land. A new proof on the same day
 // doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
-// the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
+// the next pace. A write refused busy or stale counts in the pace (see budget), not in the
+// writes left. The relay gives one back only when it refused it before any put, and only
+// while the day's refunds last. One past them stays charged, and so does a busy from the
+// put. No refusal says which, so the writes left read one high for such a write until the
+// next answer. The first answer for a day or proof is saved at once (see saveWrites), and
 // so are the writes left once they fall to 0, by an answer or a refusal charged, which
-// holds copies for the rest of the day. Outside a round every answer and charge is saved,
-// since no settle follows to save it, and a restart before the next round's would
-// otherwise read more writes left than the relay counts.
+// holds copies for the rest of the day. Outside a round every answer and refusal is saved,
+// since no settle follows to save it, and a restart before the next round's would otherwise
+// read more writes left than the relay counts.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
 	p := r.d.pilot
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
@@ -2119,7 +2198,11 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
-			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
+			// A refusal says nothing of what's left, so it never starts a pace here: one
+			// answered just past a pace's start counts in the pace before, which budget's
+			// reset drops, as it drops a charged one's fall in Left. A busy ends its copy's
+			// body loop, so that's one write a copy at most.
+			p.box.writes.PaceAt, p.box.writes.PaceLeft, p.box.writes.PaceRefused = paceOf(now), left+1, 0
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For, p.box.writes.Computers = left, day, proofSum(r.proof), computers
@@ -2128,12 +2211,15 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	if charged(err) {
-		// No word of what's left: it's charged as the write it was.
+	if boxRefused(err) {
+		// No word of what's left: one charged is charged as the write it was, and any other
+		// counts in the pace.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
-		if p.box.knowsLocked(now, r.proof) {
+		if !charged(err) {
+			p.box.writes.PaceRefused++
+		} else if p.box.knowsLocked(now, r.proof) {
 			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
@@ -2142,7 +2228,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	if !r.settles && (left >= 0 || charged(err)) {
+	if !r.settles && (left >= 0 || boxRefused(err)) {
 		p.box.saveWrites()
 	}
 	return err
@@ -2152,7 +2238,8 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 // relayTime), may still spend on copies and starters under proof: what the relay said was
 // left of the day's writes as the pace began, less the room the purchase's other
 // computers' floors take until 00:00 UTC, over the paces until then, less what went
-// since, revocations' writes too. It returns the writes left as well, floors whether this
+// since, revocations' writes too, by the relay's word and the writes it refused busy or
+// stale since (see store). It returns the writes left as well, floors whether this
 // computer's floors still fit beside that room, and known false while the relay hasn't
 // said under proof for its day now.
 func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left int, floors, known bool) {
@@ -2169,7 +2256,7 @@ func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left
 		// pace. Since revocations go first, that's usually a revocation's: it and the round's
 		// later revocations are charged to the pace, so copies lose at most that one pace.
 		// left still bounds the day.
-		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
+		b.writes.PaceAt, b.writes.PaceLeft, b.writes.PaceRefused = at, b.writes.Left, 0
 	}
 	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace) // PaceAt is now's pace, so at least 1
 	// The room for each other computer's owner and guest floors (see floor), two writes
@@ -2177,7 +2264,7 @@ func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left
 	// lasts to 00:00 as one would alone.
 	room := 2 * 2 * max(b.writes.Computers-1, 0) * paces
 	share := (max(b.writes.PaceLeft-room, 0) + paces - 1) / paces
-	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
+	return share - (b.writes.PaceLeft - b.writes.Left) - b.writes.PaceRefused, b.writes.Left, room < b.writes.Left, true
 }
 
 // nowLocked is the relay's time at now as the ledger reads it, which its pace and the
@@ -2347,12 +2434,17 @@ func (r *boxRound) settle(lost map[string]bool) {
 				}
 			}
 		}
-		// A revocation the relay answered it wrote nothing for leaves the relay holding what
-		// it held (the redesign doc's step 6), so send's mark goes back, unless the slot
-		// changed since. A PUT with no answer, or a crash before this, leaves it marked.
+		// A revocation the relay can't hold leaves it holding what it held (the redesign
+		// doc's step 6), so send's mark goes back, unless the slot changed since: one the
+		// relay answered it wrote nothing for, and one send never reached, since it stopped
+		// at an earlier one. Revoked is put back, and Sum too, which the lost loop below then
+		// clears for one the relay refused, as for any lane item that went with no landing.
+		// RevSeq and RevSum stay, for the resend. Every other end leaves the mark: no answer, a
+		// 5xx but busy, a 3xx, the round's own deadline, and a crash before this.
 		for _, t := range r.targets {
-			if slot := f.Slots[t.key]; t.unmark != nil && reflect.DeepEqual(slot, *t.unmark) {
-				slot.Revoked = false
+			if m, ok := r.marked[t.key]; ok && !t.sent && reflect.DeepEqual(f.Slots[t.key], m[1]) {
+				slot := m[1]
+				slot.Revoked, slot.Sum = m[0].Revoked, m[0].Sum
 				f.Slots[t.key] = slot
 			}
 		}
@@ -2364,6 +2456,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 				delete(f.Slots, key)
 			case w == wantUnnamed && !r.unindexed:
 				slot.Kind, slot.Sum, slot.Paths, slot.Bodies, slot.Unsent, slot.Wake = "", "", nil, nil, nil, nil
+				slot.RevSeq, slot.RevSum = 0, "" // as writeAhead's
 				f.Slots[key] = slot
 			}
 		}
@@ -2979,10 +3072,24 @@ func objectRefused(err error) bool {
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
 }
 
-// charged is a write the box refused after the relay counted it against the day's writes.
-func charged(err error) bool {
+// boxRefused is a write the box refused, which may have spent one of the day's writes:
+// charged, or refused busy or stale, which the relay gives back only when it refused it
+// before any put to R2, and while the purchase's refunds for the day last (relay
+// src/index.ts, store, and src/purchase.ts, refundWrite). A busy from the put stays charged,
+// and the answer doesn't tell the two apart.
+func boxRefused(err error) bool {
 	switch relayCode(err) {
 	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
+		return true
+	}
+	return false
+}
+
+// charged is a write the box refused after the relay counted it against the day's writes
+// for good, so the writes left fall by it.
+func charged(err error) bool {
+	switch relayCode(err) {
+	case push.CodeOverQuota, push.CodeNotYours:
 		return true
 	}
 	return false

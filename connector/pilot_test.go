@@ -36,6 +36,11 @@ import (
 	"tailscale.com/ipn/ipnstate"
 )
 
+// fakeRefunds is the box writes a purchase is given back a day, as the relay's REFUNDS
+// (relay src/purchase.ts): one refused stale or busy before it stored anything, or whose
+// reservation threw. Past it, those stay charged.
+const fakeRefunds = 5_000
+
 // fakeRelay stands in for Pilot Light's relay: it records what it's sent, refuses 400 a
 // send, wake or check-in with an item that carries no grant, answers each message or wake
 // whose grant is in notAllowed not_allowed, and each to a token in results with that
@@ -84,7 +89,8 @@ type fakeRelay struct {
 	// answer is lost on its way back.
 	lose bool
 	// storeThen, when set, has each box PUT it answers an error for land, then answers that
-	// error, as the relay's may after its store took the object.
+	// error, as the relay's may after its store took the object: a 5xx other than busy,
+	// since busy means the box wrote nothing.
 	storeThen func(name string) *push.Error
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
@@ -95,9 +101,13 @@ type fakeRelay struct {
 	// for revocations, and each answers how many are left and the day, as the relay does.
 	// wrote is what each day spent, kept what it spent past its writes, and writers the
 	// connectors that wrote in it, which each answer counts as the purchase's computers.
+	// refunds is the writes each day gave back, a box PUT refused stale or busy before
+	// storing or whose reservation threw, at most fakeRefunds a day and only while that day
+	// is the relay's today (relay src/purchase.ts, refundWrite).
 	writes  int
 	wrote   map[time.Time]int
 	kept    map[time.Time]int
+	refunds map[time.Time]int
 	writers map[time.Time]map[string]bool
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
@@ -204,10 +214,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
 		}
 		left, relayDay, computers := -1, int64(0), 0
+		refund := func() {} // gives back an admitted box PUT that wrote nothing
 		if e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
 			day, writes := admitted.UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
 				f.wrote, f.kept = map[time.Time]int{}, map[time.Time]int{}
+			}
+			if f.refunds == nil {
+				f.refunds = map[time.Time]int{}
 			}
 			past := f.wrote[day] >= writes || f.spent != nil && f.spent(r.URL.Path)
 			if past && (!keptFor(r, raw, body) || f.kept[day] >= 1_000) {
@@ -216,6 +230,18 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				f.wrote[day]++
 				if past {
 					f.kept[day]++
+				}
+				// The day it was admitted on takes it back, kept room too when it was past the
+				// day's writes, while that day is still the relay's and has refunds left (relay
+				// src/purchase.ts, refundWrite). The answer's writes left stay as admitted.
+				refund = func() {
+					if f.refunds[day] < fakeRefunds && clock().UTC().Truncate(24*time.Hour).Equal(day) {
+						f.refunds[day]++
+						f.wrote[day]--
+						if past {
+							f.kept[day]--
+						}
+					}
 				}
 				if f.writers[day] == nil {
 					f.writers[day] = map[string]bool{}
@@ -228,8 +254,12 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				// The box reserves the name only after the admission, so it answers busy, then
 				// not_yours, on a write already charged (relay src/box.ts, reserve).
 				name := strings.TrimPrefix(r.URL.Path, "/v1/box/")
-				if f.refuseAdmitted != nil {
-					e = f.refuseAdmitted(name)
+				// One refused busy goes back; over_quota and not_yours stay charged (relay
+				// src/index.ts, store's refund).
+				if f.refuseAdmitted != nil && e == nil {
+					if e = f.refuseAdmitted(name); e != nil && e.Code == push.CodeBusy {
+						refund()
+					}
 				}
 				if e == nil && f.owners[name] != "" && f.owners[name] != conn {
 					e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
@@ -327,10 +357,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					w.Write([]byte(`{"error": "full", "code": "over_quota"}`))
 					return
 				}
+				// A manifest's seq, or a starter's when it sends one, must pass the one held: a
+				// stale answer names the held one and gives its write back (relay src/box.ts,
+				// reserve; src/index.ts, store).
 				if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
 					if seq <= f.seqs[name] {
+						refund()
 						w.WriteHeader(http.StatusConflict)
-						w.Write([]byte(`{"error": "stale", "code": "stale"}`))
+						fmt.Fprintf(w, `{"error": "stale", "code": "stale", "seq": %d}`, f.seqs[name])
 						return
 					}
 					f.seqs[name] = seq

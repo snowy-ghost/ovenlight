@@ -67,7 +67,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -242,6 +242,9 @@ type sim struct {
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
 	forgot   map[string]bool // the starter names whose holds a lost ledger took with it
+	// gaps are the slots a start read a confirmed revocation for while the relay held another
+	// that landed unsaved over it, until the slot's next landing (see noteGap).
+	gaps map[string]bool
 	// lostSeqs is the seq the relay held for each box object as a ledger lost its word of it:
 	// while the relay holds no later one, a stale refusal under it is the lost ledger's.
 	lostSeqs map[string]int64
@@ -314,6 +317,7 @@ type sim struct {
 	landings     map[string]uint64            // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                         // whether the relay holds an index seq more than a day ahead
 	base         int64                        // the round under way's first seq (see bounded)
+	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
 	slow         time.Duration                // how long each body takes to upload
 	drifted      time.Time                    // when the relay's clock last drifted
@@ -366,7 +370,8 @@ type simPut struct {
 	counts, refused, kept bool
 	sealed                int  // the object's bytes
 	stale                 bool // refused for its seq
-	busy                  bool // answered busy: charged the day's write, landed nothing, said nothing of the day
+	equal                 bool // refused stale for the very seq the relay holds: a resend of one that landed (see send)
+	busy                  bool // answered busy: landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
@@ -385,6 +390,10 @@ type simPut struct {
 	// word is the writes left the connector read as it went while the ledger read more than
 	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day.
 	word int
+	// sum is a revocation's Sum as the ledger takes it, and unsaved whether the save a start
+	// would read lacked send's mark for its slot as it went (see noteGap).
+	sum     string
+	unsaved bool
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -1761,8 +1770,9 @@ func (m *sim) setRelay(mode string) {
 	switch mode {
 	case "busy":
 		// The relay admits a PUT, charging the day's write, before its box answers busy
-		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing, a body's
-		// as a manifest's.
+		// (relay src/index.ts, store), then gives the write back while the day's refunds last,
+		// so a busy PUT lands nothing, a body's as a manifest's, and the connector counts it
+		// in its pace either way (Writes.PaceRefused).
 		m.relay.refuseAdmitted = func(string) *push.Error {
 			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
@@ -1819,8 +1829,10 @@ func (m *sim) restart(lost, crash bool) {
 			read = true
 			json.Unmarshal(data, &saved)
 		}
+		clear(m.gaps) // what the start read decides it again
 		if read {
 			m.restarts[len(m.restarts)-1].resends = m.resent(saved)
+			m.noteGap(saved)
 		}
 		for _, p := range m.phones {
 			p.had = p.had && saved.Slots[slotOf(m.t, p.device)].As != ""
@@ -2234,6 +2246,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			defer m.relay.mu.Unlock()
 			held := m.relay.seqs[name]
 			w.lost = seq <= held && held == m.lostSeqs[name]
+			w.equal = seq == held
 			return seq <= held
 		}
 		job := false // a copy, or a starter with entries
@@ -2244,6 +2257,9 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
+				if revoking(man.Kind) {
+					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
+				}
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
@@ -2272,7 +2288,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
 		}
-		if m.retry = ""; w.stale {
+		// A revocation's or empty starter's resend answered stale at its own seq landed
+		// before, so nothing goes again (see send).
+		if m.retry = ""; w.stale && !(w.equal && revoking(w.kind)) {
 			m.retry = name
 		}
 		// The kept-room oracle's structural half, in every mode, excusing nothing: a copy or a
@@ -2341,7 +2359,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		// an overstated count, after a start from a ledger the simulator's own crash before a
 		// settle or failed save left with more writes left than the relay counts (the redesign
 		// doc's residual for a crash before a settle). A 0 the connector reached by charging
-		// busy answers gets no such pass.
+		// refusals gets no such pass.
 		// A clean start gets no such pass: with one computer and no fault of the simulator's,
 		// a ledger that overstates is the connector's fault.
 		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && w.copy != m.overCopy:
@@ -2358,17 +2376,13 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
 		_, m.unsaved = m.failing["mailbox.json"]
 	}
-	// A busy answer says nothing of the day, and the connector charges it as the write it was.
-	if w.busy && m.reading.ok && m.reading.day.Equal(day) {
-		m.reading.left = max(m.reading.left-1, 0)
-	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
 	// the ledger, each probe whose answer never came, each new proof and each step back
 	// across 00:00 that asks for the day again (see backAcross). That last is the redesign
-	// doc's own allowance, not an excuse: 2026-10-27-mailbox-redesign.md lines 336 ("a step
-	// back across 00:00 asks once for the day before's, and again for the next day's") and
-	// 630-634, the residual "The day's first copy goes alone" (seed 2000317).
+	// doc's own allowance, not an excuse: its Pacing ("a step back across 00:00 asks once
+	// for the day before's, and again for the next day's") and the residual "The day's
+	// first copy goes alone" (seed 2000317).
 	box := m.d.pilot.box
 	box.mu.Lock()
 	sameDay := box.writes.Day == connDay.Unix()/86_400
@@ -2402,7 +2416,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		}
 		// A cut comes at most twice in a row (see cutRow): a rebuild's probe round is 3 PUTs,
 		// so the draw would otherwise cut every start after, the crash on every restart that
-		// 2026-10-27-mailbox-redesign.md line 652 leaves out.
+		// the redesign doc's residuals leave out.
 		if _, failing := m.failing["mailbox.json"]; !failing && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
 		}
@@ -2414,11 +2428,14 @@ func (m *sim) put(name, proof string, object []byte) {
 	m.probeCopy = m.probeCopy && w.slot == ""
 	// Only an answer that says what's left corrects the count, a 200 or a 429 on anything
 	// but a revocation, an off or a removed record, which the connector takes as the day
-	// spent (boxRound.send): a refusal the relay charges says nothing (push.Relay.Put), so a
-	// run of them or of revocations' 429s keeps the count the ledger overstated (the
-	// redesign doc's residual for a crash before a settle).
+	// spent (boxRound.send): any other refusal says nothing (push.Relay.Put), charged or
+	// given back, so a run of them or of revocations' 429s keeps the count the ledger
+	// overstated (the redesign doc's residual for a crash before a settle).
 	if m.overstated && (answered || w.refused && w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved) {
 		m.overstated, m.overCopy = false, w.copy
+	}
+	if w.stored() {
+		delete(m.gaps, w.slot)
 	}
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
@@ -2859,8 +2876,9 @@ func (m *sim) took(now time.Time) map[string]int {
 }
 
 // resent is each slot, with its kind, whose last landing is a revocation the save a start
-// read doesn't hold as that kind revoked: the start sends it again (the redesign doc's
-// failure table, line 376). Any other landing in the slot after it clears it.
+// read doesn't hold as that kind revoked and confirmed, with a Sum: the start sends it again
+// (the redesign doc's failure table), as revoke skips only that. Any other landing in the
+// slot after it clears it.
 func (m *sim) resent(saved mailbox.Record) map[string]string {
 	resends := map[string]string{}
 	for _, w := range m.puts {
@@ -2873,7 +2891,7 @@ func (m *sim) resent(saved mailbox.Record) map[string]string {
 		}
 	}
 	for slot, kind := range resends {
-		if s := saved.Slots[slot]; s.Kind == kind && s.Revoked {
+		if s := saved.Slots[slot]; s.Kind == kind && s.Revoked && s.Sum != "" {
 			delete(resends, slot)
 		}
 	}
@@ -2882,7 +2900,55 @@ func (m *sim) resent(saved mailbox.Record) map[string]string {
 
 // landed is whether the relay stored w and the connector heard so.
 func (w simPut) landed() bool {
-	return w.counts && !w.refused && !w.stale && !w.busy && w.mode != "lose"
+	return w.stored() && w.mode != "lose"
+}
+
+// stored is whether the relay took the write, its answer heard or lost.
+func (w simPut) stored() bool {
+	return w.counts && !w.refused && !w.stale && !w.busy
+}
+
+// manifestSum is a manifest's Sum as the ledger keeps it (boxTarget.sum).
+func manifestSum(man mailbox.Manifest) string {
+	man.Seq, man.Made = 0, time.Time{}
+	data, _ := json.Marshal(man)
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// markSaved is whether the save a start would read holds send's mark of slot for the
+// revocation going under seq.
+func (m *sim) markSaved(slot string, seq int64) bool {
+	data, failing := m.failing["mailbox.json"]
+	if !failing {
+		data, _ = os.ReadFile(filepath.Join(m.d.stateDir, "mailbox.json"))
+	}
+	var saved mailbox.Record
+	json.Unmarshal(data, &saved)
+	s := saved.Slots[slot]
+	return s.Revoked && s.RevSeq == seq
+}
+
+// noteGap notes each slot a start's save holds a confirmed revocation at while the relay
+// holds another, by Sum, that landed with no mark saved, as while mailbox.json can't be
+// saved: the connector takes a want with the saved Sum as confirmed and sends nothing (the
+// redesign doc's failing-save residual). A crash after send's mark was saved is no gap:
+// the start finds the slot in doubt and sends again.
+func (m *sim) noteGap(saved mailbox.Record) {
+	for key, s := range saved.Slots {
+		if s.Sum == "" || !revoking(s.Kind) {
+			continue
+		}
+		for i := len(m.puts) - 1; i >= 0; i-- {
+			if w := m.puts[i]; w.slot == key && w.stored() {
+				if revoking(w.kind) && w.unsaved && w.sum != s.Sum {
+					m.gaps[key] = true
+					m.note("slot %s: the save holds a %s the relay's unsaved %s went over", w.who, s.Kind, w.kind)
+				}
+				break
+			}
+		}
+	}
 }
 
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
@@ -2962,13 +3028,14 @@ func (m *sim) settle() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
+		case m.gaps[slotOf(m.t, p.device)]: // the failing-save residual (see noteGap)
 		case p.gone >= 0 && !p.had:
 		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
 			// A removed record a wake carried before the phone registered again, with no copy
 			// over it since, is the one it holds: nothing new to wake it for.
-			!slices.Contains(m.wakesOf(p.phone, 0), base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))):
+			!slices.ContainsFunc(m.wakesOf(p.phone, 0), func(r string) bool { return m.carries(p, r) }):
 			m.fail("%s's removed record went in no wake", p.dev.DeviceID)
 		case p.gone >= 0:
 		// One holding the app at a name the node has no more reaches it at neither: its slot
@@ -3004,6 +3071,29 @@ func (m *sim) peek(p *simPhone) (mailbox.Manifest, bool) {
 func slotName(dv device) string {
 	raw, _ := base64.StdEncoding.DecodeString(dv.key)
 	return push.BoxManifest + "/" + seal.SlotName(raw)
+}
+
+// carries is whether a wake's record is the one the relay holds at the phone's slot, or
+// that record sealed again with a later made: a revocation the relay answered stale at the
+// seq it went under before had landed then, and its wake carries the resend's made (the
+// redesign doc's step 4).
+func (m *sim) carries(p *simPhone, record string) bool {
+	held := m.relay.object(slotOf(m.t, p.device))
+	if record == base64.StdEncoding.EncodeToString(held) {
+		return true
+	}
+	open := func(sealed []byte) (man mailbox.Manifest, ok bool) {
+		plain, err := seal.OpenManifest(p.priv, sealed)
+		return man, err == nil && json.Unmarshal(plain, &man) == nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(record)
+	got, ok := open(raw)
+	want, opened := open(held)
+	if err != nil || !ok || !opened || got.Made.Before(want.Made) {
+		return false
+	}
+	got.Made = want.Made
+	return reflect.DeepEqual(got, want)
 }
 
 func (m *sim) openAs(p *simPhone, sealed []byte) (mailbox.Manifest, bool) {
@@ -3124,8 +3214,8 @@ func (m *sim) watch() {
 			m.unlearned[w.slot] = w.mode == "lose"
 			delete(m.dropped, w.slot)
 		}
-		// A body the relay charged and refused, over quota while full or busy, takes the pace's
-		// floor as one that went (see boxRound.send), so the pace held nothing (invariant 1).
+		// A body refused over quota while full, or answered busy, takes the pace's floor as one
+		// that went (see boxRound.send), so the pace held nothing (invariant 1).
 		if w.kind == "body" && w.counts && !w.refused && (w.busy || w.mode == "full") {
 			m.landed = true
 		}
@@ -3211,7 +3301,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
+		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
@@ -3481,7 +3571,8 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
-// answer and kept its ledger. A copy in flight across a pace's end is charged, in each
+// answer and kept its ledger. Every write counts, whatever its answer: the connector counts
+// one refused busy or stale in its pace, whether the relay gave it back or not. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
 // start stays in the pace it had reached, so a write in the minutes it repeats counts there,
 // and so does one the connector's reading of the clock already put in the next pace (see
@@ -3584,12 +3675,14 @@ func (m *sim) paced() {
 
 // bounded checks the stale-seq bound as each request comes, under the relay's lock with
 // the request last in its log: the connector's seqs grow at most a day a round, by the one
-// jump a round takes when the relay answers stale (boxRound.jump), so none goes more than a
-// day past its round's first seq, which goes before any stale answer. A minute's slack
-// takes in the round's own seqs after its first, a millisecond apart. It is the accepted
-// bound on a revocation sent under seqs lost ahead, which lands a round later for each day
-// they ran ahead (the redesign doc's step 4, and item 20 of ovenlight-private's
-// docs/plans/2026-11-04-after-1.1.0.md).
+// jump a round takes when the relay answers stale naming no seq in reach (boxRound.jump),
+// or else to the seq a stale box answer named (boxRound.overtake), so none goes more than
+// a day past its round's first seq, which goes before any stale answer, or past the
+// highest seq named since. A minute's slack takes in the round's own seqs after those, a
+// millisecond apart. It is the accepted bound on a revocation sent under seqs lost ahead
+// past the cap, which lands a round later for each day they ran ahead (the redesign doc's
+// step 4). A box PUT whose seq the relay holds one at or past is answered stale naming
+// it, so that one is noted here as it comes.
 func (m *sim) bounded() {
 	c := m.relay.requests[len(m.relay.requests)-1]
 	seq, err := strconv.ParseInt(c.Seq, 10, 64)
@@ -3597,10 +3690,13 @@ func (m *sim) bounded() {
 		return
 	}
 	if m.fresh {
-		m.base, m.fresh = seq, false
+		m.base, m.fresh, m.namedSeq = seq, false, 0
 	}
-	if seq > m.base+(24*time.Hour+time.Minute).Milliseconds() {
+	if seq > max(m.base+(24*time.Hour+time.Minute).Milliseconds(), m.namedSeq+time.Minute.Milliseconds()) {
 		m.fail("%s went under a seq %v past its round's first (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
+	}
+	if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && name != "index" && seq <= m.relay.seqs[name] {
+		m.namedSeq = max(m.namedSeq, m.relay.seqs[name])
 	}
 }
 
@@ -4683,10 +4779,10 @@ func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 }
 
 // A start from a ledger the simulator's own failed save left overstated keeps that word of
-// the day's writes until an answer says what's left (seed 3200340). Writes answered busy are
-// charged and say nothing, so the count stays overstated through a new phone's copy, whose
-// manifest names bodies the relay holds, and through bodies, and each pace while it lasts
-// spends no more than its share of the connector's word. A write that lands ends it.
+// the day's writes until an answer says what's left (seed 3200340). Writes answered busy say
+// nothing, so the count stays overstated through a new phone's copy, whose manifest names
+// bodies the relay holds, and through bodies, and each pace while it lasts spends no more
+// than its share of the connector's word. A write that lands ends it.
 func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -5142,7 +5238,13 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 			}
 			m.setRelay("")
 			m.live(mailboxRetry + time.Minute)
-			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 {
+			offs := m.landedFor(g, mailbox.KindOff, puts)
+			for _, w := range m.puts[puts:] {
+				if w.who == g.dev.DeviceID && w.kind == mailbox.KindOff && w.stale && w.equal {
+					offs = append(offs, w) // it landed while the answers were lost, and the resend says so
+				}
+			}
+			if len(offs) == 0 {
 				t.Fatalf("setup: the keep's off never landed once the relay answered: %v", m.did)
 			}
 			m.tmu.Lock()
@@ -5199,10 +5301,10 @@ func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 
 // Two guests' devices leave the app node's map, so both slots' offs go in one round, each
 // slot marked Revoked first, and the relay goes down at the first PUT, so the other off
-// never goes. The maps hold both devices again, push.json is lost, and once the relay
-// answers both offs go, as the relay may hold either. The map check takes the unsent one
-// for desire's, by the mark the round that never sent it left.
-func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
+// never goes: settle takes its mark back, as the relay can hold only its copy. The maps
+// hold both devices again, push.json is lost, and once the relay answers the unsent off
+// doesn't go: the phone keeps the copy it may hold.
+func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
 	m.relay.mu.Lock()
@@ -5249,8 +5351,8 @@ func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
 	if unsent == nil {
 		t.Fatalf("setup: both offs went before the relay went down: %v", m.did)
 	}
-	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(unsent.device)]; !slot.Revoked || slot.Kind == mailbox.KindOff {
-		t.Fatalf("setup: the unsent off's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
+	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(unsent.device)]; slot.Revoked || slot.Kind != mailbox.KindCopy || slot.Sum == "" {
+		t.Errorf("the unsent off's slot is %+v, want the copy it held, unmarked: %v", slot, m.did)
 	}
 	m.live(25 * time.Minute)
 	m.losePush()
@@ -5260,8 +5362,88 @@ func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
 	puts = len(m.puts)
 	m.setRelay("")
 	m.live(mailboxRetry + time.Minute)
-	if len(m.landedFor(unsent, mailbox.KindOff, puts)) == 0 {
-		t.Fatalf("setup: the unsent off never went once the relay answered: %v", m.did)
+	if slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == unsent.dev.DeviceID && w.kind == mailbox.KindOff }) {
+		t.Errorf("the unsent off went once the relay answered: %v", m.did)
+	}
+}
+
+// noteGap excuses a slot only over a revocation that landed with no mark saved for it, as
+// while mailbox.json can't be saved. One whose mark was saved before its PUT, as a crash
+// before settle leaves it, is never excused, even under a save that holds a confirmed
+// revocation of another Sum there, as a connector that kept the Sum send's mark clears
+// would leave it (the redesign doc's failing-save residual).
+func TestMailboxSimulatorGapOnlyOverAnUnsavedMark(t *testing.T) {
+	for _, unsaved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "mark saved", true: "mailbox.json unsavable"}[unsaved], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			if unsaved {
+				m.disk("mailbox.json")
+			}
+			m.setKeepWarm(keepWarmOff)
+			m.live(mailboxRetry)
+			if kind, off := m.holdsOff(g); !off {
+				t.Fatalf("setup: the guest's slot holds %q, want an off: %v", kind, m.did)
+			}
+			key := slotName(g.device)
+			saved := m.d.pilot.box.ledger.Read()
+			slot := saved.Slots[key]
+			slot.Kind, slot.Sum, slot.Revoked = mailbox.KindRemoved, "a removal confirmed before", true
+			saved.Slots[key] = slot
+			m.noteGap(saved)
+			if m.gaps[key] != unsaved {
+				t.Errorf("the slot is excused %v, want %v: %v", m.gaps[key], unsaved, m.did)
+			}
+		})
+	}
+}
+
+// carries takes a wake's record as the one the relay holds when it is that record or the
+// same one sealed again with a later made, as a revocation the relay answered stale at the
+// seq it went under before carries it: never one made earlier, nor another record.
+func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	held, ok := m.open(g)
+	if !ok || held.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the guest's slot holds %+v: %v", held, m.did)
+	}
+	pub, err := seal.PublicKey(g.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(man mailbox.Manifest) string {
+		plain, err := json.Marshal(man)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := seal.SealManifest(pub, plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(sealed)
+	}
+	later, earlier, other := held, held, held
+	later.Made, earlier.Made, other.Kind = held.Made.Add(time.Minute), held.Made.Add(-time.Minute), mailbox.KindRemoved
+	for _, c := range []struct {
+		name string
+		man  mailbox.Manifest
+		want bool
+	}{{"sealed again", held, true}, {"made later", later, true}, {"made earlier", earlier, false}, {"another record", other, false}} {
+		if got := m.carries(g, record(c.man)); got != c.want {
+			t.Errorf("%s: carries %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

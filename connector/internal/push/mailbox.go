@@ -33,7 +33,8 @@ type Device struct {
 }
 
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
-// BoxStarter (with its expiry). It returns the day's writes the relay says the purchase
+// BoxStarter (with its expiry, and its seq when above 0, which the relay then holds it
+// to as a manifest's: with none it's never stale). It returns the day's writes the relay says the purchase
 // has left, the relay's UTC day it counts them in, as days since 1970, and the purchase's
 // computers that wrote that day, this one included, or -1, 0 and 0 when it doesn't say
 // all three, or says fewer than 0 writes, or 2^31 writes or computers or more.
@@ -44,6 +45,9 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 		header.Set("Ovenlight-Seq", strconv.FormatInt(seq, 10))
 	case BoxStarter:
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
+		if seq > 0 {
+			header.Set("Ovenlight-Seq", strconv.FormatInt(seq, 10))
+		}
 	}
 	reply := struct {
 		Writes    *int   `json:"writes"`

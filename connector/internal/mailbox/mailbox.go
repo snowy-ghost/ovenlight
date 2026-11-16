@@ -65,7 +65,7 @@ const Small = 1 << 10
 
 // Pad is plain, a manifest's JSON that sealed to sealed bytes, with a "pad" field after its
 // last that takes it past Small sealed the same way, so the relay never lets it into that
-// room (2026-10-27-mailbox-redesign.md, Pacing :327-334). The seal's overhead is fixed, so
+// room (the redesign doc's Pacing). The seal's overhead is fixed, so
 // it lands on Small+1, or, when even one byte of padding and the field's own 9 overshoot
 // that, on the fewest bytes past it, Small+10 at most. Plain as it is when it's past Small
 // already.
