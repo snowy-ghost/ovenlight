@@ -67,7 +67,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -242,6 +242,9 @@ type sim struct {
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
 	forgot   map[string]bool // the starter names whose holds a lost ledger took with it
+	// gaps are the slots a start read a confirmed revocation for while the relay held another
+	// that landed unsaved over it, until the slot's next landing (see noteGap).
+	gaps map[string]bool
 	// lostSeqs is the seq the relay held for each box object as a ledger lost its word of it:
 	// while the relay holds no later one, a stale refusal under it is the lost ledger's.
 	lostSeqs map[string]int64
@@ -387,6 +390,10 @@ type simPut struct {
 	// word is the writes left the connector read as it went while the ledger read more than
 	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day.
 	word int
+	// sum is a revocation's Sum as the ledger takes it, and unsaved whether the save a start
+	// would read lacked send's mark for its slot as it went (see noteGap).
+	sum     string
+	unsaved bool
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -1821,8 +1828,10 @@ func (m *sim) restart(lost, crash bool) {
 			read = true
 			json.Unmarshal(data, &saved)
 		}
+		clear(m.gaps) // what the start read decides it again
 		if read {
 			m.restarts[len(m.restarts)-1].resends = m.resent(saved)
+			m.noteGap(saved)
 		}
 		for _, p := range m.phones {
 			p.had = p.had && saved.Slots[slotOf(m.t, p.device)].As != ""
@@ -2247,6 +2256,9 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
+				if revoking(man.Kind) {
+					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
+				}
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
@@ -2420,6 +2432,9 @@ func (m *sim) put(name, proof string, object []byte) {
 	// redesign doc's residual for a crash before a settle).
 	if m.overstated && (answered || w.refused && w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved) {
 		m.overstated, m.overCopy = false, w.copy
+	}
+	if w.stored() {
+		delete(m.gaps, w.slot)
 	}
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
@@ -2884,7 +2899,55 @@ func (m *sim) resent(saved mailbox.Record) map[string]string {
 
 // landed is whether the relay stored w and the connector heard so.
 func (w simPut) landed() bool {
-	return w.counts && !w.refused && !w.stale && !w.busy && w.mode != "lose"
+	return w.stored() && w.mode != "lose"
+}
+
+// stored is whether the relay took the write, its answer heard or lost.
+func (w simPut) stored() bool {
+	return w.counts && !w.refused && !w.stale && !w.busy
+}
+
+// manifestSum is a manifest's Sum as the ledger keeps it (boxTarget.sum).
+func manifestSum(man mailbox.Manifest) string {
+	man.Seq, man.Made = 0, time.Time{}
+	data, _ := json.Marshal(man)
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// markSaved is whether the save a start would read holds send's mark of slot for the
+// revocation going under seq.
+func (m *sim) markSaved(slot string, seq int64) bool {
+	data, failing := m.failing["mailbox.json"]
+	if !failing {
+		data, _ = os.ReadFile(filepath.Join(m.d.stateDir, "mailbox.json"))
+	}
+	var saved mailbox.Record
+	json.Unmarshal(data, &saved)
+	s := saved.Slots[slot]
+	return s.Revoked && s.RevSeq == seq
+}
+
+// noteGap notes each slot a start's save holds a confirmed revocation at while the relay
+// holds another, by Sum, that landed with no mark saved, as while mailbox.json can't be
+// saved: the connector takes a want with the saved Sum as confirmed and sends nothing (the
+// redesign doc's failing-save residual). A crash after send's mark was saved is no gap:
+// the start finds the slot in doubt and sends again.
+func (m *sim) noteGap(saved mailbox.Record) {
+	for key, s := range saved.Slots {
+		if s.Sum == "" || !revoking(s.Kind) {
+			continue
+		}
+		for i := len(m.puts) - 1; i >= 0; i-- {
+			if w := m.puts[i]; w.slot == key && w.stored() {
+				if revoking(w.kind) && w.unsaved && w.sum != s.Sum {
+					m.gaps[key] = true
+					m.note("slot %s: the save holds a %s the relay's unsaved %s went over", w.who, s.Kind, w.kind)
+				}
+				break
+			}
+		}
+	}
 }
 
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
@@ -2964,6 +3027,7 @@ func (m *sim) settle() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
+		case m.gaps[slotOf(m.t, p.device)]: // the failing-save residual (see noteGap)
 		case p.gone >= 0 && !p.had:
 		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
@@ -3213,7 +3277,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
+		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
@@ -5275,6 +5339,43 @@ func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	m.live(mailboxRetry + time.Minute)
 	if slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == unsent.dev.DeviceID && w.kind == mailbox.KindOff }) {
 		t.Errorf("the unsent off went once the relay answered: %v", m.did)
+	}
+}
+
+// noteGap excuses a slot only over a revocation that landed with no mark saved for it, as
+// while mailbox.json can't be saved. One whose mark was saved before its PUT, as a crash
+// before settle leaves it, is never excused, even under a save that holds a confirmed
+// revocation of another Sum there, as a connector that kept the Sum send's mark clears
+// would leave it (the redesign doc's failing-save residual).
+func TestMailboxSimulatorGapOnlyOverAnUnsavedMark(t *testing.T) {
+	for _, unsaved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "mark saved", true: "mailbox.json unsavable"}[unsaved], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			if unsaved {
+				m.disk("mailbox.json")
+			}
+			m.setKeepWarm(keepWarmOff)
+			m.live(mailboxRetry)
+			if kind, off := m.holdsOff(g); !off {
+				t.Fatalf("setup: the guest's slot holds %q, want an off: %v", kind, m.did)
+			}
+			key := slotName(g.device)
+			saved := m.d.pilot.box.ledger.Read()
+			slot := saved.Slots[key]
+			slot.Kind, slot.Sum, slot.Revoked = mailbox.KindRemoved, "a removal confirmed before", true
+			saved.Slots[key] = slot
+			m.noteGap(saved)
+			if m.gaps[key] != unsaved {
+				t.Errorf("the slot is excused %v, want %v: %v", m.gaps[key], unsaved, m.did)
+			}
+		})
 	}
 }
 
