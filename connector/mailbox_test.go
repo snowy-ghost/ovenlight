@@ -14210,3 +14210,154 @@ func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
 		})
 	}
 }
+
+// The seqs lead the clock, as a jump or a seq a stale answer named leaves them. A round's
+// index and both copies' 12-hour refreshes go unchanged under the next three seqs, and the
+// connector crashes before the round settles, starting again from the save before those
+// PUTs. Alex's phone drops its registration, so its slot is sent removed, while the index,
+// whose seq would come back stale, is answered 429, and the first answer to the removal's
+// PUT is lost. The removal still lands: no seq it goes under is one a copy went under to
+// that slot (the redesign doc's step 4).
+func TestMailboxASeqSentUnsavedIsNeverHandedOutAgain(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	box := s.d.pilot.box
+	ahead := s.clock.now().Add(48 * time.Hour).UnixMilli()
+	box.mu.Lock()
+	box.seq = ahead
+	box.mu.Unlock()
+	if err := box.ledger.Edit(func(f *mailbox.Record) { f.Seq = ahead }); err != nil {
+		t.Fatal(err)
+	}
+	crash := u.crashBeforeSettle(u.oslot, false)
+	s.round(mailboxRefresh)
+	copied := u.seq(u.oslot)
+	if u.kind(u.oslot) != mailbox.KindCopy || copied <= ahead {
+		t.Fatalf("setup: Alex's refresh: the relay holds %s at seq %d, the seqs past %d", u.kind(u.oslot), copied, ahead)
+	}
+	crash()
+	s.restart()
+	if saved := s.d.pilot.box.ledger.Read().Seq; saved < copied {
+		t.Errorf("the save the start read holds seqs up to %d, short of the copy's %d", saved, copied)
+	}
+	u.dropReg(ownerID.DeviceID)
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	cut := false
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == u.oslot && !cut {
+			cut = true
+			return errCut
+		}
+		return nil
+	})
+	s.round(time.Minute)
+	first := u.mem(u.oslot).RevSeq
+	s.refuseFor(nil)
+	s.refusePut(nil)
+	s.live(time.Hour)
+	if got := u.kind(u.oslot); got != mailbox.KindRemoved || !cut {
+		t.Errorf("an hour after Alex's phone dropped its registration the relay holds %s at its slot at seq %d (the removal's first seq %d, the copy's %d, cut %v), the ledger %+v", got, u.seq(u.oslot), first, copied, cut, u.mem(u.oslot))
+	}
+}
+
+// A copy the relay answers stale goes again at once under the seq overtake gives it, past
+// the one the relay names. It lands, and the connector crashes before the round settles:
+// the save the start reads holds that seq, so no start hands it out again (the redesign
+// doc's step 4).
+func TestMailboxAnOvertakenCopysSeqIsSavedBeforeItGoes(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	held := s.clock.now().Add(time.Hour).UnixMilli() // a seq the relay holds at Sam's slot, past the connector's
+	s.relay.mu.Lock()
+	s.relay.seqs[u.slot] = held
+	var last []byte
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == u.slot {
+			last, _ = os.ReadFile(path) // as each PUT to the slot goes
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	s.relay.putHook = nil
+	s.relay.mu.Unlock()
+	overtaken := u.seq(u.slot)
+	if u.kind(u.slot) != mailbox.KindCopy || overtaken <= held {
+		t.Fatalf("setup: the relay holds %s at seq %d, not a copy past %d", u.kind(u.slot), overtaken, held)
+	}
+	if err := os.WriteFile(path, last, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	rec := s.d.pilot.box.ledger.Read()
+	mark := rec.Seq
+	for _, slot := range rec.Slots {
+		mark = max(mark, slot.Seq)
+	}
+	if mark < overtaken {
+		t.Errorf("the save the start read holds seqs up to %d, short of the overtaken copy's %d", mark, overtaken)
+	}
+}
+
+// The computer's clock is set back an hour, so the seqs lead it. A start's index lands and
+// the connector crashes before the round settles. At the next start the index is stale, so
+// the seqs jump a day past the saved mark, and the relay lost Sam's manifest, so his
+// unchanged copy goes again and lands, and the connector crashes before settling again.
+// Sam is removed before the next start's first round, whose index is stale twice from the
+// same mark, so the round sends only its revocations, and the first answer to the
+// removal's PUT is lost. The removal still lands: no seq it goes under is the one the copy
+// went under (the redesign doc's step 4).
+func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	booted := s.clock.now().Add(-s.clock.sinceBoot())
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // the relay's clock stays
+	s.relay.mu.Unlock()
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	s.clock.step(-time.Hour)
+	s.restart()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	s.relay.mu.Lock()
+	delete(s.relay.box, u.slot)
+	delete(s.relay.seqs, u.slot)
+	s.relay.mu.Unlock()
+	crash := u.crashBeforeSettle(u.slot, false)
+	s.d.pilot.pokeMailboxSoon("coach") // as a write through the app does: Sam's copy builds again, the same
+	s.round(mailboxAfterWrite)
+	copied := u.seq(u.slot)
+	if u.kind(u.slot) != mailbox.KindCopy {
+		t.Fatalf("setup: the relay holds %s at Sam's slot, not his copy again", u.kind(u.slot))
+	}
+	crash()
+	s.restart()
+	u.removeSam()
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == u.slot {
+			return errCut
+		}
+		return nil
+	})
+	s.round(time.Minute)
+	s.refusePut(nil)
+	first := u.mem(u.slot).RevSeq
+	s.live(time.Hour)
+	if got := u.kind(u.slot); got != mailbox.KindRemoved {
+		t.Errorf("an hour after Sam's removal the relay holds %s at his slot at seq %d (the removal's first seq %d, the copy's %d), the ledger %+v", got, u.seq(u.slot), first, copied, u.mem(u.slot))
+	}
+}
