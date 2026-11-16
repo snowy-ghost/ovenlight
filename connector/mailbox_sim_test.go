@@ -3119,7 +3119,8 @@ func (m *sim) markSaved(slot string, seq int64) bool {
 // redesign doc's failing-save residual). A crash after send's mark was saved is no gap:
 // the start finds the slot in doubt and sends again.
 func (m *sim) noteGap(saved mailbox.Record) {
-	for key, s := range saved.Slots {
+	for _, key := range slices.Sorted(maps.Keys(saved.Slots)) {
+		s := saved.Slots[key]
 		if s.Sum == "" || !revoking(s.Kind) {
 			continue
 		}
@@ -3143,7 +3144,7 @@ const copyMaxAge = 30 * 24 * time.Hour
 // that reaches the app holds its person's copy as the app answers now, each that lost it
 // its removed record, carried by a wake too, and the loop is quiet.
 func (m *sim) settle() {
-	for name := range m.failing {
+	for _, name := range slices.Sorted(maps.Keys(m.failing)) {
 		m.disk(name)
 	}
 	m.setRelay("")
