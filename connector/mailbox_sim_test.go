@@ -67,7 +67,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}, passed: map[string]bool{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -329,7 +329,6 @@ type sim struct {
 	roundSeq     int64                        // the connector's seqs as the round under way began (see bounded)
 	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
-	passed       map[string]bool              // each box object's path and seq the stale-seq bound passed (see bounded)
 	slow         time.Duration                // how long each body takes to upload
 	drifted      time.Time                    // when the relay's clock last drifted
 	slots        map[string]*simSlot          // by slot
@@ -3944,16 +3943,11 @@ func (m *sim) paced() {
 // it, so that one is noted here as it comes.
 //
 // A round's seqs start from the higher of its first seq and the seqs the connector held as
-// it began (the redesign doc's Tests section): a revocation or an empty starter may go
-// first under a seq saved for it in an earlier round, before that round overtook the seqs
-// past it (seed 7001271), and the round's fresh seqs go on from the overtaken ones.
-//
-// A box object sent again under a seq the bound passed at that path grows no seq, whatever
-// record goes under it, so it's excused. A revocation or an empty starter goes again under
-// the seq saved for it while its slot owes the same record (the redesign doc's step 4),
-// which an earlier round may have overtaken a day or more past this round's first (seed
-// 2000104). The excuse goes by path and seq alone, since the request log keeps no box
-// object's bytes and a manifest opens only with its phone's key.
+// it began (the redesign doc's Tests section). A revocation or an empty starter goes under
+// the seq saved for it while its slot owes the same record (the redesign doc's step 4), and
+// the connector's seqs are saved at or past it, so it sits under that start: it may go first
+// under a seq saved before an earlier round overtook the seqs past it (seed 7001271), or
+// again under one an earlier round overtook, behind a lower one (seed 2000104).
 func (m *sim) bounded() {
 	c := m.relay.requests[len(m.relay.requests)-1]
 	seq, err := strconv.ParseInt(c.Seq, 10, 64)
@@ -3963,11 +3957,8 @@ func (m *sim) bounded() {
 	if m.fresh {
 		m.base, m.fresh, m.namedSeq = max(seq, m.roundSeq), false, 0
 	}
-	sent := c.Path + " " + c.Seq
-	if !m.passed[sent] && seq > max(m.base+(24*time.Hour+time.Minute).Milliseconds(), m.namedSeq+time.Minute.Milliseconds()) {
+	if seq > max(m.base+(24*time.Hour+time.Minute).Milliseconds(), m.namedSeq+time.Minute.Milliseconds()) {
 		m.fail("%s went under a seq %v past its round's first (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
-	} else if c.Path != "/v1/box/index" {
-		m.passed[sent] = true
 	}
 	if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && name != "index" && seq <= m.relay.seqs[name] {
 		m.namedSeq = max(m.namedSeq, m.relay.seqs[name])
@@ -4986,8 +4977,8 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 // and the removals of B and of A, a guest invited since whose slot goes first, save seqs
 // drawn from the clock. With every answer lost, B's removal is answered stale naming its
 // copy's seq and goes again past it. The next round sends A's under its saved seq and B's
-// under the overtaken one, more than a day past A's: the stale-seq bound excuses the resend,
-// since it passed that seq as it first went.
+// under the overtaken one, more than a day past A's: the stale-seq bound counts the round
+// from the seqs the connector held as it began, which the overtaken seq sits under.
 func TestMailboxSimulatorRevocationResentUnderAnOvertakenSeq(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -5064,9 +5055,9 @@ func TestMailboxSimulatorRevocationResentUnderAnOvertakenSeq(t *testing.T) {
 // Two guests' removals save their seqs while the relay is down, then the first goes stale
 // on a copy the relay holds more than a day ahead and is overtaken past it, and the relay
 // goes down again before the second's PUT. Once it answers, the next round sends the second
-// first, under the seq it saved, which no request carried before, and a third guest's
-// removal draws a fresh seq past the overtaken one: the stale-seq bound counts that round
-// from the seqs the connector held as it began, not from its first PUT's.
+// first, under the seq it saved, which the relay never took, and a third guest's removal
+// draws a fresh seq past the overtaken one: the stale-seq bound counts that round from the
+// seqs the connector held as it began, not from its first PUT's.
 func TestMailboxSimulatorRemovalSavedBeforeAnOvertake(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -5118,8 +5109,7 @@ func TestMailboxSimulatorRemovalSavedBeforeAnOvertake(t *testing.T) {
 	if revA == 0 || revB == 0 || revB >= held || rec.Rebuilding == nil {
 		t.Fatalf("setup: the removals' saved seqs are A %d and B %d, B's copy %d, rebuilding %v: %v", revA, revB, held, rec.Rebuilding != nil, m.did)
 	}
-	// The relay answers until B's removal lands overtaken, then goes down before A's PUT,
-	// refusing it before the bound sees it.
+	// The relay answers until B's removal lands overtaken, then goes down before A's PUT.
 	down := false
 	m.setRelay("")
 	m.relay.mu.Lock()
@@ -5134,10 +5124,10 @@ func TestMailboxSimulatorRemovalSavedBeforeAnOvertake(t *testing.T) {
 	m.live(mailboxRetry + time.Minute)
 	m.relay.mu.Lock()
 	overtaken := m.relay.seqs[slotB]
-	sentA := m.passed["/v1/box/"+slotA+" "+strconv.FormatInt(revA, 10)]
+	landedA := m.relay.seqs[slotA] >= revA
 	m.relay.mu.Unlock()
-	if !down || overtaken <= held || overtaken < revA+(25*time.Hour).Milliseconds() || sentA || m.d.pilot.box.ledger.Read().Slots[slotA].RevSeq != revA {
-		t.Fatalf("setup: down %v, B's removal landed under %d, want past its copy's %d and more than a day past A's %d, and A's PUT under it reached the relay %v: %v", down, overtaken, held, revA, sentA, m.did)
+	if !down || overtaken <= held || overtaken < revA+(25*time.Hour).Milliseconds() || landedA || m.d.pilot.box.ledger.Read().Slots[slotA].RevSeq != revA {
+		t.Fatalf("setup: down %v, B's removal landed under %d, want past its copy's %d and more than a day past A's %d, and A's landed %v: %v", down, overtaken, held, revA, landedA, m.did)
 	}
 	m.setRelay("")
 	m.drop(c)
