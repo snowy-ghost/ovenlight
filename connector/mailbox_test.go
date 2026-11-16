@@ -11105,15 +11105,16 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 	s.converged()
 }
 
-// The app refuses Sam, and its off to Sam's phone lands with its answer lost or is refused.
-// A crash comes before the copies store saves that it keeps Sam nothing: the member file is
-// unsavable, and in one case each the ledger is put back to the file as it was at the off's
-// PUT, or mailbox.json is unsavable too. After a restart with Sam's phone unregistered (or
-// still registered, in the last case), the relay holds the off a day later. The ledger marks the
-// slot Revoked before the off's PUT, and the index keeps an unnamed slot's manifest, so an
-// off that may have landed stays named.
+// The app refuses Sam, and its off to Sam's phone lands with its answer lost, or is refused
+// with his phone still registered. A crash comes before the copies store saves that it keeps
+// Sam nothing: the member file is unsavable, and in one case each the ledger is put back to
+// the file as it was at the off's PUT, or mailbox.json is unsavable too. After a restart with
+// Sam's phone unregistered (or still registered, in the last case), the relay holds the off a
+// day later. The ledger marks the slot Revoked before the off's PUT, and the index keeps an
+// unnamed slot's manifest, so an off that may have landed stays named. A refused off with the
+// phone unregistered is TestMailboxAnOffTheRelayRefusedLeavesNoMark's.
 func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
-	for _, mode := range []string{"member saved", "member unsavable", "crash before settle", "double failure", "off refused", "off refused, phone registered"} {
+	for _, mode := range []string{"member saved", "member unsavable", "crash before settle", "double failure", "off refused, phone registered"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
@@ -11122,7 +11123,7 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			s.round(0)
 			slot := slotOf(t, tablet.device)
 			sum := sha256.Sum256([]byte(s.d.pilot.box.ledger.Read().Slots[slot].As))
-			refused := strings.HasPrefix(mode, "off refused")
+			refused := mode == "off refused, phone registered"
 			restore, restoreLedger := func() {}, func() {}
 			if mode != "member saved" {
 				restore = s.unsavable(filepath.Join("copies", "coach", "members", hex.EncodeToString(sum[:])+".json"))
@@ -11193,6 +11194,85 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			if got != mailbox.KindOff {
 				after := s.d.pilot.box.ledger.Read().Slots[slot]
 				t.Errorf("a day after the crash, the relay holds %s in Sam's slot; the ledger's slot holds %q, Revoked %v", got, after.Kind, after.Revoked)
+			}
+		})
+	}
+}
+
+// Sam hasn't opened the app in 30 days, so an off goes to his phone's slot. When it lands,
+// Sam opens the app and his copy lands again. When the relay answers it busy, it wrote
+// nothing and still holds Sam's copy, so the slot isn't left marked Revoked, and Sam opens
+// the app while it still answers busy. Either way Sam's registration then goes, and the
+// slot goes unnamed: his phone keeps the copy it holds. In the last case the slot is
+// written while the refused PUT waits, as a revocation landing writes it, and that mark
+// stays.
+func TestMailboxAnOffTheRelayRefusedLeavesNoMark(t *testing.T) {
+	for _, mode := range []string{"off lands", "off refused", "off refused, slot written meanwhile"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			slot := slotOf(t, tablet.device)
+			if got := s.manifest(tablet).Kind; got != mailbox.KindCopy {
+				t.Fatalf("setup: Sam's slot holds %s", got)
+			}
+			refused, meanwhile := mode != "off lands", mode == "off refused, slot written meanwhile"
+			busy := func(on bool) {
+				s.refusePut(nil)
+				if on {
+					s.refusePut(func(name string, _ []byte) *push.Error {
+						if name != slot {
+							return nil
+						}
+						if meanwhile {
+							s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+								written := f.Slots[slot]
+								written.Seq++
+								written.Revoked = true
+								f.Slots[slot] = written
+							})
+						}
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+					})
+				}
+			}
+			busy(refused)
+			st, id := s.d.node("coach").copies, Guest{Person: sam}.UserID()
+			rs, _ := st.Requests(id)
+			st.SetRequests(id, rs, s.clock.now().Add(-31*24*time.Hour))
+			puts := s.putsTo(slot)
+			s.round(mailboxPace)
+			if s.putsTo(slot) == puts {
+				t.Fatal("setup: no off went once Sam hadn't opened the app in 30 days")
+			}
+			got := s.d.pilot.box.ledger.Read().Slots[slot]
+			switch {
+			case meanwhile:
+				if !got.Revoked {
+					t.Errorf("the off the relay refused took back a mark the slot was written with since its PUT: %+v", got)
+				}
+				return
+			case refused && (got.Revoked || s.manifest(tablet).Kind != mailbox.KindCopy):
+				t.Errorf("the off the relay refused busy left the slot %+v, the relay holding %s", got, s.manifest(tablet).Kind)
+			case !refused && s.manifest(tablet).Kind != mailbox.KindOff:
+				t.Fatalf("setup: the off didn't land: %s", s.manifest(tablet).Kind)
+			}
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			s.round(mailboxPace)
+			if !refused && (s.manifest(tablet).Kind != mailbox.KindCopy || s.d.pilot.box.ledger.Read().Slots[slot].Revoked) {
+				t.Fatalf("setup: Sam's copy didn't land again once he opened the app: %s", s.manifest(tablet).Kind)
+			}
+			if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
+				t.Fatal(err)
+			}
+			busy(false)
+			for range 3 {
+				s.round(mailboxPace)
+			}
+			if !s.unnamed(tablet) {
+				t.Errorf("once Sam's registration went, the relay holds %s in his slot and the ledger %+v, not his copy unnamed", s.manifest(tablet).Kind, s.d.pilot.box.ledger.Read().Slots[slot])
 			}
 		})
 	}

@@ -357,6 +357,9 @@ type boxTarget struct {
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
 	landed  bool
+	// unmark is a revocation's slot as send's mark left it, once the relay answered its PUT
+	// that it wrote nothing: settle takes the mark back.
+	unmark *mailbox.Slot
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -1779,13 +1782,14 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	queue := slices.Concat(revocations, placeholders, due)
 	// Each revocation's slot is marked Revoked before its PUT, best effort: a lost answer, or
 	// a crash before the round settles, would otherwise leave a ledger that doesn't know the
-	// relay may hold it.
+	// relay may hold it. marked is each slot the mark changed, as it left it.
+	marked := map[string]mailbox.Slot{}
 	if len(revocations) > 0 {
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
 			for _, t := range revocations {
 				if slot, ok := f.Slots[t.key]; ok && !slot.Revoked {
 					slot.Revoked = true
-					f.Slots[t.key] = slot
+					f.Slots[t.key], marked[t.key] = slot, slot
 				}
 			}
 		}); err != nil {
@@ -1881,6 +1885,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if t.revocation() || t.placeholder() {
 			lost[t.key] = true // the relay may hold it
+		}
+		if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
+			if slot, ok := marked[t.key]; ok {
+				t.unmark = &slot
+			}
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
 		// object alone, where any other 5xx is the relay's own failure.
@@ -2328,6 +2337,15 @@ func (r *boxRound) settle(lost map[string]bool) {
 						rb.Bodies[r.rec.Bodies[h].Name] = true
 					}
 				}
+			}
+		}
+		// A revocation the relay answered it wrote nothing for leaves the relay holding what
+		// it held (the redesign doc's step 6), so send's mark goes back, unless the slot
+		// changed since. A PUT with no answer, or a crash before this, leaves it marked.
+		for _, t := range r.targets {
+			if slot := f.Slots[t.key]; t.unmark != nil && reflect.DeepEqual(slot, *t.unmark) {
+				slot.Revoked = false
+				f.Slots[t.key] = slot
 			}
 		}
 		for key, w := range r.want {

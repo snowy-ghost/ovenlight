@@ -4819,12 +4819,12 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 	}
 }
 
-// A guest's device leaves the app node's map, so its slot's off goes, and the relay
-// answers busy: the slot is marked Revoked all the same. The map holds the device again
+// A guest's device leaves the app node's map, so its slot's off goes, and the relay stores
+// it but its answer is lost: the slot stays marked Revoked. The map holds the device again
 // and push.json is lost, so the connector holds no registration of the phone, and the off
 // goes again once the relay answers, as the relay may hold it. The map check takes that
-// off for desire's, by the mark the refused round left.
-func TestMailboxSimulatorOffRefusedGoesAgainUnregistered(t *testing.T) {
+// off for desire's, by the mark the round with no answer left.
+func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
 	m.relay.mu.Lock()
@@ -4837,7 +4837,7 @@ func TestMailboxSimulatorOffRefusedGoesAgainUnregistered(t *testing.T) {
 	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
 		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
 	}
-	m.setRelay("busy")
+	m.setRelay("lose")
 	puts := len(m.puts)
 	m.tmu.Lock()
 	m.hidden[g.dev.DeviceID] = m.clock.now().Add(20 * time.Minute)
