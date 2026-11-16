@@ -9626,6 +9626,45 @@ func TestMailboxBudgetFloorGoesToAGuestsPhoneBeforeAStarter(t *testing.T) {
 	}
 }
 
+// On a short day with no guest's copy due, the floor goes round the invites' starters in
+// the order they waited: a starter named since ranks from its first copy written ahead, and
+// waits behind the starters whose last copies went before it.
+func TestMailboxBudgetFloorPutsANewStarterBehindTheWaitingOnes(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	starters := []*starter{s.invite("coach", "Lee"), s.invite("coach", "Max")}
+	pace := func() []string {
+		s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		puts := map[*starter]int{}
+		for _, st := range starters {
+			puts[st] = s.putsTo(st.object)
+		}
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		var went []string
+		for _, st := range starters {
+			if s.putsTo(st.object) > puts[st] {
+				went = append(went, st.name)
+			}
+		}
+		return went
+	}
+	var before []string
+	for range 4 {
+		before = append(before, pace()...)
+	}
+	if len(before) != 4 || before[2] == before[3] {
+		t.Fatalf("setup: the starters' floor went to %v over four paces, want Lee's and Max's in turn", before)
+	}
+	starters = append(starters, s.invite("coach", "Kim"))
+	var went []string
+	for range 3 {
+		went = append(went, pace()...)
+	}
+	if want := []string{before[2], before[3], "Kim"}; !slices.Equal(went, want) {
+		t.Errorf("the starters' floor after Kim's invite went to %v, want %v: the longest waiting first", went, want)
+	}
+}
+
 // On a short day the guests' floor goes round them in the order their copies went, whatever
 // the computer's clock does: one held back for the budget keeps its place, though each pace
 // writes it ahead, and after the clock is set back two hours, and the connector starts
