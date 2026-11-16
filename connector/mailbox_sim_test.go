@@ -383,11 +383,9 @@ type simPut struct {
 	// reading is the connector's reading of the relay's clock as the write went, zero for a
 	// revocation's and before any answer since a start (see sim.connectorReading).
 	reading time.Time
-	// overstated is whether it went while the ledger read more writes left than the relay
-	// counts (see sim.overstated), and word the writes left the connector read then, -1 for
-	// no word of the day.
-	overstated bool
-	word       int
+	// word is the writes left the connector read as it went while the ledger read more than
+	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day.
+	word int
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -2218,8 +2216,8 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
-	w.overstated, w.word = m.overstated, -1
-	if m.reading.ok && m.reading.day.Equal(day) {
+	w.word = -1
+	if m.overstated && m.reading.ok && m.reading.day.Equal(day) {
 		w.word = m.reading.left
 	}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
@@ -3502,8 +3500,8 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // reading another computer already spent, the one overdraw the largest copy allows (the
 // redesign doc's pace rules). A pace that copies while the ledger overstates the day's
 // writes left after the simulator's own fault takes its share of the connector's word as
-// its first copy went, as budget does, and is left out only with no word to take (the
-// redesign doc's residual for a crash before a settle, :648).
+// its first copy went, as budget does (the redesign doc's residual for a crash before a
+// settle).
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
@@ -3511,7 +3509,6 @@ func (m *sim) paced() {
 		skip                      bool
 		of                        map[int]int // each copy's writes in the pace
 		probe                     int         // the pace's first probe copy, or -1
-		word                      int         // the connector's word as its first copy went while the ledger overstated, or -1
 	}
 	guests := map[int]bool{}
 	for _, w := range m.puts {
@@ -3550,7 +3547,7 @@ func (m *sim) paced() {
 		reached = at
 		s := stats[at]
 		if s == nil {
-			s = &stat{left: w.left, of: map[int]int{}, probe: -1, word: -1}
+			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
 			stats[at], order = s, append(order, at)
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
@@ -3567,8 +3564,8 @@ func (m *sim) paced() {
 				continue
 			}
 		}
-		if s.writes == 0 && w.overstated {
-			s.word, s.skip = w.word, s.skip || w.word < 0
+		if s.writes == 0 && w.word >= 0 {
+			s.left = w.word
 		}
 		s.writes++
 		s.of[w.copy]++
@@ -3587,11 +3584,7 @@ func (m *sim) paced() {
 		}
 	}
 	for _, at := range order {
-		s := stats[at]
-		if s.word >= 0 {
-			s.left = s.word
-		}
-		if !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
+		if s := stats[at]; !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
 			m.fail("pace %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
 				paceName(at), s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
 		}
@@ -4731,7 +4724,7 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	m.write("coach")
 	m.live(30 * time.Minute)
 	m.mu.Lock()
-	busy := slices.ContainsFunc(m.puts, func(w simPut) bool { return w.busy && w.overstated && w.slot == "" })
+	busy := slices.ContainsFunc(m.puts, func(w simPut) bool { return w.busy && w.word >= 0 && w.slot == "" })
 	m.mu.Unlock()
 	if !busy {
 		t.Fatalf("setup: no body went busy while the ledger overstated: %v", m.did)
