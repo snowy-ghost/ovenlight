@@ -3034,7 +3034,7 @@ func (m *sim) settle() {
 		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
 			// A removed record a wake carried before the phone registered again, with no copy
 			// over it since, is the one it holds: nothing new to wake it for.
-			!slices.Contains(m.wakesOf(p.phone, 0), base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))):
+			!slices.ContainsFunc(m.wakesOf(p.phone, 0), func(r string) bool { return m.carries(p, r) }):
 			m.fail("%s's removed record went in no wake", p.dev.DeviceID)
 		case p.gone >= 0:
 		// One holding the app at a name the node has no more reaches it at neither: its slot
@@ -3070,6 +3070,29 @@ func (m *sim) peek(p *simPhone) (mailbox.Manifest, bool) {
 func slotName(dv device) string {
 	raw, _ := base64.StdEncoding.DecodeString(dv.key)
 	return push.BoxManifest + "/" + seal.SlotName(raw)
+}
+
+// carries is whether a wake's record is the one the relay holds at the phone's slot, or
+// that record sealed again with a later made: a revocation the relay answered stale at the
+// seq it went under before had landed then, and its wake carries the resend's made (the
+// redesign doc's step 4).
+func (m *sim) carries(p *simPhone, record string) bool {
+	held := m.relay.object(slotOf(m.t, p.device))
+	if record == base64.StdEncoding.EncodeToString(held) {
+		return true
+	}
+	open := func(sealed []byte) (man mailbox.Manifest, ok bool) {
+		plain, err := seal.OpenManifest(p.priv, sealed)
+		return man, err == nil && json.Unmarshal(plain, &man) == nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(record)
+	got, ok := open(raw)
+	want, opened := open(held)
+	if err != nil || !ok || !opened || got.Made.Before(want.Made) {
+		return false
+	}
+	got.Made = want.Made
+	return reflect.DeepEqual(got, want)
 }
 
 func (m *sim) openAs(p *simPhone, sealed []byte) (mailbox.Manifest, bool) {
@@ -5378,6 +5401,49 @@ func TestMailboxSimulatorGapOnlyOverAnUnsavedMark(t *testing.T) {
 				t.Errorf("the slot is excused %v, want %v: %v", m.gaps[key], unsaved, m.did)
 			}
 		})
+	}
+}
+
+// carries takes a wake's record as the one the relay holds when it is that record or the
+// same one sealed again with a later made, as a revocation the relay answered stale at the
+// seq it went under before carries it: never one made earlier, nor another record.
+func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	held, ok := m.open(g)
+	if !ok || held.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the guest's slot holds %+v: %v", held, m.did)
+	}
+	pub, err := seal.PublicKey(g.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(man mailbox.Manifest) string {
+		plain, err := json.Marshal(man)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := seal.SealManifest(pub, plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(sealed)
+	}
+	later, earlier, other := held, held, held
+	later.Made, earlier.Made, other.Kind = held.Made.Add(time.Minute), held.Made.Add(-time.Minute), mailbox.KindRemoved
+	for _, c := range []struct {
+		name string
+		man  mailbox.Manifest
+		want bool
+	}{{"sealed again", held, true}, {"made later", later, true}, {"made earlier", earlier, false}, {"another record", other, false}} {
+		if got := m.carries(g, record(c.man)); got != c.want {
+			t.Errorf("%s: carries %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
