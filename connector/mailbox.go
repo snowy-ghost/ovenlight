@@ -1493,10 +1493,11 @@ func (r *boxRound) writeAhead() {
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
 			if slot.Sent.IsZero() || kept {
-				// So a slot never confirmed still ages out (see plan), and ranks from its first
-				// copy: a turn it has stays, so a copy held back keeps its place.
-				slot.Sent, slot.Turn = r.now, cmp.Or(slot.Turn, r.turn)
+				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
+			// A slot with no turn, as a starter's reserved name has, ranks from its first copy
+			// written ahead. A turn it has stays, so a copy held back keeps its place.
+			slot.Turn = cmp.Or(slot.Turn, r.turn)
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq, t.added, t.unsent = slot.Seq, nil, nil
 			slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool {
@@ -1752,10 +1753,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// copy, the longest waiting first, so a short budget goes round them: a slot's last
 	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
 	// copy last tried for its phone (see pace and charge), none since the start the longest
-	// wait: both by turn (see take), whatever the clocks did. A slot's Turn may be only its
-	// first write-ahead's then. Of two with the same last copy, one the relay holds no copy
-	// of goes first. Then what uploads the fewest bytes: with the box full, a smaller body
-	// may still fit where a larger one didn't, and what uploads none surely does.
+	// wait: both by turn (see take), whatever the clocks did. A slot none of whose copies
+	// was confirmed ranks by its first write-ahead's. Of two with the same last copy, one
+	// the relay holds no copy of goes first. Then what uploads the fewest bytes: with the box
+	// full, a smaller body may still fit where a larger one didn't, and what uploads none
+	// surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {

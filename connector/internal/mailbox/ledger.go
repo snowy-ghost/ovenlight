@@ -113,8 +113,8 @@ type Slot struct {
 	Sent time.Time `json:"sent,omitzero"`
 	// Turn orders slots by their last copy: the connector's count of rounds and tries as it
 	// went, which no clock moves, zero for none. Sent ages a slot and Turn orders it, and
-	// neither does the other's job. Turn is set where Sent is, but a write-ahead keeps a
-	// Turn the slot has.
+	// neither does the other's job. A landing sets it to its round's turn, and a
+	// write-ahead gives a slot with none its round's.
 	Turn int64 `json:"turn,omitempty"`
 	// Bodies are every body the relay may hold for the slot: those a manifest it may hold
 	// there names (the confirmed one's, and those written ahead since until a manifest
