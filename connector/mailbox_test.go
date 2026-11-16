@@ -13999,10 +13999,10 @@ func TestMailboxAnUnsavedRevocationGap(t *testing.T) {
 }
 
 // An off goes with Keep Warm owner-only and lands at the first seq, but its answer is lost,
-// or it's answered busy after the relay stored it. Keep Warm returns to everyone before the
-// copies store's sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another
-// record: a copy written ahead whose PUT never reaches the relay, or, once his tablet
-// unregisters, no Kind. The off wanted again at T2 must be made past that copy, so it goes
+// or it lands on its resend after a busy while its mark can't be saved, and the connector
+// restarts from the save before it. Keep Warm returns to everyone before the copies store's
+// sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another record: a copy
+// written ahead whose PUT never reaches the relay, or, once his tablet unregisters, no Kind. The off wanted again at T2 must be made past that copy, so it goes
 // under a new seq, never read as landed from the first's. (Swept, the copies store keeps
 // Sam no copy, so the off in doubt goes again first, and lands.)
 func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
@@ -14012,22 +14012,39 @@ func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 			s := u.s
 			unnamed := through == "unnamed"
 			u.keepWarmUnswept(keepWarmOwner)
-			s.relay.mu.Lock()
 			if unnamed {
-				s.relay.storeThen = func(name string) *push.Error {
+				// The off is answered busy before any put, so settle puts its mark back and keeps
+				// its seq for the resend, which lands while mailbox.json can't be saved. The
+				// connector restarts from the save before it: the slot unrevoked, at the seq the
+				// relay holds the off under.
+				s.relay.mu.Lock()
+				s.relay.refuseAdmitted = func(name string) *push.Error {
 					if name == u.slot {
 						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 					}
 					return nil
 				}
+				s.relay.mu.Unlock()
+				s.round(mailboxPace)
+				s.relay.mu.Lock()
+				s.relay.refuseAdmitted = nil
+				s.relay.mu.Unlock()
+				if got := u.disk(u.slot); u.kind(u.slot) != mailbox.KindCopy || got.Revoked || got.RevSeq == 0 {
+					t.Fatalf("setup: after the busy off the relay holds %s, the save %+v", u.kind(u.slot), got)
+				}
+				back := s.unsavable("mailbox.json")
+				s.live(mailboxPace)
+				back()
+				s.restart()
 			} else {
+				s.relay.mu.Lock()
 				s.relay.lose = true
+				s.relay.mu.Unlock()
+				s.round(mailboxPace)
+				s.relay.mu.Lock()
+				s.relay.lose = false
+				s.relay.mu.Unlock()
 			}
-			s.relay.mu.Unlock()
-			s.round(mailboxPace)
-			s.relay.mu.Lock()
-			s.relay.lose, s.relay.storeThen = false, nil
-			s.relay.mu.Unlock()
 			first := u.seq(u.slot)
 			if got := u.mem(u.slot); u.kind(u.slot) != mailbox.KindOff || got.RevSeq != first || got.Kind != mailbox.KindCopy || got.Revoked == unnamed {
 				t.Fatalf("setup: the relay holds %s at seq %d, the ledger %+v", u.kind(u.slot), first, got)
