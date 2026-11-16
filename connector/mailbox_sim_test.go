@@ -3738,12 +3738,12 @@ func (m *sim) converge(ran time.Duration) {
 
 // ordered checks that guests' copies land in a round in send's order, the longest waiting
 // first (invariant 3 within a round). A slot the relay held anything at as its copy came
-// goes by its Sent, the round its last landing went in: rounds go by the indexes put before
+// goes by its Turn, the round its last landing went in: rounds go by the indexes put before
 // each PUT, as each round's index goes before its copies, so that order is read by event
 // order and never by a clock, and weighs only an earlier landing the connector learned
 // since the ledger started over. One the relay held nothing at goes by its phone's last
-// copy tried since the connector started, in real time (see put), none the longest wait (the redesign doc's rule 6). It weighs
-// only guests' phones the simulator follows.
+// copy tried since the connector started, in real time (see put), none the longest wait
+// (the redesign doc's rule 6). It weighs only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
 	m.lasts[w.slot] = simLast{round: w.round}
@@ -3756,7 +3756,7 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	if p := m.prevGuest; p != nil && p.round == w.round && p.prev.after(last) {
 		m.fail("pace %s, slot %s: its copy landed after %s's in the round, though its own last landed rounds before that one's (invariant 3)", paceName(now), w.who, p.who)
 	}
-	// A landing the connector never learned leaves its slot's Sent older than last says, so
+	// A landing the connector never learned leaves its slot's Turn older than last says, so
 	// it may go ahead of the one after it: it is no one to compare the next with.
 	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
 		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
