@@ -65,9 +65,9 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -178,6 +178,7 @@ type sim struct {
 	srng    *rand.Rand           // and the start page each phone opens the app at (see register)
 	brng    *rand.Rand           // and a restore from a backup (see restoreRemoved)
 	crng    *rand.Rand           // and the app node's map (see unmap, glitch and gap)
+	drng    *rand.Rand           // and the whole state folder restored (see restoreFolder)
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -223,6 +224,13 @@ type sim struct {
 	// marked is the slots the ledger held Revoked or an off at as desire last read it, before
 	// a round's mark (see noteMarks), under tmu.
 	marked map[string]bool
+	// restored is the phones of the guest a whole-folder restore brought back, until each
+	// took its revocation (see restoreFolder).
+	restored *simRestored
+	// unbacked is the bodies the relay held as a whole-folder restore put mailbox.json back
+	// that the restored ledger doesn't name, until one is put again, and redropped those of
+	// them an index dropped while a phone's copy still named them (see gate). Under relay.mu.
+	unbacked, redropped map[string]bool
 	// moved is the people a move took a phone from or to (see move), whose phones take offs
 	// mapChecks can't tell from a false one.
 	moved  map[string]bool
@@ -469,6 +477,9 @@ type simPhone struct {
 	// two sweeps, so no copy or notification goes to it from gone on, and an off is as
 	// good as its removed record.
 	cut bool
+	// restored is whether a whole-folder restore made its person a guest again, on a device
+	// the tailnet deleted with their removal (see restoreFolder).
+	restored bool
 	// host is the name the phone holds the app at: the node's as it registered, which no
 	// phone ever changes.
 	host string
@@ -525,6 +536,9 @@ func (m *sim) step() {
 	m.tapRoot()
 	if m.brng.IntN(20) == 0 {
 		m.restoreRemoved()
+	}
+	if m.drng.IntN(20) == 0 {
+		m.restoreFolder()
 	}
 	if m.crng.IntN(20) == 0 {
 		m.unmap()
@@ -1362,16 +1376,147 @@ func (m *sim) remove() {
 // taken just before person's removal holds them.
 type simBackup struct {
 	dir, person string
+	names       map[string]string // each phone's name by device as the backup was taken
 }
 
 func (m *sim) backUp(person string) {
 	dir := m.t.TempDir()
-	for _, f := range []string{sharingFileName, "push.json", filepath.Join("copies", "coach")} {
+	for _, f := range []string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")} {
 		if _, err := os.Stat(filepath.Join(m.d.stateDir, f)); err == nil {
 			copyTree(m.t, filepath.Join(m.d.stateDir, f), filepath.Join(dir, f))
 		}
 	}
-	m.backup = &simBackup{dir, person}
+	names := map[string]string{}
+	for _, p := range m.phones {
+		names[p.dev.DeviceID] = p.name
+	}
+	m.backup = &simBackup{dir, person, names}
+}
+
+// simRestored is a whole-folder restore's guest brought back (see restoreFolder).
+type simRestored struct {
+	phones     []*simPhone
+	puts, from int // the PUTs and relay requests before it
+	last       int // the relay requests before the last round it answered since
+}
+
+// restoreFolder has the owner restore the whole state folder, sharing.json, push.json, the
+// app's copies and mailbox.json, from the backup taken just before the last removal, once
+// that removal's record landed at each phone it reached, and start the connector again.
+// Only a backup that nothing but the removal changed sharing.json since is restored, as
+// the simulator follows no guest a restore forgets. The removed guest is one again, on a
+// device the tailnet deleted, so the app node's map lacks it, and the restored ledger
+// names their slots as holding copies: each of their phones is owed an off or a removed
+// record with its wake within two sweeps and mailboxRetry (see answered). The
+// registry and the ledger go back too: every phone registers again at its next start, as
+// after losePush, and the ledger starts behind what landed (see oldSave).
+//
+// It can't reach a guest removed before the backup who was invited again on the same
+// phone after it and took a copy, so the restored ledger says removed
+// while the relay holds that copy: the simulator never invites a device again, and a claim
+// since the backup leaves the folder unrestored.
+func (m *sim) restoreFolder() {
+	b := m.backup
+	if b == nil || len(m.failing) > 0 {
+		return
+	}
+	var phones []*simPhone
+	for _, p := range m.phones {
+		if p.person != b.person {
+			continue
+		}
+		if man, ok := m.peek(p); p.gone < 0 || p.had && (!ok || man.Kind != mailbox.KindRemoved) {
+			return
+		}
+		phones = append(phones, p)
+	}
+	for _, f := range []string{sharingFileName, "push.json", "mailbox.json"} {
+		if info, err := os.Stat(filepath.Join(b.dir, f)); err == nil && info.IsDir() {
+			return // it couldn't be saved as the backup was taken (see unsave)
+		}
+	}
+	was, err := loadSharingState(filepath.Join(b.dir, sharingFileName))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.d.sh.mu.Lock()
+	now := m.d.sh.st
+	m.d.sh.mu.Unlock()
+	if len(was.Guests) != len(now.Guests) || len(was.Invites) != len(now.Invites) {
+		return
+	}
+	for i, g := range now.Guests {
+		w := was.Guests[i]
+		if w.DeviceID != g.DeviceID || w.Person != g.Person || w.DeviceGone != g.DeviceGone || len(w.MovedFrom) != len(g.MovedFrom) ||
+			(w.RemovedAt == nil) != (g.RemovedAt == nil || g.Person == b.person) {
+			return
+		}
+	}
+	for i, inv := range now.Invites {
+		if w := was.Invites[i]; w.ID != inv.ID || w.State != inv.State || w.KeyID != inv.KeyID || w.Joined != inv.Joined {
+			return
+		}
+	}
+	m.backup = nil
+	m.note("restore the state folder from before %s's removal", b.person)
+	// It undoes a rename made since the backup, so each phone expects the name it had as the backup was taken.
+	for _, p := range m.phones {
+		if name, ok := b.names[p.dev.DeviceID]; ok {
+			p.name = name
+		}
+	}
+	m.d.node("coach").copies.Flush()
+	for _, f := range []string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")} {
+		os.RemoveAll(filepath.Join(m.d.stateDir, f))
+		if _, err := os.Stat(filepath.Join(b.dir, f)); err == nil {
+			copyTree(m.t, filepath.Join(b.dir, f), filepath.Join(m.d.stateDir, f))
+		}
+	}
+	// The restored ledger predates the bodies that landed since the backup, so its first
+	// index drops those the relay still holds, and the copies that name them go again.
+	var rec mailbox.Record
+	if data, err := os.ReadFile(filepath.Join(m.d.stateDir, "mailbox.json")); err == nil {
+		json.Unmarshal(data, &rec)
+	}
+	backed := map[string]bool{}
+	for _, c := range rec.Bodies {
+		backed[push.BoxBody+"/"+c.Name] = true
+	}
+	m.relay.mu.Lock()
+	m.unbacked = map[string]bool{}
+	for name := range m.relay.box {
+		if strings.HasPrefix(name, push.BoxBody+"/") && !backed[name] {
+			m.unbacked[name] = true
+		}
+	}
+	m.relay.mu.Unlock()
+	// The connector starts again from what the folder holds now.
+	st, err := loadSharingState(filepath.Join(m.d.stateDir, sharingFileName))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	reg, err := push.OpenRegistry(filepath.Join(m.d.stateDir, "push.json"))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.d.sh.mu.Lock()
+	m.d.sh.st = st
+	m.d.sh.mu.Unlock()
+	m.d.pilot.reg = reg
+	m.tmu.Lock()
+	for _, p := range phones {
+		p.restored = true // the app node's map lacks it again from here (see mapRead)
+	}
+	m.tmu.Unlock()
+	m.revived[b.person], m.oldSave = true, true
+	m.restart(false, true)
+	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
+	m.restored.last = m.restored.from
+	for _, p := range m.phones {
+		if p.gone < 0 {
+			m.again = append(m.again, simAgain{p, m.steps + 1 + m.drng.IntN(15)})
+		}
+	}
 }
 
 // restoreRemoved has the owner restore the state folder from the backup taken just before
@@ -1650,7 +1795,7 @@ func (m *sim) mapRead() {
 		dev := p.dev.DeviceID
 		first, seen := m.lack[dev]
 		switch {
-		case p.person == "" || p.gone >= 0 && !p.cut:
+		case p.person == "" || p.gone >= 0 && !p.cut && !p.restored:
 		case m.mapped(dev):
 			if _, ok := m.absentFrom[dev]; ok {
 				m.heldAgain[dev] = m.indexes()
@@ -2182,6 +2327,9 @@ const simEmpty = "empty starter"
 func (m *sim) put(name, proof string, object []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.relay.mu.Lock()
+	delete(m.unbacked, name) // written ahead, so the ledger names it now
+	m.relay.mu.Unlock()
 	// The connector stops between the probe's answer and the round's settle: what the
 	// round saves from here on is lost.
 	if m.crash == 1 && m.probing && m.heard {
@@ -2533,7 +2681,7 @@ func (m *sim) scan() {
 			forgiven := m.leftInDoubt(p, object) || m.bodiless[sha256.Sum256(object)]
 			m.relay.mu.Unlock()
 			for _, e := range man.Entries {
-				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil && !forgiven {
+				if name := push.BoxBody + "/" + e.Chunk; m.relay.object(name) == nil && !forgiven && !m.isRedropped(name) {
 					m.fail("%s's copy names body %s, which the relay doesn't hold", p.dev.DeviceID, e.Path)
 				}
 			}
@@ -2597,7 +2745,43 @@ func (m *sim) answered(from int) {
 			}
 		}
 	}
+	m.restoredOwed(from)
 	m.checkHeld(from)
+}
+
+// restoredOwed checks what a whole-folder restore owes (see restoreFolder): a
+// phone whose device a sweep since the start found absent before the last round the relay
+// answered took an off or removed record by the end of the round whose requests began at
+// from, and a wake with it, unless its write waits to go again. That round may be the
+// second since the sweep, as one planned before it goes without.
+func (m *sim) restoredOwed(from int) {
+	r := m.restored
+	if r == nil {
+		return
+	}
+	slot := func(p *simPhone, landed bool) int {
+		return slices.IndexFunc(m.puts[r.puts:], func(w simPut) bool {
+			return w.slot == slotName(p.device) && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved) &&
+				(!landed || w.mode == "" && !w.stale)
+		})
+	}
+	r.phones = slices.DeleteFunc(r.phones, func(p *simPhone) bool {
+		by, _ := m.absentAt(p, r.last)
+		switch i := slot(p, true); {
+		case !p.had:
+			return true
+		case i >= 0:
+			if !slices.ContainsFunc(m.wakesOf(p.phone, r.from), func(rec string) bool { return rec != "" }) {
+				m.fail("after a round the relay answered, %s's %s since the restore went in no wake (restore)", p.dev.DeviceID, m.puts[r.puts+i].kind)
+			}
+			return true
+		case by && slot(p, false) < 0:
+			m.fail("after a round the relay answered, %s's device was absent since the restore, but no off or removed record went to its slot (restore)", p.dev.DeviceID)
+			return true
+		}
+		return false
+	})
+	r.last = from
 }
 
 // offLate is whether p lost the app as unmap's device but no sweep since the start found it
@@ -3405,9 +3589,38 @@ func (m *sim) indexAhead() bool {
 	return m.relay.indexed[conn] > reach
 }
 
+// isRedropped is whether name is a body an index dropped after a whole-folder restore,
+// while a phone's copy named it, that the relay hasn't held since (see gate).
+func (m *sim) isRedropped(name string) bool {
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	return m.redropped[name] && m.relay.box[name] == nil
+}
+
+// redroppedIn is the path of the first body in man that isRedropped, "" for none.
+func (m *sim) redroppedIn(man mailbox.Manifest) string {
+	for _, e := range man.Entries {
+		if m.isRedropped(push.BoxBody + "/" + e.Chunk) {
+			return e.Path
+		}
+	}
+	return ""
+}
+
+// ledgerNames is whether the connector's ledger names the body object name.
+func (m *sim) ledgerNames(name string) bool {
+	for _, c := range m.d.pilot.box.ledger.Read().Bodies {
+		if push.BoxBody+"/"+c.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // converge checks convergence (invariant 8) after each minute of the loop: once saves work
 // and the relay answers, within an hour every phone that reaches the app holds its
-// person's current copy, and every lost phone holds its record. It goes by the time the
+// person's current copy, with every body it names (a whole-folder restore's index may drop
+// one, see gate), and every lost phone holds its record. It goes by the time the
 // loop ran on the simulator's clock and by what the relay holds, never by what the
 // connector schedules, so one that runs no round fails it too. A phone's hour starts over
 // when what it is owed changes, as with a write or a move. A copy waits out what the
@@ -3439,7 +3652,12 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = "off"
 			}
 		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
-			if !m.currentIn(p, man, ok, m.relay.object(slot)) {
+			// A copy whose body a restore's index dropped is owed again from then, whatever the
+			// app writes since: its build changed since the restored ledger's, or lost marks it.
+			if path := m.redroppedIn(man); path != "" {
+				copies = append(copies, p)
+				owes[p] = fmt.Sprintf("its copy again, whose body for %s an index dropped after a whole-folder restore", path)
+			} else if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
 			}
@@ -3744,10 +3962,19 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				continue
 			}
 			for _, e := range man.Entries {
-				if name := push.BoxBody + "/" + e.Chunk; f.box[name] != nil && !listed[name] {
-					m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
-					return nil
+				name := push.BoxBody + "/" + e.Chunk
+				if f.box[name] == nil || listed[name] {
+					continue
 				}
+				// A body the whole-folder restore's ledger never knew may go while a phone's copy
+				// names it: that copy goes again with it, within convergence's hour for a phone the
+				// simulator follows (see converge). A replaced phone's old slot nobody reads.
+				if m.unbacked[name] && !m.ledgerNames(name) {
+					m.redropped[name] = true
+					continue
+				}
+				m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
+				return nil
 			}
 		}
 		// The record invariant: an index never drops a revocation record its phone is still
