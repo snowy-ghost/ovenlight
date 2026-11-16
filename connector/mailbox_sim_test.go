@@ -325,7 +325,8 @@ type sim struct {
 	paces        map[string]pace              // the mailbox's paces as the last watch left them
 	landings     map[string]uint64            // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                         // whether the relay holds an index seq more than a day ahead
-	base         int64                        // the round under way's first seq (see bounded)
+	base         int64                        // where the round under way's seqs start (see bounded)
+	roundSeq     int64                        // the connector's seqs as the round under way began (see bounded)
 	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
 	passed       map[string]bool              // each box object's path and seq the stale-seq bound passed (see bounded)
@@ -2085,7 +2086,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
-	m.fresh = true                                           // its seqs start from its ledger's (see bounded)
+	m.fresh, m.roundSeq = true, p.box.seq                    // its seqs start from its ledger's (see bounded)
 	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
@@ -2219,7 +2220,7 @@ func (m *sim) live(d time.Duration) {
 		}
 		poked, indexes, was, from := len(m.d.pilot.box.poke) > 0, m.indexes(), m.clock.now(), m.requests()
 		m.relay.mu.Lock()
-		m.fresh = true
+		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
 		round := m.tick(time.Minute)
 		m.noteKeepOffs()
@@ -3942,6 +3943,11 @@ func (m *sim) paced() {
 // step 4). A box PUT whose seq the relay holds one at or past is answered stale naming
 // it, so that one is noted here as it comes.
 //
+// A round's seqs start from the higher of its first seq and the seqs the connector held as
+// it began (the redesign doc's Tests section): a revocation or an empty starter may go
+// first under a seq saved for it in an earlier round, before that round overtook the seqs
+// past it (seed 7001271), and the round's fresh seqs go on from the overtaken ones.
+//
 // A box object sent again under a seq the bound passed at that path grows no seq, whatever
 // record goes under it, so it's excused. A revocation or an empty starter goes again under
 // the seq saved for it while its slot owes the same record (the redesign doc's step 4),
@@ -3955,7 +3961,7 @@ func (m *sim) bounded() {
 		return
 	}
 	if m.fresh {
-		m.base, m.fresh, m.namedSeq = seq, false, 0
+		m.base, m.fresh, m.namedSeq = max(seq, m.roundSeq), false, 0
 	}
 	sent := c.Path + " " + c.Seq
 	if !m.passed[sent] && seq > max(m.base+(24*time.Hour+time.Minute).Milliseconds(), m.namedSeq+time.Minute.Milliseconds()) {
@@ -5052,6 +5058,99 @@ func TestMailboxSimulatorRevocationResentUnderAnOvertakenSeq(t *testing.T) {
 	}
 	if again < 2 {
 		t.Fatalf("setup: B's removal went under its overtaken seq %d %d times, want two or more (seqs sent %v): %v", overtaken, again, sent, m.did)
+	}
+}
+
+// Two guests' removals save their seqs while the relay is down, then the first goes stale
+// on a copy the relay holds more than a day ahead and is overtaken past it, and the relay
+// goes down again before the second's PUT. Once it answers, the next round sends the second
+// first, under the seq it saved, which no request carried before, and a third guest's
+// removal draws a fresh seq past the overtaken one: the stale-seq bound counts that round
+// from the seqs the connector held as it began, not from its first PUT's.
+func TestMailboxSimulatorRemovalSavedBeforeAnOvertake(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	b := m.guest()
+	m.live(2 * time.Minute)
+	conn := m.d.pilot.connectorID()
+	m.relay.mu.Lock()
+	m.relay.indexed[conn] = max(m.relay.indexed[conn], m.d.pilot.box.seq, m.clock.now().UnixMilli()) + (49 * time.Hour).Milliseconds()
+	m.relay.mu.Unlock()
+	m.write("coach")
+	m.live(30 * time.Minute)
+	slotB := slotName(b.device)
+	m.relay.mu.Lock()
+	held := m.relay.seqs[slotB]
+	m.relay.mu.Unlock()
+	if held < m.clock.now().Add(25*time.Hour).UnixMilli() {
+		t.Fatalf("setup: B's copy landed %v ahead of the clock, want a day and an hour or more: %v", time.Duration(held-m.clock.now().UnixMilli())*time.Millisecond, m.did)
+	}
+	m.setRelay("down")
+	m.restart(true, true)
+	// A's and C's slots must go after B's, and C's after A's: revocations go in their slots'
+	// order. Guests left over stay, keeping the ledger rebuilding, so no index goes.
+	var after []*simPhone
+	for range 16 {
+		if g := m.guest(); slotName(g.device) > slotB {
+			after = append(after, g)
+		}
+		if len(after) == 2 {
+			break
+		}
+	}
+	if len(after) < 2 {
+		t.Fatalf("setup: fewer than two guests' slots sort after B's: %v", m.did)
+	}
+	slices.SortFunc(after, func(x, y *simPhone) int { return strings.Compare(slotName(x.device), slotName(y.device)) })
+	a, c := after[0], after[1]
+	slotA, slotC := slotName(a.device), slotName(c.device)
+	m.guest()
+	m.write("coach")
+	m.live(mailboxRetry + time.Minute)
+	m.drop(a)
+	m.drop(b)
+	m.live(mailboxRetry + time.Minute)
+	rec := m.d.pilot.box.ledger.Read()
+	revA, revB := rec.Slots[slotA].RevSeq, rec.Slots[slotB].RevSeq
+	if revA == 0 || revB == 0 || revB >= held || rec.Rebuilding == nil {
+		t.Fatalf("setup: the removals' saved seqs are A %d and B %d, B's copy %d, rebuilding %v: %v", revA, revB, held, rec.Rebuilding != nil, m.did)
+	}
+	// The relay answers until B's removal lands overtaken, then goes down before A's PUT,
+	// refusing it before the bound sees it.
+	down := false
+	m.setRelay("")
+	m.relay.mu.Lock()
+	m.relay.refusePut = func(name string, raw []byte) *push.Error {
+		if seq, _ := strconv.ParseInt(m.relay.requests[len(m.relay.requests)-1].Seq, 10, 64); !down && name == slotB && seq > held {
+			down, m.mode = true, "down" // as setRelay("down") has it, which takes the relay's lock held here
+			m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+		}
+		return nil
+	}
+	m.relay.mu.Unlock()
+	m.live(mailboxRetry + time.Minute)
+	m.relay.mu.Lock()
+	overtaken := m.relay.seqs[slotB]
+	sentA := m.passed["/v1/box/"+slotA+" "+strconv.FormatInt(revA, 10)]
+	m.relay.mu.Unlock()
+	if !down || overtaken <= held || overtaken < revA+(25*time.Hour).Milliseconds() || sentA || m.d.pilot.box.ledger.Read().Slots[slotA].RevSeq != revA {
+		t.Fatalf("setup: down %v, B's removal landed under %d, want past its copy's %d and more than a day past A's %d, and A's PUT under it reached the relay %v: %v", down, overtaken, held, revA, sentA, m.did)
+	}
+	m.setRelay("")
+	m.drop(c)
+	from := m.requests()
+	m.live(mailboxRetry + time.Minute)
+	m.relay.mu.Lock()
+	sent := m.relay.requests[from:]
+	m.relay.mu.Unlock()
+	if len(sent) == 0 || sent[0].Path != "/v1/box/"+slotA || sent[0].Seq != strconv.FormatInt(revA, 10) {
+		t.Fatalf("setup: the round after went first with %v, want A's removal under %d: %v", sent[:min(len(sent), 1)], revA, m.did)
+	}
+	if !slices.ContainsFunc(sent, func(r relayCall) bool { return r.Path == "/v1/box/"+slotC }) {
+		t.Fatalf("setup: C's removal never went: %v", m.did)
 	}
 }
 
