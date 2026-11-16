@@ -79,10 +79,6 @@ type fakeRelay struct {
 	// for, by name, after the admission charged the day's write, as the relay's box answers
 	// busy (relay src/index.ts, store: admit, then reserve).
 	refuseAdmitted func(name string) *push.Error
-	// outage, when set, is whether a box PUT the relay admitted finds R2 unreachable as the
-	// box reserves its name: the write goes back and the relay answers 503 unavailable, as
-	// the relay's store does when reserve throws (relay src/index.ts, store).
-	outage func(name string) bool
 	// delivered is how many answers reached the connector: every one but those cut or lost.
 	delivered int
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
@@ -93,7 +89,8 @@ type fakeRelay struct {
 	// answer is lost on its way back.
 	lose bool
 	// storeThen, when set, has each box PUT it answers an error for land, then answers that
-	// error, as the relay's may after its store took the object.
+	// error, as the relay's may after its store took the object: a 5xx but busy, which
+	// means the box wrote nothing.
 	storeThen func(name string) *push.Error
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
@@ -259,10 +256,6 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				name := strings.TrimPrefix(r.URL.Path, "/v1/box/")
 				// One refused busy goes back; over_quota and not_yours stay charged (relay
 				// src/index.ts, store's refund).
-				if f.outage != nil && f.outage(name) {
-					refund()
-					e = &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "The relay is unavailable. Try again later."}
-				}
 				if f.refuseAdmitted != nil && e == nil {
 					if e = f.refuseAdmitted(name); e != nil && e.Code == push.CodeBusy {
 						refund()
