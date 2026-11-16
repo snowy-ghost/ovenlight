@@ -1918,7 +1918,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
 				r.overtake(t, err)
 				seq, sum := t.seq, t.sum()
-				if err := p.box.ledger.Edit(func(f *mailbox.Record) {
+				unsaved := p.box.ledger.Edit(func(f *mailbox.Record) {
 					f.Seq = max(f.Seq, seq)
 					if slot, ok := f.Slots[t.key]; lane && ok && slot.RevSum == sum {
 						slot.RevSeq = seq
@@ -1927,10 +1927,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 							r.marked[t.key] = [2]mailbox.Slot{m[0], slot} // so settle's restore still matches
 						}
 					}
-				}); err != nil {
-					log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+				})
+				if unsaved != nil {
+					log.Printf("Pilot Light: saving the mailbox's ledger: %v", unsaved)
 				}
-				err = r.put(ctx, conn, t)
+				if unsaved == nil || lane {
+					// A copy or starter goes only under a seq the save holds, as before the PUTs:
+					// else it fails with its stale answer.
+					err = r.put(ctx, conn, t)
+				}
 			}
 		}
 		if err == nil {

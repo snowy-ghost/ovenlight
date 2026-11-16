@@ -14419,6 +14419,64 @@ func TestMailboxACopyWhoseSeqCantBeSavedWaits(t *testing.T) {
 	if s.putsTo(u.oslot)-puts != 1 || u.kind(u.oslot) != mailbox.KindCopy {
 		t.Fatalf("once the ledger saved again, Alex's refresh went %d times after its job's wait, and his slot holds %s", s.putsTo(u.oslot)-puts, u.kind(u.oslot))
 	}
+	if got, mark := u.seq(u.oslot), seqsSaved(t, saved); mark < got {
+		t.Errorf("Alex's refresh went at seq %d while the save held seqs up to %d", got, mark)
+	}
+}
+
+// Sam's copy changes and is written ahead, but the relay holds a later seq at his slot,
+// and mailbox.json can't be saved from the moment its PUT goes. The relay answers stale:
+// the seq overtake gives the copy can't be saved, so it doesn't go again, and its job
+// waits as a copy writeAhead can't save does. Once saving works it goes after that wait,
+// under a seq the save holds (the redesign doc's step 4).
+func TestMailboxAnOvertakenCopyWhoseSeqCantBeSavedWaits(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	held := s.clock.now().Add(time.Hour).UnixMilli() // a seq the relay holds at Sam's slot, past the connector's
+	var back func()
+	var saved []byte
+	s.relay.mu.Lock()
+	s.relay.seqs[u.slot] = held
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name != u.slot {
+			return
+		}
+		if back == nil {
+			back = s.unsavable("mailbox.json")
+		} else {
+			saved, _ = os.ReadFile(path) // as the copy's PUT goes once saving works
+		}
+	}
+	s.relay.mu.Unlock()
+	puts := s.putsTo(u.slot)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if back == nil {
+		t.Fatal("setup: no copy went to Sam's slot")
+	}
+	if n := s.putsTo(u.slot) - puts; n != 1 || u.seq(u.slot) > held {
+		t.Errorf("while the ledger can't be saved, Sam's copy went %d times, and the relay holds seq %d at his slot (it held %d)", n, u.seq(u.slot), held)
+	}
+	back()
+	s.round(mailboxRetry - time.Second)
+	if n := s.putsTo(u.slot) - puts; n != 1 {
+		t.Errorf("Sam's copy went again within its job's wait")
+	}
+	s.round(time.Second)
+	got := u.seq(u.slot)
+	if u.kind(u.slot) != mailbox.KindCopy || got <= held || saved == nil {
+		t.Fatalf("once the ledger saved again and its job's wait ended, the relay holds %s at Sam's slot at seq %d (it held %d)", u.kind(u.slot), got, held)
+	}
+	if mark := seqsSaved(t, saved); mark < got {
+		t.Errorf("Sam's copy went at seq %d while the save held seqs up to %d", got, mark)
+	}
+}
+
+// seqsSaved is the highest seq a saved mailbox.json holds, the record's or a slot's, as a
+// start reads it.
+func seqsSaved(t *testing.T, saved []byte) int64 {
+	t.Helper()
 	f := filepath.Join(t.TempDir(), "mailbox.json")
 	if err := os.WriteFile(f, saved, 0o600); err != nil {
 		t.Fatal(err)
@@ -14427,7 +14485,10 @@ func TestMailboxACopyWhoseSeqCantBeSavedWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, mark := u.seq(u.oslot), l.Read().Seq; mark < got {
-		t.Errorf("Alex's refresh went at seq %d while the save held seqs up to %d", got, mark)
+	rec := l.Read()
+	mark := rec.Seq
+	for _, slot := range rec.Slots {
+		mark = max(mark, slot.Seq)
 	}
+	return mark
 }
