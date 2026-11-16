@@ -13498,3 +13498,560 @@ func TestMailboxAMovedPhonesFeedbackInFlightIsItsNewPersons(t *testing.T) {
 // it serves.
 func relayPace(t time.Time) time.Time   { return mailbox.Wire(paceOf(mailbox.RelayDate(t))) }
 func relayDayEnd(t time.Time) time.Time { return mailbox.Wire(dayEnd(mailbox.RelayDate(t))) }
+
+// revScene is Sam, a guest of coach and of zeta, so removing him from coach leaves him a
+// guest, with his tablet's copy landed, and Alex, coach's owner, with a phone of his own.
+type revScene struct {
+	s      *scene
+	sam    string
+	dev    Identity
+	tablet *phone
+	owner  *phone
+	slot   string // the tablet's
+	oslot  string // the owner's phone's
+}
+
+func newRevScene(t *testing.T) *revScene {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.d.sh.now = s.clock.now // a doubted guest ages from its removal on the test clock
+	s.addApp("zeta")
+	u := &revScene{s: s, dev: samDev}
+	u.owner = s.phone("coach", ownerID, "Alex", "a1", true)
+	u.dev.Tags = []string{guestTag, policy.GuestTag("zeta")}
+	u.sam = s.guest("coach", "Sam", u.dev)
+	u.again("zeta")
+	u.tablet = s.phone("coach", u.dev, "Sam", "b2", true)
+	u.slot, u.oslot = slotOf(t, u.tablet.device), slotOf(t, u.owner.device)
+	s.send("coach", u.dev, http.MethodGet, "/home", "")
+	s.round(0)
+	if k := u.kind(u.slot); k != mailbox.KindCopy {
+		t.Fatalf("setup: Sam's slot holds %s", k)
+	}
+	return u
+}
+
+// keepWarmUnswept changes coach's Keep Warm as a config reload does before its sweep, so
+// the copies store still keeps what it kept.
+func (u *revScene) keepWarmUnswept(keepWarm string) {
+	n := u.s.d.node("coach")
+	app := n.App()
+	app.KeepWarm = keepWarm
+	n.setApp(app)
+	u.s.d.mu.Lock()
+	defer u.s.d.mu.Unlock()
+	for i := range u.s.d.cfg.Apps {
+		if u.s.d.cfg.Apps[i].Slug == "coach" {
+			u.s.d.cfg.Apps[i] = app
+		}
+	}
+}
+
+// again invites Sam to slug again, and his tablet claims it.
+func (u *revScene) again(slug string) {
+	t := u.s.t
+	t.Helper()
+	res, err := u.s.d.createInvite(guestRef{Person: u.sam}, slug, "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := u.s.d.cfg.Find(slug)
+	if code, out := claimApp(t, u.s.d, u.dev, link.Key, app); code != 200 {
+		t.Fatalf("claiming %s: %d %v", slug, code, out)
+	}
+}
+
+// register has p register again as who, and open the app.
+func (u *revScene) register(who Identity, p *phone) {
+	t := u.s.t
+	t.Helper()
+	if rec := u.s.send("coach", who, http.MethodPost, pushPath, p.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+	}
+	u.s.send("coach", who, http.MethodGet, "/", "")
+}
+
+func (u *revScene) removeSam() {
+	if _, err := u.s.d.revoke(u.sam, "coach", true); err != nil {
+		u.s.t.Fatal(err)
+	}
+}
+
+func (u *revScene) dropReg(device string) {
+	if err := u.s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != device }); err != nil {
+		u.s.t.Fatal(err)
+	}
+}
+
+// kind is what the relay holds at the slot, as its phone opens it, "none" for nothing.
+func (u *revScene) kind(slot string) string {
+	if u.s.relay.object(slot) == nil {
+		return "none"
+	}
+	p := u.tablet
+	if slot == u.oslot {
+		p = u.owner
+	}
+	return u.s.manifest(p).Kind
+}
+
+// seq is the relay's seq at the slot.
+func (u *revScene) seq(slot string) int64 {
+	u.s.relay.mu.Lock()
+	defer u.s.relay.mu.Unlock()
+	return u.s.relay.seqs[slot]
+}
+
+func (u *revScene) mem(slot string) mailbox.Slot { return u.s.d.pilot.box.ledger.Read().Slots[slot] }
+
+func (u *revScene) disk(slot string) mailbox.Slot {
+	l, err := mailbox.OpenLedger(filepath.Join(u.s.d.stateDir, "mailbox.json"))
+	if err != nil {
+		u.s.t.Fatal(err)
+	}
+	return l.Read().Slots[slot]
+}
+
+// left is the day's writes the connector reckons the relay has left.
+func (u *revScene) left() int {
+	box := u.s.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	return box.writes.Left
+}
+
+// wrote is the writes the relay counted today.
+func (u *revScene) wrote() int {
+	u.s.relay.mu.Lock()
+	defer u.s.relay.mu.Unlock()
+	return u.s.relay.wrote[u.s.clock.now().UTC().Truncate(24*time.Hour)]
+}
+
+// crashBeforeSettle has the next PUT to slot reach the relay, which stores it unless cut,
+// and the call it returns put mailbox.json back as it was when that PUT went, as a crash
+// then would.
+func (u *revScene) crashBeforeSettle(slot string, cut bool) (crash func()) {
+	path := filepath.Join(u.s.d.stateDir, "mailbox.json")
+	var saved []byte
+	u.s.relay.mu.Lock()
+	u.s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == slot && saved == nil {
+			saved, _ = os.ReadFile(path)
+		}
+	}
+	if cut {
+		u.s.relay.refusePut = func(name string, _ []byte) *push.Error {
+			if name == slot {
+				return errCut
+			}
+			return nil
+		}
+	}
+	u.s.relay.mu.Unlock()
+	return func() {
+		u.s.relay.mu.Lock()
+		u.s.relay.putHook, u.s.relay.refusePut = nil, nil
+		u.s.relay.mu.Unlock()
+		if saved == nil {
+			u.s.t.Fatal("no PUT to the slot")
+		}
+		if err := os.WriteFile(path, saved, 0o600); err != nil {
+			u.s.t.Fatal(err)
+		}
+	}
+}
+
+// offOverRemoved is Sam removed, with his removal landed and saved, then invited again,
+// and his tablet registering, so the off lands, with a crash before the round settles or
+// with mailbox.json unsavable: the call it returns puts the older save back.
+func offOverRemoved(t *testing.T, crash bool) (*revScene, func()) {
+	u := newRevScene(t)
+	s := u.s
+	u.removeSam()
+	s.round(mailboxPace)
+	if u.kind(u.slot) != mailbox.KindRemoved || u.disk(u.slot).Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: Sam's removal: the relay holds %s, the save %s", u.kind(u.slot), u.disk(u.slot).Kind)
+	}
+	s.clock.add(time.Minute)
+	var back func()
+	if crash {
+		back = u.crashBeforeSettle(u.slot, false)
+	} else {
+		back = s.unsavable("mailbox.json")
+	}
+	u.again("coach")
+	u.register(u.dev, u.tablet)
+	s.round(time.Minute)
+	if u.kind(u.slot) != mailbox.KindOff {
+		t.Fatalf("setup: Sam invited again, the relay holds %s", u.kind(u.slot))
+	}
+	return u, back
+}
+
+// Sam is removed, invited again, and the off lands, but the connector crashes before the
+// round settles, and starts from the save before the off's PUT, which marked the slot with
+// no Sum: removed again before the first round, the removal goes and lands.
+func TestMailboxARemovalAfterAnUnsettledOffLands(t *testing.T) {
+	u, crash := offOverRemoved(t, true)
+	crash()
+	if d := u.disk(u.slot); d.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the save holds %+v, want the removal", d)
+	}
+	u.s.restart()
+	u.removeSam()
+	u.s.live(time.Hour)
+	if got := u.kind(u.slot); got != mailbox.KindRemoved {
+		t.Errorf("an hour after Sam's second removal the relay holds %s at his slot, the ledger %+v", got, u.mem(u.slot))
+	}
+}
+
+// As above, but the connector starts with Sam's device in doubt: the relay may hold the off
+// over his removal, so neither goes, and the slot stays named in the index, until the
+// tailnet vouches for the device (the off goes again and lands under its seq), Sam is
+// removed again (the removal lands), or the slot ages out 30 days from the start.
+func TestMailboxAnUnsettledOffWaitsForItsDoubtedGuest(t *testing.T) {
+	for _, end := range []string{"vouched", "removed again", "aged out"} {
+		t.Run(end, func(t *testing.T) {
+			u, crash := offOverRemoved(t, true)
+			s := u.s
+			crash()
+			s.startUnlisted()
+			puts, indexes := s.putsTo(u.slot), len(s.relay.calls("/v1/box/index"))
+			s.live(time.Hour)
+			if n := s.putsTo(u.slot) - puts; n != 0 || u.kind(u.slot) != mailbox.KindOff {
+				t.Fatalf("%d PUTs to Sam's slot with his device in doubt, the relay holding %s", n, u.kind(u.slot))
+			}
+			calls := s.relay.calls("/v1/box/index")
+			if len(calls) == indexes {
+				t.Fatal("setup: no index went while Sam's device was in doubt")
+			}
+			if names, _ := calls[len(calls)-1].Body["names"].([]any); !slices.Contains(names, any(u.slot)) {
+				t.Errorf("the index dropped Sam's held slot: %v", names)
+			}
+			switch end {
+			case "vouched":
+				seq := u.seq(u.slot)
+				s.d.sh.vouch(s.clock.now(), "coach", u.dev.DeviceID)
+				s.round(time.Minute)
+				if got := u.mem(u.slot); u.kind(u.slot) != mailbox.KindOff || u.seq(u.slot) != seq || got.Kind != mailbox.KindOff || got.Sum == "" {
+					t.Errorf("vouched for, Sam's slot: the relay holds %s at seq %d (was %d), the ledger %+v", u.kind(u.slot), u.seq(u.slot), seq, got)
+				}
+			case "removed again":
+				u.removeSam()
+				s.live(time.Hour)
+				if got := u.kind(u.slot); got != mailbox.KindRemoved {
+					t.Errorf("removed again, Sam's slot holds %s", got)
+				}
+			case "aged out":
+				for range 31 {
+					s.round(24 * time.Hour)
+				}
+				if got, ok := s.d.pilot.box.ledger.Read().Slots[u.slot]; ok || u.kind(u.slot) != "none" {
+					t.Errorf("31 days on, the ledger holds Sam's slot %v (%+v) and the relay %s", ok, got, u.kind(u.slot))
+				}
+			}
+		})
+	}
+}
+
+// As above, with the tailnet vouching for Sam's device at the start: the off goes again
+// under the seq saved before its PUT, and the relay's stale answer naming that seq lands
+// it, with no write charged and the wake owed.
+func TestMailboxAnUnsettledOffLandsOnItsResend(t *testing.T) {
+	u, crash := offOverRemoved(t, true)
+	s := u.s
+	crash()
+	if d := u.disk(u.slot); !d.Revoked || d.Sum != "" || d.RevSeq != u.seq(u.slot) {
+		t.Fatalf("setup: the save holds %+v, want the removal marked with no Sum, and the off's seq %d", d, u.seq(u.slot))
+	}
+	s.restart()
+	seq, puts, from, left, wrote := u.seq(u.slot), s.putsTo(u.slot), s.requests(), u.left(), u.wrote()
+	s.round(time.Minute)
+	got := u.mem(u.slot)
+	if s.putsTo(u.slot) != puts+1 || u.seq(u.slot) != seq || got.Kind != mailbox.KindOff || got.Sum == "" || got.RevSeq != 0 || got.Seq != seq {
+		t.Errorf("after %d PUTs the relay holds %s at seq %d (was %d), the ledger %+v", s.putsTo(u.slot)-puts, u.kind(u.slot), u.seq(u.slot), seq, got)
+	}
+	if u.left() != left || u.wrote() != wrote {
+		t.Errorf("the resend charged a write: the connector reckons %d left (was %d), the relay wrote %d (was %d)", u.left(), left, u.wrote(), wrote)
+	}
+	if wakes := s.wakesOf(u.tablet, from); len(wakes) == 0 || wakes[0] == "" {
+		t.Errorf("the resend's landing woke Sam's tablet with %q", wakes)
+	}
+}
+
+// Sam's tablet is sent an off with Keep Warm owner-only, which lands and is saved. He's
+// removed, and the removal lands, but the connector crashes before the round settles. It
+// starts from the save before the removal's PUT, which marked the slot with no Sum, and
+// Sam is invited again: the off goes and lands.
+func TestMailboxAnOffAfterAnUnsettledRemovalLands(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(mailboxPace)
+	if u.kind(u.slot) != mailbox.KindOff || u.disk(u.slot).Kind != mailbox.KindOff {
+		t.Fatalf("setup: the relay holds %s, the save %s", u.kind(u.slot), u.disk(u.slot).Kind)
+	}
+	crash := u.crashBeforeSettle(u.slot, false)
+	u.removeSam()
+	s.round(time.Minute)
+	if u.kind(u.slot) != mailbox.KindRemoved {
+		t.Fatalf("setup: Sam removed, the relay holds %s", u.kind(u.slot))
+	}
+	crash()
+	s.restart()
+	puts := s.putsTo(u.slot)
+	u.again("coach")
+	u.register(u.dev, u.tablet)
+	s.live(time.Hour)
+	if got := u.kind(u.slot); got != mailbox.KindOff || s.putsTo(u.slot) == puts {
+		t.Errorf("an hour after Sam was invited again the relay holds %s at his slot, after %d PUTs", got, s.putsTo(u.slot)-puts)
+	}
+}
+
+// The gap the redesign doc's residual names: a revocation lands while mailbox.json can't be
+// saved, over a revocation the last save holds, and the connector starts from that save. If
+// the slot wants the saved one again, nothing goes, and the relay keeps the unsaved one. A
+// copy waits for a save that works. Each case fails once the gap closes, so the residual is
+// struck with it.
+func TestMailboxAnUnsavedRevocationGap(t *testing.T) {
+	t.Run("guest removed, off unsaved, removed again", func(t *testing.T) {
+		u, back := offOverRemoved(t, false)
+		back()
+		u.s.restart()
+		u.removeSam()
+		u.s.live(time.Hour)
+		if got := u.kind(u.slot); got != mailbox.KindOff {
+			t.Errorf("the relay holds %s at Sam's slot, not the unsaved off: the gap closed", got)
+		}
+	})
+	t.Run("owner's phone removed, off unsaved, registration lost again (seed 3510377)", func(t *testing.T) {
+		u := newRevScene(t)
+		s := u.s
+		u.dropReg(ownerID.DeviceID)
+		s.round(mailboxPace)
+		if u.kind(u.oslot) != mailbox.KindRemoved || u.disk(u.oslot).Kind != mailbox.KindRemoved {
+			t.Fatalf("setup: the relay holds %s, the save %s", u.kind(u.oslot), u.disk(u.oslot).Kind)
+		}
+		s.clock.add(time.Minute)
+		back := s.unsavable("mailbox.json")
+		u.register(ownerID, u.owner)
+		s.round(time.Minute)
+		if u.kind(u.oslot) != mailbox.KindOff {
+			t.Fatalf("setup: Alex registered again, the relay holds %s", u.kind(u.oslot))
+		}
+		back()
+		s.restart()
+		u.dropReg(ownerID.DeviceID)
+		s.live(time.Hour)
+		if got := u.kind(u.oslot); got != mailbox.KindOff {
+			t.Errorf("the relay holds %s at Alex's slot, not the unsaved off: the gap closed", got)
+		}
+	})
+	t.Run("a changed copy after the unsaved off", func(t *testing.T) {
+		u, back := offOverRemoved(t, false)
+		s := u.s
+		puts := s.putsTo(u.slot)
+		s.write("coach")
+		s.live(3 * time.Hour)
+		if n := s.putsTo(u.slot) - puts; n != 0 || u.kind(u.slot) != mailbox.KindOff {
+			t.Errorf("%d PUTs to Sam's slot with mailbox.json unsavable, the relay holding %s", n, u.kind(u.slot))
+		}
+		back()
+	})
+}
+
+// An off goes with Keep Warm owner-only and lands at the first seq, but its answer is lost,
+// or it's answered busy after the relay stored it. Keep Warm returns to everyone before the
+// copies store's sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another
+// record: a copy written ahead whose PUT never reaches the relay, or, once his tablet
+// unregisters, no Kind. The off wanted again at T2 must be made past that copy, so it goes
+// under a new seq, never read as landed from the first's. (Swept, the copies store keeps
+// Sam no copy, so the off in doubt goes again first, and lands.)
+func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
+	for _, through := range []string{"copy written ahead", "unnamed"} {
+		t.Run(through, func(t *testing.T) {
+			u := newRevScene(t)
+			s := u.s
+			unnamed := through == "unnamed"
+			u.keepWarmUnswept(keepWarmOwner)
+			s.relay.mu.Lock()
+			if unnamed {
+				s.relay.storeThen = func(name string) *push.Error {
+					if name == u.slot {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+					}
+					return nil
+				}
+			} else {
+				s.relay.lose = true
+			}
+			s.relay.mu.Unlock()
+			s.round(mailboxPace)
+			s.relay.mu.Lock()
+			s.relay.lose, s.relay.storeThen = false, nil
+			s.relay.mu.Unlock()
+			first := u.seq(u.slot)
+			if got := u.mem(u.slot); u.kind(u.slot) != mailbox.KindOff || got.RevSeq != first || got.Kind != mailbox.KindCopy || got.Revoked == unnamed {
+				t.Fatalf("setup: the relay holds %s at seq %d, the ledger %+v", u.kind(u.slot), first, got)
+			}
+			u.keepWarmUnswept(keepWarmEveryone)
+			s.send("coach", u.dev, http.MethodGet, "/", "")
+			copied := s.clock.now() // the tablet's copy, fetched from the app
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == u.slot {
+					return errCut
+				}
+				return nil
+			})
+			if unnamed {
+				u.dropReg(u.dev.DeviceID)
+			}
+			s.round(mailboxPace)
+			s.refusePut(nil)
+			if got := u.mem(u.slot); got.Kind != map[bool]string{false: mailbox.KindCopy, true: ""}[unnamed] || got.RevSeq != 0 || u.seq(u.slot) != first {
+				t.Fatalf("setup: the slot's other record: the ledger %+v, the relay at seq %d", got, u.seq(u.slot))
+			}
+			s.clock.add(time.Minute)
+			s.keepWarm("coach", keepWarmOwner)
+			if unnamed {
+				u.register(u.dev, u.tablet)
+			}
+			s.live(mailboxRetry + mailboxPace)
+			if got := s.manifest(u.tablet); got.Kind != mailbox.KindOff || !got.Made.After(copied) || u.seq(u.slot) == first {
+				t.Errorf("the off wanted again: the relay holds %s made %v at seq %d (the first %d), the copy made %v", got.Kind, got.Made, u.seq(u.slot), first, copied)
+			}
+		})
+	}
+}
+
+// The connector crashes once an off's slot is saved marked, before its PUT reaches the
+// relay. Started from that save, the off goes under the seq saved and lands as a first
+// landing; or, with Keep Warm back to everyone before the copies store's sweep, one copy
+// goes, and the off wanted after it still lands.
+func TestMailboxACrashBeforeARevocationsPUT(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		t.Run(map[bool]string{false: "off still wanted", true: "copy wanted again"}[back], func(t *testing.T) {
+			u := newRevScene(t)
+			s := u.s
+			copySeq := u.seq(u.slot)
+			crash := u.crashBeforeSettle(u.slot, true)
+			u.keepWarmUnswept(keepWarmOwner)
+			s.round(mailboxPace)
+			crash()
+			saved := u.disk(u.slot)
+			if u.kind(u.slot) != mailbox.KindCopy || u.seq(u.slot) != copySeq || !saved.Revoked || saved.Sum != "" || saved.RevSeq == 0 {
+				t.Fatalf("setup: the relay holds %s at seq %d, the save %+v", u.kind(u.slot), u.seq(u.slot), saved)
+			}
+			s.restart()
+			puts := s.putsTo(u.slot)
+			if back {
+				u.keepWarmUnswept(keepWarmEveryone)
+				s.send("coach", u.dev, http.MethodGet, "/", "")
+				s.live(time.Hour)
+				if n := s.putsTo(u.slot) - puts; n != 1 || u.kind(u.slot) != mailbox.KindCopy {
+					t.Errorf("Keep Warm back to everyone: %d PUTs to Sam's slot, the relay holding %s", n, u.kind(u.slot))
+				}
+				s.keepWarm("coach", keepWarmOwner)
+				s.live(mailboxPace)
+				if got := u.kind(u.slot); got != mailbox.KindOff {
+					t.Errorf("Keep Warm owner-only again, the relay holds %s", got)
+				}
+				return
+			}
+			s.round(time.Minute)
+			got := u.mem(u.slot)
+			if s.putsTo(u.slot)-puts != 1 || u.kind(u.slot) != mailbox.KindOff || u.seq(u.slot) != saved.RevSeq || got.Kind != mailbox.KindOff || got.Sum == "" || got.RevSeq != 0 {
+				t.Errorf("after %d PUTs the relay holds %s at seq %d (saved %d), the ledger %+v", s.putsTo(u.slot)-puts, u.kind(u.slot), u.seq(u.slot), saved.RevSeq, got)
+			}
+		})
+	}
+}
+
+// A stale answer names the seq the relay holds. An off's answer is lost, and its resend
+// under the same seq is answered stale naming it: landed, with no write charged. From a
+// relay that names none, it goes again a day ahead. Answered stale at the very seq a first
+// try took, it goes past it, as it does past any seq named within 30 days of the clock,
+// and never below one already taken; past that, a day ahead.
+func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
+	day := (24 * time.Hour).Milliseconds()
+	for _, tc := range []string{"resend, seq named", "resend, none named", "first try at the seq held", "named past 30 days", "named below the next"} {
+		t.Run(tc, func(t *testing.T) {
+			u := newRevScene(t)
+			s := u.s
+			box := s.d.pilot.box
+			resend := strings.HasPrefix(tc, "resend") || tc == "named below the next"
+			s.keepWarm("coach", keepWarmOwner)
+			if resend {
+				s.relay.mu.Lock()
+				s.relay.lose = true
+				s.relay.mu.Unlock()
+				s.round(mailboxPace)
+				s.relay.mu.Lock()
+				s.relay.lose = false
+				s.relay.mu.Unlock()
+				if got := u.mem(u.slot); u.kind(u.slot) != mailbox.KindOff || !got.Revoked || got.Sum != "" || got.RevSeq != u.seq(u.slot) {
+					t.Fatalf("the off's answer lost, the relay holds %s at seq %d, the ledger %+v", u.kind(u.slot), u.seq(u.slot), got)
+				}
+				s.clock.add(mailboxRetry)
+			}
+			now := s.clock.now().UnixMilli()
+			box.mu.Lock()
+			s.relay.mu.Lock()
+			switch tc {
+			case "resend, none named":
+				once := false
+				s.relay.refuseAdmitted = func(name string) *push.Error {
+					if name != u.slot || once {
+						return nil
+					}
+					once = true
+					return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
+				}
+			case "first try at the seq held":
+				// The round's index takes the next seq, and the off the one after.
+				box.seq = now + time.Hour.Milliseconds()
+				s.relay.seqs[u.slot] = box.seq + 2
+			case "named past 30 days":
+				s.relay.seqs[u.slot] = now + 40*day
+			case "named below the next":
+				box.seq = now + time.Hour.Milliseconds()
+				s.relay.seqs[u.slot] += 5
+			}
+			before, named := box.seq, s.relay.seqs[u.slot]
+			s.relay.mu.Unlock()
+			box.mu.Unlock()
+			puts, left, wrote := s.putsTo(u.slot), u.left(), u.wrote()
+			s.round(time.Minute)
+			box.mu.Lock()
+			after := box.seq
+			box.mu.Unlock()
+			n, seq, kind := s.putsTo(u.slot)-puts, u.seq(u.slot), u.kind(u.slot)
+			switch tc {
+			case "resend, seq named":
+				if n != 1 || kind != mailbox.KindOff || seq != named || u.mem(u.slot).RevSeq != 0 || u.mem(u.slot).Sum == "" {
+					t.Errorf("%d PUTs, the relay holds %s at seq %d (was %d), the ledger %+v", n, kind, seq, named, u.mem(u.slot))
+				}
+				if u.left() != left || u.wrote() != wrote {
+					t.Errorf("the resend charged a write: the connector reckons %d left (was %d), the relay wrote %d (was %d)", u.left(), left, u.wrote(), wrote)
+				}
+			case "resend, none named":
+				if n != 2 || kind != mailbox.KindOff || seq < now+day {
+					t.Errorf("%d PUTs, the relay holds %s at seq %d, want past a day ahead of %d", n, kind, seq, now)
+				}
+			case "first try at the seq held":
+				if n != 2 || kind != mailbox.KindOff || seq != named+1 {
+					t.Errorf("%d PUTs, the relay holds %s at seq %d, want the off at %d", n, kind, seq, named+1)
+				}
+			case "named past 30 days":
+				if kind != mailbox.KindCopy || after > now+2*day {
+					t.Errorf("the relay holds %s, and the next seq is %d, past a day's jump from %d", kind, after, now)
+				}
+			case "named below the next":
+				if n != 2 || kind != mailbox.KindOff || after < before || seq != before+2 {
+					t.Errorf("%d PUTs, the relay holds %s at seq %d, the next seq %d (was %d)", n, kind, seq, after, before)
+				}
+			}
+		})
+	}
+}
