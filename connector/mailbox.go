@@ -1792,17 +1792,23 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
-	// Each lane item's seq is saved with its sum before its PUT, so a resend goes under the
-	// same seq, and a revocation's slot is marked Revoked with no Sum: a lost answer or a
-	// crash before settle leaves a ledger that knows the relay may hold it, so a start sends
-	// it again rather than match the record it last confirmed there. Best effort: one goes
-	// even while the save fails (the redesign doc's step 4).
+	// Every seq is saved before its PUT, so a start never hands out one that went: a seq
+	// a lane item reuses then names no other record at its slot. Each lane item's is saved
+	// with its sum, so a resend goes under the same seq, and a revocation's slot is marked
+	// Revoked with no Sum: a lost answer or a crash before settle leaves a ledger that knows
+	// the relay may hold it, so a start sends it again rather than match the record it last
+	// confirmed there. Best effort: one goes even while the save fails (the redesign doc's
+	// step 4).
 	r.marked = map[string][2]mailbox.Slot{}
-	if lane := slices.Concat(revocations, placeholders); len(lane) > 0 {
+	if len(queue) > 0 {
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
-			for _, t := range lane {
+			for _, t := range queue {
 				slot, ok := f.Slots[t.key]
-				if !ok {
+				if lane := t.revocation() || t.placeholder(); !lane || !ok {
+					if t.seq == 0 { // not written ahead
+						t.seq = p.box.nextSeq(slot.Seq, r.now)
+						f.Seq = max(f.Seq, t.seq)
+					}
 					continue
 				}
 				if sum := t.sum(); slot.RevSum != sum || slot.RevSeq == 0 {
@@ -1902,19 +1908,18 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				// day ahead when it names none in reach, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
 				r.overtake(t, err)
-				if lane {
-					seq, sum := t.seq, t.sum()
-					if err := p.box.ledger.Edit(func(f *mailbox.Record) {
-						if slot, ok := f.Slots[t.key]; ok && slot.RevSum == sum {
-							slot.RevSeq, f.Seq = seq, max(f.Seq, seq)
-							f.Slots[t.key] = slot
-							if m, ok := r.marked[t.key]; ok {
-								r.marked[t.key] = [2]mailbox.Slot{m[0], slot} // so settle's restore still matches
-							}
+				seq, sum := t.seq, t.sum()
+				if err := p.box.ledger.Edit(func(f *mailbox.Record) {
+					f.Seq = max(f.Seq, seq)
+					if slot, ok := f.Slots[t.key]; lane && ok && slot.RevSum == sum {
+						slot.RevSeq = seq
+						f.Slots[t.key] = slot
+						if m, ok := r.marked[t.key]; ok {
+							r.marked[t.key] = [2]mailbox.Slot{m[0], slot} // so settle's restore still matches
 						}
-					}); err != nil {
-						log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 					}
+				}); err != nil {
+					log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 				}
 				err = r.put(ctx, conn, t)
 			}
@@ -2015,18 +2020,14 @@ func (r *boxRound) overtake(t *boxTarget, err error) {
 	t.seq, t.reused = box.nextSeq(t.seq, r.now), false
 }
 
-// put sends the manifest or starter, under the seq written ahead for a changed copy or
-// starter, the one saved for a revocation or empty starter (see send), and the next for
-// the rest, and notes what the slot now holds: a revocation owes its phone a wake carrying
+// put sends the manifest or starter under the seq saved for it (see writeAhead and send),
+// and notes what the slot now holds: a revocation owes its phone a wake carrying
 // the record, until it goes (see wake). A resend under a seq saved for this same record
 // that the relay answers stale at that seq landed before, with its answer lost: it's noted
 // as landing now.
 func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	slot := r.rec.Slots[t.key]
 	seq := t.seq
-	if seq == 0 || !t.changed && !t.revocation() && !t.placeholder() {
-		seq = r.d.pilot.box.nextSeq(slot.Seq, r.now)
-	}
 	man := t.man
 	man.Seq = seq
 	if man.Made.IsZero() {
