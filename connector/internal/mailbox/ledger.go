@@ -122,11 +122,21 @@ type Slot struct {
 	// worked out each round from what holds then.
 	Owed time.Time `json:"owed,omitzero"`
 	// Revoked is whether a revocation landed there, or may have, with no copy landed since.
-	// send marks it before the revocation's PUT, and settle takes the mark back once the
-	// relay answered that it wrote nothing: "may have" is a PUT with no answer, one the round
-	// never sent, or a crash before the round settled, never a refusal. The relay may still
-	// hold it under a copy written ahead, which took Kind and As.
+	// send marks it before the revocation's PUT, with Sum cleared, and settle takes the mark
+	// back once the relay answered that it wrote nothing (a 4xx, or busy). "May have" is
+	// every other way a PUT ends short of an answer: none at all, a 5xx but busy, a 3xx
+	// (redirects aren't followed), the round's own deadline, a revocation the round never
+	// sent because send stopped at an earlier one, or a crash before the round settled.
+	// The relay may still hold it under a copy written ahead, which took Kind and As.
 	Revoked bool `json:"revoked,omitempty"`
+	// RevSeq and RevSum are the seq and sum a revocation or empty starter goes under, saved
+	// before its PUT: a resend of the same record goes under the same seq, and a stale
+	// answer naming that seq says it landed (see send). A landing clears them, and so does
+	// every write that takes the slot's Kind or Sum to another record (writeAhead, and
+	// settle's unnaming), so a stale answer at that seq is never read as the record now
+	// owed, whose made may be later (the redesign doc's step 4).
+	RevSeq int64  `json:"revSeq,omitempty"`
+	RevSum string `json:"revSum,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
 	Hold RelayTime `json:"hold,omitzero"`

@@ -243,7 +243,7 @@ func TestMailboxRound(t *testing.T) {
 // A copy and a job's starter that would seal to mailbox.Small or less go padded to Small+1
 // sealed bytes, past the room the relay keeps for revocations, and open to the manifest the
 // ledger sums, so the next round sends neither again. An off, a removal and an empty
-// starter go as small as they seal (2026-10-27-mailbox-redesign.md, Pacing :327-334).
+// starter go as small as they seal (the redesign doc's Pacing).
 func TestMailboxPadsCopiesAndStartersPastTheRoom(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	var mu sync.Mutex
@@ -9204,10 +9204,10 @@ func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
 	}
 }
 
-// The relay charges a box PUT's write before its box answers busy (relay src/index.ts:
-// admit, then store), and the busy answer says nothing of the writes left: the connector
-// charges it the same, so the writes it reckons left stay the relay's.
-func TestMailboxBusyCopyIsChargedAsTheRelayCountsIt(t *testing.T) {
+// The relay gives back a box PUT's write when its box answers busy before storing (relay
+// src/index.ts, store), and the busy answer says nothing of the writes left: the connector
+// counts it as no write, so the writes it reckons left stay the relay's.
+func TestMailboxBusyCopyIsRefundedAsTheRelayCountsIt(t *testing.T) {
 	s, owner, _, _ := shortDay(t, 1_000)
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	slot, busy := slotOf(t, owner.device), 0
@@ -9236,7 +9236,7 @@ func TestMailboxBusyCopyIsChargedAsTheRelayCountsIt(t *testing.T) {
 	}
 }
 
-// A copy the relay answers busy spent a day's write all the same (see the test above), so
+// A copy the relay answers busy may have spent a day's write, past the relay's refunds, so
 // a second within its phone's pace counts against that pace as one in doubt does: a phone
 // whose copy landed, then whose next copy came back busy, takes no third within the pace.
 func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
@@ -9273,12 +9273,13 @@ func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
 	}
 }
 
-// A copy whose body the relay answers busy spent that write all the same, so it takes its
-// pace's floor as one that went: the job's retries within the pace wait for the next once
-// the budget is spent, and so do the other guests' copies, whose bodies would go busy too.
-func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
+// A copy whose body the relay answers busy before storing it is given its write back, so
+// the writes the connector reckons left stay the relay's, as for a busy manifest (see
+// TestMailboxBusyCopyIsRefundedAsTheRelayCountsIt), and it takes no pace's floor.
+func TestMailboxBusyBodyIsRefunded(t *testing.T) {
 	s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
 	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	s.relay.mu.Lock()
 	s.relay.refuseAdmitted = func(name string) *push.Error {
 		if !strings.HasPrefix(name, push.BoxBody+"/") {
@@ -9290,17 +9291,23 @@ func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
 	from := s.requests()
 	s.write("coach")
 	s.live(mailboxPace - time.Minute)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	left := box.writes.Left
+	box.mu.Unlock()
 	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
 	bodies := 0
 	for _, c := range s.relay.requests[from:] {
 		if strings.HasPrefix(c.Path, "/v1/box/"+push.BoxBody+"/") {
 			bodies++
 		}
 	}
-	s.relay.mu.Unlock()
-	// The pace's share of the 60 writes left is one, and each floor sends one copy more.
-	if bodies == 0 || bodies > 3 {
-		t.Errorf("%d bodies went busy in the pace, want its share of one and one copy on each floor at most", bodies)
+	if bodies == 0 {
+		t.Fatal("setup: no body went")
+	}
+	if want := s.relay.writes - s.relay.wrote[day]; left != want {
+		t.Errorf("after %d busy bodies the connector reckons %d writes left, the relay %d", bodies, left, want)
 	}
 }
 
@@ -10488,19 +10495,26 @@ func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 }
 
 // A refusal the relay counted, which charges the last of the day's writes, is saved as an
-// answer of none left is.
+// answer of none left is: of three offs, the first lands with one write left, the second
+// is refused over quota, and the ledger on disk reads 0 left as the third goes.
 func TestMailboxBudgetSavesAChargedZero(t *testing.T) {
-	s, _, _, _ := shortDay(t, 60)
+	s, _, _, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	manifests := 0
 	var disk mailbox.Writes
 	s.relay.mu.Lock()
-	s.relay.writes = s.relay.wrote[day] + 2 // the copy's body leaves one
+	s.relay.writes = s.relay.wrote[day] + 2
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if strings.HasPrefix(name, push.BoxManifest+"/") && manifests == 2 {
+			return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+		}
+		return nil
+	}
 	s.relay.putHook = func(name, _ string, _ []byte) {
 		if !strings.HasPrefix(name, push.BoxManifest+"/") {
 			return
 		}
-		if manifests++; manifests == 2 { // the try after the one refused stale
+		if manifests++; manifests == 3 { // the off after the one refused
 			raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
 			var rec mailbox.Record
 			if err == nil {
@@ -10512,20 +10526,14 @@ func TestMailboxBudgetSavesAChargedZero(t *testing.T) {
 			disk = rec.Writes
 		}
 	}
-	s.relay.refusePut = func(name string, _ []byte) *push.Error {
-		if strings.HasPrefix(name, push.BoxManifest+"/") && manifests == 1 {
-			return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
-		}
-		return nil
-	}
 	s.relay.mu.Unlock()
-	s.write("coach")
+	s.keepWarm("coach", keepWarmOwner)
 	s.live(3 * time.Minute)
-	if manifests < 2 {
+	if manifests < 3 {
 		t.Fatalf("%d manifest PUTs", manifests)
 	}
 	if disk.Left != 0 {
-		t.Errorf("the ledger on disk once a stale refusal charged the last write: %d left", disk.Left)
+		t.Errorf("the ledger on disk once an over_quota refusal charged the last write: %d left", disk.Left)
 	}
 }
 

@@ -314,6 +314,7 @@ type sim struct {
 	landings     map[string]uint64            // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                         // whether the relay holds an index seq more than a day ahead
 	base         int64                        // the round under way's first seq (see bounded)
+	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
 	slow         time.Duration                // how long each body takes to upload
 	drifted      time.Time                    // when the relay's clock last drifted
@@ -366,7 +367,8 @@ type simPut struct {
 	counts, refused, kept bool
 	sealed                int  // the object's bytes
 	stale                 bool // refused for its seq
-	busy                  bool // answered busy: charged the day's write, landed nothing, said nothing of the day
+	equal                 bool // refused stale for the very seq the relay holds: a resend of one that landed (see send)
+	busy                  bool // answered busy: refunded, landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
@@ -2234,6 +2236,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			defer m.relay.mu.Unlock()
 			held := m.relay.seqs[name]
 			w.lost = seq <= held && held == m.lostSeqs[name]
+			w.equal = seq == held
 			return seq <= held
 		}
 		job := false // a copy, or a starter with entries
@@ -2272,7 +2275,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
 		}
-		if m.retry = ""; w.stale {
+		// A revocation's or empty starter's resend answered stale at its own seq landed
+		// before, so nothing goes again (see send).
+		if m.retry = ""; w.stale && !(w.equal && revoking(w.kind)) {
 			m.retry = name
 		}
 		// The kept-room oracle's structural half, in every mode, excusing nothing: a copy or a
@@ -2358,17 +2363,13 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
 		_, m.unsaved = m.failing["mailbox.json"]
 	}
-	// A busy answer says nothing of the day, and the connector charges it as the write it was.
-	if w.busy && m.reading.ok && m.reading.day.Equal(day) {
-		m.reading.left = max(m.reading.left-1, 0)
-	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
 	// the ledger, each probe whose answer never came, each new proof and each step back
 	// across 00:00 that asks for the day again (see backAcross). That last is the redesign
-	// doc's own allowance, not an excuse: 2026-10-27-mailbox-redesign.md lines 336 ("a step
-	// back across 00:00 asks once for the day before's, and again for the next day's") and
-	// 630-634, the residual "The day's first copy goes alone" (seed 2000317).
+	// doc's own allowance, not an excuse: its Pacing ("a step back across 00:00 asks once
+	// for the day before's, and again for the next day's") and the residual "The day's
+	// first copy goes alone" (seed 2000317).
 	box := m.d.pilot.box
 	box.mu.Lock()
 	sameDay := box.writes.Day == connDay.Unix()/86_400
@@ -2402,7 +2403,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		}
 		// A cut comes at most twice in a row (see cutRow): a rebuild's probe round is 3 PUTs,
 		// so the draw would otherwise cut every start after, the crash on every restart that
-		// 2026-10-27-mailbox-redesign.md line 652 leaves out.
+		// the redesign doc's residuals leave out.
 		if _, failing := m.failing["mailbox.json"]; !failing && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
 		}
@@ -3584,12 +3585,14 @@ func (m *sim) paced() {
 
 // bounded checks the stale-seq bound as each request comes, under the relay's lock with
 // the request last in its log: the connector's seqs grow at most a day a round, by the one
-// jump a round takes when the relay answers stale (boxRound.jump), so none goes more than a
-// day past its round's first seq, which goes before any stale answer. A minute's slack
-// takes in the round's own seqs after its first, a millisecond apart. It is the accepted
-// bound on a revocation sent under seqs lost ahead, which lands a round later for each day
-// they ran ahead (the redesign doc's step 4, and item 20 of ovenlight-private's
-// docs/plans/2026-11-04-after-1.1.0.md).
+// jump a round takes when the relay answers stale naming no seq in reach (boxRound.jump),
+// or else to the seq a stale box answer named (boxRound.overtake), so none goes more than
+// a day past its round's first seq, which goes before any stale answer, or past the
+// highest seq named since. A minute's slack takes in the round's own seqs after those, a
+// millisecond apart. It is the accepted bound on a revocation sent under seqs lost ahead
+// past the cap, which lands a round later for each day they ran ahead (the redesign doc's
+// step 4). A box PUT whose seq the relay holds one at or past is answered stale naming
+// it, so that one is noted here as it comes.
 func (m *sim) bounded() {
 	c := m.relay.requests[len(m.relay.requests)-1]
 	seq, err := strconv.ParseInt(c.Seq, 10, 64)
@@ -3597,10 +3600,13 @@ func (m *sim) bounded() {
 		return
 	}
 	if m.fresh {
-		m.base, m.fresh = seq, false
+		m.base, m.fresh, m.namedSeq = seq, false, 0
 	}
-	if seq > m.base+(24*time.Hour+time.Minute).Milliseconds() {
+	if seq > max(m.base+(24*time.Hour+time.Minute).Milliseconds(), m.namedSeq+time.Minute.Milliseconds()) {
 		m.fail("%s went under a seq %v past its round's first (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
+	}
+	if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && name != "index" && seq <= m.relay.seqs[name] {
+		m.namedSeq = max(m.namedSeq, m.relay.seqs[name])
 	}
 }
 
@@ -5142,7 +5148,13 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 			}
 			m.setRelay("")
 			m.live(mailboxRetry + time.Minute)
-			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 {
+			offs := m.landedFor(g, mailbox.KindOff, puts)
+			for _, w := range m.puts[puts:] {
+				if w.who == g.dev.DeviceID && w.kind == mailbox.KindOff && w.stale && w.equal {
+					offs = append(offs, w) // it landed while the answers were lost, and the resend says so
+				}
+			}
+			if len(offs) == 0 {
 				t.Fatalf("setup: the keep's off never landed once the relay answered: %v", m.did)
 			}
 			m.tmu.Lock()
