@@ -1866,6 +1866,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
+	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
 	m.fresh = true                                           // its seqs start from its ledger's (see bounded)
@@ -2080,7 +2081,8 @@ func (m *sim) noteKeepOffs() {
 
 // noteMarks notes the slots the ledger holds Revoked or an off at, as desire reads them
 // before a round marks its revocations' slots: at the round's index, which outside a
-// rebuild comes before send, and after each tick, for a rebuild's round.
+// rebuild comes before send, after each tick, for a rebuild's round, and at a restart, whose
+// ledger may lack marks noted before it.
 func (m *sim) noteMarks() {
 	rec := m.d.pilot.box.ledger.Read()
 	m.tmu.Lock()
