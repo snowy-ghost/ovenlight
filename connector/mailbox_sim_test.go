@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -179,6 +179,7 @@ type sim struct {
 	brng    *rand.Rand           // and a restore from a backup (see restoreRemoved)
 	crng    *rand.Rand           // and the app node's map (see unmap, glitch and gap)
 	drng    *rand.Rand           // and the whole state folder restored (see restoreFolder)
+	krng    *rand.Rand           // and the computer's clock set hours off (see clockOff)
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -371,7 +372,7 @@ type sim struct {
 type simPut struct {
 	at                    time.Time
 	clock                 time.Time     // the computer's clock as it went
-	back                  time.Duration // how far the clock had been set back in all as it went (see sim.back)
+	back                  time.Duration // how far the clock had been set back in all as it went (see sim.back): real time is clock plus back
 	slot, who, kind, mode string
 	guest                 bool
 	cost, left            int
@@ -388,8 +389,8 @@ type simPut struct {
 	// slot's key, as desire's rule for an owner's phone sends one (see removedBack).
 	unheld bool
 	// held is whether the relay held anything at a copy's slot as it came, and prior its
-	// device's last copy tried before it since the connector started, zero for none (see
-	// ordered).
+	// device's last copy tried before it since the connector started, in real time, zero for
+	// none (see ordered).
 	held  bool
 	prior time.Time
 	// reading is the connector's reading of the relay's clock as the write went, zero for a
@@ -434,25 +435,24 @@ type simSlot struct {
 	who             string
 	guest           bool
 	since, landed   time.Time
-	landedC         time.Time // landed on the computer's clock, which the send order goes by (see ordered)
+	landedR         time.Time // landed in real time, whose order the send order keeps whatever the clocks say (see ordered)
 	sinceN, landedN int       // len(m.puts) as it went stale, and the landing put's index plus one (0 for none)
 	behind          int
 }
 
-// simLast is a slot's landing: the round it went in, and how far the computer's clock had
-// been set back as it went. Or, with tried, its phone's last copy tried, at its stamp.
+// simLast is a slot's landing: the round it went in. Or, with tried, its phone's last copy
+// tried, at its real time.
 type simLast struct {
 	round int
-	back  time.Duration
 	tried bool
 	at    time.Time
 	prev  *simLast // for prevGuest, its slot's landing before
 	who   string
 }
 
-// after is whether k's slot waited less than l's, so send orders it after: tries by their
-// stamps, landings by their rounds with no clock set back between, and one of each not at
-// all.
+// after is whether k's slot waited less than l's, so send orders it after: tries by when
+// they went, landings by their rounds, whatever the computer's clock did between, and one
+// of each not at all.
 func (k simLast) after(l simLast) bool {
 	switch {
 	case k.tried != l.tried:
@@ -460,7 +460,7 @@ func (k simLast) after(l simLast) bool {
 	case k.tried:
 		return k.at.After(l.at)
 	}
-	return k.back == l.back && k.round > l.round
+	return k.round > l.round
 }
 
 // simPhone is a registered phone, its person, and whether it still reaches the app.
@@ -516,14 +516,50 @@ type simAgain struct {
 	step int
 }
 
-// stepBack sets the computer's clock back. The connector's waits and paces are on the
-// boot clock, which that doesn't move, and send ranks a try by the computer's clock it
-// went at (see ordered).
+// stepBack sets the computer's clock back, or ahead for a negative back. The connector's
+// waits and paces are on the boot clock, which that doesn't move, and send ranks slots in
+// the order they went, which it doesn't change either (see ordered).
 func (m *sim) stepBack(back time.Duration) {
 	m.mu.Lock()
 	m.back += back
 	m.mu.Unlock()
 	m.clock.step(-back)
+}
+
+// clockOff sets the computer's clock hours off while the app is busy with three guests or
+// more, as a computer that starts two operating systems has it until its first time sync,
+// since one keeps the hardware clock in local time and the other in UTC: back, or ahead
+// and then back again. Their stale slots outrun a short share pace after pace on either
+// side of each jump (invariants 2 and 3).
+func (m *sim) clockOff() {
+	guests := 0
+	for _, p := range m.phones {
+		if p.person != "" && p.gone < 0 {
+			guests++
+		}
+	}
+	for ; guests < 3; guests++ {
+		m.guest()
+	}
+	busy := func() {
+		for end := m.clock.now().Add(time.Duration(30+m.krng.IntN(90)) * time.Minute); m.clock.now().Before(end); {
+			m.write("coach")
+			m.live(time.Duration(2+m.krng.IntN(4)) * time.Minute)
+		}
+	}
+	busy()
+	off := time.Duration(1+m.krng.IntN(9)) * time.Hour
+	if m.krng.IntN(2) == 0 {
+		m.note("clock set back %v", off)
+		m.stepBack(off)
+	} else {
+		m.note("clock set %v ahead", off)
+		m.stepBack(-off)
+		busy()
+		m.note("the clock's first time sync sets it back %v", off)
+		m.stepBack(off)
+	}
+	busy()
 }
 
 func (m *sim) step() {
@@ -548,6 +584,9 @@ func (m *sim) step() {
 	}
 	if m.crng.IntN(40) == 0 {
 		m.gap()
+	}
+	if m.krng.IntN(40) == 0 {
+		m.clockOff()
 	}
 	switch k := m.rng.IntN(32); {
 	case k < 4:
@@ -1986,7 +2025,7 @@ func (m *sim) restart(lost, crash bool) {
 		clear(m.deniedHad)
 		// So does the order among guests: none of their copies before it counts (invariant 3).
 		for _, s := range m.slots {
-			s.landed, s.landedC, s.landedN = time.Time{}, time.Time{}, 0
+			s.landed, s.landedR, s.landedN = time.Time{}, time.Time{}, 0
 		}
 		clear(m.lasts)
 		// And the holds of the starters made so far, and of those built at another name the
@@ -2463,16 +2502,16 @@ func (m *sim) put(name, proof string, object []byte) {
 	if keptRefusal(m.puts, w) {
 		m.fail("pace %s, slot %s: a %s was refused for the room the relay keeps for revocations, which the relay day's kept writes of copies or starters helped fill (kept room outcome)", paceName(at), w.who, w.kind)
 	}
-	// A copy's manifest is a try its phone's pace stamps on the computer's clock (its tried)
-	// as it lands, goes unanswered, or is answered busy or over quota, though not refused for
-	// the day's cap or stale (boxRound's pace and charge): send orders by it a slot the relay
-	// holds nothing at (see ordered).
+	// A copy's manifest is a try its phone's pace stamps (its tried) as it lands, goes
+	// unanswered, or is answered busy or over quota, though not refused for the day's cap or
+	// stale (boxRound's pace and charge): send orders by it a slot the relay holds nothing at
+	// (see ordered).
 	if strings.HasPrefix(name, push.BoxManifest+"/") && w.kind == mailbox.KindCopy {
 		m.relay.mu.Lock()
 		_, w.held = m.relay.box[name]
 		m.relay.mu.Unlock()
 		if w.prior = m.tried[w.who]; !w.refused && !w.stale {
-			m.tried[w.who] = w.clock
+			m.tried[w.who] = w.clock.Add(w.back)
 		}
 	}
 	if w.kind == "body" && (w.refused || m.mode == "busy") {
@@ -3119,7 +3158,8 @@ func (m *sim) markSaved(slot string, seq int64) bool {
 // redesign doc's failing-save residual). A crash after send's mark was saved is no gap:
 // the start finds the slot in doubt and sends again.
 func (m *sim) noteGap(saved mailbox.Record) {
-	for key, s := range saved.Slots {
+	for _, key := range slices.Sorted(maps.Keys(saved.Slots)) {
+		s := saved.Slots[key]
 		if s.Sum == "" || !revoking(s.Kind) {
 			continue
 		}
@@ -3143,7 +3183,7 @@ const copyMaxAge = 30 * 24 * time.Hour
 // that reaches the app holds its person's copy as the app answers now, each that lost it
 // its removed record, carried by a wake too, and the loop is quiet.
 func (m *sim) settle() {
-	for name := range m.failing {
+	for _, name := range slices.Sorted(maps.Keys(m.failing)) {
 		m.disk(name)
 	}
 	m.setRelay("")
@@ -3440,16 +3480,16 @@ func (m *sim) watch() {
 			if probe && p.until.After(m.d.pilot.relayTime(m.clock.now())) && p.until.Equal(q.until) && p.gen == q.gen && p.copied == q.copied {
 				continue
 			}
-			last := o.landedC
+			last := o.landedR
 			if o.landedN == 0 {
 				last = m.tried[o.who]
 			}
-			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !last.After(s.landedC.Add(-mailboxPace)) {
+			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !last.After(s.landedR.Add(-mailboxPace)) {
 				m.fail("pace %s, slot %s: landed at %s and again now, while %s, stale since %s with its last copy a pace older, landed none (invariant 3)",
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
 			}
 		}
-		s.landed, s.landedC, s.landedN, s.since = w.at, w.clock, n, time.Time{}
+		s.landed, s.landedR, s.landedN, s.since = w.at, w.clock.Add(w.back), n, time.Time{}
 		delete(m.unsettled, w.slot)
 	}
 	m.watched, m.paces = len(m.puts), maps.Clone(m.d.pilot.box.paced)
@@ -3698,16 +3738,15 @@ func (m *sim) converge(ran time.Duration) {
 
 // ordered checks that guests' copies land in a round in send's order, the longest waiting
 // first (invariant 3 within a round). A slot the relay held anything at as its copy came
-// goes by its Sent, the round its last landing went in: rounds go by the indexes put before
+// goes by its Turn, the round its last landing went in: rounds go by the indexes put before
 // each PUT, as each round's index goes before its copies, so that order is read by event
 // order and never by a clock, and weighs only an earlier landing the connector learned
-// since the ledger started over, with no clock set back between the two. One the relay
-// held nothing at goes by its phone's last copy tried since the connector started, as its
-// pace stamped it (see put), none the longest wait (the redesign doc's rule 6). It weighs
-// only guests' phones the simulator follows.
+// since the ledger started over. One the relay held nothing at goes by its phone's last
+// copy tried since the connector started, in real time (see put), none the longest wait
+// (the redesign doc's rule 6). It weighs only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
-	m.lasts[w.slot] = simLast{round: w.round, back: w.back}
+	m.lasts[w.slot] = simLast{round: w.round}
 	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 {
 		return
 	}
@@ -3717,7 +3756,7 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	if p := m.prevGuest; p != nil && p.round == w.round && p.prev.after(last) {
 		m.fail("pace %s, slot %s: its copy landed after %s's in the round, though its own last landed rounds before that one's (invariant 3)", paceName(now), w.who, p.who)
 	}
-	// A landing the connector never learned leaves its slot's Sent older than last says, so
+	// A landing the connector never learned leaves its slot's Turn older than last says, so
 	// it may go ahead of the one after it: it is no one to compare the next with.
 	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
 		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}

@@ -111,6 +111,12 @@ type Slot struct {
 	Seq   int64    `json:"seq"`
 	// Sent is when the relay last confirmed it, or when its first copy was written ahead.
 	Sent time.Time `json:"sent,omitzero"`
+	// Turn orders slots by their last copy: the connector's count of rounds and tries as it
+	// went, which no clock moves, zero for none. Sent ages a slot and Turn orders it, and
+	// neither does the other's job. A landing in a round and a rebuild's keep set it to that
+	// round's turn, and a write-ahead gives a slot with none its round's, so an invite's
+	// reserved name has none until its first copy is written ahead.
+	Turn int64 `json:"turn,omitempty"`
 	// Bodies are every body the relay may hold for the slot: those a manifest it may hold
 	// there names (the confirmed one's, and those written ahead since until a manifest
 	// lands, its PUT in doubt or not yet sent), and Unsent. Unsent are the bodies it took

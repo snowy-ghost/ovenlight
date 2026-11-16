@@ -117,6 +117,7 @@ type mailboxState struct {
 	paced   map[string]pace  // each device's pace (see pace), by app and device, and each starter's, by slot
 	undone  stamp            // the last round that left something undone: the next waits mailboxRetry
 	seq     int64            // the highest seq written ahead or sent (see nextSeq)
+	turn    int64            // the last turn taken (see take)
 	last    time.Duration    // when an index last answered: 0 until one has since the start (see mailboxRound)
 	began   time.Time        // when the first round since the start was planned (see aged)
 	indexed []string         // the names it last indexed: a round is due when they change
@@ -170,7 +171,7 @@ type pace struct {
 	at     time.Duration // on the boot clock
 	gen    uint64        // as a stamp's
 	copied time.Duration // on the boot clock, 0 for none
-	tried  time.Time     // copied on the computer's clock as it read then, which the send order ranks against Sent
+	tried  int64         // the turn the copy took (see take), which the send order ranks against a slot's Turn
 	early  bool
 	until  mailbox.RelayTime // in the relay's time, or zero
 	next   bool              // held for the round that held it only, so no clock reads it
@@ -193,7 +194,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	rec := l.Read()
 	b.seq = rec.Seq
 	for _, slot := range rec.Slots {
-		b.seq = max(b.seq, slot.Seq)
+		b.seq, b.turn = max(b.seq, slot.Seq), max(b.turn, slot.Turn)
 	}
 	b.writes = rec.Writes
 	return b, nil
@@ -292,6 +293,15 @@ func (d *daemon) mailboxLoop() {
 func (b *mailboxState) nextSeq(last int64, now time.Time) int64 {
 	b.seq = max(last+1, b.seq+1, now.UnixMilli())
 	return b.seq
+}
+
+// take is the next turn: a round takes one as it begins, which the slots that land in it
+// keep as their Turn, and each copy tried the next, which its pace keeps. Send orders slots
+// by them, so neither clock's jumps move one ahead of another. A start goes on from the
+// highest Turn saved, and seqs never move for one.
+func (b *mailboxState) take() int64 {
+	b.turn++
+	return b.turn
 }
 
 // waiting is whether the job (kind "") or the revocation or empty starter of kind by key,
@@ -438,6 +448,7 @@ type boxRound struct {
 	began   time.Time // the mailbox's first round since the start (see aged)
 	gen     uint64    // the writes and pokes before it began (see stamp)
 	paused  bool      // a rate limit holds copies and starters back (see failed)
+	turn    int64     // its turn (see take)
 	proof   string
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
@@ -663,7 +674,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, turn: box.take(), proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -736,7 +747,7 @@ func (r *boxRound) plan() {
 				// from before: its recipient is kept from the registration, as an unnamed slot's
 				// is, and saved before anything goes, so a revocation is still sealed for it once
 				// the registration goes.
-				slot.Sent = r.now
+				slot.Sent, slot.Turn = r.now, r.turn
 				r.rec.Slots[key] = slot
 				kept = append(kept, key)
 			}
@@ -1484,6 +1495,9 @@ func (r *boxRound) writeAhead() {
 			if slot.Sent.IsZero() || kept {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
+			// A slot with no turn, as a starter's reserved name has, ranks from its first copy
+			// written ahead. A turn it has stays, so a copy held back keeps its place.
+			slot.Turn = cmp.Or(slot.Turn, r.turn)
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq, t.added, t.unsent = slot.Seq, nil, nil
 			slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool {
@@ -1739,11 +1753,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// copy, the longest waiting first, so a short budget goes round them: a slot's last
 	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
 	// copy last tried for its phone (see pace and charge), none since the start the longest
-	// wait: both on the computer's clock as it read then, as the ledger saves Sent. Its Sent
-	// may be only a write-ahead's stamp then. Of two with the same last copy, one the relay
-	// holds no copy of goes first. Then what uploads the fewest bytes: with the box full, a
-	// smaller body may still fit where a larger one didn't, and what uploads none surely
-	// does.
+	// wait: both by turn (see take), whatever the clocks did. A slot none of whose copies
+	// was confirmed ranks by its first write-ahead's. Of two with the same last copy, one
+	// the relay holds no copy of goes first. Then what uploads the fewest bytes: with the box
+	// full, a smaller body may still fit where a larger one didn't, and what uploads none
+	// surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1770,14 +1784,14 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return 0
 	}
-	last := func(t *boxTarget) time.Time {
+	last := func(t *boxTarget) int64 {
 		if fresh(t) == 1 {
 			return p.box.paced[t.job.paced(t.key)].tried
 		}
-		return r.rec.Slots[t.key].Sent
+		return r.rec.Slots[t.key].Turn
 	}
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
-		return cmp.Or(cmp.Compare(guest(x), guest(y)), cmp.Compare(starter(x), starter(y)), last(x).Compare(last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
+		return cmp.Or(cmp.Compare(guest(x), guest(y)), cmp.Compare(starter(x), starter(y)), cmp.Compare(last(x), last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
 	})
 	r.uploaded = map[string]error{}
 	uploaded := r.uploaded
@@ -2087,12 +2101,12 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		}
 		// Sent before under this seq with its answer lost: the relay holds this record. Reading
 		// it as landed leaves the ledger, the relay and the phone where that first answer
-		// arriving would have, but for a later Sent and Owed and a wake carrying this round's
-		// made: so RevSeq clears at every write that takes the slot to another record (the
-		// redesign doc's step 4).
+		// arriving would have, but for a later Sent, Turn and Owed and a wake carrying this
+		// round's made: so RevSeq clears at every write that takes the slot to another record
+		// (the redesign doc's step 4).
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Turn: r.turn, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
@@ -2117,7 +2131,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 func (r *boxRound) pace(t *boxTarget, refused bool) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	now, last := r.d.pilot.wake.bootNow(), box.paced[paced]
-	box.paced[paced] = pace{at: now, gen: r.gen, copied: now, tried: r.d.pilot.now().Round(0), early: refused || last.within(now)}
+	box.paced[paced] = pace{at: now, gen: r.gen, copied: now, tried: box.take(), early: refused || last.within(now)}
 }
 
 // charge counts a copy the relay answered busy or over quota, which landed nothing but
@@ -2131,7 +2145,7 @@ func (r *boxRound) charge(t *boxTarget) {
 		r.pace(t, false)
 		return
 	}
-	last.copied, last.tried, last.early = now, r.d.pilot.now().Round(0), false
+	last.copied, last.tried, last.early = now, box.take(), false
 	box.paced[paced] = last
 }
 
