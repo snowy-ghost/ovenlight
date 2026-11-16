@@ -3942,12 +3942,12 @@ func (m *sim) paced() {
 // step 4). A box PUT whose seq the relay holds one at or past is answered stale naming
 // it, so that one is noted here as it comes.
 //
-// A box object sent again under a seq the bound passed at that path grows no seq, so it's
-// excused: a revocation or an empty starter goes again under the seq saved for it while
-// its slot owes the same record, which an earlier round may have overtaken a day or more
-// past this round's first (seed 2000104). The request log keeps no box object's bytes, and
-// a manifest opens only with its phone's key, so the excuse goes by path and seq alone: a
-// copy never goes again under a seq (the redesign doc's step 4).
+// A box object sent again under a seq the bound passed at that path grows no seq, whatever
+// record goes under it, so it's excused. A revocation or an empty starter goes again under
+// the seq saved for it while its slot owes the same record (the redesign doc's step 4),
+// which an earlier round may have overtaken a day or more past this round's first (seed
+// 2000104). The excuse goes by path and seq alone, since the request log keeps no box
+// object's bytes and a manifest opens only with its phone's key.
 func (m *sim) bounded() {
 	c := m.relay.requests[len(m.relay.requests)-1]
 	seq, err := strconv.ParseInt(c.Seq, 10, 64)
@@ -5035,16 +5035,23 @@ func TestMailboxSimulatorRevocationResentUnderAnOvertakenSeq(t *testing.T) {
 	m.relay.mu.Unlock()
 	m.live(2*mailboxRetry + 2*time.Minute)
 	m.relay.mu.Lock()
-	var sent []relayCall
+	overtaken := m.relay.seqs[slotB]
+	var sent []string
+	again := 0
 	for _, c := range m.relay.requests[puts:] {
 		if c.Path == "/v1/box/"+slotB {
-			sent = append(sent, c)
+			sent = append(sent, c.Seq)
+			if c.Seq == strconv.FormatInt(overtaken, 10) {
+				again++
+			}
 		}
 	}
-	overtaken := m.relay.seqs[slotB]
 	m.relay.mu.Unlock()
-	if resent := slices.IndexFunc(sent, func(c relayCall) bool { return c.Seq == strconv.FormatInt(overtaken, 10) }); overtaken <= held || resent < 0 || !slices.ContainsFunc(sent[resent+1:], func(c relayCall) bool { return c.Seq == sent[resent].Seq }) || overtaken < revA+(25*time.Hour).Milliseconds() {
-		t.Fatalf("setup: B's removal didn't go again under a seq overtaken past its copy's and more than a day past A's (copy %d, A %d, sent %+v): %v", held, revA, sent, m.did)
+	if overtaken <= held || overtaken < revA+(25*time.Hour).Milliseconds() {
+		t.Fatalf("setup: B's removal was overtaken to %d, want past its copy's %d and more than a day past A's %d: %v", overtaken, held, revA, m.did)
+	}
+	if again < 2 {
+		t.Fatalf("setup: B's removal went under its overtaken seq %d %d times, want two or more (seqs sent %v): %v", overtaken, again, sent, m.did)
 	}
 }
 
