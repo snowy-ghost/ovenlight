@@ -2760,7 +2760,7 @@ func (m *sim) took(now time.Time) map[string]int {
 			resend = w.kind == kind
 			delete(resends, w.slot)
 		}
-		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.counts || w.refused || w.stale || w.busy || w.mode == "lose" {
+		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.landed() {
 			continue
 		}
 		if i >= m.since[w.who] && !first[w.slot] {
