@@ -89,8 +89,8 @@ type fakeRelay struct {
 	// answer is lost on its way back.
 	lose bool
 	// storeThen, when set, has each box PUT it answers an error for land, then answers that
-	// error, as the relay's may after its store took the object: a 5xx but busy, which
-	// means the box wrote nothing.
+	// error, as the relay's may after its store took the object: a 5xx other than busy,
+	// since busy means the box wrote nothing.
 	storeThen func(name string) *push.Error
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see

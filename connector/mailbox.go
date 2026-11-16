@@ -2166,10 +2166,10 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
 // the next pace. A write refused busy or stale counts in the pace (see budget), not in the
-// writes left, and no refusal says which: the relay gives one back only when it refused it
-// before any put, and while the day's refunds last, so one past them, or a busy from the
-// put, stays charged, and the writes left read one high for it until the next answer. The
-// first answer for a day or proof is saved at once (see saveWrites), and so are the writes
+// writes left. The relay gives one back only when it refused it before any put, and only
+// while the day's refunds last. One past them stays charged, and so does a busy from the
+// put. No refusal says which, so the writes left read one high for such a write until the
+// next answer. The first answer for a day or proof is saved at once (see saveWrites), and so are the writes
 // left once they fall to 0, by an answer or a refusal charged, which holds copies for the
 // rest of the day. Outside a round every answer and refusal is saved, since no settle
 // follows to save it, and a restart before the next round's would otherwise read more

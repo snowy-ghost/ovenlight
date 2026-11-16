@@ -14002,9 +14002,10 @@ func TestMailboxAnUnsavedRevocationGap(t *testing.T) {
 // or it lands on its resend after a busy while its mark can't be saved, and the connector
 // restarts from the save before it. Keep Warm returns to everyone before the copies store's
 // sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another record: a copy
-// written ahead whose PUT never reaches the relay, or, once his tablet unregisters, no Kind. The off wanted again at T2 must be made past that copy, so it goes
-// under a new seq, never read as landed from the first's. (Swept, the copies store keeps
-// Sam no copy, so the off in doubt goes again first, and lands.)
+// written ahead whose PUT never reaches the relay, or, once his tablet unregisters, no
+// Kind. The off wanted again at T2 must be made past that copy, so it goes under a new seq,
+// never read as landed from the first's. (Swept, the copies store keeps Sam no copy, so the
+// off in doubt goes again first, and lands.)
 func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 	for _, through := range []string{"copy written ahead", "unnamed"} {
 		t.Run(through, func(t *testing.T) {
