@@ -298,6 +298,7 @@ type sim struct {
 	probeDay     time.Time                    // its relay day
 	probeGuessed bool                         // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
 	crash        int                          // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
+	cutRow       int                          // the cuts in a row, which a start of another cause, a probe round not cut or a round that settles ends
 	cutSeqs      map[string]int64             // the seqs the relay held then
 	unsettled    map[string]bool              // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
@@ -1775,6 +1776,9 @@ func (m *sim) setRelay(mode string) {
 // crash saves nothing more: what their members changed since the loop last ran is gone,
 // as are their timers. A restart without the ledger comes after a crash.
 func (m *sim) restart(lost, crash bool) {
+	if !m.cutting {
+		m.cutRow = 0
+	}
 	m.scan()
 	clear(m.tried) // the connector keeps its copies' tries in memory alone (send's order)
 	m.mu.Lock()
@@ -1967,7 +1971,7 @@ func (m *sim) loseSeqs(saved map[string]int64) {
 // settle lost: it keeps the day's word, as conn-m saves it on the answer (the probe
 // invariant), and the copies that landed in the round go again.
 func (m *sim) cut() {
-	m.crash = 0
+	m.crash, m.cutRow = 0, m.cutRow+1
 	m.note("the connector stops between the probe's answer and the round's settle")
 	for key, s := range m.slots {
 		if s.landedN > m.cutPut {
@@ -2015,7 +2019,7 @@ func (m *sim) live(d time.Duration) {
 		// settles in any mode. One whose builds ran past its timeout ends before its settle, so
 		// clearing here can only count a later start more strictly.
 		if _, failing := m.failing["mailbox.json"]; round && !failing && (m.mode != "down" && m.mode != "cut" || m.indexes() == indexes) {
-			m.oldSave = false
+			m.oldSave, m.cutRow = false, 0
 		}
 		ran := m.indexes() > indexes
 		if ran {
@@ -2376,7 +2380,10 @@ func (m *sim) put(name, proof string, object []byte) {
 			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs, %d steps back across 00:00 and %d on a day read off the relay's (probe invariant)",
 				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.backAcross[day], m.guessed[day])
 		}
-		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
+		// A cut comes at most twice in a row (see cutRow): a rebuild's probe round is 3 PUTs,
+		// so the draw would otherwise cut every start after, the crash on every restart that
+		// 2026-10-27-mailbox-redesign.md line 652 leaves out.
+		if _, failing := m.failing["mailbox.json"]; !failing && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
 		}
 	}
@@ -2970,6 +2977,9 @@ func (m *sim) watch() {
 	now := m.relayNow()
 	if m.probing && !m.heard && !m.probeGuessed {
 		m.unanswered[m.probeDay]++
+	}
+	if m.probing && m.crash != 2 {
+		m.cutRow = 0 // the probe's round went uncut
 	}
 	m.probing, m.probeCopy = false, false
 	if m.crash == 1 {
