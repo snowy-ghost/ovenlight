@@ -702,7 +702,11 @@ Run `ovenlight guests` after a restore, revoke anyone who shouldn't be there, an
 any invite you had canceled since the backup. Anyone who joined after it needs a new
 invite. With Pilot Light, a phone that hadn't yet taken its newest Keep Warm copy keeps
 the one before for up to an hour after the restore while the relay answers, or until the
-relay's next 00:00 UTC on a day whose writes ran out.
+relay's next 00:00 UTC on a day whose writes ran out. With Pilot Light, if the
+connector's record of your phones is lost and it then restarts while it can't save to
+disk, your own phone can be without its copy for up to 12 hours after Ovenlight on it
+next reaches this computer. On a day whose writes ran out, that can last until the
+relay's next 00:00 UTC.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and

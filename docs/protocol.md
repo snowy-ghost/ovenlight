@@ -603,8 +603,9 @@ one someone shared, when its host is a `ts.net` name:
   lacks, checks each against its hash, and swaps the new manifest in only once it has
   them all and it holds the app's start page. It fetches a copy, from the computer or the
   mailbox, only when the phone would still have 256 MB free after the bodies it lacks,
-  and otherwise keeps the one it has. An entry it can't read costs only that entry. A 404
-  `not_found` deletes the copy it had, and any other failure keeps it.
+  and otherwise keeps the one it has. An entry it can't read costs only that entry. The
+  computer's 404 `not_found` deletes the copy it had, and any other failure (the
+  mailbox's 404 included) keeps it.
 - When the app opens, it shows the copy at once if the phone has no network or the
   node's network lists the computer as offline, after 5 seconds if its node is still
   connecting or has failed, after the load gate's 10 seconds if the computer doesn't
