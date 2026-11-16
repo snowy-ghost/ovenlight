@@ -4787,9 +4787,8 @@ func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) 
 // its answers: each round's probe goes alone, its first write's lost answer ending it, and
 // a job whose probe went unanswered tries again only after its failure wait, 5 minutes
 // doubling to 30 (the redesign doc's Pacing). With two jobs, no three such rounds come
-// within 5 minutes. Once the day is spent, the
-// relay refuses the next probe past the cap, and that refusal holds every later copy that
-// day to invariant 4.
+// within 5 minutes. Once the day is spent, the relay refuses the next probe past the cap,
+// and that refusal holds every later copy that day to invariant 4.
 func TestMailboxSimulatorLostProbeWaitsOutItsJobsWait(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
