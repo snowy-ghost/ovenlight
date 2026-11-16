@@ -3608,7 +3608,9 @@ func (m *sim) paced() {
 			stats[at], order = s, append(order, at)
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
-		if !w.counts || revoking(w.kind) {
+		// One answered busy or stale was refused before any put, and the relay gave its write
+		// back (relay src/index.ts, store's refund): it spent none of the pace's.
+		if !w.counts || w.busy || w.stale || revoking(w.kind) {
 			continue
 		}
 		if m.newProof[w.copy] {
