@@ -106,12 +106,14 @@ type fakeRelay struct {
 	// connectors that wrote in it, which each answer counts as the purchase's computers.
 	// refunds is the writes each day gave back, a box PUT refused stale or busy before
 	// storing or whose reservation threw, at most fakeRefunds a day (relay src/purchase.ts,
-	// refundWrite).
-	writes  int
-	wrote   map[time.Time]int
-	kept    map[time.Time]int
-	refunds map[time.Time]int
-	writers map[time.Time]map[string]bool
+	// refundWrite). refunded, when putHook sets it, is where the box PUT it ran for is told
+	// the relay gave its write back.
+	writes   int
+	wrote    map[time.Time]int
+	kept     map[time.Time]int
+	refunds  map[time.Time]int
+	refunded *bool
+	writers  map[time.Time]map[string]bool
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -243,6 +245,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 						f.wrote[day]--
 						if past {
 							f.kept[day]--
+						}
+						if f.refunded != nil {
+							*f.refunded = true
 						}
 					}
 				}
