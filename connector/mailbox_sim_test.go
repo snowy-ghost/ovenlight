@@ -4776,6 +4776,63 @@ func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) 
 	}
 }
 
+// A new proof comes, so the connector has no word of the day under it, and the relay loses
+// its answers: each round's probe goes alone, its first write's lost answer ending it, and
+// a job whose probe went unanswered tries again only after its failure wait, 5 minutes
+// doubling to 30 (the redesign doc's Pacing). With two jobs, no three such rounds come
+// within 5 minutes. Once the day is spent, the
+// relay refuses the next probe past the cap, and that refusal holds every later copy that
+// day to invariant 4.
+func TestMailboxSimulatorLostProbeWaitsOutItsJobsWait(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.owner()
+	g := m.guest()
+	m.guest()
+	m.live(20 * time.Minute)
+	m.renew()
+	m.drop(g) // its removed record's answer hands on the new proof
+	m.live(5 * time.Minute)
+	m.setRelay("lose")
+	from := len(m.puts)
+	m.owner()
+	m.write("coach") // the owner's job and the guest's both rebuild
+	m.live(30 * time.Minute)
+	m.mu.Lock()
+	writes := map[time.Time]int{} // the copies' writes the relay stored and lost the answer to, by their round's minute
+	for _, w := range m.puts[from:] {
+		if w.mode == "lose" && !w.refused && !revoking(w.kind) {
+			writes[w.at.Truncate(time.Minute)]++
+		}
+	}
+	m.mu.Unlock()
+	rounds := slices.SortedFunc(maps.Keys(writes), time.Time.Compare)
+	if len(rounds) < 3 {
+		t.Fatalf("setup: no job tried again after its probe went unanswered: %d rounds: %v", len(rounds), m.did)
+	}
+	for i, at := range rounds {
+		if writes[at] > 1 {
+			t.Errorf("round %s sent %d writes with no word of the day: %v", at.Format("15:04"), writes[at], m.did)
+		}
+		if i >= 2 && at.Sub(rounds[i-2]) < mailboxRetry {
+			t.Errorf("rounds %s to %s sent 3 probes, so a job tried again within its wait: %v", rounds[i-2].Format("15:04"), at.Format("15:04"), m.did)
+		}
+	}
+	m.setRelay("")
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day]
+	m.relay.mu.Unlock()
+	m.write("coach")
+	m.live(10 * time.Minute)
+	if !m.probed[day] {
+		t.Errorf("a probe past the spent day's cap doesn't hold later copies that day to invariant 4: %v", m.did)
+	}
+}
+
 // startElsewhere is a scene's sequence, with the day's writes to spare, and the phones that
 // register in it start at homePage.
 func startElsewhere(t *testing.T) *sim {
