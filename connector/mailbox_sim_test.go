@@ -2755,15 +2755,12 @@ func (m *sim) took(now time.Time) map[string]int {
 	}
 	took, first := map[string]int{}, map[string]bool{} // first: the slots whose change's landing went
 	for i, w := range m.puts {
-		if !w.landed() {
-			continue
-		}
-		kind, resend := resends[w.slot], false
-		if i >= from && kind != "" {
+		resend := false
+		if kind, noted := resends[w.slot]; noted && i >= from && w.landed() {
 			resend = w.kind == kind
 			delete(resends, w.slot)
 		}
-		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved {
+		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.counts || w.refused || w.stale || w.busy || w.mode == "lose" {
 			continue
 		}
 		if i >= m.since[w.who] && !first[w.slot] {
