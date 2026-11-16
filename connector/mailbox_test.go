@@ -9626,6 +9626,123 @@ func TestMailboxBudgetFloorGoesToAGuestsPhoneBeforeAStarter(t *testing.T) {
 	}
 }
 
+// On a short day the guests' floor goes round them in the order their copies went, whatever
+// the computer's clock does: one held back for the budget keeps its place, though each pace
+// writes it ahead, and after the clock is set back two hours, and the connector starts
+// again, the guest served before it doesn't wait behind those served since.
+func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
+	names, back := map[string]string{}, time.Duration(0)
+	for _, p := range guests {
+		names[slotOf(t, p.device)] = p.name
+	}
+	var went []string
+	for pace := range 6 {
+		switch pace {
+		case 1:
+			back = 2 * time.Hour
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(2 * time.Hour) }
+			s.relay.mu.Unlock()
+			s.clock.step(-back)
+		case 4:
+			s.restart()
+		}
+		now := s.clock.now().Add(back)
+		s.clock.add(relayPace(now).Add(mailboxPace).Sub(now))
+		from := s.requests()
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		n := len(went)
+		for _, slot := range s.manifestPuts(from) {
+			if name, ok := names[slot]; ok {
+				went = append(went, name)
+			}
+		}
+		if len(went) != n+1 {
+			t.Fatalf("pace %d: the guests' copies %v, want one on the floor", pace, went[n:])
+		}
+	}
+	if len(slices.Compact(slices.Sorted(slices.Values(went[:3])))) != 3 || !slices.Equal(went[:3], went[3:]) {
+		t.Errorf("the guests' floor went to %v, want each guest once a round, in the same order", went)
+	}
+}
+
+// A guest's copy the relay lost, held because its seq can't be saved, keeps its place on a
+// short day: once saving works, it goes before the guests served since. So does one the
+// relay answers stale whose overtaking seq can't be saved (the redesign doc's step 4).
+func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
+	names, slots := map[string]string{}, map[string]string{}
+	for _, p := range guests {
+		names[slotOf(t, p.device)], slots[p.name] = p.name, slotOf(t, p.device)
+	}
+	pace := func() []string {
+		s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		from := s.requests()
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		var went []string
+		for _, slot := range s.manifestPuts(from) {
+			if name, ok := names[slot]; ok && !slices.Contains(went, name) {
+				went = append(went, name)
+			}
+		}
+		return went
+	}
+	var order []string
+	for range 3 {
+		order = append(order, pace()...)
+	}
+	if len(order) != 3 || len(slices.Compact(slices.Sorted(slices.Values(order)))) != 3 {
+		t.Fatalf("setup: the guests' floor went to %v over three paces, want each guest once", order)
+	}
+	// lost is the next pace's round for the oldest guest's copy alone, which the relay lost,
+	// at a seq ahead of the connector's when ahead, and with saving cut as hold says.
+	lost := func(name string, ahead bool, hold func()) {
+		slot := slots[name]
+		s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		s.relay.mu.Lock()
+		delete(s.relay.box, slot)
+		delete(s.relay.seqs, slot)
+		if ahead {
+			s.relay.seqs[slot] = s.clock.now().Add(time.Hour).UnixMilli()
+		}
+		s.relay.mu.Unlock()
+		puts := s.putsTo(slot)
+		hold()
+		s.d.pilot.pokeMailboxSoon("coach")
+		s.round(mailboxAfterWrite)
+		s.relay.mu.Lock()
+		_, held := s.relay.box[slot]
+		s.relay.putHook = nil
+		s.relay.mu.Unlock()
+		if n := s.putsTo(slot) - puts; held || n != map[bool]int{false: 0, true: 1}[ahead] {
+			t.Fatalf("setup: while the ledger can't be saved, %s's copy went %d times, the relay holds it %v", name, n, held)
+		}
+	}
+	var back func()
+	lost(order[0], false, func() { back = s.unsavable("mailbox.json") })
+	back()
+	if went := pace(); len(went) != 1 || went[0] != order[0] {
+		t.Errorf("the pace after %s's copy was held for its seq: the guests' floor went to %v, want %s alone", order[0], went, order[0])
+	}
+	back = nil
+	lost(order[1], true, func() {
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name, _ string, _ []byte) {
+			if name == slots[order[1]] && back == nil {
+				back = s.unsavable("mailbox.json")
+			}
+		}
+		s.relay.mu.Unlock()
+	})
+	back()
+	if went := pace(); len(went) != 1 || went[0] != order[1] {
+		t.Errorf("the pace after %s's copy failed stale for its seq: the guests' floor went to %v, want %s alone", order[1], went, order[1])
+	}
+}
+
 // A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
 // pace's guest floor to the next guest's.
 func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
