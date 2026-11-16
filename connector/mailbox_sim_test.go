@@ -390,10 +390,12 @@ type simBehind struct {
 }
 
 // simRestart is a start without the ledger: when, by the relay's clock, and the box PUTs
-// before it.
+// before it. resends is each slot, with its kind, whose last landing before a start that
+// read a save is a revocation that save doesn't hold (see resent).
 type simRestart struct {
-	at   time.Time
-	puts int
+	at      time.Time
+	puts    int
+	resends map[string]string
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -1796,17 +1798,25 @@ func (m *sim) restart(lost, crash bool) {
 		} else {
 			m.note("restart from a mailbox.json saved before what landed since")
 		}
-		m.restarts = append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
+		m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
 		m.unsaved = true
 		// Its slots go with it: the relay keeps what a slot held until the index drops it, and
 		// a phone owes its removed record only once a copy lands in its slot again. A ledger
 		// that only fails to save starts from its last save, so a slot that save names whose
 		// it was keeps its phone owed.
+		// A start with no save to read starts over as Rebuilding, as a lost ledger does (the
+		// redesign doc's line 102), so it notes no resends.
 		var saved mailbox.Record
+		read := false
 		if data, failing := m.failing["mailbox.json"]; failing && !lost {
+			read = data != nil
 			json.Unmarshal(data, &saved)
 		} else if data, err := os.ReadFile(ledger); err == nil && !lost {
+			read = true
 			json.Unmarshal(data, &saved)
+		}
+		if read {
+			m.restarts[len(m.restarts)-1].resends = m.resent(saved)
 		}
 		for _, p := range m.phones {
 			p.had = p.had && saved.Slots[slotOf(m.t, p.device)].As != ""
@@ -1992,7 +2002,7 @@ func (m *sim) cut() {
 	m.oldSave, m.cutting = false, true
 	m.restart(false, true)
 	m.cutting = false
-	m.reading, m.restarts = reading, append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
+	m.reading, m.restarts = reading, append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
 }
 
 // live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
@@ -2790,33 +2800,72 @@ func (m *sim) costs() {
 	}
 }
 
-// took is each device's revocations the relay took in the hour to now since the last start
-// that forgets what landed, but for the first in each slot since the device's last change:
-// that one is the change's, whenever it lands, as a busy answer or a relay down holds it
-// past the change's minute (seed 2000305). A change comes between two scans, so its first
-// landings are the first from the puts the scan before it saw. Every later one in the slot
-// counts, across a start too. This is a different gap from 1013378's (see oldSave): that
-// one excuses real resends across a start that read an old save, and this one gives a
-// change its own first landings.
+// took is each device's revocations the relay took in the hour to now. Three things decide
+// which count:
+//   - from: it counts only those after the last start that forgets what landed, as the
+//     redesign doc's cost rules hold between restarts (line 412). oldSave makes a start
+//     that read an old save one of them (seed 1013378).
+//   - first: the first in each slot since the device's last change is the change's,
+//     whenever it lands, as a busy answer or a relay down holds it past the change's
+//     minute (seed 2000305). A change comes between two scans, so its first landings are
+//     the first from the puts the scan before it saw. Every later one in the slot counts,
+//     across a start too.
+//   - resends: after that start, the first landing in each slot it noted is the start's
+//     resend when it is the noted kind, as the doc's failure table has a start from the
+//     last save send its landings again (line 376, seed 3530250). It goes once a slot, so
+//     a second landing counts.
 func (m *sim) took(now time.Time) map[string]int {
-	from := 0
+	from, resends := 0, map[string]string(nil)
 	if len(m.restarts) > 0 {
-		from = m.restarts[len(m.restarts)-1].puts
+		last := m.restarts[len(m.restarts)-1]
+		from, resends = last.puts, maps.Clone(last.resends)
 	}
 	took, first := map[string]int{}, map[string]bool{} // first: the slots whose change's landing went
 	for i, w := range m.puts {
-		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.counts || w.refused || w.stale || w.busy || w.mode == "lose" {
+		resend := false
+		if kind, noted := resends[w.slot]; noted && i >= from && w.landed() {
+			resend = w.kind == kind
+			delete(resends, w.slot)
+		}
+		if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved || !w.landed() {
 			continue
 		}
 		if i >= m.since[w.who] && !first[w.slot] {
 			first[w.slot] = true
 			continue
 		}
-		if i >= from && !w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
+		if i >= from && !resend && !w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
 			took[w.who]++
 		}
 	}
 	return took
+}
+
+// resent is each slot, with its kind, whose last landing is a revocation the save a start
+// read doesn't hold as that kind revoked: the start sends it again (the redesign doc's
+// failure table, line 376). Any other landing in the slot after it clears it.
+func (m *sim) resent(saved mailbox.Record) map[string]string {
+	resends := map[string]string{}
+	for _, w := range m.puts {
+		switch {
+		case !w.landed():
+		case w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved:
+			resends[w.slot] = w.kind
+		default:
+			delete(resends, w.slot)
+		}
+	}
+	for slot, kind := range resends {
+		if s := saved.Slots[slot]; s.Kind == kind && s.Revoked {
+			delete(resends, slot)
+		}
+	}
+	return resends
+}
+
+// landed is whether the relay stored w and the connector heard so.
+func (w simPut) landed() bool {
+	return w.counts && !w.refused && !w.stale && !w.busy && w.mode != "lose"
 }
 
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
@@ -4731,7 +4780,7 @@ func atThreeNames(t *testing.T) (*sim, *simPhone) {
 func (m *sim) landedFor(p *simPhone, kind string, from int) []simPut {
 	var landed []simPut
 	for _, w := range m.puts[from:] {
-		if w.who == p.dev.DeviceID && w.kind == kind && w.counts && !w.refused && !w.busy && !w.stale && w.mode != "lose" {
+		if w.who == p.dev.DeviceID && w.kind == kind && w.landed() {
 			landed = append(landed, w)
 		}
 	}
@@ -4762,7 +4811,7 @@ func TestMailboxSimulatorCostCountsFromAChangesFirstLandings(t *testing.T) {
 	puts, restarts := len(m.puts), len(m.restarts)
 	for _, start := range []bool{false, true} {
 		if start {
-			m.restarts = append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
+			m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
 		}
 		for _, w := range landed {
 			w.clock = m.clock.now()
@@ -4800,6 +4849,69 @@ func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
 		t.Fatalf("setup: %d removals landed after the busy wait, want one in each of the three slots: %v", len(removals), m.did)
 	}
 	m.live(time.Hour)
+}
+
+// The guest is removed while mailbox.json can't be saved, so each of the three slots'
+// removals lands and stays in memory alone. A clean stop starts from the last save, which
+// holds a copy in each slot, and after a sleep past the change's hour the first round sends
+// each removal again, as the redesign doc's failure table has it (line 376, seed 3530250):
+// the cost property counts none of the three. A second landing in a slot after the start
+// still counts. A crash in place of the clean stop marks the person's openings unseen,
+// which the cost property takes for a change of its own.
+func TestMailboxSimulatorCostExcusesAStartsResends(t *testing.T) {
+	m, g := atThreeNames(t)
+	m.disk("mailbox.json")
+	puts := len(m.puts)
+	m.drop(g)
+	m.live(2 * time.Minute)
+	if n := len(m.landedFor(g, mailbox.KindRemoved, puts)); n != 3 {
+		t.Fatalf("setup: %d removals landed before the start, want one in each of the three slots: %v", n, m.did)
+	}
+	m.restart(false, false)
+	m.note("sleep")
+	m.clock.add(2 * time.Hour)
+	puts = len(m.puts)
+	m.live(5 * time.Minute)
+	landed := m.landedFor(g, mailbox.KindRemoved, puts)
+	if len(landed) != 3 {
+		t.Fatalf("setup: %d removals went again after the start, want one in each of the three slots: %v", len(landed), m.did)
+	}
+	now, dev := m.clock.now().Add(m.back), g.dev.DeviceID
+	if n := m.took(now)[dev]; n != 0 {
+		t.Errorf("the cost property counts %d of the start's resends, want none", n)
+	}
+	puts = len(m.puts)
+	for _, w := range landed {
+		w.clock = m.clock.now()
+		m.puts = append(m.puts, w)
+	}
+	if n := m.took(now)[dev]; n != 3 {
+		t.Errorf("the cost property counts %d of three second landings after the start, want 3", n)
+	}
+	m.puts = m.puts[:puts]
+	m.live(time.Hour)
+}
+
+// mailbox.json starts failing while no file exists, as after a start without it, so the next
+// start has no save to read and starts over as Rebuilding: it notes no resends.
+func TestMailboxSimulatorCostNotesNoResendsWithoutASave(t *testing.T) {
+	m, g := atThreeNames(t)
+	m.restart(true, true)
+	m.disk("mailbox.json")
+	if m.failing["mailbox.json"] != nil {
+		t.Fatalf("setup: mailbox.json was there as it began failing: %v", m.did)
+	}
+	m.live(20 * time.Minute)
+	puts := len(m.puts)
+	m.drop(g)
+	m.live(2 * time.Minute)
+	if len(m.landedFor(g, mailbox.KindRemoved, puts)) == 0 {
+		t.Fatalf("setup: no removal landed before the start: %v", m.did)
+	}
+	m.restart(false, false)
+	if r := m.restarts[len(m.restarts)-1].resends; len(r) != 0 {
+		t.Errorf("a start with no save to read noted resends %v, want none", r)
+	}
 }
 
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
