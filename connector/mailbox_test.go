@@ -9629,7 +9629,8 @@ func TestMailboxBudgetFloorGoesToAGuestsPhoneBeforeAStarter(t *testing.T) {
 // On a short day the guests' floor goes round them in the order their copies went, whatever
 // the computer's clock does: one held back for the budget keeps its place, though each pace
 // writes it ahead, and after the clock is set back two hours, and the connector starts
-// again, the guest served before it doesn't wait behind those served since.
+// again, the guest served before it doesn't wait behind those served since. Each guest's
+// saved turn stays its last copy's, though each pace writes the others ahead.
 func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T) {
 	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
 	names, back := map[string]string{}, time.Duration(0)
@@ -9666,6 +9667,13 @@ func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T)
 	if len(slices.Compact(slices.Sorted(slices.Values(went[:3])))) != 3 || !slices.Equal(went[:3], went[3:]) {
 		t.Errorf("the guests' floor went to %v, want each guest once a round, in the same order", went)
 	}
+	turns, rec := map[string]int64{}, s.d.pilot.box.ledger.Read()
+	for slot, name := range names {
+		turns[name] = rec.Slots[slot].Turn
+	}
+	if turns[went[3]] >= turns[went[4]] || turns[went[4]] >= turns[went[5]] {
+		t.Errorf("the guests' saved turns %v, want them in the order their last copies went, %v", turns, went[3:])
+	}
 }
 
 // A guest's copy the relay lost, held because its seq can't be saved, keeps its place on a
@@ -9677,10 +9685,12 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 	for _, p := range guests {
 		names[slotOf(t, p.device)], slots[p.name] = p.name, slotOf(t, p.device)
 	}
-	pace := func() []string {
+	pace := func(write bool) []string {
 		s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
 		from := s.requests()
-		s.write("coach")
+		if write {
+			s.write("coach")
+		}
 		s.round(mailboxAfterWrite)
 		var went []string
 		for _, slot := range s.manifestPuts(from) {
@@ -9690,9 +9700,10 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 		}
 		return went
 	}
+	// One write, whose copies go a guest a pace, so none changes after it lands.
 	var order []string
-	for range 3 {
-		order = append(order, pace()...)
+	for i := range 3 {
+		order = append(order, pace(i == 0)...)
 	}
 	if len(order) != 3 || len(slices.Compact(slices.Sorted(slices.Values(order)))) != 3 {
 		t.Fatalf("setup: the guests' floor went to %v over three paces, want each guest once", order)
@@ -9724,7 +9735,7 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 	var back func()
 	lost(order[0], false, func() { back = s.unsavable("mailbox.json") })
 	back()
-	if went := pace(); len(went) != 1 || went[0] != order[0] {
+	if went := pace(true); len(went) != 1 || went[0] != order[0] {
 		t.Errorf("the pace after %s's copy was held for its seq: the guests' floor went to %v, want %s alone", order[0], went, order[0])
 	}
 	back = nil
@@ -9738,7 +9749,7 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 		s.relay.mu.Unlock()
 	})
 	back()
-	if went := pace(); len(went) != 1 || went[0] != order[1] {
+	if went := pace(true); len(went) != 1 || went[0] != order[1] {
 		t.Errorf("the pace after %s's copy failed stale for its seq: the guests' floor went to %v, want %s alone", order[1], went, order[1])
 	}
 }
