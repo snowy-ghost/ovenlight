@@ -1794,13 +1794,18 @@ func (m *sim) restart(lost, crash bool) {
 		// a phone owes its removed record only once a copy lands in its slot again. A ledger
 		// that only fails to save starts from its last save, so a slot that save names whose
 		// it was keeps its phone owed.
+		// A start with no save to read starts over as Rebuilding, as a lost ledger does (the
+		// redesign doc's line 102), so it notes no resends.
 		var saved mailbox.Record
+		read := false
 		if data, failing := m.failing["mailbox.json"]; failing && !lost {
+			read = data != nil
 			json.Unmarshal(data, &saved)
 		} else if data, err := os.ReadFile(ledger); err == nil && !lost {
+			read = true
 			json.Unmarshal(data, &saved)
 		}
-		if !lost {
+		if read {
 			m.restarts[len(m.restarts)-1].resends = m.resent(saved)
 		}
 		for _, p := range m.phones {
@@ -4812,6 +4817,28 @@ func TestMailboxSimulatorCostExcusesAStartsResends(t *testing.T) {
 	}
 	m.puts = m.puts[:puts]
 	m.live(time.Hour)
+}
+
+// mailbox.json starts failing while no file exists, as after a start without it, so the next
+// start has no save to read and starts over as Rebuilding: it notes no resends.
+func TestMailboxSimulatorCostNotesNoResendsWithoutASave(t *testing.T) {
+	m, g := atThreeNames(t)
+	m.restart(true, true)
+	m.disk("mailbox.json")
+	if m.failing["mailbox.json"] != nil {
+		t.Fatalf("setup: mailbox.json was there as it began failing: %v", m.did)
+	}
+	m.live(20 * time.Minute)
+	puts := len(m.puts)
+	m.drop(g)
+	m.live(2 * time.Minute)
+	if len(m.landedFor(g, mailbox.KindRemoved, puts)) == 0 {
+		t.Fatalf("setup: no removal landed before the start: %v", m.did)
+	}
+	m.restart(false, false)
+	if r := m.restarts[len(m.restarts)-1].resends; len(r) != 0 {
+		t.Errorf("a start with no save to read noted resends %v, want none", r)
+	}
 }
 
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
