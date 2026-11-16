@@ -4682,9 +4682,10 @@ func TestMailboxSimulatorOverstatedOnlyAfterItsOwnFault(t *testing.T) {
 }
 
 // A start from a ledger the simulator's own failed save left overstated keeps that word of
-// the day's writes until an answer says what's left (seed 3200340). Bodies answered busy are
-// charged and say nothing, so the count stays overstated, and each pace while it lasts
-// spends no more than its share of the connector's word. A body that lands ends it.
+// the day's writes until an answer says what's left (seed 3200340). Writes answered busy are
+// charged and say nothing, so the count stays overstated through a new phone's copy, whose
+// manifest names bodies the relay holds, and through bodies, and each pace while it lasts
+// spends no more than its share of the connector's word. A write that lands ends it.
 func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -4695,6 +4696,7 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 		m.relay.mu.Unlock()
 	}
 	left(100_000)
+	m.owner() // its copy's bodies are the ones the owner's next phone's copy names
 	for range 12 {
 		m.guest()
 	}
@@ -4711,16 +4713,21 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	}
 	m.disk("mailbox.json") // saving again, so changed copies go
 	m.setRelay("busy")
+	from := len(m.puts)
+	m.owner() // only its copy's manifest goes
+	m.live(10 * time.Minute)
 	m.write("coach")
 	m.live(30 * time.Minute)
 	m.mu.Lock()
-	busy := slices.ContainsFunc(m.puts, func(w simPut) bool { return w.busy && w.word >= 0 && w.slot == "" })
+	puts := m.puts[from:]
+	manifest := slices.ContainsFunc(puts, func(w simPut) bool { return w.busy && w.kind == mailbox.KindCopy })
+	body := slices.ContainsFunc(puts, func(w simPut) bool { return w.busy && w.kind == "body" })
 	m.mu.Unlock()
-	if !busy {
-		t.Fatalf("setup: no body went busy while the ledger overstated: %v", m.did)
+	if !manifest || !body {
+		t.Fatalf("setup: no copy's manifest (%v) or body (%v) went busy while the ledger overstated: %v", manifest, body, m.did)
 	}
 	if !m.overstated {
-		t.Errorf("bodies answered busy, which say nothing of the day, ended the overstated count: %v", m.did)
+		t.Errorf("writes answered busy, which say nothing of the day, ended the overstated count: %v", m.did)
 	}
 	m.paced()
 	m.setRelay("")
