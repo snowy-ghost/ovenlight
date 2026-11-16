@@ -371,7 +371,7 @@ type simPut struct {
 	sealed                int  // the object's bytes
 	stale                 bool // refused for its seq
 	equal                 bool // refused stale for the very seq the relay holds: a resend of one that landed (see send)
-	busy                  bool // answered busy: landed nothing, said nothing of the day
+	busy                  bool // answered busy: refunded, landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
@@ -394,8 +394,6 @@ type simPut struct {
 	// would read lacked send's mark for its slot as it went (see noteGap).
 	sum     string
 	unsaved bool
-	// refunded is whether the relay gave its write back, set under its lock (see givenBack).
-	refunded *bool
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -1772,8 +1770,8 @@ func (m *sim) setRelay(mode string) {
 	switch mode {
 	case "busy":
 		// The relay admits a PUT, charging the day's write, before its box answers busy
-		// (relay src/index.ts, store), then gives the write back while the day's refunds last,
-		// so a busy PUT lands nothing, a body's as a manifest's.
+		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing, a body's
+		// as a manifest's.
 		m.relay.refuseAdmitted = func(string) *push.Error {
 			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
@@ -2438,19 +2436,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	if w.stored() {
 		delete(m.gaps, w.slot)
 	}
-	w.refunded = new(bool)
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
-	m.relay.pacing, m.relay.refunded = !revoking(w.kind), w.refunded
+	m.relay.pacing = !revoking(w.kind)
 	m.relay.mu.Unlock()
-}
-
-// givenBack is whether the relay gave w's write back, as it does one it refused busy or
-// stale before storing, while the day's refunds last (fakeRelay.refunds).
-func (m *sim) givenBack(w simPut) bool {
-	m.relay.mu.Lock()
-	defer m.relay.mu.Unlock()
-	return w.refunded != nil && *w.refunded
 }
 
 // scan checks what the relay was sent since the last scan, and what it holds now.
@@ -3642,9 +3631,9 @@ func (m *sim) paced() {
 			stats[at], order = s, append(order, at)
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
-		// One the relay gave back spent none of the pace's (relay src/index.ts, store's
-		// refund), though the connector counts every busy or stale answer free.
-		if !w.counts || m.givenBack(w) || revoking(w.kind) {
+		// One answered busy or stale was refused before any put, and the relay gave its write
+		// back (relay src/index.ts, store's refund): it spent none of the pace's.
+		if !w.counts || w.busy || w.stale || revoking(w.kind) {
 			continue
 		}
 		if m.newProof[w.copy] {
