@@ -357,6 +357,9 @@ type boxTarget struct {
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
 	landed  bool
+	// unmark is a revocation's slot as send's mark left it, once the relay answered its PUT
+	// that it wrote nothing: settle takes the mark back.
+	unmark *mailbox.Slot
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -450,8 +453,9 @@ type boxRound struct {
 	// want is what each slot should hold this round, by key (see desire): a kind, or
 	// wantGone or wantUnnamed. The index, the revocations, the jobs and settle all read it.
 	want map[string]string
-	// unindexed is a round no index the relay answered has left its gone and unnamed slots
-	// out of, so the relay may still hold what they name: they stay in the ledger.
+	// unindexed is a round no index the relay answered has left its gone slots and its
+	// unnamed slots' bodies out of, so the relay may still hold what they name: they stay in
+	// the ledger.
 	unindexed bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
 	// registered for each app, by app, device and host (see plan).
@@ -499,7 +503,7 @@ const (
 // What a slot may want besides a kind it may hold.
 const (
 	wantGone    = "gone"    // the slot leaves the ledger once an index the relay answered leaves it out
-	wantUnnamed = "unnamed" // its copy leaves the relay, and the slot keeps its recipient and As
+	wantUnnamed = "unnamed" // its bodies leave the relay, its manifest stays, and the slot keeps its recipient and As
 )
 
 // owes is the revocation the slot owes its phone this round, or "".
@@ -510,12 +514,12 @@ func (r *boxRound) owes(key string) string {
 	return ""
 }
 
-// leaves is whether the round takes a slot off the relay: one gone, or a copy unnamed.
-// A slot that names nothing there (see onRelay) takes nothing off it, so it defers no
-// build.
-func (r *boxRound) leaves(unnamed bool) bool {
+// leaves is whether a slot leaves the relay: one gone, or a copy to unname until settle
+// unnames it, also when the last index already left its bodies out, as when another slot
+// names them. A slot that names nothing there (see onRelay) takes nothing off it.
+func (r *boxRound) leaves() bool {
 	for key, w := range r.want {
-		if slot := r.rec.Slots[key]; onRelay(slot) && (w == wantGone || unnamed && w == wantUnnamed) {
+		if slot := r.rec.Slots[key]; onRelay(slot) && (w == wantGone || w == wantUnnamed) {
 			return true
 		}
 	}
@@ -532,9 +536,10 @@ func (d *daemon) mailboxRound() bool {
 		return false
 	}
 	defer r.finish()
-	// A revocation's first try, and deletions, wait on no build: the builds go next round.
-	// While the ledger rebuilds no index goes, so its deletions wait for the rebuild instead.
-	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return box.waits[t.key].kind != t.man.Kind }) || !r.rebuilding && r.leaves(true) {
+	// A revocation's first try, and a slot leaving the relay (see leaves), wait on no build:
+	// the builds go next round. While the ledger rebuilds no index goes, so its slots wait
+	// for the rebuild instead.
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return box.waits[t.key].kind != t.man.Kind }) || !r.rebuilding && r.leaves() {
 		r.jobs = nil
 	}
 	live, stop := context.WithCancel(context.Background())
@@ -877,8 +882,9 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		return wantGone, person
 	case !isLive:
 		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
-		// was lost): its copy goes, but the slot keeps its recipient while the phone may
-		// keep the copy, so a removal or move later still reaches it.
+		// was lost): its copy's bodies go, but its manifest stays (see named), and the slot
+		// keeps its recipient while the phone may keep the copy, so a removal or move later
+		// still reaches it.
 		return wantUnnamed, person
 	case byConfig:
 		return "", person // nothing of the person's to hold, and nothing to take back
@@ -1078,11 +1084,12 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 	}
 }
 
-// due is whether the round has anything to do: a revocation to send, a slot to drop, a
-// recipient to save, a job to build, names to take off the relay, a wake owed that the
-// hour allows, or the backstop. Slots to drop, names and the backstop, which need an
-// index, wait out a rate limit's pause. After a round that left something undone, only a
-// poke brings one before mailboxRetry.
+// due is whether the round has anything to do: a revocation to send, a slot leaving the
+// relay (the redesign doc's step 9: "a slot should go", see leaves), a recipient to save, a
+// job to build, names to take off the relay, a wake owed that the hour allows, or the
+// backstop. Slots leaving, names and the backstop, which need an index, wait out a rate
+// limit's pause. After a round that left something undone, only a poke brings one before
+// mailboxRetry.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -1091,7 +1098,7 @@ func (r *boxRound) due() bool {
 		return slot.Wake != nil && r.asked(box.asked[slot.Wake.To.ID()]) < 2
 	})
 	jobs := slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(r.jobs))...), func(j *job) bool { return !j.refresh })
-	indexed := !r.leaves(false) && slices.Equal(r.names(), box.indexed) && box.last != 0 && r.boot-box.last < mailboxBackstop
+	indexed := !r.leaves() && slices.Equal(r.names(), box.indexed) && box.last != 0 && r.boot-box.last < mailboxBackstop
 	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || r.rebuilding || indexed) {
 		return false
 	}
@@ -1386,7 +1393,7 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 func (r *boxRound) fit() {
 	held := map[string]bool{} // the bodies the index names already, as names() keeps them
 	for key, slot := range r.rec.Slots {
-		if r.named(key) {
+		if r.named(key) && r.want[key] != wantUnnamed {
 			for _, h := range slot.Bodies {
 				if _, ok := r.rec.Bodies[h]; ok {
 					held[h] = true
@@ -1593,6 +1600,9 @@ func (r *boxRound) names() []string {
 			continue
 		}
 		names = append(names, key)
+		if r.want[key] == wantUnnamed {
+			continue // its manifest stays, and its bodies go
+		}
 		for _, h := range r.rec.Slots[key].Bodies {
 			if c, ok := r.rec.Bodies[h]; ok && !seen[h] {
 				seen[h] = true
@@ -1621,7 +1631,9 @@ func (r *boxRound) reserved() {
 // While the ledger rebuilds, a copy or starter is named only once its slot landed
 // something since: the relay may hold one from before there, whose bodies the ledger
 // doesn't know. A guest in doubt's slot is named, whatever the ledger knows of it: it may
-// hold a removal from before a restore.
+// hold a removal from before a restore. An unnamed slot is named until it's gone, while the
+// ledger rebuilds too: only its bodies leave the relay, so whatever its manifest is stays
+// there, the copy or a revocation whose answer was lost.
 func (r *boxRound) named(key string) bool {
 	if r.held[key] {
 		return true
@@ -1631,7 +1643,10 @@ func (r *boxRound) named(key string) bool {
 	// Outside the rebuild, a slot this round owes a revocation is named whatever its Kind:
 	// one sent with no answer may have landed, over a copy that went unnamed too.
 	w := r.want[key]
-	return ok && w != wantGone && w != wantUnnamed && (rb == nil && r.owes(key) != "" || slot.Kind != "" &&
+	if w == wantUnnamed {
+		return ok
+	}
+	return ok && w != wantGone && (rb == nil && r.owes(key) != "" || slot.Kind != "" &&
 		(rb == nil || rb.Slots[key] || slot.Kind == mailbox.KindRemoved || slot.Kind == mailbox.KindOff))
 }
 
@@ -1765,6 +1780,22 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
+	// Each revocation's slot is marked Revoked before its PUT, best effort: a lost answer, or
+	// a crash before the round settles, would otherwise leave a ledger that doesn't know the
+	// relay may hold it. marked is each slot the mark changed, as it left it.
+	marked := map[string]mailbox.Slot{}
+	if len(revocations) > 0 {
+		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
+			for _, t := range revocations {
+				if slot, ok := f.Slots[t.key]; ok && !slot.Revoked {
+					slot.Revoked = true
+					f.Slots[t.key], marked[t.key] = slot, slot
+				}
+			}
+		}); err != nil {
+			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+		}
+	}
 	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
 	for i, t := range queue {
 		var now mailbox.RelayTime // a copy's turn by the relay's clock, which may come well into the round
@@ -1854,6 +1885,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if t.revocation() || t.placeholder() {
 			lost[t.key] = true // the relay may hold it
+		}
+		if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
+			if slot, ok := marked[t.key]; ok {
+				t.unmark = &slot
+			}
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
 		// object alone, where any other 5xx is the relay's own failure.
@@ -2301,6 +2337,15 @@ func (r *boxRound) settle(lost map[string]bool) {
 						rb.Bodies[r.rec.Bodies[h].Name] = true
 					}
 				}
+			}
+		}
+		// A revocation the relay answered it wrote nothing for leaves the relay holding what
+		// it held (the redesign doc's step 6), so send's mark goes back, unless the slot
+		// changed since. A PUT with no answer, or a crash before this, leaves it marked.
+		for _, t := range r.targets {
+			if slot := f.Slots[t.key]; t.unmark != nil && reflect.DeepEqual(slot, *t.unmark) {
+				slot.Revoked = false
+				f.Slots[t.key] = slot
 			}
 		}
 		for key, w := range r.want {

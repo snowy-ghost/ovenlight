@@ -91,7 +91,8 @@ type Slot struct {
 	For *Recipient `json:"for,omitempty"`
 	// Kind is what the relay may hold there, and As whose it is, by user ID: who a copy or
 	// starter was built as, empty for a revocation or an empty starter. A slot whose copy
-	// went unnamed has no Kind and keeps As: the phone may still hold that person's copy.
+	// went unnamed has no Kind and keeps As: the relay keeps its manifest without its
+	// bodies, and the phone may still hold that person's copy.
 	Kind string `json:"kind"`
 	As   string `json:"as,omitempty"`
 	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
@@ -120,8 +121,11 @@ type Slot struct {
 	// landed, zero while it owes none. It only ages the revocation: whether one is owed is
 	// worked out each round from what holds then.
 	Owed time.Time `json:"owed,omitzero"`
-	// Revoked is whether a revocation landed there with no copy landed since: the relay may
-	// still hold it under a copy written ahead, which took Kind and As.
+	// Revoked is whether a revocation landed there, or may have, with no copy landed since.
+	// send marks it before the revocation's PUT, and settle takes the mark back once the
+	// relay answered that it wrote nothing: "may have" is a PUT with no answer, one the round
+	// never sent, or a crash before the round settled, never a refusal. The relay may still
+	// hold it under a copy written ahead, which took Kind and As.
 	Revoked bool `json:"revoked,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
@@ -213,7 +217,10 @@ func (f Record) clone() Record {
 // Edit changes the ledger with what the relay was found to hold, and saves it, unless
 // nothing changed, as at most rounds. A change that can't be saved is kept all the same,
 // so the ledger holds what the relay was told, and the next save, Edit's or Commit's,
-// saves it: what's on disk is never less than the relay may hold either way.
+// saves it: what's on disk is never less than the relay may hold either way, but for
+// Slot.Revoked's mark before a revocation's PUT. That mark is held in memory only while
+// Edit can't save it, and a crash before the next save loses it. An off that landed stays
+// on the relay all the same, as the index keeps an unnamed slot's manifest.
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -718,8 +718,8 @@ func TestMailboxAnUnregisteredGuestsCopyWaitsForTheVouch(t *testing.T) {
 	s.send("coach", kimDev, http.MethodGet, "/", "")
 	s.live(time.Hour)
 	key := slotOf(t, kim.device)
-	if slot := s.d.pilot.box.ledger.Read().Slots[key]; s.relay.object(key) != nil || slot.Kind != "" || slot.As == "" {
-		t.Errorf("after the vouch Kim's slot isn't unnamed: on the relay %v, %+v", s.relay.object(key) != nil, slot)
+	if !s.unnamed(kim) {
+		t.Errorf("after the vouch Kim's slot isn't unnamed: %+v", s.d.pilot.box.ledger.Read().Slots[key])
 	}
 }
 
