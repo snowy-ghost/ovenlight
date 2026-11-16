@@ -400,6 +400,8 @@ type simPut struct {
 	// word is the writes left the connector read as it went while the ledger read more than
 	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day.
 	word int
+	// said is whether its answer said the day's writes left, as store reads them.
+	said bool
 	// sum is a revocation's Sum as the ledger takes it, and unsaved whether the save a start
 	// would read lacked send's mark for its slot as it went (see noteGap).
 	sum     string
@@ -2560,6 +2562,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	w.busy = m.mode == "busy" && !w.refused
 	answered := w.counts && !w.refused && !w.stale && !w.busy && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
+	w.said = answered
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
 		_, m.unsaved = m.failing["mailbox.json"]
@@ -3832,7 +3835,7 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // answer and kept its ledger. Every write counts, whatever its answer: the connector counts
 // one refused busy or stale in its pace, whether the relay gave it back or not. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
-// start stays in the pace it had reached, so a write in the minutes it repeats counts there,
+// start stays in the pace the connector had reached, so a write in the minutes it repeats counts there,
 // and so does one the connector's reading of the clock already put in the next pace (see
 // connectorPace). A new proof's probe goes alone, as the day's
 // first copy does, so each probe copy in a pace after its first is charged none, and so is
@@ -3858,10 +3861,15 @@ func (m *sim) paced() {
 	}
 	stats := map[time.Time]*stat{}
 	var order []time.Time
-	// A relay clock that steps back across a pace's start stays in the pace it had reached,
-	// and the minutes it repeats count there (the redesign doc's "Pacing: when, never what").
-	// A step back further sets the clock right, and its own pace begins (see nowLocked).
-	var reached time.Time // the pace the relay's clock reached
+	// A relay clock that steps back across a pace's start stays in the pace the connector had
+	// reached, and the minutes it repeats count there (the redesign doc's "Pacing: when, never
+	// what"). The connector reaches a pace only where it begins one: at a copy's or starter's
+	// write that went with word of the day, at an answer to one that says the writes left,
+	// and at the relay day's first answer that says them, which a start that forgot the day
+	// asks again. Any other write reaches none, though its answer's Date dates the relay's
+	// clock, as a down relay's refusal does. A step back further sets the clock right, and
+	// its own pace begins (see nowLocked).
+	var reached, said time.Time // the pace the connector reached, and the relay day it last heard the writes left of
 	paceAt := func(t time.Time) time.Time {
 		if at := t.Truncate(mailboxPace); !at.Equal(reached.Add(-mailboxPace)) {
 			return at
@@ -3876,6 +3884,7 @@ func (m *sim) paced() {
 	restarts := func(puts int) {
 		for ; next < len(m.restarts) && m.restarts[next].puts <= puts; next++ {
 			restarted = append(restarted, paceAt(m.restarts[next].at))
+			said = time.Time{}
 		}
 	}
 	for i, w := range m.puts {
@@ -3884,7 +3893,13 @@ func (m *sim) paced() {
 		if c := connectorPace(w.at, w.reading); c.After(at) {
 			at = c
 		}
-		reached = at
+		day := w.at.UTC().Truncate(24 * time.Hour)
+		if !revoking(w.kind) && (w.said || !m.probeIDs[w.copy]) || w.said && !day.Equal(said) {
+			reached = at
+		}
+		if w.said {
+			said = day
+		}
 		s := stats[at]
 		if s == nil {
 			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
@@ -4803,6 +4818,67 @@ func TestMailboxSimulatorRelayStepBackWhileTheLedgerRebuilds(t *testing.T) {
 	m.mu.Unlock()
 	if len(round) == 0 || !connectorPace(round[0].at, round[0].reading).After(round[0].at.Truncate(mailboxPace)) {
 		t.Fatalf("setup: the held copy's round didn't begin in the pace after the relay's clock: %v", m.did)
+	}
+	m.paced()
+}
+
+// With the owner on five phones, two guests and a pace's share of 1, an invite's starter
+// goes into a down relay just past a pace's start, and the relay's clock then steps back 4
+// minutes (seed 7002309). The refusal's Date dates the connector's
+// clock but begins no pace, so the copies a write sends once the relay is back begin the
+// pace before, and the pace after begins at its own start: each pace's copies count in
+// the pace the connector was in (invariant 4).
+func TestMailboxSimulatorRefusedReservationReachesNoPace(t *testing.T) {
+	m := newSim(t, 2)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.made++
+	m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	m.guest()
+	m.guest()
+	for range 4 {
+		m.newOwnerPhone()
+	}
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	pace := now.Truncate(mailboxPace).Add(3 * mailboxPace)
+	m.live(pace.Sub(now))
+	if now := m.relayNow(); now.Before(pace) || !now.Before(pace.Add(time.Minute)) {
+		t.Fatalf("setup: the relay's clock reads %v, not the pace's first minute from %v: %v", now, pace, m.did)
+	}
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + int(day.Add(24*time.Hour).Sub(pace.Add(-mailboxPace))/mailboxPace) // a pace's share of 1 to the day's end
+	m.relay.mu.Unlock()
+	m.setRelay("down")
+	m.mu.Lock()
+	before := len(m.puts)
+	m.mu.Unlock()
+	m.invite()
+	m.mu.Lock()
+	refused := slices.ContainsFunc(m.puts[before:], func(w simPut) bool { return w.kind == simEmpty && !w.counts && !w.at.Before(pace) })
+	m.mu.Unlock()
+	if !refused {
+		t.Fatalf("setup: no starter went into the down relay in the pace from %v: %v", pace, m.did)
+	}
+	m.note("the relay's clock steps back 4 minutes")
+	m.drift(-4 * time.Minute)
+	m.setRelay("")
+	m.write("coach")
+	m.live(10 * time.Minute)
+	m.mu.Lock()
+	var early, late bool
+	for _, w := range m.puts[before:] {
+		if w.counts && w.kind == mailbox.KindCopy {
+			early = early || w.at.Before(pace) && connectorPace(w.at, w.reading).Before(pace)
+			late = late || !w.at.Before(pace)
+		}
+	}
+	m.mu.Unlock()
+	if !early || !late {
+		t.Fatalf("setup: the copies went in the pace before %v %v and in it %v: %v", pace, early, late, m.did)
 	}
 	m.paced()
 }
