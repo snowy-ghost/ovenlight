@@ -1406,13 +1406,13 @@ type simRestored struct {
 // Only a backup that nothing but the removal changed sharing.json since is restored, as
 // the simulator follows no guest a restore forgets. The removed guest is one again, on a
 // device the tailnet deleted, so the app node's map lacks it, and the restored ledger
-// names their slots as holding copies: A's expectation is an off or a removed record with
-// its wake at each of their phones within two sweeps and mailboxRetry (see answered). The
+// names their slots as holding copies: each of their phones is owed an off or a removed
+// record with its wake within two sweeps and mailboxRetry (see answered). The
 // registry and the ledger go back too: every phone registers again at its next start, as
 // after losePush, and the ledger starts behind what landed (see oldSave).
 //
-// It can't reach item 24's scene, where a guest removed before the backup was invited
-// again on the same phone after it and took a copy, so the restored ledger says removed
+// It can't reach a guest removed before the backup who was invited again on the same
+// phone after it and took a copy, so the restored ledger says removed
 // while the relay holds that copy: the simulator never invites a device again, and a claim
 // since the backup leaves the folder unrestored.
 func (m *sim) restoreFolder() {
@@ -1425,7 +1425,7 @@ func (m *sim) restoreFolder() {
 		if p.person != b.person {
 			continue
 		}
-		if man, ok := m.open(p); p.gone < 0 || p.had && (!ok || man.Kind != mailbox.KindRemoved) {
+		if man, ok := m.peek(p); p.gone < 0 || p.had && (!ok || man.Kind != mailbox.KindRemoved) {
 			return
 		}
 		phones = append(phones, p)
@@ -2749,7 +2749,7 @@ func (m *sim) answered(from int) {
 	m.checkHeld(from)
 }
 
-// restoredOwed checks A's expectation after a whole-folder restore (see restoreFolder): a
+// restoredOwed checks what a whole-folder restore owes (see restoreFolder): a
 // phone whose device a sweep since the start found absent before the last round the relay
 // answered took an off or removed record by the end of the round whose requests began at
 // from, and a wake with it, unless its write waits to go again. That round may be the
@@ -2761,7 +2761,7 @@ func (m *sim) restoredOwed(from int) {
 	}
 	slot := func(p *simPhone, landed bool) int {
 		return slices.IndexFunc(m.puts[r.puts:], func(w simPut) bool {
-			return w.slot == slotOf(m.t, p.device) && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved) &&
+			return w.slot == slotName(p.device) && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved) &&
 				(!landed || w.mode == "" && !w.stale)
 		})
 	}
