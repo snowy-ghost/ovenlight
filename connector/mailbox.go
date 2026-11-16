@@ -1870,8 +1870,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
-				if !ok && charged(err) {
-					// Charged all the same (see store), so it takes the floor as one that went.
+				if !ok && boxRefused(err) {
+					// The relay counted it, or gives it back only while the day's refunds last
+					// (see store), so it takes the floor as one that went.
 					p.box.went(p.relayTime(p.now()), asGuest)
 				}
 				// Another connector took its name, as someone who learned it from their own
@@ -1890,8 +1891,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if err == nil {
 			if !lane {
-				// Only one that goes, or whose body was charged (above), takes the floor, of the
-				// pace its manifest lands in.
+				// Only one that goes, or whose body the box refused (above), takes the floor, of
+				// the pace its manifest lands in.
 				p.box.went(p.relayTime(p.now()), asGuest)
 			}
 			err = r.put(ctx, conn, t)
@@ -2163,11 +2164,13 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // that goes as a pace ends is charged where its writes land. A new proof on the same day
 // doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
-// the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
-// so are the writes left once they fall to 0, by an answer or a refusal charged, which
-// holds copies for the rest of the day. Outside a round every answer and charge is saved,
-// since no settle follows to save it, and a restart before the next round's would
-// otherwise read more writes left than the relay counts.
+// the next pace. A write refused busy or stale counts in the pace (see budget), since the
+// relay keeps it charged once the day's refunds are spent and says nothing either way. The
+// first answer for a day or proof is saved at once (see saveWrites), and so are the writes
+// left once they fall to 0, by an answer or a refusal charged, which holds copies for the
+// rest of the day. Outside a round every answer and refusal is saved, since no settle
+// follows to save it, and a restart before the next round's would otherwise read more
+// writes left than the relay counts.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
 	p := r.d.pilot
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
@@ -2178,7 +2181,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
-			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
+			p.box.writes.PaceAt, p.box.writes.PaceLeft, p.box.writes.PaceRefused = paceOf(now), left+1, 0
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For, p.box.writes.Computers = left, day, proofSum(r.proof), computers
@@ -2187,12 +2190,15 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	if charged(err) {
-		// No word of what's left: it's charged as the write it was.
+	if boxRefused(err) {
+		// No word of what's left: one charged is charged as the write it was, and any other
+		// counts in the pace.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
-		if p.box.knowsLocked(now, r.proof) {
+		if !charged(err) {
+			p.box.writes.PaceRefused++
+		} else if p.box.knowsLocked(now, r.proof) {
 			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
@@ -2201,7 +2207,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	if !r.settles && (left >= 0 || charged(err)) {
+	if !r.settles && (left >= 0 || boxRefused(err)) {
 		p.box.saveWrites()
 	}
 	return err
@@ -2211,7 +2217,8 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 // relayTime), may still spend on copies and starters under proof: what the relay said was
 // left of the day's writes as the pace began, less the room the purchase's other
 // computers' floors take until 00:00 UTC, over the paces until then, less what went
-// since, revocations' writes too. It returns the writes left as well, floors whether this
+// since, revocations' writes too, by the relay's word and the writes it refused busy or
+// stale since (see store). It returns the writes left as well, floors whether this
 // computer's floors still fit beside that room, and known false while the relay hasn't
 // said under proof for its day now.
 func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left int, floors, known bool) {
@@ -2228,7 +2235,7 @@ func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left
 		// pace. Since revocations go first, that's usually a revocation's: it and the round's
 		// later revocations are charged to the pace, so copies lose at most that one pace.
 		// left still bounds the day.
-		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
+		b.writes.PaceAt, b.writes.PaceLeft, b.writes.PaceRefused = at, b.writes.Left, 0
 	}
 	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace) // PaceAt is now's pace, so at least 1
 	// The room for each other computer's owner and guest floors (see floor), two writes
@@ -2236,7 +2243,7 @@ func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left
 	// lasts to 00:00 as one would alone.
 	room := 2 * 2 * max(b.writes.Computers-1, 0) * paces
 	share := (max(b.writes.PaceLeft-room, 0) + paces - 1) / paces
-	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
+	return share - (b.writes.PaceLeft - b.writes.Left) - b.writes.PaceRefused, b.writes.Left, room < b.writes.Left, true
 }
 
 // nowLocked is the relay's time at now as the ledger reads it, which its pace and the
@@ -3044,8 +3051,19 @@ func objectRefused(err error) bool {
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
 }
 
-// charged is a write the box refused after the relay counted it against the day's writes.
-// The relay gives a stale or busy one back, while the purchase's refunds for the day last.
+// boxRefused is a write the box refused, which may have spent one of the day's writes:
+// charged, or refused busy or stale, which the relay gives back only while the purchase's
+// refunds for the day last (relay src/purchase.ts, refundWrite).
+func boxRefused(err error) bool {
+	switch relayCode(err) {
+	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
+		return true
+	}
+	return false
+}
+
+// charged is a write the box refused after the relay counted it against the day's writes
+// for good, so the writes left fall by it.
 func charged(err error) bool {
 	switch relayCode(err) {
 	case push.CodeOverQuota, push.CodeNotYours:

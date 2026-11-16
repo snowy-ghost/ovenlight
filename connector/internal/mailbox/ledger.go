@@ -72,6 +72,10 @@ type Writes struct {
 	PaceLeft  int       `json:"paceLeft"`         // Left as it began
 	OwnerAt   RelayTime `json:"ownerAt,omitzero"` // the pace an owner's copy last went in
 	GuestAt   RelayTime `json:"guestAt,omitzero"` // the pace a guest's copy or starter last went in
+	// PaceRefused is the writes since the pace began that the relay refused busy or stale,
+	// which Left never counts: the relay gives them back while the day's refunds last and
+	// keeps them charged past that, saying nothing either way.
+	PaceRefused int `json:"paceRefused"`
 }
 
 // Chunk is a body's object name and key, in standard base64, and its size.

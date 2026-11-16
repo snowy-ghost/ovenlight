@@ -9275,7 +9275,7 @@ func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
 
 // A copy whose body the relay answers busy before storing it is given its write back, so
 // the writes the connector reckons left stay the relay's, as for a busy manifest (see
-// TestMailboxBusyCopyIsRefundedAsTheRelayCountsIt), and it takes no pace's floor.
+// TestMailboxBusyCopyIsRefundedAsTheRelayCountsIt).
 func TestMailboxBusyBodyIsRefunded(t *testing.T) {
 	s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
 	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
@@ -9312,7 +9312,7 @@ func TestMailboxBusyBodyIsRefunded(t *testing.T) {
 }
 
 // A body the relay refuses before it counts the write, too large or with a server error,
-// spent nothing (see charged): it takes no pace's floor and no write off what's left.
+// spent nothing (see boxRefused): it takes no pace's floor and no write off what's left.
 func TestMailboxAnUnchargedBodyRefusalTakesNoPaceFloor(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -9356,6 +9356,99 @@ func TestMailboxAnUnchargedBodyRefusalTakesNoPaceFloor(t *testing.T) {
 				t.Errorf("after %d bodies refused %s, the connector reckons %d writes left, the relay %d", bodies, c.name, writes.Left, want)
 			}
 		})
+	}
+}
+
+// busyBodiesInAPace starts a pace with the bodies the relay answers busy, as past the day's
+// refunds it keeps them charged, the floors already taken (floors true) or the pace's
+// budget already spent, and returns the pace's budget at its start and the bodies that
+// went in it, as the owner's copy and four guests' all wait.
+func busyBodiesInAPace(t *testing.T, floors bool) (budget, bodies int) {
+	s, _, _, _ := shortDay(t, 360, "Sam", "Kim", "Lee", "Ana")
+	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	box, now := s.d.pilot.box, s.d.pilot.relayTime(s.clock.now())
+	proof, _ := s.d.pilot.current()
+	budget, _, _, _ = box.budget(now, proof)
+	box.mu.Lock()
+	if floors {
+		box.writes.OwnerAt, box.writes.GuestAt = paceOf(now), paceOf(now)
+	} else {
+		box.writes.PaceLeft = box.writes.Left + 1000
+	}
+	box.mu.Unlock()
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if !strings.HasPrefix(name, push.BoxBody+"/") {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.live(mailboxPace - time.Minute)
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	for _, c := range s.relay.requests[from:] {
+		if strings.HasPrefix(c.Path, "/v1/box/"+push.BoxBody+"/") {
+			bodies++
+		}
+	}
+	return budget, bodies
+}
+
+// Past the day's refunds the relay keeps a busy write charged and says nothing of it, so
+// the pace counts each write answered busy or stale (see store): with both floors taken,
+// copies whose bodies the relay answers busy, round after round, spend no more of a pace
+// than its share.
+func TestMailboxBusyBodiesStayWithinThePacesShare(t *testing.T) {
+	budget, bodies := busyBodiesInAPace(t, true)
+	if budget < 1 || budget > 4 {
+		t.Fatalf("setup: the pace's budget is %d, want 1 to 4 of the five copies", budget)
+	}
+	if bodies == 0 || bodies > budget {
+		t.Errorf("%d bodies went busy in the pace, want its share of %d at most", bodies, budget)
+	}
+}
+
+// A copy whose body the relay answers busy may have spent that write, so it takes its
+// pace's floor as one that went: with the pace's budget spent, the owner's copy and one
+// guest's go in the pace, whatever the job's retries and the other guests' copies.
+func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
+	_, bodies := busyBodiesInAPace(t, false)
+	if bodies == 0 || bodies > 2 {
+		t.Errorf("%d bodies went busy in a pace whose budget was spent, want the owner's floor and one guest's at most", bodies)
+	}
+}
+
+// An invite's starter name goes outside a round, so a busy answer to it is saved as it
+// comes, as an answer is: a restart before the next round's settle still counts it in
+// the pace.
+func TestMailboxBusyStarterNameIsSavedAtOnce(t *testing.T) {
+	s, _, _, _ := shortDay(t, 360)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	before := box.writes.PaceRefused
+	box.mu.Unlock()
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if !strings.HasPrefix(name, push.BoxStarter+"/") {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.invite("coach", "Sam")
+	raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+	var rec mailbox.Record
+	if err == nil {
+		err = json.Unmarshal(raw, &rec)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Writes.PaceRefused != before+1 {
+		t.Errorf("the ledger on disk counts %d writes refused in the pace after the busy starter name, want %d", rec.Writes.PaceRefused, before+1)
 	}
 }
 
@@ -11006,12 +11099,18 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.relay.room = c.room
 			s.relay.mu.Unlock()
 			path := filepath.Join(s.d.stateDir, "mailbox.json")
-			size := func() int64 {
-				info, err := os.Stat(path)
+			size := func() int {
+				raw, err := os.ReadFile(path)
+				var rec mailbox.Record
+				if err == nil {
+					err = json.Unmarshal(raw, &rec)
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
-				return info.Size()
+				// Less the digits of the pace's count of refused writes, which start over
+				// each pace.
+				return len(raw) - len(fmt.Sprint(rec.Writes.PaceRefused))
 			}
 			s.write("coach")
 			s.live(time.Hour)
