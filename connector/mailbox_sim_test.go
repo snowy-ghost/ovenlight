@@ -371,7 +371,7 @@ type simPut struct {
 	sealed                int  // the object's bytes
 	stale                 bool // refused for its seq
 	equal                 bool // refused stale for the very seq the relay holds: a resend of one that landed (see send)
-	busy                  bool // answered busy: refunded, landed nothing, said nothing of the day
+	busy                  bool // answered busy: landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
@@ -1770,8 +1770,9 @@ func (m *sim) setRelay(mode string) {
 	switch mode {
 	case "busy":
 		// The relay admits a PUT, charging the day's write, before its box answers busy
-		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing, a body's
-		// as a manifest's.
+		// (relay src/index.ts, store), then gives the write back while the day's refunds last,
+		// so a busy PUT lands nothing, a body's as a manifest's, and the connector counts it
+		// in its pace either way (Writes.PaceRefused).
 		m.relay.refuseAdmitted = func(string) *push.Error {
 			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
@@ -3570,7 +3571,8 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
-// answer and kept its ledger. A copy in flight across a pace's end is charged, in each
+// answer and kept its ledger. Every write counts, whatever its answer: the connector counts
+// one refused busy or stale in its pace, whether the relay gave it back or not. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
 // start stays in the pace it had reached, so a write in the minutes it repeats counts there,
 // and so does one the connector's reading of the clock already put in the next pace (see
