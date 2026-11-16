@@ -2860,8 +2860,9 @@ func (m *sim) took(now time.Time) map[string]int {
 }
 
 // resent is each slot, with its kind, whose last landing is a revocation the save a start
-// read doesn't hold as that kind revoked: the start sends it again (the redesign doc's
-// failure table, line 376). Any other landing in the slot after it clears it.
+// read doesn't hold as that kind revoked and confirmed, with a Sum: the start sends it again
+// (the redesign doc's failure table), as revoke skips only that. Any other landing in the
+// slot after it clears it.
 func (m *sim) resent(saved mailbox.Record) map[string]string {
 	resends := map[string]string{}
 	for _, w := range m.puts {
@@ -2874,7 +2875,7 @@ func (m *sim) resent(saved mailbox.Record) map[string]string {
 		}
 	}
 	for slot, kind := range resends {
-		if s := saved.Slots[slot]; s.Kind == kind && s.Revoked {
+		if s := saved.Slots[slot]; s.Kind == kind && s.Revoked && s.Sum != "" {
 			delete(resends, slot)
 		}
 	}
