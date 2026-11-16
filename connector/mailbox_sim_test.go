@@ -5211,10 +5211,10 @@ func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 
 // Two guests' devices leave the app node's map, so both slots' offs go in one round, each
 // slot marked Revoked first, and the relay goes down at the first PUT, so the other off
-// never goes. The maps hold both devices again, push.json is lost, and once the relay
-// answers both offs go, as the relay may hold either. The map check takes the unsent one
-// for desire's, by the mark the round that never sent it left.
-func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
+// never goes: settle takes its mark back, as the relay can hold only its copy. The maps
+// hold both devices again, push.json is lost, and once the relay answers the unsent off
+// doesn't go: the phone keeps the copy it may hold.
+func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
 	m.relay.mu.Lock()
@@ -5261,8 +5261,8 @@ func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
 	if unsent == nil {
 		t.Fatalf("setup: both offs went before the relay went down: %v", m.did)
 	}
-	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(unsent.device)]; !slot.Revoked || slot.Kind == mailbox.KindOff {
-		t.Fatalf("setup: the unsent off's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
+	if slot := m.d.pilot.box.ledger.Read().Slots[slotName(unsent.device)]; slot.Revoked || slot.Kind != mailbox.KindCopy || slot.Sum == "" {
+		t.Errorf("the unsent off's slot is %+v, want the copy it held, unmarked: %v", slot, m.did)
 	}
 	m.live(25 * time.Minute)
 	m.losePush()
@@ -5272,8 +5272,8 @@ func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
 	puts = len(m.puts)
 	m.setRelay("")
 	m.live(mailboxRetry + time.Minute)
-	if len(m.landedFor(unsent, mailbox.KindOff, puts)) == 0 {
-		t.Fatalf("setup: the unsent off never went once the relay answered: %v", m.did)
+	if slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == unsent.dev.DeviceID && w.kind == mailbox.KindOff }) {
+		t.Errorf("the unsent off went once the relay answered: %v", m.did)
 	}
 }
 

@@ -11378,6 +11378,111 @@ func TestMailboxAnOffTheRelayRefusedLeavesNoMark(t *testing.T) {
 	}
 }
 
+// Sam's and Kim's offs land with Keep Warm owner-only, then both are removed, and the relay
+// goes down at the first removal's PUT, so the other never goes. The one that went stays
+// marked with no Sum, as the relay may hold it. Settle puts back the unsent one's mark and
+// Sum, the off it confirmed: invited again, that off is the one the relay holds, so nothing
+// goes, while still removed, its removal goes once the relay answers.
+func TestMailboxAnUnsentRevocationTakesItsMarkBack(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		t.Run(map[bool]string{false: "still removed", true: "invited again"}[again], func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.d.sh.now = s.clock.now
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			var people []string
+			var devs []Identity
+			var phones []*phone
+			invite := func(i int, slug string) {
+				res, err := s.d.createInvite(guestRef{Person: people[i]}, slug, "terminal", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := parseInviteLink(res.Link)
+				app, _ := s.d.cfg.Find(slug)
+				if code, out := claimApp(t, s.d, devs[i], link.Key, app); code != 200 {
+					t.Fatalf("claiming %s: %d %v", slug, code, out)
+				}
+			}
+			for i, name := range []string{"Sam", "Kim"} {
+				dev := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("zeta")}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+				people, devs = append(people, s.guest("coach", name, dev)), append(devs, dev)
+				invite(i, "zeta") // so removing them from coach leaves them guests
+				phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+			}
+			s.round(0)
+			s.keepWarm("coach", keepWarmOwner)
+			s.round(mailboxPace)
+			before := map[string]mailbox.Slot{}
+			for _, p := range phones {
+				slot := slotOf(t, p.device)
+				if before[slot] = s.d.pilot.box.ledger.Read().Slots[slot]; s.manifest(p).Kind != mailbox.KindOff || !before[slot].Revoked || before[slot].Sum == "" {
+					t.Fatalf("setup: %s's slot holds %s, the ledger %+v", p.name, s.manifest(p).Kind, before[slot])
+				}
+			}
+			down := ""
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if down == "" && strings.HasPrefix(name, push.BoxManifest+"/") {
+					down = name
+				}
+				if name == down {
+					return &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+				}
+				return nil
+			})
+			for _, person := range people {
+				if _, err := s.d.revoke(person, "coach", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			puts := map[string]int{}
+			for slot := range before {
+				puts[slot] = s.putsTo(slot)
+			}
+			s.round(time.Minute)
+			unsent := -1
+			for i, p := range phones {
+				slot := slotOf(t, p.device)
+				got := s.d.pilot.box.ledger.Read().Slots[slot]
+				switch {
+				case slot == down:
+					if !got.Revoked || got.Sum != "" {
+						t.Errorf("the removal the relay may hold left %s's slot %+v, want marked with no Sum", p.name, got)
+					}
+				case s.putsTo(slot) != puts[slot]:
+					t.Fatalf("setup: %s's removal went after the relay went down", p.name)
+				default:
+					unsent = i
+					if got.Kind != before[slot].Kind || !got.Revoked || got.Sum != before[slot].Sum {
+						t.Errorf("the removal that never went left %s's slot %+v, want the off it confirmed: %+v", p.name, got, before[slot])
+					}
+				}
+			}
+			if down == "" || unsent < 0 {
+				t.Fatalf("setup: the relay never went down, or both removals went")
+			}
+			s.refusePut(nil)
+			p, slot := phones[unsent], slotOf(t, phones[unsent].device)
+			want := mailbox.KindRemoved
+			if again {
+				invite(unsent, "coach")
+				if rec := s.send("coach", devs[unsent], http.MethodPost, pushPath, p.body(true)); rec.Code != 200 {
+					t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+				}
+				want = mailbox.KindOff
+			}
+			puts[slot] = s.putsTo(slot)
+			s.live(mailboxRetry + time.Hour)
+			if got := s.manifest(p).Kind; got != want {
+				t.Errorf("%s's slot holds %s, want %s", p.name, got, want)
+			}
+			if n := s.putsTo(slot) - puts[slot]; again && n != 0 {
+				t.Errorf("%d PUTs to %s's slot, invited again under the off the relay holds", n, p.name)
+			}
+		})
+	}
+}
+
 // Sam's phone unregisters, so its slot goes unnamed: the relay keeps the copy's manifest
 // and drops its bodies. When the phone registers again, the copy goes again with its
 // bodies, also after a crash put back the ledger from before the unnaming, whose slot

@@ -358,9 +358,6 @@ type boxTarget struct {
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
 	landed  bool
-	// unmark is a revocation's slot as send's mark left it, once the relay answered its PUT
-	// that it wrote nothing: settle takes the mark back.
-	unmark *mailbox.Slot
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -490,6 +487,9 @@ type boxRound struct {
 	// neither writes them nor drops them, so the index names them, known or not, and the
 	// ledger's rebuild waits for them as for the slots it wants.
 	held map[string]bool
+	// marked is each revocation's slot as it was before send's mark and as the mark left
+	// it, by key: settle puts back what a revocation the relay can't hold changed.
+	marked map[string][2]mailbox.Slot
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -1796,9 +1796,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// same seq, and a revocation's slot is marked Revoked with no Sum: a lost answer or a
 	// crash before settle leaves a ledger that knows the relay may hold it, so a start sends
 	// it again rather than match the record it last confirmed there. Best effort: one goes
-	// even while the save fails (the redesign doc's step 4). marked is each slot the mark
-	// turned Revoked, as it left it.
-	marked := map[string]mailbox.Slot{}
+	// even while the save fails (the redesign doc's step 4).
+	r.marked = map[string][2]mailbox.Slot{}
 	if lane := slices.Concat(revocations, placeholders); len(lane) > 0 {
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
 			for _, t := range lane {
@@ -1814,11 +1813,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				}
 				t.seq = slot.RevSeq
 				if t.revocation() {
-					unrevoked := !slot.Revoked
+					before := f.Slots[t.key]
 					slot.Revoked, slot.Sum = true, ""
-					if unrevoked {
-						marked[t.key] = slot
-					}
+					r.marked[t.key] = [2]mailbox.Slot{before, slot}
 				}
 				f.Slots[t.key] = slot
 			}
@@ -1910,8 +1907,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 						if slot, ok := f.Slots[t.key]; ok && slot.RevSum == sum {
 							slot.RevSeq, f.Seq = seq, max(f.Seq, seq)
 							f.Slots[t.key] = slot
-							if _, ok := marked[t.key]; ok {
-								marked[t.key] = slot // so settle's unmark still matches
+							if m, ok := r.marked[t.key]; ok {
+								r.marked[t.key] = [2]mailbox.Slot{m[0], slot} // so settle's restore still matches
 							}
 						}
 					}); err != nil {
@@ -1929,11 +1926,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if t.revocation() || t.placeholder() {
 			lost[t.key] = true // the relay may hold it
-		}
-		if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
-			if slot, ok := marked[t.key]; ok {
-				t.unmark = &slot
-			}
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
 		// object alone, where any other 5xx is the relay's own failure.
@@ -2414,14 +2406,17 @@ func (r *boxRound) settle(lost map[string]bool) {
 				}
 			}
 		}
-		// A revocation the relay answered it wrote nothing for leaves the relay holding what
-		// it held (the redesign doc's step 6), so send's mark goes back, unless the slot
-		// changed since. Its RevSeq and RevSum stay, for the resend. Every other end leaves it
-		// marked: no answer, a 5xx but busy, a 3xx, the round's own deadline, a crash before
-		// this, and a revocation send never reached, since it stopped at an earlier one.
+		// A revocation the relay can't hold leaves it holding what it held (the redesign
+		// doc's step 6), so send's mark goes back, unless the slot changed since: one the
+		// relay answered it wrote nothing for, and one send never reached, since it stopped
+		// at an earlier one. Revoked is put back, and Sum too, which the lost loop below then
+		// clears for one the relay refused, as for any lane item that went with no landing.
+		// RevSeq and RevSum stay, for the resend. Every other end leaves the mark: no answer, a
+		// 5xx but busy, a 3xx, the round's own deadline, and a crash before this.
 		for _, t := range r.targets {
-			if slot := f.Slots[t.key]; t.unmark != nil && reflect.DeepEqual(slot, *t.unmark) {
-				slot.Revoked = false
+			if m, ok := r.marked[t.key]; ok && !t.sent && reflect.DeepEqual(f.Slots[t.key], m[1]) {
+				slot := m[1]
+				slot.Revoked, slot.Sum = m[0].Revoked, m[0].Sum
 				f.Slots[t.key] = slot
 			}
 		}
