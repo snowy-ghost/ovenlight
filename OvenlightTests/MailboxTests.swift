@@ -50,10 +50,18 @@ struct MailboxVectors: Decodable {
         var resealed: String
     }
 
+    /// The copy and the starter as the connector pads them past a KiB, the starter's `sealed`
+    /// sealed as its `object` is.
+    struct Padded: Decodable {
+        var copy: Manifest
+        var starter: Manifest
+    }
+
     var device: Device
     var manifests: [Manifest]
     var body: Body
     var starter: Starter
+    var padded: Padded
 
     static func load() throws -> MailboxVectors {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -114,6 +122,24 @@ final class MailboxSealTests: XCTestCase {
         let other = MailboxSeal.name(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)
         XCTAssertThrowsError(try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.object)), starter: derived, signedBy: other),
                              "another connector's key")
+    }
+
+    /// The connector pads a copy or a starter that would seal to a KiB or less past it, so the
+    /// relay never lets one into the room it keeps for revocations: each opens and reads as the
+    /// unpadded one, the starter's signature over its pad included.
+    func testAPaddedCopyAndStarterReadAsUnpadded() throws {
+        let vectors = try MailboxVectors.load()
+        func read(_ plain: Data) throws -> String { try String(describing: XCTUnwrap(MailboxManifest.decode(plain))) }
+        let copy = try MailboxSeal.openManifest(XCTUnwrap(Data(base64Encoded: vectors.padded.copy.sealed)), with: vectors.key())
+        XCTAssertEqual(String(decoding: copy, as: UTF8.self), vectors.padded.copy.plain)
+        XCTAssertTrue(vectors.padded.copy.plain.contains(#""pad":"#))
+        XCTAssertEqual(try read(copy), try read(Data(XCTUnwrap(vectors.manifests.first { $0.kind == "copy" }).plain.utf8)))
+        let starter = vectors.starter
+        let plain = try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: vectors.padded.starter.sealed)),
+                                                starter: MailboxSeal.Starter(authKey: starter.authKey, host: starter.host), signedBy: starter.signingKey)
+        XCTAssertEqual(String(decoding: plain, as: UTF8.self), vectors.padded.starter.plain)
+        XCTAssertTrue(vectors.padded.starter.plain.contains(#""pad":"#))
+        XCTAssertEqual(try read(plain), try read(Data(starter.plain.utf8)))
     }
 
     /// A starter opens only for the invite it names: one sealed again under another invite's

@@ -362,6 +362,7 @@ type simPut struct {
 	guest                 bool
 	cost, left            int
 	counts, refused, kept bool
+	sealed                int  // the object's bytes
 	stale                 bool // refused for its seq
 	busy                  bool // answered busy: charged the day's write, landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
@@ -931,7 +932,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -2125,6 +2126,22 @@ func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	}
 }
 
+// keptRefusal is the kept-room oracle's outcome half (design-kept-room.md section 4): w, a
+// removed or off, was refused for the room the relay keeps for revocations on a relay day
+// whose kept writes before it weren't all a revoking kind's. Revocations' and empty
+// starters' resends are revoking, and room a scene presets, or that "spent" counts as
+// another computer's, is no put here, so each is excused. The probe invariant's allowances,
+// unanswered probes among them, excuse nothing.
+func keptRefusal(puts []simPut, w simPut) bool {
+	if !w.refused || w.kind != mailbox.KindRemoved && w.kind != mailbox.KindOff || w.sealed > 1<<10 {
+		return false
+	}
+	day := w.at.UTC().Truncate(24 * time.Hour)
+	return slices.ContainsFunc(puts, func(p simPut) bool {
+		return p.kept && !revoking(p.kind) && p.at.UTC().Truncate(24*time.Hour).Equal(day)
+	})
+}
+
 // simEmpty is the kind put gives an empty starter, which holds its invite's name.
 const simEmpty = "empty starter"
 
@@ -2175,7 +2192,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
-	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes()}
+	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes(), sealed: len(object)}
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
@@ -2197,6 +2214,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.lost = seq <= held && held == m.lostSeqs[name]
 			return seq <= held
 		}
+		job := false // a copy, or a starter with entries
 		for _, p := range slices.Concat(m.phones, m.replaced) {
 			if name != slotOf(m.t, p.device) {
 				continue
@@ -2204,6 +2222,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
+				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
@@ -2216,6 +2235,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
+				job = job || man.Kind == mailbox.KindCopy
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 			}
 		}
@@ -2224,12 +2244,20 @@ func (m *sim) put(name, proof string, object []byte) {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenStarter(st.key, st.signer, object); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
 				w.kind, w.stale = simEmpty, stale(man.Seq)
+			} else if err == nil {
+				job = job || len(man.Entries) > 0
 			}
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
 		}
 		if m.retry = ""; w.stale {
 			m.retry = name
+		}
+		// The kept-room oracle's structural half, in every mode, excusing nothing: a copy or a
+		// job's starter goes padded past the KiB the relay may let into the room it keeps for
+		// revocations (design-kept-room.md section 4).
+		if job && len(object) <= 1<<10 {
+			m.fail("pace %s, slot %s: a %s went up in %d sealed bytes, which the relay may let into the room it keeps for revocations (kept room)", paceName(at), w.who, w.kind, len(object))
 		}
 		if !revoking(w.kind) {
 			m.most = max(m.most, w.cost)
@@ -2244,6 +2272,9 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
+	if keptRefusal(m.puts, w) {
+		m.fail("pace %s, slot %s: a %s was refused for the room the relay keeps for revocations, which the relay day's kept writes of copies or starters helped fill (kept room outcome)", paceName(at), w.who, w.kind)
+	}
 	// A copy's manifest is a try its phone's pace stamps on the computer's clock (its tried)
 	// as it lands, goes unanswered, or is answered busy or over quota, though not refused for
 	// the day's cap or stale (boxRound's pace and charge): send orders by it a slot the relay
@@ -4928,5 +4959,69 @@ func TestMailboxSimulatorOffNeverSentGoesAgainUnregistered(t *testing.T) {
 	m.live(mailboxRetry + time.Minute)
 	if len(m.landedFor(unsent, mailbox.KindOff, puts)) == 0 {
 		t.Fatalf("setup: the unsent off never went once the relay answered: %v", m.did)
+	}
+}
+
+// Copies' answers lost for hours on a purchase whose day's writes are spent, with the room
+// the relay keeps for revocations nearly full, then a guest's removal (the checker's fill
+// scene, design-kept-room.md section 4). Each copy or starter goes padded, so the relay
+// turns it away at the cap uncharged and none lands in the room: the removal still does.
+// Unpadded, each lost probe landed there until the room was full and the removal was
+// refused, which the kept-room oracle's outcome half fails.
+func TestMailboxSimulatorLostAnswersLeaveTheKeptRoomToRevocations(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.owner()
+	g := m.guest()
+	g2 := m.guest()
+	m.live(20 * time.Minute)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] // the day's writes spent
+	m.relay.mu.Unlock()
+	m.renew()
+	m.drop(g)
+	m.live(5 * time.Minute)
+	m.relay.mu.Lock()
+	m.relay.kept[day] = 996 // the room nearly spent, as hours of lost answers leave it
+	m.relay.mu.Unlock()
+	m.setRelay("lose")
+	m.owner()
+	m.owner()
+	m.live(45 * time.Minute)
+	from := len(m.puts)
+	m.drop(g2)
+	m.live(10 * time.Minute)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.ContainsFunc(m.puts[from:], func(w simPut) bool { return w.kind == mailbox.KindRemoved && w.kept }) ||
+		slices.ContainsFunc(m.puts[from:], func(w simPut) bool { return revoking(w.kind) && w.refused }) {
+		t.Errorf("the removal didn't land on the room kept for it: %v", m.did)
+	}
+}
+
+// The kept-room oracle's outcome half fails a removal or off refused for the room on a relay
+// day a copy's or a job starter's kept write helped fill, and excuses a day whose kept writes
+// were all a revoking kind's.
+func TestMailboxSimulatorKeptRoomOutcome(t *testing.T) {
+	at := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	removal := simPut{at: at.Add(time.Hour), kind: mailbox.KindRemoved, refused: true, sealed: 200}
+	for _, c := range []struct {
+		name string
+		kept simPut
+		want bool
+	}{
+		{"a copy's", simPut{at: at, kind: mailbox.KindCopy, kept: true}, true},
+		{"a job starter's", simPut{at: at, kind: mailbox.KindStarter, kept: true}, true},
+		{"an off's", simPut{at: at, kind: mailbox.KindOff, kept: true}, false},
+		{"an empty starter's", simPut{at: at, kind: simEmpty, kept: true}, false},
+		{"a copy's the day before", simPut{at: at.Add(-24 * time.Hour), kind: mailbox.KindCopy, kept: true}, false},
+	} {
+		if got := keptRefusal([]simPut{c.kept}, removal); got != c.want {
+			t.Errorf("with %s kept write: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

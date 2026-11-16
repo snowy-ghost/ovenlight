@@ -240,6 +240,99 @@ func TestMailboxRound(t *testing.T) {
 	}
 }
 
+// A copy and a job's starter that would seal to mailbox.Small or less go padded to Small+1
+// sealed bytes, past the room the relay keeps for revocations, and open to the manifest the
+// ledger sums, so the next round sends neither again. An off, a removal and an empty
+// starter go as small as they seal (2026-10-27-mailbox-redesign.md, Pacing :327-334).
+func TestMailboxPadsCopiesAndStartersPastTheRoom(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	var mu sync.Mutex
+	sent := map[string][]byte{}
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, object []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		sent[name] = object
+	}
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	lee := s.invite("coach", "Lee")
+	s.round(0)
+	// opened is the last object PUT at key, opened, and its size.
+	opened := func(key string, open func([]byte) ([]byte, error)) (plain []byte, size int) {
+		mu.Lock()
+		object := sent[key]
+		mu.Unlock()
+		plain, err := open(object)
+		if err != nil {
+			t.Fatalf("%s doesn't open: %v", key, err)
+		}
+		return plain, len(object)
+	}
+	// read is what plain says, as sum has it, and whether it carries a pad.
+	read := func(plain []byte) (kind, sum string, padded bool) {
+		var man mailbox.Manifest
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(plain, &man) != nil || json.Unmarshal(plain, &fields) != nil {
+			t.Fatalf("doesn't read: %s", plain)
+		}
+		_, padded = fields["pad"]
+		return man.Kind, (&boxTarget{man: man}).sum(), padded
+	}
+	manifest := func(p *phone) func([]byte) ([]byte, error) {
+		return func(object []byte) ([]byte, error) { return seal.OpenManifest(p.device.priv, object) }
+	}
+	starter := func(object []byte) ([]byte, error) { return seal.OpenStarter(lee.key, lee.signer, object) }
+	for _, c := range []struct {
+		key  string
+		open func([]byte) ([]byte, error)
+		kind string
+	}{
+		{slotOf(t, owner.device), manifest(owner), mailbox.KindCopy},
+		{slotOf(t, tablet.device), manifest(tablet), mailbox.KindCopy},
+		{lee.object, starter, mailbox.KindStarter},
+	} {
+		plain, size := opened(c.key, c.open)
+		kind, sum, padded := read(plain)
+		if kind != c.kind || size != mailbox.Small+1 || !padded {
+			t.Errorf("%s: a %s in %d sealed bytes, padded %v", c.key, kind, size, padded)
+		}
+		if want := s.d.pilot.box.ledger.Read().Slots[c.key].Sum; sum != want {
+			t.Errorf("%s: the %s opens to sum %s, the ledger's %s", c.key, kind, sum, want)
+		}
+	}
+	puts := s.relay.puts()
+	s.round(mailboxPace)
+	if got := s.relay.puts(); got != puts {
+		t.Errorf("a round a pace on, with nothing changed, sent %d objects", got-puts)
+	}
+
+	// The revocations and the empty starter go unpadded.
+	small := func(what, key string, open func([]byte) ([]byte, error), want string) {
+		t.Helper()
+		plain, size := opened(key, open)
+		if kind, _, padded := read(plain); kind != want || size > mailbox.Small || padded {
+			t.Errorf("%s: a %s in %d sealed bytes, padded %v", what, kind, size, padded)
+		}
+	}
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(time.Second)
+	small("the off", slotOf(t, tablet.device), manifest(tablet), mailbox.KindOff)
+	s.remove(sam)
+	s.round(time.Second)
+	small("the removal", slotOf(t, tablet.device), manifest(tablet), mailbox.KindRemoved)
+	if _, _, err := s.d.cancelInvite(lee.invite.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Second)
+	small("the empty starter", lee.object, starter, mailbox.KindStarter)
+	if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 {
+		t.Errorf("the relay holds %+v at the invite's name", man)
+	}
+}
+
 func TestMailboxNeedsAPurchase(t *testing.T) {
 	d, relay, clock, _ := mailboxDaemon(t)
 	n := d.nodes["coach"]
@@ -10351,8 +10444,7 @@ func TestMailboxBudgetSpentBeforeTheFirstWordStillFindsAnOff(t *testing.T) {
 
 // The relay's word that none of its day's writes are left is saved as it comes, as the
 // day's first word is, though the pace's floor was saved already: a restart before the
-// round's settle would otherwise send one more copy on the room the relay keeps for
-// revocations.
+// round's settle would otherwise send one more copy past the day's cap.
 func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 	s, _, _, _ := shortDay(t, 2000)
 	s.addApp("zeta")

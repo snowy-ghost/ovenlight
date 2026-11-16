@@ -82,6 +82,9 @@ internal object MailboxVectors {
      * `resealed`: the starter sealed again, still naming `invite`.
      */
     fun starter(field: String): String = json.getValue("starter").jsonObject.getValue(field).jsonPrimitive.content
+
+    /** One of the padded vectors' fields, plain or sealed, of the copy or the starter, padded past a KiB as the connector sends them. */
+    fun padded(kind: String, field: String): String = json.getValue("padded").jsonObject.getValue(kind).jsonObject.getValue(field).jsonPrimitive.content
 }
 
 private const val host = "chores.tailabc123.ts.net"
@@ -1162,6 +1165,29 @@ class MailboxTests {
         assertThrows("another connector's key", Exception::class.java) {
             sealing.openStarter(starterKey, ByteArray(32).also(SecureRandom()::nextBytes), Base64.getDecoder().decode(MailboxVectors.starter("object")))
         }
+    }
+
+    /**
+     * The connector pads a copy or a starter that would seal to a KiB or less past it, so the
+     * relay never lets one into the room it keeps for revocations: each opens and reads as the
+     * unpadded one, the starter's signature over its pad included. The copy's seal is the core's,
+     * which android/core holds to these vectors, so here its JSON is read.
+     */
+    @Test
+    fun testAPaddedCopyAndStarterReadAsUnpadded() {
+        fun read(plain: ByteArray) = MailboxManifest.decode(plain)!!.let {
+            listOf(it.kind, it.host, it.seq, it.made, it.expires, it.invite, it.person, it.entries.map { e -> listOf(e.body, e.chunk, e.key) })
+        }
+        val copy = MailboxVectors.padded("copy", "plain")
+        assertTrue(copy.contains("\"pad\":"))
+        assertEquals(read(MailboxVectors.plain("copy")), read(copy.toByteArray()))
+        val keyHash = MessageDigest.getInstance("SHA-256").digest(MailboxVectors.starter("authKey").toByteArray())
+        val starterKey = sealing.starterKey(keyHash, MailboxVectors.starter("host"))
+        val signer = Base64.getUrlDecoder().decode(MailboxVectors.starter("signingKey"))
+        val plain = sealing.openStarter(starterKey, signer, Base64.getDecoder().decode(MailboxVectors.padded("starter", "sealed")))
+        assertEquals(MailboxVectors.padded("starter", "plain"), plain.decodeToString())
+        assertTrue(plain.decodeToString().contains("\"pad\":"))
+        assertEquals(read(MailboxVectors.starter("plain").toByteArray()), read(plain))
     }
 
     /** The invite link carries the signing key. One that isn't a key costs only the starter. */
