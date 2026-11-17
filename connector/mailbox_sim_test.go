@@ -1560,6 +1560,25 @@ func (m *sim) restoreFolder() {
 	}
 	m.tmu.Unlock()
 	m.revived[b.person], m.oldSave = true, true
+	// A refusal whose start the restored copies store lacks, as one begun since the backup,
+	// ages from the connector's first build after the start (the redesign doc's copies store
+	// under What is durable, and rule 8), so the app's clock for it starts over too, and the
+	// copy it ruled ended is kept until then. The store's file is read, not the app's clock
+	// as the backup was taken, since the store saves a change up to a minute after it (see live).
+	a := m.apps["coach"]
+	a.mu.Lock()
+	for id := range a.refusedAt {
+		var member struct {
+			RefusedSince time.Time `json:"refusedSince"`
+		}
+		sum := sha256.Sum256([]byte(id))
+		data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
+		if json.Unmarshal(data, &member); member.RefusedSince.IsZero() {
+			delete(a.refusedAt, id)
+			a.noCopy[id] = false
+		}
+	}
+	a.mu.Unlock()
 	m.restart(false, true)
 	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
 	m.restored.last = m.restored.from
@@ -2475,6 +2494,10 @@ func (m *sim) put(name, proof string, object []byte) {
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == dv.key })
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
+				// Its copies count toward the three a pace by its slot, the only name it has.
+				if man.Kind == mailbox.KindCopy && !w.stale {
+					m.copies[name] = append(m.copies[name], m.clock.now().Add(m.back))
+				}
 			}
 		}
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
@@ -5910,6 +5933,157 @@ func TestMailboxSimulatorCostNotesNoResendsWithoutASave(t *testing.T) {
 	m.restart(false, false)
 	if r := m.restarts[len(m.restarts)-1].resends; len(r) != 0 {
 		t.Errorf("a start with no save to read noted resends %v, want none", r)
+	}
+}
+
+// The app refuses a guest's start page after the backup taken at another guest's removal,
+// and a build finds the refusal. Within its grace, the state folder is restored from that
+// backup, whose copies store holds no refusal, so the connector's grace starts over at its
+// first build after the start (seed 8000311). A write past the first grace's end has a round
+// go for a third guest while the second runs, the guest's slot keeps its copy, and its off
+// lands once the second grace ends, with no invariant tripped on the way.
+func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
+	const grace = 10 * time.Minute // the copies store's refusal grace
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g, h, k := m.guest(), m.guest(), m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	for _, p := range []*simPhone{g, h, k} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+		}
+	}
+	m.drop(h)
+	m.live(mailboxPace)
+	if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+	m.refuseAs(g, "refuses")
+	m.write("coach")
+	m.live(2 * time.Minute)
+	a, person := m.apps["coach"], m.personOf(g)
+	a.mu.Lock()
+	began := a.refusedAt[person]
+	a.mu.Unlock()
+	if began.IsZero() {
+		t.Fatalf("setup: no build found the refusal: %v", m.did)
+	}
+	m.live(6 * time.Minute)
+	m.restoreFolder()
+	if m.backup != nil || m.foundNone(person) {
+		t.Fatalf("setup: the folder wasn't restored, or the app keeps the guest no copy within the grace: %v", m.did)
+	}
+	m.live(began.Add(grace + 3*time.Minute).Sub(m.clock.now()))
+	puts := len(m.puts)
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == k.dev.DeviceID && w.kind == mailbox.KindCopy && w.landed() }) {
+		t.Fatalf("setup: no copy landed for the third guest after the write: %v", m.did)
+	}
+	if kind, off := m.holdsOff(g); off {
+		t.Errorf("the guest's slot holds %q within the grace that starts over after the restore: %v", kind, m.did)
+	}
+	m.live(2 * mailboxPace)
+	if kind, off := m.holdsOff(g); !off {
+		t.Errorf("the guest's slot holds %q, which leaves the phone a copy, two paces after the write past the first grace: %v", kind, m.did)
+	}
+	m.settle()
+}
+
+// The app refuses a guest's start page after the backup taken at another guest's removal,
+// the copies store's grace ends and the guest's off lands. The state folder is then restored
+// from that backup, so the restored ledger says the slot holds the copy and the restored
+// copies store holds no refusal (the redesign doc's Accepted residuals). A write has the
+// next build make a copy from the start page's last answer within the grace that starts
+// over. When a page the copy holds changed since the backup, its sum differs from the
+// slot's and the guest's own copy goes again over the landed off. When none did, it matches
+// the slot's, so nothing goes and the phone keeps the off. Either way the off lands again
+// within 40 minutes of the first refusing build after the restore. With only the start page
+// to ask, that build fails, and the job's failure wait (5 minutes doubling to 30 at most)
+// brings the first build past rule 8's 10 minutes. With another page answered, it makes a
+// copy and no failure wait follows, so the scene's write brings that build.
+func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a page changed %v", changed), func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			m.startAt = "/"
+			g, h, k := m.guest(), m.guest(), m.guest()
+			if changed {
+				// homePage counts the app's writes, as / does, but the app never refuses it.
+				m.send("coach", g.dev, http.MethodGet, homePage, "")
+			}
+			m.write("coach")
+			m.live(2 * time.Minute)
+			for _, p := range []*simPhone{g, h, k} {
+				if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+					t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+				}
+			}
+			m.drop(h)
+			m.live(mailboxPace)
+			if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+				t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+			}
+			m.refuseAs(g, "refuses")
+			m.write("coach")
+			person := m.personOf(g)
+			if changed {
+				m.live(12 * time.Minute)
+				m.write("coach")
+			}
+			for range 60 {
+				if _, off := m.holdsOff(g); off {
+					break
+				}
+				m.live(time.Minute)
+			}
+			if kind, off := m.holdsOff(g); !off || !m.foundNone(person) {
+				t.Fatalf("setup: the guest's slot holds %q, and the app keeps them no copy %v, an hour after the refusal: %v", kind, m.foundNone(person), m.did)
+			}
+			m.restoreFolder()
+			if m.backup != nil || m.foundNone(person) {
+				t.Fatalf("setup: the folder wasn't restored, or the app still keeps the guest no copy: %v", m.did)
+			}
+			puts := len(m.puts)
+			m.write("coach")
+			m.live(10 * time.Minute)
+			copies := m.landedFor(g, mailbox.KindCopy, puts)
+			if changed && len(copies) == 0 || !changed && len(copies) > 0 {
+				t.Fatalf("%d copies landed in the guest's slot in the ten minutes after the write past the restore, want them again %v: %v", len(copies), changed, m.did)
+			}
+			a := m.apps["coach"]
+			a.mu.Lock()
+			began := a.refusedAt[person]
+			a.mu.Unlock()
+			if began.IsZero() {
+				t.Fatalf("setup: no build since the restore found the refusal: %v", m.did)
+			}
+			if changed {
+				for m.clock.now().Before(began.Add(12 * time.Minute)) {
+					m.live(time.Minute)
+				}
+				m.write("coach")
+			}
+			for m.clock.now().Before(began.Add(45 * time.Minute)) {
+				if _, off := m.holdsOff(g); off && len(m.landedFor(g, mailbox.KindOff, puts)) > 0 {
+					break
+				}
+				m.live(time.Minute)
+			}
+			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 40*time.Minute {
+				t.Errorf("the guest's off landed again %v, want within 40 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
+			}
+			m.settle()
+		})
 	}
 }
 
