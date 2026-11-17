@@ -2473,6 +2473,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
 				job = job || man.Kind == mailbox.KindCopy
+				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == dv.key })
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 			}
 		}
@@ -5152,6 +5153,95 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 	if man, ok := m.open(g); !ok || man.Kind != mailbox.KindRemoved {
 		t.Errorf("the guest's slot holds %q a pace after the removal, want removed: %v", man.Kind, m.did)
 	}
+}
+
+// unsavedOwnerRemoved is seed 7004181's road to an owner's phone registering again after its
+// removal. The owner writes and the phone registers while push.json can't be saved, so the
+// connector answers 500 and holds the registration in memory alone, and the phone's copy
+// lands. A crash loses the registration, and the next round's removal lands at the slot
+// while the phone is still denied. push.json saves again, an hour passes, the computer's
+// clock is set back by back, and the phone registers again with its key, followed from
+// then on. It returns the simulator, the phone and how many puts went before it registered
+// again.
+func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.disk("push.json")
+	m.write("coach")
+	p := m.owner()
+	slot := slotName(p.device)
+	until := func(kind string) {
+		for i := 0; i < 20; i++ {
+			if man, ok := m.peek(p); ok && man.Kind == kind {
+				return
+			}
+			m.live(time.Minute)
+		}
+	}
+	until(mailbox.KindCopy)
+	m.mu.Lock()
+	denied := m.denied[slot] != nil
+	m.mu.Unlock()
+	if man, ok := m.peek(p); !denied || !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the owner's phone is denied %v, its slot holds %q, want denied with a copy: %v", denied, man.Kind, m.did)
+	}
+	m.note("crash")
+	m.restart(false, true)
+	until(mailbox.KindRemoved)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || holdsKey(m.d.pilot.reg.All(), p) {
+		t.Fatalf("setup: the owner's slot holds %q, want removed with no registration held: %v", man.Kind, m.did)
+	}
+	m.disk("push.json")
+	m.live(time.Hour)
+	m.note("clock set back %v", back)
+	m.stepBack(back)
+	puts := len(m.puts)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup: the owner's phone registered again: %d: %v", rec.Code, m.did)
+	}
+	m.opens(p)
+	m.mu.Lock()
+	delete(m.denied, slot)
+	p.had, p.as = m.deniedHad[slot], m.personOf(p)
+	m.phones = append(m.phones, p)
+	m.mu.Unlock()
+	return m, p, puts
+}
+
+// An owner's phone whose removal went while it was denied registers again with a
+// registration from before that removal on the computer's clock, as a clock set back past
+// it leaves it (seed 7004181). The connector keeps the removal, as the redesign doc's
+// residual for an owner's phone whose removal went while it held no registration for it
+// allows, and no check counts the slot stale.
+func TestMailboxSimulatorDeniedOwnerKeepsItsRemovalPastASetBack(t *testing.T) {
+	m, p, puts := unsavedOwnerRemoved(t, 2*time.Hour)
+	m.live(3 * mailboxPace)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
+		t.Fatalf("setup: the owner's slot holds %q, want the removal kept with nothing sent there: %v", man.Kind, m.did)
+	}
+	m.settle()
+}
+
+// The same road with the clock set back less than the hour since the removal: the phone's
+// registration is from after it, so its slot takes the off, then the copy.
+func TestMailboxSimulatorDeniedOwnerRegisteredSinceItsRemovalTakesItsCopy(t *testing.T) {
+	m, p, puts := unsavedOwnerRemoved(t, 30*time.Minute)
+	m.live(3 * mailboxPace)
+	var kinds []string
+	for _, w := range m.puts[puts:] {
+		if w.who == p.dev.DeviceID && w.landed() {
+			kinds = append(kinds, w.kind)
+		}
+	}
+	if len(kinds) < 2 || kinds[0] != mailbox.KindOff || kinds[1] != mailbox.KindCopy {
+		t.Errorf("the owner's slot took %v since the phone registered again, want an off, then a copy: %v", kinds, m.did)
+	}
+	m.settle()
 }
 
 // A revocation overtaken past the seq a stale answer named goes again under that seq the
