@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -244,6 +244,12 @@ type sim struct {
 	// deniedHad is the denied slots a copy went to since the ledger started over, from a
 	// registration the connector held unsaved.
 	deniedHad map[string]bool
+	// calls counts the owner's phones' registration calls the connector took (see send),
+	// called is each phone's last by its key, and startCall the count at the connector's
+	// last start: the ordinals removedBack reads.
+	calls     uint64
+	called    map[string]uint64
+	startCall uint64
 	replaced  []*simPhone // phones that took a new key, whose old slots nobody reads
 	steps     int         // the steps so far
 	again     []simAgain  // phones that register again some steps after push.json was lost
@@ -389,6 +395,9 @@ type simPut struct {
 	// unheld is whether a removal went while the connector held no registration with its
 	// slot's key, as desire's rule for an owner's phone sends one (see removedBack).
 	unheld bool
+	// calls is sim.calls as it went. No call reaches the connector during a round, and a
+	// round's puts follow its plan, so it is the count as the round began (see removedBack).
+	calls uint64
 	// held is whether the relay held anything at a copy's slot as it came, and prior its
 	// device's last copy tried before it since the connector started, in real time, zero for
 	// none (see ordered).
@@ -1895,7 +1904,10 @@ func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
 	return st, nil
 }
 
-// send is scene.send, but a device unmap deleted or a gap keeps out reaches no app.
+// send is scene.send, but a device unmap deleted or a gap keeps out reaches no app. It
+// counts a registration call (register, not remove) the connector took from an owner's
+// phone: answered 200, or 500 for a save that failed, with the connector holding the
+// owner's registration with its key after it.
 func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	m.tmu.Lock()
 	cut := m.unmapped[who.DeviceID] || m.realNow().Before(m.hidden[who.DeviceID])
@@ -1905,7 +1917,17 @@ func (m *sim) send(slug string, who Identity, method, path, body string) *httpte
 		rec.Code = http.StatusBadGateway
 		return rec
 	}
-	return m.scene.send(slug, who, method, path, body)
+	rec := m.scene.send(slug, who, method, path, body)
+	var call struct {
+		Key    string `json:"key"`
+		Remove bool   `json:"remove"`
+	}
+	if method == http.MethodPost && path == pushPath && (rec.Code == http.StatusOK || rec.Code == http.StatusInternalServerError) && json.Unmarshal([]byte(body), &call) == nil && !call.Remove &&
+		slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Device == who.DeviceID && r.Key == call.Key }) {
+		m.calls++
+		m.called[call.Key] = m.calls
+	}
+	return rec
 }
 
 // disk has the state file fail every save from now on, as a full disk or a scanner
@@ -2093,6 +2115,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
+	m.startCall = m.calls
 	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
@@ -2421,7 +2444,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
-	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes(), sealed: len(object)}
+	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes(), calls: m.calls, sealed: len(object)}
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
@@ -3808,11 +3831,12 @@ func holdsKey(regs []push.Registration, key string) bool {
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residuals: the slot holds a removal that went while the connector held no
-// registration with its key, and the registration it holds now is from no later, by the
-// computer's clock, than that removal's, until the phone registers again a day
-// on. A clock set back before the phone registered again, or a crash that lost the push.json
-// save which forgot the registration, each lead there. A removal sent while the connector
-// held its registration earns nothing.
+// registration with its key, and the phone has made no registration call (register, not
+// remove) with its key since both that removal's round began and the connector's last
+// start. A crash that lost the push.json save which forgot the registration leads there,
+// and the phone's next call since the start lifts it. A removal sent while the connector
+// held its registration earns nothing. It reads the phone's calls, never the computer's
+// clock.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
 }
@@ -3820,19 +3844,21 @@ func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 // removedBackAt is removedBack with p's slot named by slot, asked for each put as
 // removedBack's slotOf always was, so a check can name it without a draw (see peek).
 func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() string) bool {
-	i := slices.IndexFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
-	if p.person != "" || i < 0 {
+	if p.person != "" || !holdsKey(regs, p.key) {
 		return false
 	}
+	// Each removal that lands drops the calls from before its round, a later one's too, and
+	// a resend answered stale at its own seq lands as the original did (see simPut.equal).
+	var begun uint64
 	for _, w := range slices.Backward(m.puts) {
-		if w.slot != slot() || !w.counts || w.refused || w.stale || w.busy {
+		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !(w.equal && w.kind == mailbox.KindRemoved) {
 			continue
 		}
 		if w.kind != mailbox.KindRemoved {
 			return false
 		}
-		if w.unheld {
-			return !regs[i].Updated.After(w.clock)
+		if begun = max(begun, w.calls); w.unheld && !w.stale {
+			return m.called[p.key] <= max(begun, m.startCall)
 		}
 	}
 	return false
@@ -5160,9 +5186,9 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 // connector answers 500 and holds the registration in memory alone, and the phone's copy
 // lands. A crash loses the registration, and the next round's removal lands at the slot
 // while the phone is still denied. push.json saves again, an hour passes, the computer's
-// clock is set back by back, and the phone registers again with its key, followed from
-// then on. It returns the simulator, the phone and how many puts went before it registered
-// again.
+// clock is set back by back, if any, and the phone registers again with its key, followed
+// from then on. It returns the simulator, the phone and how many puts went before it
+// registered again.
 func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -5196,8 +5222,10 @@ func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int
 	}
 	m.disk("push.json")
 	m.live(time.Hour)
-	m.note("clock set back %v", back)
-	m.stepBack(back)
+	if back > 0 {
+		m.note("clock set back %v", back)
+		m.stepBack(back)
+	}
 	puts := len(m.puts)
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
@@ -5213,25 +5241,28 @@ func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int
 	return m, p, puts
 }
 
-// An owner's phone whose removal went while it was denied registers again with a
-// registration from before that removal on the computer's clock, as a clock set back past
-// it leaves it (seed 7004181). The connector keeps the removal, as the redesign doc's
-// residual for an owner's phone whose removal went while it held no registration for it
-// allows, and no check counts the slot stale.
-func TestMailboxSimulatorDeniedOwnerKeepsItsRemovalPastASetBack(t *testing.T) {
+// An owner's phone whose removal went while it was denied registers again, on a clock set
+// back past that removal (seed 7004181). The call lifts the removal at the next round,
+// whatever the clocks say: its slot takes the off, then the copy.
+func TestMailboxSimulatorDeniedOwnerCallingPastASetBackTakesItsCopy(t *testing.T) {
 	m, p, puts := unsavedOwnerRemoved(t, 2*time.Hour)
 	m.live(3 * mailboxPace)
-	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
-		t.Fatalf("setup: the owner's slot holds %q, want the removal kept with nothing sent there: %v", man.Kind, m.did)
-	}
+	offThenCopy(t, m, p, puts)
 	m.settle()
 }
 
-// The same road with the clock set back less than the hour since the removal: the phone's
-// registration is from after it, so its slot takes the off, then the copy.
+// The same road with the clock set back less than the hour since the removal.
 func TestMailboxSimulatorDeniedOwnerRegisteredSinceItsRemovalTakesItsCopy(t *testing.T) {
 	m, p, puts := unsavedOwnerRemoved(t, 30*time.Minute)
 	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
+	m.settle()
+}
+
+// offThenCopy fails the test unless p's slot took an off, then a copy, in the puts since
+// the first puts.
+func offThenCopy(t *testing.T, m *sim, p *simPhone, puts int) {
+	t.Helper()
 	var kinds []string
 	for _, w := range m.puts[puts:] {
 		if w.who == p.dev.DeviceID && w.landed() {
@@ -5241,6 +5272,72 @@ func TestMailboxSimulatorDeniedOwnerRegisteredSinceItsRemovalTakesItsCopy(t *tes
 	if len(kinds) < 2 || kinds[0] != mailbox.KindOff || kinds[1] != mailbox.KindCopy {
 		t.Errorf("the owner's slot took %v since the phone registered again, want an off, then a copy: %v", kinds, m.did)
 	}
+}
+
+// keepsRemoval fails the test unless p's slot still holds its removal with nothing sent
+// there since the first puts, over two hours of the loop, which convergence would fail
+// without removedBack's excuse.
+func keepsRemoval(t *testing.T, m *sim, p *simPhone, puts int) {
+	t.Helper()
+	m.live(2 * time.Hour)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
+		t.Fatalf("the owner's slot holds %q, want the removal kept with nothing sent there: %v", man.Kind, m.did)
+	}
+}
+
+// The same road, but the connector restarts between the phone's call and the round that
+// would lift its removal. The start holds the registration push.json saved and no call
+// since, so the removal stays until the phone calls again (the redesign doc's residual for
+// an owner's phone whose removal went while the connector held no registration for it).
+func TestMailboxSimulatorDeniedOwnerCallingBeforeARestartKeepsItsRemoval(t *testing.T) {
+	m, p, _ := unsavedOwnerRemoved(t, 0)
+	m.restart(false, false)
+	puts := len(m.puts)
+	keepsRemoval(t, m, p, puts)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
+	m.settle()
+}
+
+// An owner's phone registered since the start is forgotten, its removal lands, and the
+// connector then holds its registration again with no call since that removal's round
+// began, as a start's push.json would bring it back, but without the start. The removal
+// stays until the phone calls again.
+func TestMailboxSimulatorOwnerRegistrationBackWithoutACallKeepsItsRemoval(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.write("coach")
+	p := m.owner()
+	m.live(5 * time.Minute)
+	if !m.current(p) {
+		t.Fatalf("setup: the owner's slot holds no current copy: %v", m.did)
+	}
+	i := slices.IndexFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == p.key })
+	if i < 0 {
+		t.Fatalf("setup: the connector holds no registration for the owner's phone: %v", m.did)
+	}
+	reg := m.d.pilot.reg.All()[i]
+	m.note("the sweep forgets %s", p.dev.DeviceID)
+	m.d.sweepPush(func(r push.Registration) bool { return r.Key != p.key })
+	m.live(5 * time.Minute)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the owner's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+	m.note("the connector holds %s's registration again, with no call", p.dev.DeviceID)
+	if err := m.d.pilot.reg.Set(reg); err != nil {
+		t.Fatal(err)
+	}
+	puts := len(m.puts)
+	keepsRemoval(t, m, p, puts)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
 	m.settle()
 }
 
