@@ -753,7 +753,10 @@ func TestAllClearNewerThanItsAlertAfterAClockSetBack(t *testing.T) {
 	}
 	again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, clock.sinceBoot
 	d.pilot = again
-	down()
+	// The restart's first check-in goes before any answer dates the relay's clock.
+	if restarted := down(); restarted.At <= first.At {
+		t.Fatalf("the alert after the restart at %d isn't newer than the one before it, %d", restarted.At, first.At)
+	}
 	d.allClear(context.Background())
 	sends := relay.calls("/v1/send")
 	if len(sends) != 1 {
