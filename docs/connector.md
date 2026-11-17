@@ -707,7 +707,7 @@ Anyone who joined after it needs a new invite. With Pilot Light, a phone that ha
 taken its newest Keep Warm copy keeps the one before for up to an hour after the restore
 while the relay answers, or until the relay's next 00:00 UTC on a day whose writes ran
 out. With Pilot Light, if the connector's record of your phones is lost and it then
-restarts while it can't save to disk, your own phone can be without its copy for up to 12
+restarts while it can't save to disk, your own phone can be without its copy for up to 18
 hours after Ovenlight on it next reaches this computer, and for as long after that as the
 connector still can't save. On a day whose writes ran out, that can last until the
 relay's next 00:00 UTC.

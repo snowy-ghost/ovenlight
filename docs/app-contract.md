@@ -327,18 +327,23 @@ starter copy for each open invite by name sent while Pilot Light is on, unless K
 is off, asked for as the person invited before they join, even when the app's copies are
 the owner's alone: the start page, and the owner's paths without a query that its answers
 name, such as its scripts and the data they load
-([security.md](security.md#in-the-mailbox)).
+([security.md](security.md#in-the-mailbox)). It asks the app for a person's pages again
+when anyone writes to the app, when one of the person's phones asks this computer for
+their copy, and otherwise within a day of the copy last going out, while the computer is
+awake, its clock isn't set back and the relay takes its writes. A phone away from the
+computer takes each change to its copy when it next hears from the relay.
 
 What a copy keeps:
 
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
-  out. With Pilot Light, the person's phones lose a path that drops out at the mailbox's
-  pace, about 15 minutes, even while the app fails its builds. When the day's writes run
-  low, each pace still sends a copy to one of the owner's phones and to one guest's
-  phone, so a phone can wait as many paces as there are phones of its kind waiting, and
-  two more. Once the writes are spent, that wait starts at the relay's next 00:00 UTC.
+  out. With Pilot Light, the copy the relay holds for the person loses a path that drops
+  out within the mailbox's pace, about 15 minutes, of the connector asking the app for
+  it, even while the app fails its builds. When the day's writes run low, each pace still
+  sends a copy to one of the owner's phones and to one guest's phone, so a phone can wait
+  as many paces as there are phones of its kind waiting, and two more. Once the writes
+  are spent, that wait starts at the relay's next 00:00 UTC.
 - **The start page (`/`):** once the person has opened it, it doesn't drop out when the
   app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
   206), a redirect or a 304, `no-store` or not, even one a copy can't keep, so opening a
@@ -346,7 +351,10 @@ What a copy keeps:
   something a copy can't keep or too large for any copy, and still does 10 minutes later,
   the person has no copy, and their phone deletes the one it has. Until then it keeps its
   last answer, and so does every path the app refuses meanwhile. With no last answer to
-  keep, there's no new copy, and the last one stands.
+  keep, there's no new copy, and the last one stands. With Pilot Light, the relay's copy
+  for the person ends usually within half an hour of the connector first finding the
+  start page refused, and within 46 minutes at most, while the computer is awake, its
+  clock isn't set back and the relay takes its writes.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
