@@ -346,15 +346,15 @@ What a copy keeps:
   are spent, that wait starts at the relay's next 00:00 UTC.
 - **The start page (`/`):** once the person has opened it, it doesn't drop out when the
   app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
-  206), a redirect or a 304, `no-store` or not, even one a copy can't keep, so opening a
-  start page the app refuses doesn't count. When the app refuses it, or answers it with
-  something a copy can't keep or too large for any copy, and still does 10 minutes later,
-  the person has no copy, and their phone deletes the one it has. Until then it keeps its
-  last answer, and so does every path the app refuses meanwhile. With no last answer to
-  keep, there's no new copy, and the last one stands. With Pilot Light, the relay's copy
-  for the person ends usually within half an hour of the connector first finding the
-  start page refused, and within 46 minutes at most, while the computer is awake, its
-  clock isn't set back and the relay takes its writes.
+  206), a redirect or a 304, `no-store` or not, even one too large for any copy, so
+  opening a start page the app refuses doesn't count. When the app refuses it, or answers
+  it with something a copy can't keep or too large for any copy, and still does 10
+  minutes later, the person has no copy, and their phone deletes the one it has. Until
+  then it keeps its last answer, and so does every path the app refuses meanwhile. With
+  no last answer to keep, there's no new copy, and the last one stands. With Pilot Light,
+  the relay's copy for the person ends usually within half an hour of the connector first
+  finding the start page refused, and within 46 minutes at most, while the computer is
+  awake, its clock isn't set back and the relay takes its writes.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,

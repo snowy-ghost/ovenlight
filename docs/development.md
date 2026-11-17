@@ -84,9 +84,9 @@ and Windows: `go vet` (with and without the `e2e` tag, and with the release buil
 from `scripts/release-connector.sh`), the tests (with `-race` on Linux)
 and `govulncheck`, then the install scripts as a user runs them: install, a killed
 connector restarting, reinstall and `uninstall --purge`. The install jobs then run the
-updater end to end, on macOS too. A job on the newest macOS, which the signing Mac runs,
-dry-runs the release scripts with `scripts/test-connector-release.sh`. On Linux it also
-runs `gofmt`, `go vet` and `govulncheck` for darwin/arm64 with cgo off, a check that
+updater end to end, on macOS too. A job on macOS, with its BSD `sed` and `date`, dry-runs
+the release scripts with `scripts/test-connector-release.sh`. On Linux it also runs
+`gofmt`, `go vet` and `govulncheck` for darwin/arm64 with cgo off, a check that
 `scripts/third-party-notices.sh` still finds a license kept below a module's root, and
 the end-to-end test against Headscale. It also renders the docs with `scripts/sitedocs`,
 which fails on a link or `#anchor` that goes nowhere. Its `android` job checks the

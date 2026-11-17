@@ -912,15 +912,16 @@ administrators, can't read them:
   update swaps in a new release, it narrows its state directory and the apps' log folder
   to 700 when no other account can write into them but others can read or enter them,
   such as at 755, and logs `made <dir> yours alone (mode was <mode>)`. It does the same
-  to the app list's default folder each time it loads the list. A folder another account
-  can write into is left as it is and refused (see below). The apps the connector starts
-  inherit its umask, so the files they create are readable only by your account too,
-  unless an app sets other permissions itself. A connector you start in a terminal, and
-  its apps, keep that terminal's umask. The modes keep out the computer's other accounts,
-  not programs running as you, and the control socket answers any process of yours. So
-  only a coding agent's sandbox can keep its commands from reading the API credential and
-  node keys or using the socket: its policy has to keep them out of the app list's folder
-  and the state directory, where the socket is.
+  to the app list's default folder each time it loads the list. Run as root, it leaves
+  all three modes as they are, so one others can read or enter is used as it is. A folder
+  another account can write into is left as it is and refused (see below). The apps the
+  connector starts inherit its umask, so the files they create are readable only by your
+  account too, unless an app sets other permissions itself. A connector you start in a
+  terminal, and its apps, keep that terminal's umask. The modes keep out the computer's
+  other accounts, not programs running as you, and the control socket answers any process
+  of yours. So only a coding agent's sandbox can keep its commands from reading the API
+  credential and node keys or using the socket: its policy has to keep them out of the
+  app list's folder and the state directory, where the socket is.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
@@ -1019,8 +1020,9 @@ write or delete it, or change its list or owner. An entry that names your own ac
 counts too, since the connector can't tell it's yours. Deny entries don't count, except
 one that keeps you from reading a list: a list the connector is refused reading gets what
 it guards refused, since the connector can't tell who else has access, and the refusal
-names the `chmod -N` that removes the list. A list it can't read for any other reason
-counts as none.
+names the `chmod -N` that removes the list (for a folder holding a link on the app's
+path, it names the link instead). A list it can't read for any other reason counts as
+none.
 
 When the connector makes a folder yours alone it changes only the mode, so on macOS a
 folder with an allow entry that counts is refused, not repaired, and the refusal names
@@ -1701,8 +1703,9 @@ an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), and the [sync](#revocation) forgets it
   within about 6 minutes while any of this computer's apps is connected to your tailnet,
-  and with an API credential stored (`ovenlight auth set`) even when none is. Until then
-  the computer keeps sending it your notifications, sleep alerts and copies. Look in
+  and with an API credential stored (`ovenlight auth set`) even when none is, once one
+  has connected since the connector started (a shareable one, when you have any). Until
+  then the computer keeps sending it your notifications, sleep alerts and copies. Look in
   `ovenlight guests` too for invites and guests you didn't make. A guest's:
   `ovenlight revoke <device ID>`, then invite them again on their new phone. Either way,
   the phone keeps its Keep Warm copies until it learns of the removal, for 30 days at
