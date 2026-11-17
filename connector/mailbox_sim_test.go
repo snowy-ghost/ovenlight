@@ -3868,7 +3868,12 @@ func (m *sim) paced() {
 	// and at the relay day's first answer that says them, which a start that forgot the day
 	// asks again. Any other write reaches none, though its answer's Date dates the relay's
 	// clock, as a down relay's refusal does. A step back further sets the clock right, and
-	// its own pace begins (see nowLocked).
+	// its own pace begins (see nowLocked). Two of its beginnings reach none here, so across a
+	// step back the writes it paces after them count in the pace before: one budget begins
+	// for a copy that is then held or short and writes nothing, and one a revocation's, an
+	// empty starter's or a reserved name's answer begins under a new proof when more is left
+	// than the pace began with (see store). That pace can then fail, or, while it has room,
+	// hide the next one's overspend.
 	var reached, said time.Time // the pace the connector reached, and the relay day it last heard the writes left of
 	paceAt := func(t time.Time) time.Time {
 		if at := t.Truncate(mailboxPace); !at.Equal(reached.Add(-mailboxPace)) {
