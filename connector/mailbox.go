@@ -967,7 +967,7 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d.sh.mu.Unlock()
 	var invites []Invite
 	for _, inv := range all {
-		if inv.Signed && inv.open() && keyed[inv.ID] && r.now.Before(inv.Expires.Add(claimGrace)) {
+		if inv.Signed && inv.openAt(r.now) && keyed[inv.ID] {
 			invites = append(invites, inv)
 		}
 	}
@@ -1690,7 +1690,8 @@ func (r *boxRound) lost(missing map[string]bool) map[string]bool {
 // stillReaches is whether a copy's phone still reaches the app as the copy's person, or a
 // starter's invite is still open to the person it was built as, just before its manifest
 // goes or its wake does, with Keep Warm's setting in force still keeping it: the builds
-// and bodies may have taken minutes.
+// and bodies may have taken minutes. A starter's invite is open by the computer's clock
+// read then, as planStarters reads it at the round's start.
 func (r *boxRound) stillReaches(t *boxTarget) bool {
 	if t.job == nil {
 		return true
@@ -1701,10 +1702,11 @@ func (r *boxRound) stillReaches(t *boxTarget) bool {
 		if !ok || !app.Shareable || app.KeepWarm == keepWarmOff {
 			return false
 		}
+		now := r.d.pilot.now()
 		r.d.sh.mu.Lock()
 		defer r.d.sh.mu.Unlock()
 		inv := r.d.sh.st.invite(t.job.inv.ID)
-		return inv != nil && inv.open() && Guest{Person: inv.Person}.UserID() == t.as
+		return inv != nil && inv.openAt(now) && Guest{Person: inv.Person}.UserID() == t.as
 	}
 	reaches, _ := r.d.pilotReaches(cfg)
 	return ok && len(r.d.pilot.reg.For(t.app, func(reg push.Registration) bool {

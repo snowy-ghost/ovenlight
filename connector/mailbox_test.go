@@ -8251,6 +8251,49 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	}
 }
 
+// An invite's starter planned just before the claim grace past its expiry ends, and sent
+// after, doesn't go: the recheck before its manifest reads the clock then, though the
+// sharing sweep hasn't marked the invite expired yet. The empty starter holds the name the
+// next round.
+func TestStarterPlannedOpenDoesntGoOnceItsInviteEnds(t *testing.T) {
+	s := newScene(t, "")
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	st := s.invite("coach", "Lee")
+	s.d.sh.mu.Lock()
+	s.d.sh.st.invite(st.invite.ID).Expires = s.clock.now().Add(time.Minute - claimGrace)
+	s.d.sh.mu.Unlock()
+	var crossed atomic.Bool
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		// The starter's bodies go before its manifest, and take two minutes.
+		if strings.HasPrefix(name, push.BoxBody+"/") && crossed.CompareAndSwap(false, true) {
+			s.clock.add(2 * time.Minute)
+		}
+	}
+	s.relay.mu.Unlock()
+	puts := s.putsTo(st.object)
+	s.round(0)
+	if !crossed.Load() {
+		t.Fatal("setup: no body went for the starter")
+	}
+	s.d.sh.mu.Lock()
+	open := s.d.sh.st.invite(st.invite.ID).open()
+	s.d.sh.mu.Unlock()
+	if !open {
+		t.Fatal("setup: the invite isn't sent")
+	}
+	if n := s.putsTo(st.object); n != puts {
+		t.Errorf("the starter went after its invite ended (%d PUTs)", n-puts)
+	}
+	s.round(mailboxPace)
+	if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 {
+		t.Errorf("the relay holds %+v at the name", man)
+	}
+	if _, ok := s.d.pilot.box.ledger.Read().Slots[st.object]; !ok {
+		t.Error("the ledger dropped the name")
+	}
+}
+
 // A canceled invite's starter content leaves the relay in the round it closes, as a
 // revocation would, though the pace's budget for guests is spent, a rate limit pauses
 // copies or the day's writes are spent, and its name stays held.

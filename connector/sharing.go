@@ -844,6 +844,12 @@ func forTerminal(err error) error {
 
 func (inv Invite) open() bool { return inv.State == inviteSent }
 
+// openAt is whether the invite is open at now for its starter: sent, with now before the
+// claim grace past its expiry. The plan and the recheck before a starter goes both read it.
+func (inv Invite) openAt(now time.Time) bool {
+	return inv.open() && now.Before(inv.Expires.Add(claimGrace))
+}
+
 // lifetime is how long the invite's key lasts, to the hour: 7 days, 3 for a group, or 90
 // for review.
 func (inv Invite) lifetime() time.Duration { return inv.Expires.Sub(inv.Created).Round(time.Hour) }
