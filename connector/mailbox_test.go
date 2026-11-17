@@ -11105,6 +11105,50 @@ func TestMailboxReservedStarterSavesTheDaysWrites(t *testing.T) {
 	}
 }
 
+// An invite's starter name reserved just past a pace's start begins no pace, as any empty
+// starter's write: the next round's budget begins that pace from the writes left, which
+// the reservation's answer already took its write from.
+func TestMailboxReservedStarterBeginsNoPace(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	box := s.d.pilot.box
+	proof, _ := s.d.pilot.current()
+	pace := paceOf(s.d.pilot.relayTime(s.clock.now())).Add(mailboxPace)
+	s.clock.add(pace.Add(6 * time.Second).Sub(s.d.pilot.relayTime(s.clock.now())))
+	box.mu.Lock()
+	began := box.writes.PaceAt
+	box.mu.Unlock()
+	if !began.Before(pace) {
+		t.Fatalf("setup: the pace from %v already began at %v", pace, began)
+	}
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	wrote := s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.invite("coach", "Lee")
+	s.relay.mu.Lock()
+	left := s.relay.writes - s.relay.wrote[day]
+	charged := s.relay.wrote[day] - wrote
+	s.relay.mu.Unlock()
+	if charged != 1 {
+		t.Fatalf("setup: the invite's starter name took %d of the relay's writes, not 1", charged)
+	}
+	box.mu.Lock()
+	at, paceLeft := box.writes.PaceAt, box.writes.PaceLeft
+	box.mu.Unlock()
+	if !at.Equal(began) {
+		t.Errorf("the reserved starter name began the pace from %v (%d writes left as it began)", at, paceLeft)
+	}
+	if _, _, _, known := box.budget(s.d.pilot.relayTime(s.clock.now()), proof); !known {
+		t.Fatal("setup: the budget has no word of the day")
+	}
+	box.mu.Lock()
+	at, paceLeft = box.writes.PaceAt, box.writes.PaceLeft
+	box.mu.Unlock()
+	if !at.Equal(pace) || paceLeft != left {
+		t.Errorf("the next round's budget is in the pace from %v with %d writes left as it began, want %v with the %d the relay counts", at, paceLeft, pace, left)
+	}
+}
+
 // A save of the day's writes that waits on another reads them as it goes, so whichever goes
 // last saves the newest: a starter's PUT is answered and saved alongside a round's settle.
 func TestMailboxWritesSaveTheNewest(t *testing.T) {

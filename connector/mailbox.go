@@ -2189,16 +2189,17 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new day starts the pace with what was left before this write (see budget),
-// and so does the first of a copy's or starter's writes in a pace (copying true), so one
-// that goes as a pace ends is charged where its writes land. A new proof on the same day
-// doesn't, unless more is left than the pace began with: the relay counts a purchase's
+// and so does the first of a copy's or a starter copy's writes in a pace (copying true),
+// so one that goes as a pace ends is charged where its writes land. A new proof on the same
+// day doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
-// the next pace. A write refused busy or stale counts in the pace (see budget), not in the
-// writes left. The relay gives one back only when it refused it before any put, and only
-// while the day's refunds last. One past them stays charged, and so does a busy from the
-// put. No refusal says which, so the writes left read one high for such a write until the
-// next answer. The first answer for a day or proof is saved at once (see saveWrites), and
-// so are the writes left once they fall to 0, by an answer or a refusal charged, which
+// the next pace. An empty starter's write, a reserved name's too, begins a pace only as a
+// revocation's does. A write refused busy or stale counts in the pace (see budget), not in
+// the writes left. The relay gives one back only when it refused it before any put, and
+// only while the day's refunds last. One past them stays charged, and so does a busy from
+// the put. No refusal says which, so the writes left read one high for such a write until
+// the next answer. The first answer for a day or proof is saved at once (see saveWrites),
+// and so are the writes left once they fall to 0, by an answer or a refusal charged, which
 // holds copies for the rest of the day. Outside a round every answer and refusal is saved,
 // since no settle follows to save it, and a restart before the next round's would otherwise
 // read more writes left than the relay counts.
@@ -2889,7 +2890,7 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	}
 	if err == nil {
 		_, name, _ := strings.Cut(key, "/")
-		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, true)
+		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, false)
 	}
 	if saved := box.ledger.Edit(func(f *mailbox.Record) {
 		slot, ok := f.Slots[key]
