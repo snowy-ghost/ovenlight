@@ -5654,7 +5654,9 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 	for _, lost := range []string{"a refresh", "an off"} {
 		t.Run(lost, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
-			s.undated() // the computer's clock is the one the seqs go by
+			if lost == "an off" {
+				s.undated() // the computer's clock is the one the seqs go by
+			}
 			// Early in the UTC day, so the refresh's round knows the writes left and sends
 			// every copy, not one alone whose answer is lost.
 			s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
@@ -7831,7 +7833,6 @@ func TestMailboxStaleJumpsOnceARound(t *testing.T) {
 // before the jump count for an hour from them.
 func TestMailboxClockSetBackEdit(t *testing.T) {
 	s := newScene(t, "")
-	s.undated() // the computer's clock is the one the pace goes by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.write("coach")
@@ -10639,7 +10640,6 @@ func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
 // the two rounds, holds it no longer.
 func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
-	s.undated()
 	s.addApp("zeta")
 	coach := s.phone("coach", ownerID, "Alex", "a1", true)
 	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
@@ -10647,6 +10647,9 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	if !s.current(coach) || !s.current(zeta) {
 		t.Fatal("setup: the first copies didn't go")
 	}
+	// A start, whose relay's answers carry no Date until the one after the probe.
+	s.undated()
+	s.forgetRelay()
 	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
 	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
 	var probe string // the relay's lock guards it, as it does the refusal that sets it
@@ -11047,7 +11050,6 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
 		t.Run(back.String(), func(t *testing.T) {
 			s := newScene(t, "")
-			s.undated() // the computer's clock is the one the pace goes by
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
 			slot := slotOf(t, owner.device)
@@ -11155,7 +11157,6 @@ func TestMailboxEarlyCopysPaceAcrossAClockJump(t *testing.T) {
 func TestMailboxPaceAfterASlowUploadPastASetBack(t *testing.T) {
 	back := 2 * time.Minute
 	s := newScene(t, "")
-	s.undated() // the computer's clock is the one the pace goes by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	slot := slotOf(t, owner.device)
