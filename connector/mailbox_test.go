@@ -15087,16 +15087,32 @@ func TestMailboxAnOvertakenCopysSeqIsSavedBeforeItGoes(t *testing.T) {
 	}
 }
 
-// The computer's clock is set back five minutes, so the seqs lead it, though it stays in
-// the pace the relay's clock reads, so a start's first round sends the copies it plans (the
-// redesign doc's Pacing). A start's index lands and the connector crashes before the round
-// settles. At the next start the index is stale, so the seqs jump a day past the saved
-// mark, and the relay lost Sam's manifest, so his unchanged copy goes again and lands, and
-// the connector crashes before settling again. Sam is removed before the next start's
-// first round, whose index is stale twice from the same mark, so the round sends only its
-// revocations, and the first answer to the removal's PUT is lost. The removal still lands:
-// no seq it goes under is the one the copy went under (the redesign doc's step 4).
+// The computer's clock is set back five minutes, so the seqs lead it. Each start's first
+// round plans on it, before the relay's first answer, a minute or more after the step, when
+// it reads the relay's pace again, so that round sends the copies it plans (the redesign
+// doc's Pacing). See removalAfterTwoJumps for the rest.
 func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T) {
+	removalAfterTwoJumps(t, 5*time.Minute, false)
+}
+
+// The same, with the computer's clock set back an hour. As at a real start, nothing is
+// heard yet, so the renewal ask goes at once and its answer dates the relay's clock before
+// the first round plans (see askRenewal): that round plans in the relay's pace and sends
+// its copies.
+func TestMailboxARemovalAfterTwoJumpsAnHourBackNeverTakesACopysSeq(t *testing.T) {
+	removalAfterTwoJumps(t, time.Hour, true)
+}
+
+// removalAfterTwoJumps sets the computer's clock back, then runs the scene, asking about
+// the renewal after each start if ask. A start's index lands and the connector crashes
+// before the round settles. At the next start the index is stale, so the seqs jump a day
+// past the saved mark, and the relay lost Sam's manifest, so his unchanged copy goes again
+// and lands, and the connector crashes before settling again. Sam is removed before the
+// next start's first round, whose index is stale twice from the same mark, so the round
+// sends only its revocations, and the first answer to the removal's PUT is lost. The
+// removal still lands: no seq it goes under is the one the copy went under (the redesign
+// doc's step 4).
+func removalAfterTwoJumps(t *testing.T, back time.Duration, ask bool) {
 	u := newRevScene(t)
 	s := u.s
 	booted := s.clock.now().Add(-s.clock.sinceBoot())
@@ -15104,8 +15120,17 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // the relay's clock stays
 	s.relay.mu.Unlock()
 	path := filepath.Join(s.d.stateDir, "mailbox.json")
-	s.clock.step(-5 * time.Minute)
-	s.restart()
+	s.clock.step(-back)
+	restart := func() {
+		s.restart()
+		if ask {
+			s.d.pilot.mu.Lock()
+			s.d.pilot.heard = time.Time{} // as at a start: the scene's restart keeps the last ask
+			s.d.pilot.mu.Unlock()
+			s.d.pilot.askRenewal(t.Context())
+		}
+	}
+	restart()
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -15114,7 +15139,7 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	if err := os.WriteFile(path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.restart()
+	restart()
 	s.relay.mu.Lock()
 	delete(s.relay.box, u.slot)
 	delete(s.relay.seqs, u.slot)
@@ -15127,7 +15152,7 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 		t.Fatalf("setup: the relay holds %s at Sam's slot, not his copy again", u.kind(u.slot))
 	}
 	crash()
-	s.restart()
+	restart()
 	u.removeSam()
 	s.refusePut(func(name string, _ []byte) *push.Error {
 		if name == u.slot {
