@@ -1382,6 +1382,11 @@ func (m *sim) lostUnsaved() *simPhone {
 		return p
 	}
 	m.live(time.Duration(5+m.rng.IntN(20)) * time.Minute)
+	// One whose removal hadn't landed may take a copy and its wake past the start (the
+	// residual for push.json unsavable, then a stop), which the checks don't excuse.
+	if !slices.ContainsFunc(m.puts, func(w simPut) bool { return w.who == p.dev.DeviceID && w.kind == mailbox.KindRemoved && w.landed() }) {
+		return p
+	}
 	m.note("crash")
 	delete(m.lost, p.dev.DeviceID)
 	m.restart(false, true)
