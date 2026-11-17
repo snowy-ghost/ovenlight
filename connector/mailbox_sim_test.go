@@ -2494,6 +2494,10 @@ func (m *sim) put(name, proof string, object []byte) {
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == dv.key })
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
+				// Its copies count toward the three a pace by its slot, the only name it has.
+				if man.Kind == mailbox.KindCopy && !w.stale {
+					m.copies[name] = append(m.copies[name], m.clock.now().Add(m.back))
+				}
 			}
 		}
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
