@@ -391,9 +391,9 @@ func (s *Store) Saved(userID string) *Manifest {
 // again, or fails, and from then the caller's own waits govern. A clock set back during
 // the grace or after it holds it until the clock is past the grace again, or, if the store
 // settles the member while the clock is behind the refusal (see settle), only until a
-// grace after that settle. Keep's sweep settles every member, and the member's own next
-// request, build or read of their requests may settle them sooner. It asks the app
-// nothing, and makes no member.
+// grace after that settle. Keep's sweep settles every member not mid-build, and the
+// member's own next request, build or read of their requests may settle them sooner. It
+// asks the app nothing, and makes no member.
 func (s *Store) RefusalDue(userID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
