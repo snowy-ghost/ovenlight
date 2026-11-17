@@ -258,8 +258,8 @@ type sim struct {
 	// drew: push.json lost or restored (see loseRegs), an answer of 500 before a restart, or
 	// another key registered from the same device, whose registration takes its place. A key
 	// leaves it when it registers with a 200 (see send). regUnsaved is the keys answered 500
-	// since the connector's last start. Rule 8's off checks excuse a phone by regLost (see
-	// regGone).
+	// since the connector's last start. Rule 8's off checks and the index invariant excuse a
+	// phone by regLost (see regGone).
 	regLost, regUnsaved map[string]bool
 	// starters is each signed invite's starter, by its name on the relay, so put tells the
 	// empty one that holds the name, which goes as a revocation does.
@@ -1007,7 +1007,7 @@ func (m *sim) fetchRefusal() {
 // 8's worst case of 46 minutes and a round.
 func (m *sim) quietRefusal() {
 	i := slices.IndexFunc(m.phones, func(p *simPhone) bool {
-		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.regGone(p) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
+		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.regGone(p.key) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
 	})
 	if m.refused != "" || i < 0 {
 		return
@@ -1018,7 +1018,7 @@ func (m *sim) quietRefusal() {
 	began := m.clock.now()
 	m.live(47 * time.Minute)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p) && m.refusalFound(p, began) {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p.key) && m.refusalFound(p, began) {
 			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
 		}
 	}
@@ -3429,7 +3429,7 @@ func (m *sim) settle() {
 		case p.gone >= 0 || !p.had || off:
 		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
-		case m.named(p) && !m.regGone(p) && m.refusalFound(p, began):
+		case m.named(p) && !m.regGone(p.key) && m.refusalFound(p, began):
 			m.fail("an hour after failures stopped, with no write, the app has refused %s's person's start page since before the hour, as a build found, but its slot holds %q (off invariant)", p.dev.DeviceID, kind)
 		}
 	}
@@ -4007,28 +4007,17 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	}
 }
 
-// regGone is whether the simulator's faults cost the connector p's registration (see
-// sim.regLost) and the connector holds none with its key now, which rule 8's off checks
-// excuse. A registration the connector drops on its own isn't in regLost, and one it holds
-// is owed its off, so neither is excused.
-func (m *sim) regGone(p *simPhone) bool {
-	return m.regLost[p.key] && !holdsKey(m.d.pilot.reg.All(), p.key)
+// regGone is whether the simulator's faults cost the connector the registration with the
+// key (see sim.regLost) and the connector holds none with it now, which rule 8's off checks
+// and the index invariant excuse. A registration the connector drops on its own isn't in
+// regLost, and one it holds is owed its off or its copy's bodies, so neither is excused.
+func (m *sim) regGone(key string) bool {
+	return m.regLost[key] && !holdsKey(m.d.pilot.reg.All(), key)
 }
 
 // holdsKey is whether regs hold a registration with the key.
 func holdsKey(regs []push.Registration, key string) bool {
 	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == key })
-}
-
-// mayLackReg is whether the simulator's own record says the connector may hold no
-// registration with the key, never reading the connector's registry: a fault lost it
-// (regLost), its phone lost the app by its person's removal or by the guest sync finding
-// its device deleted from the tailnet (drop and lose, after which the sync forgets it), or
-// the connector answered its registration with an error and the simulator never followed
-// it (denied).
-func (m *sim) mayLackReg(key string) bool {
-	return m.regLost[key] || slices.ContainsFunc(slices.Concat(m.phones, m.replaced), func(p *simPhone) bool { return p.key == key && p.gone >= 0 && !p.cut }) ||
-		slices.ContainsFunc(slices.Collect(maps.Values(m.denied)), func(dv *device) bool { return dv.key == key })
 }
 
 // bodilessAt is whether slot still holds the copy manifest an index kept there without its
@@ -4288,28 +4277,27 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		for slot, dv := range m.denied {
 			privs[slot], keys[slot] = dv.priv, dv.key
 		}
-		regs := m.d.pilot.reg.All()
 		for slot, priv := range privs {
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(priv, f.box[slot])
 			if f.box[slot] == nil || !listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy || m.leftInDoubt(phoneAt[slot], f.box[slot]) {
 				continue
 			}
-			// A copy whose phone the connector holds no registration of went unnamed: the
-			// index keeps its manifest and drops its bodies, and the phone keeps the copy it
-			// took, until a registration again sends the copy with its bodies (the redesign
-			// doc's rule 6). The phone is excused only while the simulator's own record says
-			// the connector may hold none (see mayLackReg) and the registry, its witness, holds
-			// none either, so a registration the connector drops on its own fails here. Both
-			// are read at the index, which goes in the same mailboxRound as the plan that
-			// unnamed the slot, with no step of the simulator between them. The manifest stays
-			// excused, as in scan, until the slot's next landing or an index that deletes it
-			// (see bodilessAt): an index after the phone registers again drops the bodies that
-			// manifest names, which no slot of the ledger names (seed 8900535).
+			// A copy whose phone the connector holds no registration of went unnamed: the index keeps
+			// its manifest and drops its bodies, and the phone keeps the copy it took, until a
+			// registration again sends the copy with its bodies (the redesign doc's rule 6). The phone
+			// is excused only while the simulator's own record says a fault cost the connector its
+			// registration and the registry, its witness, holds none either (see regGone), so a
+			// registration the connector drops on its own fails here. Both are read at the index, which
+			// goes in the same mailboxRound as the plan that unnamed the slot, with no step of the
+			// simulator between them. The manifest stays excused, as in scan, until the slot's next
+			// landing or an index that deletes it (see bodilessAt): an index after the phone registers
+			// again drops the bodies that manifest names, which no slot of the ledger names (seed
+			// 8900535).
 			switch {
 			case m.bodilessAt(slot):
 				continue
-			case m.mayLackReg(keys[slot]) && !holdsKey(regs, keys[slot]):
+			case m.regGone(keys[slot]):
 				m.bodiless[slot] = f.seqs[slot]
 				continue
 			}
