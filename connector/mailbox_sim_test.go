@@ -4883,6 +4883,76 @@ func TestMailboxSimulatorRefusedReservationReachesNoPace(t *testing.T) {
 	m.paced()
 }
 
+// With a pace's share of 1, the owner's copy and a guest's spend a pace's share and both
+// floors. An invite's starter name is then reserved just past the next pace's start, and
+// the relay's clock steps back 4 minutes before the owner writes again. The reserved name
+// begins no pace, as any empty starter's write, so the copies wait for the next pace by
+// the relay's clock rather than spend a pace the connector began early (invariant 4).
+func TestMailboxSimulatorAnsweredReservationBeginsNoPace(t *testing.T) {
+	m := newSim(t, 2)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.made++
+	m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	m.guest()
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	pace := now.Truncate(mailboxPace).Add(3 * mailboxPace)
+	m.live(pace.Add(-10 * time.Minute).Sub(now))
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + int(day.Add(24*time.Hour).Sub(pace.Add(-mailboxPace))/mailboxPace) // a pace's share of 1 to the day's end
+	m.relay.mu.Unlock()
+	m.mu.Lock()
+	before := len(m.puts)
+	m.mu.Unlock()
+	m.write("coach")
+	m.live(pace.Sub(m.relayNow()))
+	m.mu.Lock()
+	early := 0
+	for _, w := range m.puts[before:] {
+		if w.counts && w.kind == mailbox.KindCopy && !w.at.Before(pace.Add(-mailboxPace)) && w.at.Before(pace.Add(-5*time.Minute)) {
+			early++
+		}
+	}
+	m.mu.Unlock()
+	if early != 2 {
+		t.Fatalf("setup: %d copies went early in the pace before %v, not the owner's and the guest's: %v", early, pace, m.did)
+	}
+	if now := m.relayNow(); now.Before(pace) || !now.Before(pace.Add(time.Minute)) {
+		t.Fatalf("setup: the relay's clock reads %v, not the pace's first minute from %v: %v", now, pace, m.did)
+	}
+	m.mu.Lock()
+	before = len(m.puts)
+	m.mu.Unlock()
+	m.invite()
+	m.mu.Lock()
+	reserved := slices.ContainsFunc(m.puts[before:], func(w simPut) bool { return w.kind == simEmpty && w.said && !w.at.Before(pace) })
+	m.mu.Unlock()
+	if !reserved {
+		t.Fatalf("setup: no starter name the relay answered was reserved in the pace from %v: %v", pace, m.did)
+	}
+	m.note("the relay's clock steps back 4 minutes")
+	m.drift(-4 * time.Minute)
+	m.write("coach")
+	if now := m.relayNow(); !now.Before(pace) {
+		t.Fatalf("setup: the owner wrote at %v, not in the minutes the relay's clock repeats: %v", now, m.did)
+	}
+	m.mu.Lock()
+	before = len(m.puts)
+	m.mu.Unlock()
+	m.live(10 * time.Minute)
+	m.mu.Lock()
+	sent := slices.ContainsFunc(m.puts[before:], func(w simPut) bool { return w.counts && w.kind == mailbox.KindCopy })
+	m.mu.Unlock()
+	if !sent {
+		t.Fatalf("setup: no copy went after the owner wrote again: %v", m.did)
+	}
+	m.paced()
+}
+
 // A guest's phone takes a new key at the same name just after an early copy, as another
 // guest's phone registers (seed 993437). The connector paces a device across its keys
 // (job.paced), so the new key's first copy waits out the device's pace while the other
