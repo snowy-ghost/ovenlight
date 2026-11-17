@@ -1560,6 +1560,25 @@ func (m *sim) restoreFolder() {
 	}
 	m.tmu.Unlock()
 	m.revived[b.person], m.oldSave = true, true
+	// A refusal whose start the restored copies store lacks, as one begun since the backup,
+	// ages from the connector's first build after the start (the redesign doc's copies store
+	// under What is durable, and rule 8), so the app's clock for it starts over too, and the
+	// copy it ruled ended is kept until then. The store's file is read, not the app's clock
+	// as the backup was taken, since the store saves a change up to a minute after it (see live).
+	a := m.apps["coach"]
+	a.mu.Lock()
+	for id := range a.refusedAt {
+		var member struct {
+			RefusedSince time.Time `json:"refusedSince"`
+		}
+		sum := sha256.Sum256([]byte(id))
+		data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
+		if json.Unmarshal(data, &member); member.RefusedSince.IsZero() {
+			delete(a.refusedAt, id)
+			a.noCopy[id] = false
+		}
+	}
+	a.mu.Unlock()
 	m.restart(false, true)
 	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
 	m.restored.last = m.restored.from
@@ -5911,6 +5930,65 @@ func TestMailboxSimulatorCostNotesNoResendsWithoutASave(t *testing.T) {
 	if r := m.restarts[len(m.restarts)-1].resends; len(r) != 0 {
 		t.Errorf("a start with no save to read noted resends %v, want none", r)
 	}
+}
+
+// The app refuses a guest's start page after the backup taken at another guest's removal,
+// and a build finds the refusal. Within its grace, the state folder is restored from that
+// backup, whose copies store holds no refusal, so the connector's grace starts over at its
+// first build after the start (seed 8000311). A write past the first grace's end has a round
+// go for a third guest while the second runs, the guest's slot keeps its copy, and its off
+// lands once the second grace ends, with no invariant tripped on the way.
+func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
+	const grace = 10 * time.Minute // the copies store's refusal grace
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g, h, k := m.guest(), m.guest(), m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	for _, p := range []*simPhone{g, h, k} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+		}
+	}
+	m.drop(h)
+	m.live(mailboxPace)
+	if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+	m.refuseAs(g, "refuses")
+	m.write("coach")
+	m.live(2 * time.Minute)
+	a, person := m.apps["coach"], m.personOf(g)
+	a.mu.Lock()
+	began := a.refusedAt[person]
+	a.mu.Unlock()
+	if began.IsZero() {
+		t.Fatalf("setup: no build found the refusal: %v", m.did)
+	}
+	m.live(6 * time.Minute)
+	m.restoreFolder()
+	if m.backup != nil || m.foundNone(person) {
+		t.Fatalf("setup: the folder wasn't restored, or the app keeps the guest no copy within the grace: %v", m.did)
+	}
+	m.live(began.Add(grace + 3*time.Minute).Sub(m.clock.now()))
+	puts := len(m.puts)
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == k.dev.DeviceID && w.kind == mailbox.KindCopy && w.landed() }) {
+		t.Fatalf("setup: no copy landed for the third guest after the write: %v", m.did)
+	}
+	if kind, off := m.holdsOff(g); off {
+		t.Errorf("the guest's slot holds %q within the grace that starts over after the restore: %v", kind, m.did)
+	}
+	m.live(2 * mailboxPace)
+	if kind, off := m.holdsOff(g); !off {
+		t.Errorf("the guest's slot holds %q, which leaves the phone a copy, two paces after the write past the first grace: %v", kind, m.did)
+	}
+	m.settle()
 }
 
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
