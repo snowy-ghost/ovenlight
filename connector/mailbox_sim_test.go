@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -238,12 +238,18 @@ type sim struct {
 	phones []*simPhone
 	made   int                    // devices made, for fresh names
 	seen   int                    // relay requests checked
-	copies map[string][]time.Time // the copies each device took since the last restart
+	copies map[string][]time.Time // the copies each phone took since the last restart, by device, or by slot name for a denied phone the simulator never followed (see put)
 	wakes  map[string][]time.Time // the wakes each token took since the last restart
 	held   map[string]time.Time   // each signed invite's starter names the relay held, until their hold, in the relay's time
 	// deniedHad is the denied slots a copy went to since the ledger started over, from a
 	// registration the connector held unsaved.
 	deniedHad map[string]bool
+	// calls counts the owner's phones' registration calls the connector took (see send),
+	// called is each phone's last by its key, and startCall the count at the connector's
+	// last start: the ordinals removedBack reads.
+	calls     uint64
+	called    map[string]uint64
+	startCall uint64
 	replaced  []*simPhone // phones that took a new key, whose old slots nobody reads
 	steps     int         // the steps so far
 	again     []simAgain  // phones that register again some steps after push.json was lost
@@ -312,6 +318,7 @@ type sim struct {
 	probeGuessed bool                         // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
 	crash        int                          // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
 	cutRow       int                          // the cuts in a row, which a start of another cause, a probe round not cut or a round that settles ends
+	quiet        bool                         // whether settle's quiet hour is running, which draws no cut (see quietHour)
 	cutSeqs      map[string]int64             // the seqs the relay held then
 	unsettled    map[string]bool              // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
@@ -389,6 +396,9 @@ type simPut struct {
 	// unheld is whether a removal went while the connector held no registration with its
 	// slot's key, as desire's rule for an owner's phone sends one (see removedBack).
 	unheld bool
+	// calls is sim.calls as it went. No call reaches the connector during a round, and a
+	// round's puts follow its plan, so it is the count as the round began (see removedBack).
+	calls uint64
 	// held is whether the relay held anything at a copy's slot as it came, and prior its
 	// device's last copy tried before it since the connector started, in real time, zero for
 	// none (see ordered).
@@ -1621,11 +1631,12 @@ func (m *sim) restoreFolder() {
 	}
 	m.tmu.Unlock()
 	m.revived[b.person], m.oldSave = true, true
-	// A refusal whose start the restored copies store lacks, as one begun since the backup,
-	// ages from the connector's first build after the start (the redesign doc's copies store
-	// under What is durable, and rule 8), so the app's clock for it starts over too, and the
-	// copy it ruled ended is kept until then. The store's file is read, not the app's clock
-	// as the backup was taken, since the store saves a change up to a minute after it (see live).
+	// A refusal the restored copies store holds no date for, as one a build found since the
+	// backup, ages from the connector's first build after the restart (the redesign doc's
+	// copies store under What is durable, and rule 8), so the app's clock for it begins again
+	// too, and the copy it ruled ended is kept until then. The store's file is read, not the
+	// app's clock as the backup was taken, since the store saves a change up to a minute after
+	// it (see live).
 	a := m.apps["coach"]
 	a.mu.Lock()
 	for id := range a.refusedAt {
@@ -1793,7 +1804,7 @@ func (m *sim) proofNow() string {
 func (m *sim) lose() {
 	p := m.pick(false)
 	// The sync finds only registered phones: one push.json lost has its removed record already.
-	if p == nil || !holdsKey(m.d.pilot.reg.All(), p) {
+	if p == nil || !holdsKey(m.d.pilot.reg.All(), p.key) {
 		return
 	}
 	m.note("lose %s", p.dev.DeviceID)
@@ -1975,7 +1986,10 @@ func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
 	return st, nil
 }
 
-// send is scene.send, but a device unmap deleted or a gap keeps out reaches no app.
+// send is scene.send, but a device unmap deleted or a gap keeps out reaches no app. It
+// counts a registration call (register, not remove) the connector took from an owner's
+// phone: answered 200, or 500 for a save that failed, with the connector holding the
+// owner's registration with its key after it.
 func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	m.tmu.Lock()
 	cut := m.unmapped[who.DeviceID] || m.realNow().Before(m.hidden[who.DeviceID])
@@ -1985,7 +1999,17 @@ func (m *sim) send(slug string, who Identity, method, path, body string) *httpte
 		rec.Code = http.StatusBadGateway
 		return rec
 	}
-	return m.scene.send(slug, who, method, path, body)
+	rec := m.scene.send(slug, who, method, path, body)
+	var call struct {
+		Key    string `json:"key"`
+		Remove bool   `json:"remove"`
+	}
+	if method == http.MethodPost && path == pushPath && (rec.Code == http.StatusOK || rec.Code == http.StatusInternalServerError) && json.Unmarshal([]byte(body), &call) == nil && !call.Remove &&
+		slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Device == who.DeviceID && r.Key == call.Key }) {
+		m.calls++
+		m.called[call.Key] = m.calls
+	}
+	return rec
 }
 
 // disk has the state file fail every save from now on, as a full disk or a scanner
@@ -2173,6 +2197,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
+	m.startCall = m.calls
 	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
@@ -2425,7 +2450,7 @@ func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	case man.Kind == mailbox.KindCopy && (absent || p.cut):
 		m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case p.person == "" || p.replaced || m.revived[p.person] || p.gone >= 0 && !p.cut || p.host != m.d.node("coach").DNSName() || m.unjudged(p):
-	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p) || !marked):
+	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p.key) || !marked):
 		m.fail("%s took an off while no two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case man.Kind == mailbox.KindRemoved && (absent || m.lacking(p)):
 		m.fail("%s took a removed record while its person stays a guest: the map's lack turns a copy off, never removes (map)", p.dev.DeviceID)
@@ -2501,7 +2526,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
-	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes(), sealed: len(object)}
+	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID, round: m.indexes(), calls: m.calls, sealed: len(object)}
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
@@ -2540,7 +2565,7 @@ func (m *sim) put(name, proof string, object []byte) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
+				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p.key)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -2553,7 +2578,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == dv.key })
+				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), dv.key)
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 				// Its copies count toward the three a pace by its slot, the only name it has.
 				if man.Kind == mailbox.KindCopy && !w.stale {
@@ -2701,8 +2726,8 @@ func (m *sim) put(name, proof string, object []byte) {
 		}
 		// A cut comes at most twice in a row (see cutRow): a rebuild's probe round is 3 PUTs,
 		// so the draw would otherwise cut every start after, the crash on every restart that
-		// the redesign doc's residuals leave out.
-		if _, failing := m.failing["mailbox.json"]; !failing && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
+		// the redesign doc's residuals leave out. None comes in settle's quiet hour.
+		if _, failing := m.failing["mailbox.json"]; !failing && !m.quiet && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
 		}
 	}
@@ -3129,7 +3154,7 @@ func (m *sim) costs() {
 	m.scanned = len(m.puts)
 	states := map[string]string{} // by device, each phone's on it, as one device holds the app at each name it was added at
 	for _, p := range m.phones {
-		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name && m.page == "/", slotOf(m.t, p.device), holdsKey(regs, p))
+		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name && m.page == "/", slotOf(m.t, p.device), holdsKey(regs, p.key))
 	}
 	// A phone answered with an error is never followed, so its PUTs go by its slot (see
 	// put), and its access is whether the connector holds its registration: unsaved, until a
@@ -3294,6 +3319,22 @@ func (m *sim) outlived(p *simPhone) string {
 	return ""
 }
 
+// quietHour is settle's last hour, once the copies converged, and checks the loop is quiet:
+// 4 rounds at most. A round's index refused stale goes again at once a day ahead, so rounds
+// count by the minute, not by index. Every failure has stopped by then, so the hour draws no
+// cut, whose restart would resend each copy that landed since the round's answer, a round
+// and a write each (seed 8200722). A cut earlier in settle still comes, so settle's
+// convergence covers one.
+func (m *sim) quietHour() {
+	m.quiet = true
+	rounds := m.rounds
+	m.live(time.Hour)
+	m.quiet = false
+	if rounds = m.rounds - rounds; rounds > 4 {
+		m.fail("%d rounds in the hour after it converged", rounds)
+	}
+}
+
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
 const copyMaxAge = 30 * 24 * time.Hour
 
@@ -3375,13 +3416,7 @@ func (m *sim) settle() {
 			break
 		}
 	}
-	// A round's index refused stale goes again at once a day ahead, so rounds count by the
-	// minute, not by index.
-	rounds := m.rounds
-	m.live(time.Hour)
-	if rounds = m.rounds - rounds; rounds > 4 {
-		m.fail("%d rounds in the hour after it converged", rounds)
-	}
+	m.quietHour()
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
@@ -3658,7 +3693,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
+		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p.key) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
@@ -3824,7 +3859,7 @@ func (m *sim) converge(ran time.Duration) {
 			if !m.isOff(p, man, ok, m.relay.object(slot)) {
 				owes[p] = "off"
 			}
-		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
+		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p.key) && !m.removedBackAt(p, regs, func() string { return slot }):
 			// A copy whose body a restore's index dropped is owed again from then, whatever the
 			// app writes since: its build changed since the restored ledger's, or lost marks it.
 			if path := m.redroppedIn(man); path != "" {
@@ -3896,18 +3931,19 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	}
 }
 
-// holdsKey is whether regs hold a registration with p's key.
-func holdsKey(regs []push.Registration, p *simPhone) bool {
-	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+// holdsKey is whether regs hold a registration with the key.
+func holdsKey(regs []push.Registration, key string) bool {
+	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == key })
 }
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residuals: the slot holds a removal that went while the connector held no
-// registration with its key, and the registration it holds now is from no later, by the
-// computer's clock, than that removal's, until the phone registers again a day
-// on. A clock set back before the phone registered again, or a crash that lost the push.json
-// save which forgot the registration, each lead there. A removal sent while the connector
-// held its registration earns nothing.
+// registration with its key, and the phone has made no registration call (register, not
+// remove) with its key since both that removal's round began and the connector's last
+// start. A crash that lost the push.json save which forgot the registration leads there,
+// and the phone's next call since the start lifts it. A removal sent while the connector
+// held its registration earns nothing. It reads the phone's calls, never the computer's
+// clock.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
 }
@@ -3915,19 +3951,21 @@ func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 // removedBackAt is removedBack with p's slot named by slot, asked for each put as
 // removedBack's slotOf always was, so a check can name it without a draw (see peek).
 func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() string) bool {
-	i := slices.IndexFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
-	if p.person != "" || i < 0 {
+	if p.person != "" || !holdsKey(regs, p.key) {
 		return false
 	}
+	// Each removal that lands drops the calls from before its round, a later one's too, and
+	// a resend answered stale at its own seq lands as the original did (see simPut.equal).
+	var begun uint64
 	for _, w := range slices.Backward(m.puts) {
-		if w.slot != slot() || !w.counts || w.refused || w.stale || w.busy {
+		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !(w.equal && w.kind == mailbox.KindRemoved) {
 			continue
 		}
 		if w.kind != mailbox.KindRemoved {
 			return false
 		}
-		if w.unheld {
-			return !regs[i].Updated.After(w.clock)
+		if begun = max(begun, w.calls); w.unheld && !w.stale {
+			return m.called[p.key] <= max(begun, m.startCall)
 		}
 	}
 	return false
@@ -4216,7 +4254,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				// slot takes copies, but a slot at a name the node left takes none, and at the
 				// day's deadline the rebuild ends whatever is in doubt, so either goes whole and
 				// takes its next copy as it would after the redesign doc's lost-ledger residual.
-				live := holdsKey(regs, p)
+				live := holdsKey(regs, p.key)
 				doubted := m.unlearned[slot] && (!m.named(p) || !rb.Until.IsZero() && !m.clock.now().Before(rb.Until))
 				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && !doubted && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
@@ -5255,9 +5293,9 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 // connector answers 500 and holds the registration in memory alone, and the phone's copy
 // lands. A crash loses the registration, and the next round's removal lands at the slot
 // while the phone is still denied. push.json saves again, an hour passes, the computer's
-// clock is set back by back, and the phone registers again with its key, followed from
-// then on. It returns the simulator, the phone and how many puts went before it registered
-// again.
+// clock is set back by back, if any, and the phone registers again with its key, followed
+// from then on. It returns the simulator, the phone and how many puts went before it
+// registered again.
 func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -5286,13 +5324,15 @@ func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int
 	m.note("crash")
 	m.restart(false, true)
 	until(mailbox.KindRemoved)
-	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || holdsKey(m.d.pilot.reg.All(), p) {
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || holdsKey(m.d.pilot.reg.All(), p.key) {
 		t.Fatalf("setup: the owner's slot holds %q, want removed with no registration held: %v", man.Kind, m.did)
 	}
 	m.disk("push.json")
 	m.live(time.Hour)
-	m.note("clock set back %v", back)
-	m.stepBack(back)
+	if back > 0 {
+		m.note("clock set back %v", back)
+		m.stepBack(back)
+	}
 	puts := len(m.puts)
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
@@ -5308,25 +5348,28 @@ func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int
 	return m, p, puts
 }
 
-// An owner's phone whose removal went while it was denied registers again with a
-// registration from before that removal on the computer's clock, as a clock set back past
-// it leaves it (seed 7004181). The connector keeps the removal, as the redesign doc's
-// residual for an owner's phone whose removal went while it held no registration for it
-// allows, and no check counts the slot stale.
-func TestMailboxSimulatorDeniedOwnerKeepsItsRemovalPastASetBack(t *testing.T) {
+// An owner's phone whose removal went while it was denied registers again, on a clock set
+// back past that removal (seed 7004181). The call lifts the removal at the next round,
+// whatever the clocks say: its slot takes the off, then the copy.
+func TestMailboxSimulatorDeniedOwnerCallingPastASetBackTakesItsCopy(t *testing.T) {
 	m, p, puts := unsavedOwnerRemoved(t, 2*time.Hour)
 	m.live(3 * mailboxPace)
-	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
-		t.Fatalf("setup: the owner's slot holds %q, want the removal kept with nothing sent there: %v", man.Kind, m.did)
-	}
+	offThenCopy(t, m, p, puts)
 	m.settle()
 }
 
-// The same road with the clock set back less than the hour since the removal: the phone's
-// registration is from after it, so its slot takes the off, then the copy.
+// The same road with the clock set back less than the hour since the removal.
 func TestMailboxSimulatorDeniedOwnerRegisteredSinceItsRemovalTakesItsCopy(t *testing.T) {
 	m, p, puts := unsavedOwnerRemoved(t, 30*time.Minute)
 	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
+	m.settle()
+}
+
+// offThenCopy fails the test unless p's slot took an off, then a copy, in the puts since
+// the first puts.
+func offThenCopy(t *testing.T, m *sim, p *simPhone, puts int) {
+	t.Helper()
 	var kinds []string
 	for _, w := range m.puts[puts:] {
 		if w.who == p.dev.DeviceID && w.landed() {
@@ -5336,6 +5379,72 @@ func TestMailboxSimulatorDeniedOwnerRegisteredSinceItsRemovalTakesItsCopy(t *tes
 	if len(kinds) < 2 || kinds[0] != mailbox.KindOff || kinds[1] != mailbox.KindCopy {
 		t.Errorf("the owner's slot took %v since the phone registered again, want an off, then a copy: %v", kinds, m.did)
 	}
+}
+
+// keepsRemoval fails the test unless p's slot still holds its removal with nothing sent
+// there since the first puts, over two hours of the loop, which convergence would fail
+// without removedBack's excuse.
+func keepsRemoval(t *testing.T, m *sim, p *simPhone, puts int) {
+	t.Helper()
+	m.live(2 * time.Hour)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == p.dev.DeviceID }) {
+		t.Fatalf("the owner's slot holds %q, want the removal kept with nothing sent there: %v", man.Kind, m.did)
+	}
+}
+
+// The same road, but the connector restarts between the phone's call and the round that
+// would lift its removal. The start holds the registration push.json saved and no call
+// since, so the removal stays until the phone calls again (the redesign doc's residual for
+// an owner's phone whose removal went while the connector held no registration for it).
+func TestMailboxSimulatorDeniedOwnerCallingBeforeARestartKeepsItsRemoval(t *testing.T) {
+	m, p, _ := unsavedOwnerRemoved(t, 0)
+	m.restart(false, false)
+	puts := len(m.puts)
+	keepsRemoval(t, m, p, puts)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
+	m.settle()
+}
+
+// An owner's phone registered since the start is forgotten, its removal lands, and the
+// connector then holds its registration again with no call since that removal's round
+// began, as a start's push.json would bring it back, but without the start. The removal
+// stays until the phone calls again.
+func TestMailboxSimulatorOwnerRegistrationBackWithoutACallKeepsItsRemoval(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.write("coach")
+	p := m.owner()
+	m.live(5 * time.Minute)
+	if !m.current(p) {
+		t.Fatalf("setup: the owner's slot holds no current copy: %v", m.did)
+	}
+	i := slices.IndexFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == p.key })
+	if i < 0 {
+		t.Fatalf("setup: the connector holds no registration for the owner's phone: %v", m.did)
+	}
+	reg := m.d.pilot.reg.All()[i]
+	m.note("the sweep forgets %s", p.dev.DeviceID)
+	m.d.sweepPush(func(r push.Registration) bool { return r.Key != p.key })
+	m.live(5 * time.Minute)
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the owner's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+	m.note("the connector holds %s's registration again, with no call", p.dev.DeviceID)
+	if err := m.d.pilot.reg.Set(reg); err != nil {
+		t.Fatal(err)
+	}
+	puts := len(m.puts)
+	keepsRemoval(t, m, p, puts)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.live(3 * mailboxPace)
+	offThenCopy(t, m, p, puts)
 	m.settle()
 }
 
@@ -6033,80 +6142,160 @@ func TestMailboxSimulatorCostNotesNoResendsWithoutASave(t *testing.T) {
 	}
 }
 
-// The app refuses a guest's start page after the backup taken at another guest's removal,
-// and a build finds the refusal. Within its grace, the state folder is restored from that
-// backup, whose copies store holds no refusal, so the connector's grace starts over at its
-// first build after the start (seed 8000311). A write past the first grace's end has a round
-// go for a third guest while the second runs, the guest's slot keeps its copy, and its off
-// lands once the second grace ends, with no invariant tripped on the way.
+// A whole-folder restore within a refusal's grace starts the connector's grace over only
+// when the restored copies store holds no date for the refusal. The app refuses a guest's
+// start page after the backup taken at another guest's removal, and a build finds the
+// refusal. Restored from that backup, the store holds no refusal, so the grace starts over
+// at the connector's first build after the restart (seed 8000311). A write past the first
+// grace's end has a round go for a third guest while the second runs, the guest's slot keeps
+// its copy, and its off lands once the second grace ends. Restored from a backup taken after
+// the build found the refusal, the store holds its date, so the app's clock keeps it too, and
+// the off that a write past that grace brings lands while the app keeps the guest no copy. No
+// invariant trips on the way.
 func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
 	const grace = 10 * time.Minute // the copies store's refusal grace
-	m := newSim(t, 1)
-	m.skew = 0
-	m.relay.mu.Lock()
-	m.relay.writes = 100_000
-	m.relay.mu.Unlock()
-	m.startAt = "/"
-	g, h, k := m.guest(), m.guest(), m.guest()
-	m.write("coach")
-	m.live(2 * time.Minute)
-	for _, p := range []*simPhone{g, h, k} {
-		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
-			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+	t.Run("the backup before the refusal", func(t *testing.T) {
+		m := newSim(t, 1)
+		m.skew = 0
+		m.relay.mu.Lock()
+		m.relay.writes = 100_000
+		m.relay.mu.Unlock()
+		m.startAt = "/"
+		g, h, k := m.guest(), m.guest(), m.guest()
+		m.write("coach")
+		m.live(2 * time.Minute)
+		for _, p := range []*simPhone{g, h, k} {
+			if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+				t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+			}
 		}
-	}
-	m.drop(h)
-	m.live(mailboxPace)
-	if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
-		t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
-	}
-	m.refuseAs(g, "refuses")
-	m.write("coach")
-	m.live(2 * time.Minute)
-	a, person := m.apps["coach"], m.personOf(g)
-	a.mu.Lock()
-	began := a.refusedAt[person]
-	a.mu.Unlock()
-	if began.IsZero() {
-		t.Fatalf("setup: no build found the refusal: %v", m.did)
-	}
-	m.live(6 * time.Minute)
-	m.restoreFolder()
-	if m.backup != nil || m.foundNone(person) {
-		t.Fatalf("setup: the folder wasn't restored, or the app keeps the guest no copy within the grace: %v", m.did)
-	}
-	m.live(began.Add(grace + 3*time.Minute).Sub(m.clock.now()))
-	puts := len(m.puts)
-	m.write("coach")
-	m.live(2 * time.Minute)
-	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == k.dev.DeviceID && w.kind == mailbox.KindCopy && w.landed() }) {
-		t.Fatalf("setup: no copy landed for the third guest after the write: %v", m.did)
-	}
-	if kind, off := m.holdsOff(g); off {
-		t.Errorf("the guest's slot holds %q within the grace that starts over after the restore: %v", kind, m.did)
-	}
-	m.live(2 * mailboxPace)
-	if kind, off := m.holdsOff(g); !off {
-		t.Errorf("the guest's slot holds %q, which leaves the phone a copy, two paces after the write past the first grace: %v", kind, m.did)
-	}
-	m.settle()
+		m.drop(h)
+		m.live(mailboxPace)
+		if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+			t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+		}
+		m.refuseAs(g, "refuses")
+		m.write("coach")
+		m.live(2 * time.Minute)
+		a, person := m.apps["coach"], m.personOf(g)
+		a.mu.Lock()
+		began := a.refusedAt[person]
+		a.mu.Unlock()
+		if began.IsZero() {
+			t.Fatalf("setup: no build found the refusal: %v", m.did)
+		}
+		m.live(6 * time.Minute)
+		m.restoreFolder()
+		if m.backup != nil || m.foundNone(person) {
+			t.Fatalf("setup: the folder wasn't restored, or the app keeps the guest no copy within the grace: %v", m.did)
+		}
+		m.live(began.Add(grace + 3*time.Minute).Sub(m.clock.now()))
+		puts := len(m.puts)
+		m.write("coach")
+		m.live(2 * time.Minute)
+		if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == k.dev.DeviceID && w.kind == mailbox.KindCopy && w.landed() }) {
+			t.Fatalf("setup: no copy landed for the third guest after the write: %v", m.did)
+		}
+		if kind, off := m.holdsOff(g); off {
+			t.Errorf("the guest's slot holds %q within the grace that starts over after the restore: %v", kind, m.did)
+		}
+		m.live(2 * mailboxPace)
+		if kind, off := m.holdsOff(g); !off {
+			t.Errorf("the guest's slot holds %q, which leaves the phone a copy, two paces after the write past the first grace: %v", kind, m.did)
+		}
+		m.settle()
+	})
+	t.Run("the backup after a build found the refusal", func(t *testing.T) {
+		m := newSim(t, 1)
+		m.skew = 0
+		m.relay.mu.Lock()
+		m.relay.writes = 100_000
+		m.relay.mu.Unlock()
+		m.startAt = "/"
+		g, h := m.guest(), m.guest()
+		// With homePage answering, every build within the grace makes a copy, so only a write brings the next.
+		m.send("coach", g.dev, http.MethodGet, homePage, "")
+		m.write("coach")
+		m.live(2 * time.Minute)
+		for _, p := range []*simPhone{g, h} {
+			if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+				t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+			}
+		}
+		m.refuseAs(g, "refuses")
+		m.write("coach")
+		m.live(2 * time.Minute)
+		a, person := m.apps["coach"], m.personOf(g)
+		a.mu.Lock()
+		began := a.refusedAt[person]
+		a.mu.Unlock()
+		if began.IsZero() {
+			t.Fatalf("setup: no build found the refusal: %v", m.did)
+		}
+		m.drop(h)
+		m.live(2 * time.Minute)
+		if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+			t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+		}
+		m.restoreFolder()
+		if m.backup != nil || m.foundNone(person) {
+			t.Fatalf("setup: the folder wasn't restored, or the app keeps the guest no copy within the grace: %v", m.did)
+		}
+		a.mu.Lock()
+		kept := a.refusedAt[person]
+		a.mu.Unlock()
+		if !kept.Equal(began) {
+			t.Errorf("the app's clock for the refusal reads %v after the restore, want %v, the date the restored copies store holds: %v", kept, began, m.did)
+		}
+		m.live(began.Add(grace + time.Minute).Sub(m.clock.now()))
+		puts := len(m.puts)
+		m.write("coach")
+		for range 10 {
+			if len(m.landedFor(g, mailbox.KindOff, puts)) > 0 {
+				break
+			}
+			m.live(time.Minute)
+		}
+		if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || !m.foundNone(person) {
+			t.Errorf("%d offs landed for the guest, and the app keeps them no copy %v, ten minutes after the write past the grace the restored copies store ages from %v: %v", len(offs), m.foundNone(person), began.Format("15:04:05"), m.did)
+		}
+		m.settle()
+	})
 }
 
 // The app refuses a guest's start page after the backup taken at another guest's removal,
 // the copies store's grace ends and the guest's off lands. The state folder is then restored
 // from that backup, so the restored ledger says the slot holds the copy and the restored
-// copies store holds no refusal (the redesign doc's Accepted residuals). A write has the
-// next build make a copy from the start page's last answer within the grace that starts
-// over. When a page the copy holds changed since the backup, its sum differs from the
-// slot's and the guest's own copy goes again over the landed off. When none did, it matches
-// the slot's, so nothing goes and the phone keeps the off. Either way the off lands again
-// within 46 minutes of the first refusing build after the restore, rule 8's worst case,
-// with no write past either grace: once a grace has passed with the copy standing, the
-// copies store holds the guest's job due (see copies.Store.RefusalDue) until a build ends
-// the copy.
+// copies store holds no refusal (the redesign doc's Accepted residuals). The restart's first
+// round builds every person's copy, since the start's poke, as the daemon's load pokes,
+// comes after every build the new start knows of, and the guest's off lands again within 46
+// minutes of that first refusing build, rule 8's worst case, with no write or restart past
+// either grace: once a grace has passed with the copy standing, the copies store holds the
+// guest's job due (see copies.Store.RefusalDue) until a build ends the copy. Each case takes
+// its own road there:
+//   - a page changed: a write between the backup and the restore changed homePage, so the
+//     build makes a copy from the start page's last answer and homePage's new one. Its sum
+//     differs from the slot's, and the guest's own copy goes again over the landed off.
+//   - no page changed: a clean restart, not a write, brings the build that finds the
+//     refusal before the restore, so homePage answers the build as it did the backup's.
+//     The build makes a copy from the same answers, its sum matches the slot's, and
+//     nothing goes, so the phone keeps the off.
+//   - only the start page: no other page is recorded, so within the grace no path answers
+//     and the build fails. The job's failure wait (5 minutes doubling to 30 at most) brings
+//     the first build past rule 8's 10 minutes.
+//
+// Where homePage answers, a build within the grace makes a copy and no failure wait
+// follows, so the build that ends the copy comes at the job's pace once the grace has passed.
 func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
-	for _, changed := range []bool{true, false} {
-		t.Run(fmt.Sprintf("a page changed %v", changed), func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		home, changed bool // homePage is recorded, and a write changes it between the backup and the restore
+	}{
+		{"a page changed", true, true},
+		{"no page changed", true, false},
+		{"only the start page", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			m := newSim(t, 1)
 			m.skew = 0
 			m.relay.mu.Lock()
@@ -6114,7 +6303,7 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			m.relay.mu.Unlock()
 			m.startAt = "/"
 			g, h, k := m.guest(), m.guest(), m.guest()
-			if changed {
+			if tc.home {
 				// homePage counts the app's writes, as / does, but the app never refuses it.
 				m.send("coach", g.dev, http.MethodGet, homePage, "")
 			}
@@ -6130,9 +6319,15 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
 				t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
 			}
+			b := m.backup
 			m.refuseAs(g, "refuses")
-			m.write("coach")
 			person := m.personOf(g)
+			switch {
+			case tc.home && !tc.changed:
+				m.restart(false, false)
+			default:
+				m.write("coach")
+			}
 			for range 60 {
 				if _, off := m.holdsOff(g); off {
 					break
@@ -6142,16 +6337,41 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			if kind, off := m.holdsOff(g); !off || !m.foundNone(person) {
 				t.Fatalf("setup: the guest's slot holds %q, and the app keeps them no copy %v, an hour after the refusal: %v", kind, m.foundNone(person), m.did)
 			}
+			var backed mailbox.Record
+			if data, err := os.ReadFile(filepath.Join(b.dir, "mailbox.json")); err != nil || json.Unmarshal(data, &backed) != nil {
+				t.Fatalf("setup: reading the backup's ledger: %v", err)
+			}
+			slot := slotOf(m.t, g.device)
+			if s := backed.Slots[slot]; s.Kind != mailbox.KindCopy || s.Sum == "" {
+				t.Fatalf("setup: the backup's ledger has the guest's slot hold %q with sum %q, want a copy it confirmed", s.Kind, s.Sum)
+			}
+			restored := m.clock.now()
 			m.restoreFolder()
 			if m.backup != nil || m.foundNone(person) {
 				t.Fatalf("setup: the folder wasn't restored, or the app still keeps the guest no copy: %v", m.did)
 			}
 			puts := len(m.puts)
-			m.write("coach")
 			m.live(10 * time.Minute)
 			copies := m.landedFor(g, mailbox.KindCopy, puts)
-			if changed && len(copies) == 0 || !changed && len(copies) > 0 {
-				t.Fatalf("%d copies landed in the guest's slot in the ten minutes after the write past the restore, want them again %v: %v", len(copies), changed, m.did)
+			if tc.changed && len(copies) == 0 || !tc.changed && len(copies) > 0 {
+				t.Fatalf("%d copies landed in the guest's slot in the ten minutes after the restore, want them again %v: %v", len(copies), tc.changed, m.did)
+			}
+			if tc.home && !tc.changed {
+				// The road: a build since the restore made a copy that names the very bodies the
+				// restored slot does, and the slot keeps the sum it was restored with, which a copy
+				// written ahead would have cleared.
+				man, rec := m.d.node("coach").copies.Saved(person), m.d.pilot.box.ledger.Read()
+				if man == nil || man.Made.Before(restored.UTC().Truncate(time.Second)) {
+					t.Fatalf("no build since the restore made the guest's copy: %v", m.did)
+				}
+				var bodies []string
+				for _, e := range man.Entries {
+					bodies = append(bodies, e.Body)
+				}
+				bodies = slices.Compact(slices.Sorted(slices.Values(bodies)))
+				if s := rec.Slots[slot]; s.Sum != backed.Slots[slot].Sum || !slices.Equal(bodies, slices.Sorted(slices.Values(s.Bodies))) {
+					t.Errorf("the copy built since the restore names bodies %v, and the slot holds %v with sum %q, want the restored slot's, with sum %q: %v", bodies, s.Bodies, s.Sum, backed.Slots[slot].Sum, m.did)
+				}
 			}
 			a := m.apps["coach"]
 			a.mu.Lock()
@@ -6211,7 +6431,7 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 			m.setKeepWarm(tc.keep)
 			m.setKeepWarm(keepWarmEveryone)
 			m.opens(g)
-			if m.keepsNone(g) || tc.lose == holdsKey(m.d.pilot.reg.All(), g) {
+			if m.keepsNone(g) || tc.lose == holdsKey(m.d.pilot.reg.All(), g.key) {
 				t.Fatalf("setup: the app keeps the guest none after they opened / with Keep Warm everyone, or their registration is %v: %v", !tc.lose, m.did)
 			}
 			puts := len(m.puts)
@@ -6271,7 +6491,7 @@ func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 		t.Fatalf("setup: the guest's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
 	}
 	m.losePush()
-	if holdsKey(m.d.pilot.reg.All(), g) || m.isUnmapped(g) {
+	if holdsKey(m.d.pilot.reg.All(), g.key) || m.isUnmapped(g) {
 		t.Fatalf("setup: the connector holds the guest's registration, or the map lacks the device: %v", m.did)
 	}
 	puts = len(m.puts)
@@ -6339,7 +6559,7 @@ func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	}
 	m.live(25 * time.Minute)
 	m.losePush()
-	if holdsKey(m.d.pilot.reg.All(), unsent) || m.isUnmapped(unsent) {
+	if holdsKey(m.d.pilot.reg.All(), unsent.key) || m.isUnmapped(unsent) {
 		t.Fatalf("setup: the connector holds %s's registration, or the map lacks the device: %v", unsent.dev.DeviceID, m.did)
 	}
 	puts = len(m.puts)
@@ -6447,6 +6667,62 @@ func TestMailboxSimulatorSettleNamesWhatOutlivedItsHour(t *testing.T) {
 	m.tmu.Unlock()
 	if why := m.outlived(g); why != "an unmap" {
 		t.Errorf("an unmap: %q", why)
+	}
+}
+
+// cutScene converges two guests' copies and sleeps a day, so the next round sends both
+// their 12-hour refreshes on a relay day the connector has no word of, the first as the
+// day's probe. The cut's draw takes the seed and the PUTs before it (see put), so of the
+// seeds 0, 1 and 2, exactly one draws a cut at that probe, whichever PUT it is.
+func cutScene(t *testing.T, seed int64) *sim {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.guest()
+	m.guest()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.note("sleep a day")
+	m.clock.add(24 * time.Hour)
+	m.seed = seed
+	return m
+}
+
+// cuts is whether m.did notes a cut from its i-th step on.
+func (m *sim) cuts(i int) bool {
+	return slices.ContainsFunc(m.did[i:], func(s string) bool { return strings.Contains(s, "the connector stops") })
+}
+
+// settle's quiet hour draws no cut, even at a probe whose round sends a second PUT after
+// its answer, the cut's place (seed 8200722).
+func TestMailboxSimulatorQuietHourDrawsNoCut(t *testing.T) {
+	for seed := range int64(3) {
+		m := cutScene(t, seed)
+		day, puts, did := m.relayNow().UTC().Truncate(24*time.Hour), len(m.puts), len(m.did)
+		m.quietHour()
+		if m.probes[day]+m.guessed[day] == 0 || len(m.puts) < puts+2 || m.puts[puts].round != m.puts[puts+1].round {
+			t.Fatalf("setup: the quiet hour's first round sent no probe with a second PUT after it: %v", m.did)
+		}
+		if m.cuts(did) {
+			t.Errorf("seed %d: a cut landed in settle's quiet hour: %v", seed, m.did)
+		}
+	}
+}
+
+// settle's hours before its quiet hour still draw a cut at a probe, so its convergence
+// covers one.
+func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
+	cut := false
+	for seed := range int64(3) {
+		m := cutScene(t, seed)
+		did := len(m.did)
+		m.settle()
+		cut = cut || m.cuts(did)
+	}
+	if !cut {
+		t.Error("no seed's probe in settle's first hour drew a cut")
 	}
 }
 

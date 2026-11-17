@@ -854,7 +854,8 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key", "to", "grant", "alerts", "wakes", "sleep"}, or {"key", "remove": true}`)
 		return
 	}
-	if _, err := push.ParseKey(body.Key); err != nil {
+	key, err := push.ParseKey(body.Key)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 		return
 	}
@@ -903,15 +904,18 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.regs.Add(1) // before the write, which a sweep's Keep may follow at once
 		}
-		err := p.reg.Set(reg)
+		err = p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
-		if err != nil {
-			n.logf("notifications: registering a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
+	}
+	if reg.Owner {
+		p.noteCall(slotKey(keyed{reg, key}))
+	}
+	if err != nil {
+		n.logf("notifications: registering a device: %v", err)
+		writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+		return
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
