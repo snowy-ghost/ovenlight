@@ -10038,6 +10038,11 @@ func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T)
 		from := s.requests()
 		s.write("coach")
 		s.round(mailboxAfterWrite)
+		if pace == 4 {
+			// The first round since the start plans on the computer's clock, two hours
+			// behind the relay's, so its copies go in the next (the redesign doc's Pacing).
+			s.round(10 * time.Second)
+		}
 		n := len(went)
 		for _, slot := range s.manifestPuts(from) {
 			if name, ok := names[slot]; ok {
@@ -11037,6 +11042,223 @@ func TestMailboxBudgetHoldAfterAClockSetForwardWaitsForTheRelaysPace(t *testing.
 	}
 }
 
+// heldToAPace is a short day's two guests just past the start of one of the relay's
+// paces, whose round sent one guest's copy and held the other's for the budget to the next
+// pace's start, by the relay's clock: it returns those phones, the held one's pace key, the
+// start, and how far ahead of the computer's clock the relay's runs, 0 until it's moved.
+func heldToAPace(t *testing.T) (s *scene, owner, held, other *phone, key string, start time.Time, ahead *atomic.Int64) {
+	t.Helper()
+	s, owner, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	ahead = new(atomic.Int64)
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(ahead.Load())) }
+	s.relay.mu.Unlock()
+	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	puts := s.manifestPuts(from)
+	i := slices.IndexFunc(guests, func(g *phone) bool { return !slices.Contains(puts, slotOf(t, g.device)) })
+	if i < 0 {
+		t.Fatal("setup: both guests' copies went in a short pace")
+	}
+	held, other, key = guests[i], guests[1-i], fmt.Sprintf("coach nG%d", i)
+	start = relayPace(s.clock.now()).Add(mailboxPace)
+	if p := s.d.pilot.box.paced[key]; !p.until.Equal(mailbox.RelayDate(start)) || !slices.Contains(puts, slotOf(t, other.device)) {
+		t.Fatalf("setup: %s's copy is held until %v, not the next pace's start %v, or %s's didn't go", held.name, p.until, start, other.name)
+	}
+	return s, owner, held, other, key, start, ahead
+}
+
+// redate has the relay's answer to the next index move its clock by d, as a relay clock
+// set while the index was on its way.
+func (s *scene) redate(ahead *atomic.Int64, d time.Duration) {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	s.relay.indexHook = func() {
+		ahead.Add(int64(d))
+		s.relay.mu.Lock()
+		s.relay.indexHook = nil
+		s.relay.mu.Unlock()
+	}
+}
+
+// A round planned before a pace's start whose sends come after it spends nothing of the
+// new pace, whether the index's answer dated the relay's clock past the start or the
+// builds and index took the round there: a copy whose turn comes in the new pace is
+// neither sent nor built for, so its job builds ahead of its app's others in the next
+// round, as a held one's does. That round, planned in the new pace with the guest held to
+// its start, sends that guest first of the guests (seed 8100161).
+func TestMailboxPacePlanDefersACopyWhoseTurnComesInTheNextPace(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "re-dated", true: "slow index"}[slow], func(t *testing.T) {
+			s, owner, held, other, _, start, ahead := heldToAPace(t)
+			s.clock.add(start.Add(-2 * time.Minute).Sub(s.clock.now()))
+			s.write("coach")
+			if slow {
+				s.relay.mu.Lock()
+				s.relay.indexHook = func() {
+					s.clock.add(2 * time.Minute)
+					s.relay.mu.Lock()
+					s.relay.indexHook = nil
+					s.relay.mu.Unlock()
+				}
+				s.relay.mu.Unlock()
+			} else {
+				s.redate(ahead, 2*time.Minute)
+			}
+			slots := []string{slotOf(t, owner.device), slotOf(t, other.device)}
+			built := []stamp{s.d.pilot.box.built[slots[0]], s.d.pilot.box.built[slots[1]]}
+			from := s.requests()
+			s.round(mailboxAfterWrite) // planned a minute before the start, its sends past it
+			if relay := mailbox.Wire(s.d.pilot.relayTime(s.clock.now())); relay.Before(start) {
+				t.Fatalf("setup: the round ended at %v by the relay's clock, before the pace's start at %v", relay, start)
+			}
+			if puts := s.manifestPuts(from); len(puts) > 0 {
+				t.Errorf("the round planned before the pace's start sent %v past it", puts)
+			}
+			for i, slot := range slots {
+				if got := s.d.pilot.box.built[slot]; got != built[i] {
+					t.Errorf("%s was built for at %+v by a round that left its copy to the next, was %+v", []string{owner.name, other.name}[i], got, built[i])
+				}
+			}
+			from = s.requests()
+			s.round(10 * time.Second)
+			puts := s.manifestPuts(from)
+			h, o := slices.Index(puts, slotOf(t, held.device)), slices.Index(puts, slots[1])
+			if h < 0 || o >= 0 && o < h || !slices.Contains(puts, slots[0]) {
+				t.Errorf("the next round sent %v: %s's copy, held to the pace's start, didn't go first of the guests', or the owner's didn't go", puts, held.name)
+			}
+		})
+	}
+}
+
+// A guest's copy whose hold ended as its round was planned, in a round whose index answer
+// sets the relay's clock back 20 minutes, past the pace the budget began, waits until the
+// relay's clock is back at the hold's end, its pace as it was: a hold put back to the next
+// round would let it go at once, in the pace the set back began.
+func TestMailboxPacePlanKeepsAHoldWhenTheRelaysClockIsSetBackMidRound(t *testing.T) {
+	s, _, held, _, key, start, ahead := heldToAPace(t)
+	// A round across the start, whose first copy's turn begins the budget's new pace.
+	s.clock.add(start.Add(-2 * time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.redate(ahead, 2*time.Minute)
+	s.round(mailboxAfterWrite)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at := box.writes.PaceAt
+	box.mu.Unlock()
+	if !at.Equal(mailbox.RelayDate(start)) {
+		t.Fatalf("setup: the budget's pace began %v, not at %v", at, start)
+	}
+	slot, before := slotOf(t, held.device), box.paced[key]
+	s.redate(ahead, -20*time.Minute)
+	from := s.requests()
+	s.round(10 * time.Second) // planned past the hold's end, its sends 20 minutes before it
+	if got := box.paced[key]; got != before {
+		t.Errorf("%s's pace after its turn came 20 minutes back: %+v, was %+v", held.name, got, before)
+	}
+	relay := func() time.Time { return mailbox.Wire(s.d.pilot.relayTime(s.clock.now())) }
+	for relay().Add(10 * time.Second).Before(start) {
+		s.tick(10 * time.Second)
+	}
+	if slices.Contains(s.manifestPuts(from), slot) {
+		t.Errorf("%s's copy, held until %v, went before the relay's clock was back there", held.name, start.Format("15:04"))
+	}
+	s.live(2 * time.Minute)
+	if !slices.Contains(s.manifestPuts(from), slot) {
+		t.Errorf("%s's copy didn't go once the relay's clock was back at its hold's end", held.name)
+	}
+}
+
+// A relay clock that steps back across the start of the pace the budget began, but within
+// a pace of it, reads as that pace (see nowLocked), so a round planned in the pace still
+// sends its copies.
+func TestMailboxPacePlanSendsWhenTheRelaysClockStepsBackWithinThePace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	var ahead atomic.Int64
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(ahead.Load())) }
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	start := relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(start.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(2 * time.Minute) // the pace's first copy, which begins the budget's pace
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at := box.writes.PaceAt
+	box.mu.Unlock()
+	if !s.current(owner) || !at.Equal(mailbox.RelayDate(start)) {
+		t.Fatalf("setup: the owner's copy went %v, and the budget's pace began %v, not at %v", s.current(owner), at, start)
+	}
+	s.write("coach")
+	s.redate(&ahead, -6*time.Minute)
+	from := s.requests()
+	s.round(mailboxAfterWrite) // planned 4 minutes into the pace, its sends 2 minutes before it
+	if !slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)) {
+		t.Error("the owner's copy didn't go in a round whose relay clock stepped back 2 minutes across the pace's start")
+	}
+}
+
+// A starter whose turn comes in the pace after the one its round's plan saw waits for the
+// next round as a copy does, so it can't take that pace's guests' floor from a guest held
+// to its start.
+func TestMailboxPacePlanDefersAStarterWhoseTurnComesInTheNextPace(t *testing.T) {
+	s, _, held, _, _, start, ahead := heldToAPace(t)
+	s.clock.add(start.Add(-2 * time.Minute).Sub(s.clock.now()))
+	lee := s.invite("coach", "Lee")
+	a := s.apps["coach"]
+	builds := func() int {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(slices.DeleteFunc(slices.Clone(a.asked), func(asked string) bool { return asked != "Lee /" }))
+	}
+	built, starters := builds(), s.putsTo(lee.object)
+	s.redate(ahead, 2*time.Minute)
+	s.round(mailboxAfterWrite) // planned a minute before the start, its sends past it
+	if builds() == built {
+		t.Fatal("setup: Lee's starter wasn't built in the round across the pace's start")
+	}
+	if got := s.putsTo(lee.object) - starters; got != 0 {
+		t.Errorf("Lee's starter, planned before the pace's start, went past it %d times", got)
+	}
+	from := s.requests()
+	s.round(10 * time.Second)
+	if !slices.Contains(s.manifestPuts(from), slotOf(t, held.device)) {
+		t.Errorf("%s's copy, held to the pace's start, didn't go in the pace's first round", held.name)
+	}
+}
+
+// A round whose copies all wait for the next one, their turns past the pace its plan saw,
+// held none back for the budget, so the status doesn't call the copies thinned.
+func TestMailboxPacePlanDeferralLeavesTheCopiesUnthinned(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	var ahead atomic.Int64
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(ahead.Load())) }
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	start := relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(start.Add(-2 * time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.redate(&ahead, 2*time.Minute)
+	from := s.requests()
+	s.round(mailboxAfterWrite)
+	if slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)) {
+		t.Fatal("setup: the owner's copy went in the round planned before the pace's start")
+	}
+	if got := s.d.pilotView().Copies; got != "" {
+		t.Errorf("copies %q after a round that only left its copies to the next", got)
+	}
+	s.round(10 * time.Second)
+	if !s.current(owner) {
+		t.Error("the owner's copy didn't go in the next round")
+	}
+}
+
 // A day another computer on the purchase spent shows here as a copy's 429 until the
 // relay's next day, with writes left as far as this computer heard: it's taken as none
 // left, so the day's builds still find an off for a person the app now refuses.
@@ -11624,6 +11846,9 @@ func (h *heldIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer res.Body.Close()
 	for k, v := range res.Header {
 		w.Header()[k] = v
+	}
+	if res.Header.Get("Date") == "" {
+		w.Header()["Date"] = nil // none, as the relay sent none (see fakeRelay)
 	}
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, res.Body)
@@ -14862,15 +15087,33 @@ func TestMailboxAnOvertakenCopysSeqIsSavedBeforeItGoes(t *testing.T) {
 	}
 }
 
-// The computer's clock is set back an hour, so the seqs lead it. A start's index lands and
-// the connector crashes before the round settles. At the next start the index is stale, so
-// the seqs jump a day past the saved mark, and the relay lost Sam's manifest, so his
-// unchanged copy goes again and lands, and the connector crashes before settling again.
-// Sam is removed before the next start's first round, whose index is stale twice from the
-// same mark, so the round sends only its revocations, and the first answer to the
-// removal's PUT is lost. The removal still lands: no seq it goes under is the one the copy
-// went under (the redesign doc's step 4).
+// The computer's clock is set back five minutes, so the seqs lead it. Each start's first
+// round plans on it, before the relay's first answer, a minute or more after the step, when
+// it reads the relay's pace again, so that round sends the copies it plans (the redesign
+// doc's Pacing). See removalAfterTwoJumps for the rest.
 func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T) {
+	removalAfterTwoJumps(t, 5*time.Minute, false)
+}
+
+// The same, with the computer's clock set back an hour. As at a real start, nothing is
+// heard yet, so the renewal ask goes at once (see askRenewal), and when its answer comes
+// before the first round plans, it dates the relay's clock, so that round plans in the
+// relay's pace and sends its copies. Should it come after, the round plans on the
+// computer's clock and leaves its copies to the next.
+func TestMailboxARemovalAfterTwoJumpsAnHourBackNeverTakesACopysSeq(t *testing.T) {
+	removalAfterTwoJumps(t, time.Hour, true)
+}
+
+// removalAfterTwoJumps sets the computer's clock back, then runs the scene, asking about
+// the renewal after each start if ask. A start's index lands and the connector crashes
+// before the round settles. At the next start the index is stale, so the seqs jump a day
+// past the saved mark, and the relay lost Sam's manifest, so his unchanged copy goes again
+// and lands, and the connector crashes before settling again. Sam is removed before the
+// next start's first round, whose index is stale twice from the same mark, so the round
+// sends only its revocations, and the first answer to the removal's PUT is lost. The
+// removal still lands: no seq it goes under is the one the copy went under (the redesign
+// doc's step 4).
+func removalAfterTwoJumps(t *testing.T, back time.Duration, ask bool) {
 	u := newRevScene(t)
 	s := u.s
 	booted := s.clock.now().Add(-s.clock.sinceBoot())
@@ -14878,8 +15121,17 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // the relay's clock stays
 	s.relay.mu.Unlock()
 	path := filepath.Join(s.d.stateDir, "mailbox.json")
-	s.clock.step(-time.Hour)
-	s.restart()
+	s.clock.step(-back)
+	restart := func() {
+		s.restart()
+		if ask {
+			s.d.pilot.mu.Lock()
+			s.d.pilot.heard = time.Time{} // as at a start: the scene's restart keeps the last ask
+			s.d.pilot.mu.Unlock()
+			s.d.pilot.askRenewal(t.Context())
+		}
+	}
+	restart()
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -14888,7 +15140,7 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	if err := os.WriteFile(path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.restart()
+	restart()
 	s.relay.mu.Lock()
 	delete(s.relay.box, u.slot)
 	delete(s.relay.seqs, u.slot)
@@ -14901,7 +15153,7 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 		t.Fatalf("setup: the relay holds %s at Sam's slot, not his copy again", u.kind(u.slot))
 	}
 	crash()
-	s.restart()
+	restart()
 	u.removeSam()
 	s.refusePut(func(name string, _ []byte) *push.Error {
 		if name == u.slot {

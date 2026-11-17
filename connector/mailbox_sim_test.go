@@ -337,6 +337,7 @@ type sim struct {
 	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
 	slow         time.Duration                // how long each body takes to upload
+	building     time.Duration                // how long a round's builds and index take before send's first turn (see gate)
 	drifted      time.Time                    // when the relay's clock last drifted
 	slots        map[string]*simSlot          // by slot
 	watched      int                          // the puts watch has seen
@@ -4091,6 +4092,9 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		if mode == "cut" {
 			return errCut
 		}
+		if path == "/v1/box/index" {
+			m.clock.add(m.building) // ahead of the answer's Date
+		}
 		f := m.relay
 		c := f.requests[len(f.requests)-1]
 		names, _ := c.Body["names"].([]any)
@@ -6741,6 +6745,74 @@ func TestMailboxSimulatorKeptRoomOutcome(t *testing.T) {
 	} {
 		if got := keptRefusal([]simPut{c.kept}, removal); got != c.want {
 			t.Errorf("with %s kept write: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// Two guests' copies are due as a round plans 15 seconds before a pace's start, and the
+// round's builds and index take 30 seconds, so send's turns read the new pace: the first
+// guest's copy takes that pace's share and floor, and the other's is held to the next
+// start. A write has the first guest's copy due again in the minute before each start, so
+// each round plans with the held copy left out and sends in the new pace, whose share and
+// floor the first guest's copy takes again. The relay's clock never steps. The held
+// guest's copy should land within invariant 2's G+2 paces, 3 here with one guest stale.
+func TestMailboxSimulatorHeldGuestOutrunPaceAfterPace(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	guests := []*simPhone{m.guest(), m.guest()}
+	m.write("coach")
+	m.live(5 * time.Minute)
+	first := m.relayNow().Truncate(mailboxPace).Add(2 * mailboxPace)
+	day := first.UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + m.most*int(day.Add(24*time.Hour).Sub(first)/mailboxPace) // a pace's share is a copy
+	m.relay.mu.Unlock()
+	landed := func(p *simPhone, from int) time.Time {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, w := range m.puts[from:] {
+			if w.kind == mailbox.KindCopy && w.who == p.dev.DeviceID && w.counts && !w.refused && !w.busy && !w.stale {
+				return w.at
+			}
+		}
+		return time.Time{}
+	}
+	// To at, in ticks at most 30 seconds long, so no watch reads a jump.
+	to := func(at time.Time) {
+		for d := at.Sub(m.relayNow()); d >= time.Minute; d = at.Sub(m.relayNow()) {
+			m.clock.add(min(d%time.Minute, 30*time.Second))
+			m.live(time.Minute)
+		}
+		if !m.relayNow().Equal(at) {
+			t.Fatalf("setup: at %s, want %s: %v", m.relayNow().UTC().Format("15:04:05"), at.UTC().Format("15:04:05"), m.did)
+		}
+	}
+	m.mu.Lock()
+	since := len(m.puts)
+	m.mu.Unlock()
+	for k := range 5 {
+		start := first.Add(time.Duration(k) * mailboxPace)
+		to(start.Add(-75 * time.Second))
+		m.write("coach")
+		m.mu.Lock()
+		from := len(m.puts)
+		m.mu.Unlock()
+		m.building = 30 * time.Second
+		m.live(time.Minute)
+		m.building = 0
+		for _, p := range guests {
+			if at := landed(p, from); !at.IsZero() && at.Before(start) {
+				t.Fatalf("setup: %s's copy landed at %s, before %s: %v", p.dev.DeviceID, at.UTC().Format("15:04:05"), start.UTC().Format("15:04"), m.did)
+			}
+		}
+	}
+	m.live(2 * mailboxPace)
+	for _, p := range guests {
+		if at := landed(p, since); at.IsZero() || !at.Before(first.Add(4*mailboxPace)) {
+			t.Errorf("%s's copy, due since %s, landed at %s, past its 3 paces (invariant 2): %v", p.dev.DeviceID, first.Add(-75*time.Second).UTC().Format("15:04:05"), at.UTC().Format("15:04:05"), m.did)
 		}
 	}
 }
