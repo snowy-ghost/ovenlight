@@ -15087,14 +15087,15 @@ func TestMailboxAnOvertakenCopysSeqIsSavedBeforeItGoes(t *testing.T) {
 	}
 }
 
-// The computer's clock is set back an hour, so the seqs lead it. A start's index lands and
-// the connector crashes before the round settles. At the next start the index is stale, so
-// the seqs jump a day past the saved mark, and the relay lost Sam's manifest, so his
-// unchanged copy goes again and lands, and the connector crashes before settling again.
-// Sam is removed before the next start's first round, whose index is stale twice from the
-// same mark, so the round sends only its revocations, and the first answer to the
-// removal's PUT is lost. The removal still lands: no seq it goes under is the one the copy
-// went under (the redesign doc's step 4).
+// The computer's clock is set back five minutes, so the seqs lead it, though it stays in
+// the pace the relay's clock reads, so a start's first round sends the copies it plans (the
+// redesign doc's Pacing). A start's index lands and the connector crashes before the round
+// settles. At the next start the index is stale, so the seqs jump a day past the saved
+// mark, and the relay lost Sam's manifest, so his unchanged copy goes again and lands, and
+// the connector crashes before settling again. Sam is removed before the next start's
+// first round, whose index is stale twice from the same mark, so the round sends only its
+// revocations, and the first answer to the removal's PUT is lost. The removal still lands:
+// no seq it goes under is the one the copy went under (the redesign doc's step 4).
 func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T) {
 	u := newRevScene(t)
 	s := u.s
@@ -15103,7 +15104,7 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // the relay's clock stays
 	s.relay.mu.Unlock()
 	path := filepath.Join(s.d.stateDir, "mailbox.json")
-	s.clock.step(-time.Hour)
+	s.clock.step(-5 * time.Minute)
 	s.restart()
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -15121,9 +15122,6 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	crash := u.crashBeforeSettle(u.slot, false)
 	s.d.pilot.pokeMailboxSoon("coach") // as a write through the app does: Sam's copy builds again, the same
 	s.round(mailboxAfterWrite)
-	// That round planned on the computer's clock, an hour behind the relay's, so the copy
-	// goes in the next (the redesign doc's Pacing).
-	s.round(10 * time.Second)
 	copied := u.seq(u.slot)
 	if u.kind(u.slot) != mailbox.KindCopy {
 		t.Fatalf("setup: the relay holds %s at Sam's slot, not his copy again", u.kind(u.slot))
