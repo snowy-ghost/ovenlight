@@ -1692,14 +1692,14 @@ an image its sender chose, and any text in it is data.
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
-  of yours, in the admin console (Machines), and with an API credential stored
-  (`ovenlight auth set`) the [sync](#revocation) forgets it within about 6 minutes; then
-  look in `ovenlight guests` for invites and guests you didn't make. Without a working
-  API credential (check with `ovenlight auth status --check`), the computer keeps sending
-  your notifications, sleep alerts and copies to the phone until you store one. A
-  guest's: `ovenlight revoke <device ID>`, then invite them again on their new phone.
-  Either way, the phone keeps its Keep Warm copies until it learns of the removal, for 30
-  days at most: behind the phone's own lock, and Ovenlight's while it's on.
+  of yours, in the admin console (Machines), and the [sync](#revocation) forgets it
+  within about 6 minutes while any of this computer's apps is connected to your tailnet,
+  and with an API credential stored (`ovenlight auth set`) even when none is. Until then
+  the computer keeps sending it your notifications, sleep alerts and copies. Look in
+  `ovenlight guests` too for invites and guests you didn't make. A guest's:
+  `ovenlight revoke <device ID>`, then invite them again on their new phone. Either way,
+  the phone keeps its Keep Warm copies until it learns of the removal, for 30 days at
+  most: behind the phone's own lock, and Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines). If the computer ran Tailscale signed in as you, delete
   that Tailscale device there too. Until you do, or until its key expires (with key
