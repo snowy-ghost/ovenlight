@@ -3930,17 +3930,9 @@ func (m *sim) converge(ran time.Duration) {
 		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p.key) && !m.removedBackAt(p, regs, func() string { return slot }):
 			// A copy whose body a restore's index dropped is owed again from then, whatever the
 			// app writes since: its build changed since the restored ledger's, or lost marks it.
-			// So is one an index kept without its bodies while the phone was unregistered, from
-			// its registration again (the redesign doc's rule 6).
-			m.relay.mu.Lock()
-			bodiless := m.bodilessAt(slot)
-			m.relay.mu.Unlock()
 			if path := m.redroppedIn(man); path != "" {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("its copy again, whose body for %s an index dropped after a whole-folder restore", path)
-			} else if bodiless {
-				copies = append(copies, p)
-				owes[p] = "its copy again, whose bodies an index dropped while the connector held no registration of it"
 			} else if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
@@ -4293,7 +4285,9 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			// simulator between them. The manifest stays excused, as in scan, until the slot's next
 			// landing or an index that deletes it (see bodilessAt): an index after the phone registers
 			// again drops the bodies that manifest names, which no slot of the ledger names (seed
-			// 8900535).
+			// 8900535). The excuse hides no copy that never goes again: the unnamed slot's ledger
+			// entry holds no kind, so the first index after the registration deletes the manifest
+			// unless the copy lands, and invariants 1 and 2 and convergence then see the slot stale.
 			switch {
 			case m.bodilessAt(slot):
 				continue
