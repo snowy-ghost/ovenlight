@@ -15870,3 +15870,29 @@ func TestMailboxStartsFirstRoundSendsAFloorCopyAfterItsProbe(t *testing.T) {
 		})
 	}
 }
+
+// docs/connector.md's bounds are what the constants make: a phone deleted from the tailnet
+// is forgotten by the second guest sync after it's gone (see leftMaps), and the copy a
+// lost record of phones leaves waiting goes as a refresh, which rides the first index
+// round, mailboxBackstop at most, after it's mailboxRefresh old.
+func TestMailboxBoundsMatchDocs(t *testing.T) {
+	src, err := os.ReadFile("../docs/connector.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Join(strings.Fields(string(src)), " ")
+	for _, b := range []struct {
+		phrase    string
+		says, got time.Duration
+		of        string
+	}{
+		{"within about 6 minutes", 6 * time.Minute, 2 * reconcileEvery, "2 * reconcileEvery"},
+		{"for up to 18 hours", 18 * time.Hour, mailboxRefresh + mailboxBackstop, "mailboxRefresh + mailboxBackstop"},
+	} {
+		if !strings.Contains(doc, b.phrase) {
+			t.Errorf("docs/connector.md no longer says %q", b.phrase)
+		} else if b.says != b.got {
+			t.Errorf("docs/connector.md says %q, but %s is %v", b.phrase, b.of, b.got)
+		}
+	}
+}
