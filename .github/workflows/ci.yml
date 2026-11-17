@@ -189,8 +189,8 @@ jobs:
           fi
           OVENLIGHT_E2E_UPDATE=1 go test -tags e2e ./e2e -run TestUpdate -v -count=1 -timeout 55m
 
-  # The release scripts' dry runs on the newest macOS, which the Air that signs runs, with
-  # its BSD sed and date and a Command Line Tools git that takes GIT_ATTR_SOURCE.
+  # The release scripts' dry runs on macOS, with its BSD sed and date and a Command Line
+  # Tools git that takes GIT_ATTR_SOURCE.
   release-scripts:
     runs-on: macos-26
     timeout-minutes: 30
