@@ -3195,7 +3195,7 @@ func (m *sim) outlived(p *simPhone) string {
 	m.tmu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	switch slot := slotOf(m.t, p.device); {
+	switch slot := slotName(p.device); {
 	case unmapped:
 		return "an unmap"
 	case m.realNow().Before(until):
