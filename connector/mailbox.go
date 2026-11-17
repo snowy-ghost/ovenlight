@@ -257,9 +257,13 @@ func (b *mailboxState) tooLargeApps() map[string]bool {
 // stored, and at once when poked, as storing one does, so a write's copy goes within
 // seconds of when it may, and a computer that slept catches up within seconds of waking.
 func (d *daemon) mailboxLoop() {
-	// The first round waits for the first guest sync, which forgets an owner's phone that
-	// left the tailnet, unless it fails: push.json may have kept it, saved before and never
-	// since.
+	// The first round waits for the first guest sync. It forgets the registrations of
+	// devices that no longer reach their apps (see sweepPush), and the tailnet's device list
+	// and the app nodes' maps, or the maps alone when the list fails, vouch for the guests'
+	// devices they hold (see sharing.doubted). An owner's phone that left the tailnet, which
+	// push.json may have kept (saved before and never since), is only noted missing by that
+	// sync, as those notes live in memory: a sweep relistAfter or more on forgets it, the
+	// next sync about reconcileEvery later (see leftMaps).
 	select {
 	case <-d.synced:
 	case <-d.stopping():
