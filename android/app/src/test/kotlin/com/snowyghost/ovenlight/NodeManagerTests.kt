@@ -638,6 +638,27 @@ class NodeManagerTests {
     }
 
     /**
+     * As on the iPhone: a Sign Out before 1.1.0 left the owner's name behind with no node state,
+     * which the launch has nothing to finish for. Use My Own Computers then starts the owner's
+     * node under a new name, so the next sign-in doesn't show up as the device it was before.
+     */
+    @Test
+    fun testATapAfterAnOldSignOutStartsTheOwnersNodeUnderANewName() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        preferences.putString(NodeManager.HOST_NAME_KEY, "old-device-name")
+
+        nodes.finishSignOut()
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.owner.isRunning)
+        assertNotEquals("the node started under the old name", "old-device-name", clients.hostNames.single())
+        assertEquals("the new name is kept for its next start", preferences.getString(NodeManager.HOST_NAME_KEY), clients.hostNames.single())
+    }
+
+    /**
      * A node started only to log out takes no traffic: it doesn't poll, so no look or hook runs
      * for a device that is leaving.
      */
