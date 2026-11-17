@@ -780,31 +780,31 @@ message.
   `off` the relay hadn't yet taken, and the phone held no registration with this computer
   then. After a restore from an older backup, an `off` can miss the phone too: when the
   relay's reply to it is lost, this computer can take the relay's refusal of the resend
-  as the `off` having landed. Each record is kept for 30 days, and the wake that tells a
-  phone of it carries the record itself, so the phone can act on it with no network. A
-  wake that carries a record differs from one that announces a copy, so the relay can
-  tell that a computer revoked something on that phone, and Apple or Google that the
-  phone had something revoked, though not what or for which app. A phone takes a
-  `removed` by its sequence number alone, and an `off` naming anyone but its own person
-  however it's dated, so a computer clock set back can't keep either out. An `off` for
-  the phone's own person (copies turned off, or the app keeping that person none) is
-  refused if it was made before the copy held, so only with this computer's clock set
-  back past that copy, and the relay's time not correcting it, can that person's own copy
-  stay until the phone next reaches this computer, 30 days at most by the phone's clock.
-  A relay that holds back an `off` and everything after it for that phone, then serves
-  the `off` later, can have it wipe a copy the phone fetched directly since. One naming
-  anyone but the phone's own person always can, and one naming that person can if the
-  relay dated its answers ahead while the `off` was made. That happens once for each
-  `off` held back, and the copy comes back at the phone's next fetch from this computer.
-  A removed guest keeps what their phone already had, at most 30 days by its clock, and
-  can't open answers made later. Answers that are equal share a chunk name across people,
-  so a removed guest can still ask the relay whether an answer their phone once held is
-  still in someone's copy, and learn when a shared page changes, though nothing new about
-  it. A relay that refuses or withholds the record can keep a removed guest's copy for
-  those 30 days. While the purchase doesn't count, the relay takes no record or index, so
-  a removal made then reaches it only if the purchase counts again. Otherwise the copy
-  goes with the rest at Retention's 30 days, and the phone drops its own within 30 days
-  by its clock ([Keep Warm](#keep-warm)).
+  as the `off` having landed. Each record is kept for 30 days by this computer's clock,
+  and the wake that tells a phone of it carries the record itself, so the phone can act
+  on it with no network. A wake that carries a record differs from one that announces a
+  copy, so the relay can tell that a computer revoked something on that phone, and Apple
+  or Google that the phone had something revoked, though not what or for which app. A
+  phone takes a `removed` by its sequence number alone, and an `off` naming anyone but
+  its own person however it's dated, so a computer clock set back can't keep either out.
+  An `off` for the phone's own person (copies turned off, or the app keeping that person
+  none) is refused if it was made before the copy held, so only with this computer's
+  clock set back past that copy, and the relay's time not correcting it, can that
+  person's own copy stay until the phone next reaches this computer, 30 days at most by
+  the phone's clock. A relay that holds back an `off` and everything after it for that
+  phone, then serves the `off` later, can have it wipe a copy the phone fetched directly
+  since. One naming anyone but the phone's own person always can, and one naming that
+  person can if the relay dated its answers ahead while the `off` was made. That happens
+  once for each `off` held back, and the copy comes back at the phone's next fetch from
+  this computer. A removed guest keeps what their phone already had, at most 30 days by
+  its clock, and can't open answers made later. Answers that are equal share a chunk name
+  across people, so a removed guest can still ask the relay whether an answer their phone
+  once held is still in someone's copy, and learn when a shared page changes, though
+  nothing new about it. A relay that refuses or withholds the record can keep a removed
+  guest's copy for those 30 days. While the purchase doesn't count, the relay takes no
+  record or index, so a removal made then reaches it only if the purchase counts again.
+  Otherwise the copy goes with the rest at Retention's 30 days, and the phone drops its
+  own within 30 days by its clock ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
