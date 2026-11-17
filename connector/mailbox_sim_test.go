@@ -940,6 +940,67 @@ func (m *sim) foundNone(person string) bool {
 	return a.noCopy[person]
 }
 
+// refusalFound is whether the app refuses p's person the start page they opened, and a
+// build as them found that refusal by at (see copyApp.refusedAt), so the copies store's
+// grace for it began by then, on the computer's clock.
+func (m *sim) refusalFound(p *simPhone, at time.Time) bool {
+	if m.refused != p.name || m.page != "/" || m.how != "refuses" || m.soft {
+		return false
+	}
+	a := m.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found, ok := a.refusedAt[m.personOf(p)]
+	return ok && !found.After(at)
+}
+
+// fetchRefusal has the first phone of the person whose start page the app refuses fetch
+// its copy directly, as the phone does when opened, if no build as them has found the
+// refusal yet, so that settle's hour, which has no write, shows rule 8's own build ending
+// the copy.
+func (m *sim) fetchRefusal() {
+	if m.refused == "" || m.page != "/" || m.how != "refuses" || m.soft {
+		return
+	}
+	for _, p := range m.phones {
+		if p.name != m.refused || p.gone >= 0 || !m.named(p) {
+			continue
+		}
+		a := m.apps["coach"]
+		a.mu.Lock()
+		_, found := a.refusedAt[m.personOf(p)]
+		a.mu.Unlock()
+		if !found {
+			m.note("%s fetches its copy: %d", p.dev.DeviceID, m.send("coach", p.dev, http.MethodGet, copyPath, "").Code)
+		}
+		return
+	}
+}
+
+// quietRefusal shows rule 8 on a mailbox that has settled, as the run's own refusals rarely
+// last to settle on a phone holding its copy. While the app refuses no one, it refuses the
+// start page of the first guest whose phone at the node's name holds their current copy,
+// and that phone fetches its copy directly. With no write since, each of the person's
+// phones that had a copy holds off within rule 8's worst case of 46 minutes and a round.
+func (m *sim) quietRefusal() {
+	i := slices.IndexFunc(m.phones, func(p *simPhone) bool {
+		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
+	})
+	if m.refused != "" || i < 0 {
+		return
+	}
+	g := m.phones[i]
+	m.refuseAs(g, "refuses")
+	m.note("%s fetches its copy: %d", g.dev.DeviceID, m.send("coach", g.dev, http.MethodGet, copyPath, "").Code)
+	began := m.clock.now()
+	m.live(47 * time.Minute)
+	for _, p := range m.phones {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && m.refusalFound(p, began) {
+			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
+		}
+	}
+}
+
 // holdsOff is whether p's slot holds off, or removed for an owner's phone whose
 // registration is gone, which wipes its copy too, or a copy that does as an off does there.
 func (m *sim) holdsOff(p *simPhone) (string, bool) {
@@ -3246,13 +3307,24 @@ func (m *sim) settle() {
 	}
 	m.setRelay("")
 	// Before any phone registers again, each that had a copy and whose person the app keeps
-	// none holds off within the hour.
+	// none holds off within the hour. So does each whose person's start page the app refuses,
+	// with no write to bring a build, once a build found that refusal before the hour: the
+	// grace and the mailbox's waits after it take less (rule 8). A slot at a name its node
+	// has since left holds what it holds. Then, while the app refuses no one, a refusal a
+	// direct fetch finds takes its person's slots off the same way (see quietRefusal).
+	m.fetchRefusal()
+	began := m.clock.now()
 	m.live(time.Hour)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && m.keepsNone(p) && !off {
+		switch kind, off := m.holdsOff(p); {
+		case p.gone >= 0 || !p.had || off:
+		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
+		case m.named(p) && m.refusalFound(p, began):
+			m.fail("an hour after failures stopped, with no write, the app has refused %s's person's start page since before the hour, as a build found, but its slot holds %q (off invariant)", p.dev.DeviceID, kind)
 		}
 	}
+	m.quietRefusal()
 	// Then the app keeps everyone a copy again. A build that found none waits for the app
 	// to change, so it is written once the phones open it.
 	m.pages.Lock()
@@ -5723,6 +5795,31 @@ func TestMailboxSimulatorStartElsewhereRefused(t *testing.T) {
 	}
 }
 
+// A guest's phone holds their copy, made with a script too, and the app then refuses them
+// the start page. Only a direct fetch of the copy finds it, and no write follows: the off
+// goes within 40 minutes, the copies store's grace and the mailbox's waits after it (rule 8).
+func TestMailboxSimulatorARefusalADirectFetchFoundGoesOff(t *testing.T) {
+	m := startElsewhere(t)
+	m.startAt = "/"
+	g := m.guest()
+	m.send("coach", g.dev, http.MethodGet, "/app.js", "")
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !m.current(g) {
+		t.Fatalf("setup: the guest's slot doesn't hold their copy: %v", m.did)
+	}
+	m.refuseAs(g, "refuses")
+	rec := m.send("coach", g.dev, http.MethodGet, copyPath, "")
+	m.note("%s fetches its copy: %d", g.dev.DeviceID, rec.Code)
+	if rec.Code != http.StatusOK || !m.refusalFound(g, m.clock.now()) {
+		t.Fatalf("setup: the direct fetch answered %d, found the refusal %v: %v", rec.Code, m.refusalFound(g, m.clock.now()), m.did)
+	}
+	m.live(40 * time.Minute)
+	if kind, off := m.holdsOff(g); !off {
+		t.Errorf("the guest's slot holds %q 40 minutes after a direct fetch found the app refusing their start page, with no write since: %v", kind, m.did)
+	}
+}
+
 // The owner's phone that starts at /home and one that starts at / each took a copy in the
 // pace, and the app then 404s /home. Before any write, a third of the owner's phones
 // registers, so a copy without /home goes to it. The / phone's slot, held by the pace its
@@ -6003,10 +6100,10 @@ func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
 // over. When a page the copy holds changed since the backup, its sum differs from the
 // slot's and the guest's own copy goes again over the landed off. When none did, it matches
 // the slot's, so nothing goes and the phone keeps the off. Either way the off lands again
-// within 40 minutes of the first refusing build after the restore. With only the start page
-// to ask, that build fails, and the job's failure wait (5 minutes doubling to 30 at most)
-// brings the first build past rule 8's 10 minutes. With another page answered, it makes a
-// copy and no failure wait follows, so the scene's write brings that build.
+// within 46 minutes of the first refusing build after the restore, rule 8's worst case,
+// with no write past either grace: once a grace has passed with the copy standing, the
+// copies store holds the guest's job due (see copies.Store.RefusalDue) until a build ends
+// the copy.
 func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 	for _, changed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("a page changed %v", changed), func(t *testing.T) {
@@ -6036,10 +6133,6 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			m.refuseAs(g, "refuses")
 			m.write("coach")
 			person := m.personOf(g)
-			if changed {
-				m.live(12 * time.Minute)
-				m.write("coach")
-			}
 			for range 60 {
 				if _, off := m.holdsOff(g); off {
 					break
@@ -6067,20 +6160,14 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			if began.IsZero() {
 				t.Fatalf("setup: no build since the restore found the refusal: %v", m.did)
 			}
-			if changed {
-				for m.clock.now().Before(began.Add(12 * time.Minute)) {
-					m.live(time.Minute)
-				}
-				m.write("coach")
-			}
-			for m.clock.now().Before(began.Add(45 * time.Minute)) {
+			for m.clock.now().Before(began.Add(50 * time.Minute)) {
 				if _, off := m.holdsOff(g); off && len(m.landedFor(g, mailbox.KindOff, puts)) > 0 {
 					break
 				}
 				m.live(time.Minute)
 			}
-			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 40*time.Minute {
-				t.Errorf("the guest's off landed again %v, want within 40 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
+			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 46*time.Minute {
+				t.Errorf("the guest's off landed again %v, want within 46 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
 			}
 			m.settle()
 		})
