@@ -126,7 +126,9 @@ type fakeRelay struct {
 	alertedAt   int64
 	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
-	// none, answers carry no Date, so the connector goes by its own clock. boot, when set,
+	// none, every answer is dated by the clock that admits it (see now), as the relay's
+	// are. undated drops the Date, as a proxy may, so the connector's own clock stands in
+	// for the relay's. boot, when set,
 	// is the computer's time since boot, by which the connector moves the last Date on
 	// until the next (see pilot.relayNowLocked). dated is the latest the connector's
 	// reading of the relay's clock reached where it can begin a pace (boxRound.store and
@@ -136,6 +138,7 @@ type fakeRelay struct {
 	// last and lastBoot are the last Date and boot as it came, zero once the connector
 	// starts again, and day is the relay day the last box PUT's answer carried.
 	date        func() time.Time
+	undated     bool
 	boot        func() time.Duration
 	dated, last time.Time
 	lastBoot    time.Duration
@@ -144,7 +147,8 @@ type fakeRelay struct {
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
 	// "computers" answers writes and day alone, "writes" answers {}.
 	answers string
-	// now is the computer's clock, which the day of the writes left goes by with no date.
+	// now, with no date, is the relay's clock: in a scene, the computer's but for the
+	// changes made to it (see testClock).
 	now func() time.Time
 }
 
@@ -435,6 +439,12 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		f.mu.Lock()
 		date := f.date
+		if date == nil && !f.undated {
+			date = f.now
+			if date == nil {
+				date = time.Now
+			}
+		}
 		f.mu.Unlock()
 		w.Header()["Date"] = nil // the server's own, on the real clock
 		var dated time.Time
@@ -575,13 +585,18 @@ func (f *fakeRelay) calls(path string) []relayCall {
 
 // testClock is the clock the daemon's Pilot Light reads, and the time since boot, which
 // a sleep moves on as it does the wall clock, but a change of the wall clock doesn't.
+// stepped is how far the changes moved the wall clock, which the relay's doesn't follow.
 type testClock struct {
-	mu   sync.Mutex
-	t    time.Time
-	boot time.Duration
+	mu      sync.Mutex
+	t       time.Time
+	boot    time.Duration
+	stepped time.Duration
 }
 
 func (c *testClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+
+// relay is the relay's clock: the wall clock but for its changes.
+func (c *testClock) relay() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t.Add(-c.stepped) }
 
 func (c *testClock) sinceBoot() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.boot }
 
@@ -591,7 +606,11 @@ func (c *testClock) add(d time.Duration) {
 	c.t, c.boot = c.t.Add(d), c.boot+d
 	c.mu.Unlock()
 }
-func (c *testClock) step(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+func (c *testClock) step(d time.Duration) {
+	c.mu.Lock()
+	c.t, c.stepped = c.t.Add(d), c.stepped+d
+	c.mu.Unlock()
+}
 
 // pilotDaemon is testDaemon with Pilot Light, against a fake relay, on a fixed clock.
 func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
@@ -602,7 +621,7 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	relay := newFakeRelay(t)
 	clock := &testClock{t: wireT0, boot: time.Hour}
 	d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
-	relay.now = clock.now
+	relay.now = clock.relay
 	// A new state folder's ledger starts over, Rebuilding: these start from one that settled.
 	d.pilot.box.ledger.Edit(func(f *mailbox.Record) { f.Rebuilding = nil })
 	return d, relay, clock
@@ -2476,7 +2495,7 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
 		d.startHeartbeat()
 		waitFor(t, func() bool { d.pilot.mu.Lock(); defer d.pilot.mu.Unlock(); return d.pilot.st.Watched != "" }, "a check-in taken")
-		clock.step(c.at.Sub(clock.now()))
+		clock.add(c.at.Sub(clock.now()))
 		if c.cut {
 			d.pilot.pokeHeartbeat()
 			<-arrived

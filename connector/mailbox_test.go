@@ -536,7 +536,8 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 	}
 
 	// Past the purchase's 10 connectors, the relay refuses everything, the mailbox holds
-	// for an hour, and the view stays active.
+	// for an hour by the relay's clock, which its Date gives to the second, and the view
+	// stays active.
 	clock.add(heartbeatEvery)
 	refused := clock.now()
 	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
@@ -544,7 +545,7 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 	d.mailboxRound()
 	v := view()
 	if v["active"] != true || !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
-		!at(v, "mailboxHeldUntil").Equal(refused.Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors || v["mailboxCopiesOnly"] != nil {
+		!at(v, "mailboxHeldUntil").Equal(refused.Truncate(time.Second).Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors || v["mailboxCopiesOnly"] != nil {
 		t.Fatalf("refused: %v", v)
 	}
 
@@ -1533,7 +1534,8 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.current(owner) {
 				t.Fatal("the owner's copy went within the hold")
 			}
-			s.round(day.Add(24 * time.Hour).Sub(s.clock.now()))
+			// A second on, as the relay's Date carries its clock to the second.
+			s.round(day.Add(24*time.Hour + time.Second).Sub(s.clock.now()))
 			if !s.current(owner) {
 				t.Error("the owner's copy didn't go on the relay's next day")
 			}
@@ -5652,6 +5654,7 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 	for _, lost := range []string{"a refresh", "an off"} {
 		t.Run(lost, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
+			s.undated() // the computer's clock is the one the seqs go by
 			// Early in the UTC day, so the refresh's round knows the writes left and sends
 			// every copy, not one alone whose answer is lost.
 			s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
@@ -5925,6 +5928,14 @@ func (s *scene) forgetRelay() {
 	s.d.pilot.box.mu.Lock()
 	s.d.pilot.box.heard = false
 	s.d.pilot.box.mu.Unlock()
+}
+
+// undated is the relay's answers carrying no Date, as through a proxy that drops it, so
+// the computer's clock stands in for the relay's (see pilot.relayNowLocked).
+func (s *scene) undated() {
+	s.relay.mu.Lock()
+	s.relay.undated = true
+	s.relay.mu.Unlock()
 }
 
 // restart is the connector starting again with its saved state: the box read back from
@@ -6840,6 +6851,7 @@ func TestMailboxRebuildKeepsAnOffItLanded(t *testing.T) {
 // day after the clock is right.
 func TestMailboxRebuildDayFollowsTheClockBack(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
+	s.undated() // the computer's clock is the one the rebuild's day goes by
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	s.guest("coach", "Sam", samDev)
 	sam := s.phone("coach", samDev, "Sam", "b2", true)
@@ -7551,6 +7563,7 @@ func TestMailboxStaleJumpsOnceARound(t *testing.T) {
 // before the jump count for an hour from them.
 func TestMailboxClockSetBackEdit(t *testing.T) {
 	s := newScene(t, "")
+	s.undated() // the computer's clock is the one the pace goes by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.write("coach")
@@ -10357,7 +10370,8 @@ func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
 // the relay's first Date since the start, 20 minutes behind the computer's, given between
 // the two rounds, holds it no longer.
 func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T) {
-	s := newScene(t, keepWarmEveryone) // its relay's answers carry no Date
+	s := newScene(t, keepWarmEveryone)
+	s.undated()
 	s.addApp("zeta")
 	coach := s.phone("coach", ownerID, "Alex", "a1", true)
 	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
@@ -10765,6 +10779,7 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
 		t.Run(back.String(), func(t *testing.T) {
 			s := newScene(t, "")
+			s.undated() // the computer's clock is the one the pace goes by
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
 			slot := slotOf(t, owner.device)
@@ -10872,6 +10887,7 @@ func TestMailboxEarlyCopysPaceAcrossAClockJump(t *testing.T) {
 func TestMailboxPaceAfterASlowUploadPastASetBack(t *testing.T) {
 	back := 2 * time.Minute
 	s := newScene(t, "")
+	s.undated() // the computer's clock is the one the pace goes by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	slot := slotOf(t, owner.device)
@@ -13437,6 +13453,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 // the seqs after it go on above it, so copies don't wait a round for each day it ran ahead.
 func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
+	s.undated() // the computer's clock is the one the seqs go by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.clock.step(3 * 24 * time.Hour)
