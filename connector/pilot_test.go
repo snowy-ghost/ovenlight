@@ -2026,6 +2026,31 @@ func TestSweepPushWaitsForASecondList(t *testing.T) {
 	}
 }
 
+// A start forgets which lists lacked a device: the first list after it lacking an owner's
+// phone only notes it, though a list before the start lacked it relistAfter earlier, and
+// its registration goes on a list relistAfter after that.
+func TestSweepPushWaitsForASecondListAfterAStart(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}}
+	for i, kept := range []bool{true, true, false} {
+		if i == 1 {
+			restartSync(t, d)
+		}
+		advance(d, relistAfter)
+		d.syncOnce()
+		if got := len(d.pilot.reg.All()) == 1; got != kept {
+			t.Fatalf("after list %d: registered %v, want %v", i+1, got, kept)
+		}
+	}
+}
+
 // An owner's phone the sweep forgets leaves the sleep alert the relay holds, which names
 // the computer and its apps, at the next check-in the relay takes, not the next one due.
 func TestSweepPushLeavesTheSleepAlert(t *testing.T) {

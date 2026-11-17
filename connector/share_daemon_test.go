@@ -650,6 +650,49 @@ func TestSyncRemovesAGuestOnlyOnALaterList(t *testing.T) {
 	}
 }
 
+// A start forgets which lists lacked a device, as those notes live in memory: the first
+// list after it lacking a guest's device only notes it, though a list before the start
+// lacked it relistAfter earlier, and the guest goes on a list relistAfter after that.
+func TestSyncRemovesAGuestOnlyOnASecondListAfterAStart(t *testing.T) {
+	d, f := testDaemon(t)
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	for i, kept := range []bool{true, true, false} {
+		if i == 1 {
+			restartSync(t, d)
+		}
+		advance(d, relistAfter)
+		d.syncOnce()
+		if got := d.sh.guestFor("nSam", "coach") != nil; got != kept {
+			t.Fatalf("after list %d: Sam kept %v, want %v", i+1, got, kept)
+		}
+	}
+}
+
+// restartSync is the connector starting again from its state folder, as far as the guest
+// sync goes: the sharing state and the registry read back, on the same clocks.
+func restartSync(t *testing.T, d *daemon) {
+	t.Helper()
+	sh, err := openSharing(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.counts.close)
+	d.sh.mu.Lock()
+	sh.now = d.sh.now
+	d.sh.mu.Unlock()
+	p.relay.Base, p.now, p.wake.boot = d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot
+	d.sh, d.pilot = sh, p
+}
+
 // writtenPolicy is the policy Ovenlight writes for apps on the fake's first one.
 func writtenPolicy(t *testing.T, apps ...string) []byte {
 	t.Helper()
