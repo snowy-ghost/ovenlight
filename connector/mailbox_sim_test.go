@@ -5991,6 +5991,98 @@ func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
 	m.settle()
 }
 
+// The app refuses a guest's start page after the backup taken at another guest's removal,
+// the copies store's grace ends and the guest's off lands. The state folder is then restored
+// from that backup, so the restored ledger says the slot holds the copy and the restored
+// copies store holds no refusal (the redesign doc's Accepted residuals). A write has the
+// next build make a copy from the start page's last answer within the grace that starts
+// over. When a page the copy holds changed since the backup, its sum differs from the
+// slot's and the guest's own copy goes again over the landed off. When none did, it matches
+// the slot's, so nothing goes and the phone keeps the off. Either way the off lands again
+// within 40 minutes of the first refusing build after the restore. With only the start page
+// to ask, that build fails, and the job's failure wait (5 minutes doubling to 30 at most)
+// brings the first build past rule 8's 10 minutes. With another page answered, it makes a
+// copy and no failure wait follows, so the scene's write brings that build.
+func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a page changed %v", changed), func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			m.startAt = "/"
+			g, h, k := m.guest(), m.guest(), m.guest()
+			if changed {
+				// homePage counts the app's writes, as / does, but the app never refuses it.
+				m.send("coach", g.dev, http.MethodGet, homePage, "")
+			}
+			m.write("coach")
+			m.live(2 * time.Minute)
+			for _, p := range []*simPhone{g, h, k} {
+				if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+					t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+				}
+			}
+			m.drop(h)
+			m.live(mailboxPace)
+			if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+				t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+			}
+			m.refuseAs(g, "refuses")
+			m.write("coach")
+			person := m.personOf(g)
+			if changed {
+				m.live(12 * time.Minute)
+				m.write("coach")
+			}
+			for range 60 {
+				if _, off := m.holdsOff(g); off {
+					break
+				}
+				m.live(time.Minute)
+			}
+			if kind, off := m.holdsOff(g); !off || !m.foundNone(person) {
+				t.Fatalf("setup: the guest's slot holds %q, and the app keeps them no copy %v, an hour after the refusal: %v", kind, m.foundNone(person), m.did)
+			}
+			m.restoreFolder()
+			if m.backup != nil || m.foundNone(person) {
+				t.Fatalf("setup: the folder wasn't restored, or the app still keeps the guest no copy: %v", m.did)
+			}
+			puts := len(m.puts)
+			m.write("coach")
+			m.live(10 * time.Minute)
+			copies := m.landedFor(g, mailbox.KindCopy, puts)
+			if changed && len(copies) == 0 || !changed && len(copies) > 0 {
+				t.Fatalf("%d copies landed in the guest's slot in the ten minutes after the write past the restore, want them again %v: %v", len(copies), changed, m.did)
+			}
+			a := m.apps["coach"]
+			a.mu.Lock()
+			began := a.refusedAt[person]
+			a.mu.Unlock()
+			if began.IsZero() {
+				t.Fatalf("setup: no build since the restore found the refusal: %v", m.did)
+			}
+			if changed {
+				for m.clock.now().Before(began.Add(12 * time.Minute)) {
+					m.live(time.Minute)
+				}
+				m.write("coach")
+			}
+			for m.clock.now().Before(began.Add(45 * time.Minute)) {
+				if _, off := m.holdsOff(g); off && len(m.landedFor(g, mailbox.KindOff, puts)) > 0 {
+					break
+				}
+				m.live(time.Minute)
+			}
+			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 40*time.Minute {
+				t.Errorf("the guest's off landed again %v, want within 40 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
+			}
+			m.settle()
+		})
+	}
+}
+
 // A guest's copy lands, and Keep Warm leaves guests out while the relay fails, so the off
 // the guest is owed waits: Keep Warm owner-only with the relay busy (seed 3003487), or off
 // with the relay down and push.json lost, so the slot isn't live (seed 3004053). Keep Warm
