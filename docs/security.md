@@ -730,9 +730,10 @@ them.
   someone's notifications to a device of its choosing.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
-  [sync](#revocation) finds the device deleted from the tailnet (within about 6
-  minutes), yours included, which needs an API credential stored with `ovenlight auth
-  set`.
+  [sync](#revocation) finds the device deleted from the tailnet (within about 6 minutes).
+  A guest's device needs an API credential stored with `ovenlight auth set` for that.
+  Yours goes with or without one, once the network maps of this computer's running app
+  nodes show it gone.
 
 ### In the mailbox
 

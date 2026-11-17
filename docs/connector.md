@@ -522,10 +522,11 @@ a guest's included, stops getting this computer's notifications (and on yours, t
 alert). It gets them again the first time Ovenlight opens on it with this computer
 reachable once Pilot Light is back.
 
-Store a Tailscale API credential (`ovenlight auth set`, see
-[Share an app](#share-an-app)) even if you share nothing. Then a phone of yours that you
-delete from the tailnet, such as a lost one, stops getting this computer's notifications,
-alerts and copies. An API access token lasts 90 days at most.
+A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
+computer's notifications, alerts and copies within about 6 minutes while any of this
+computer's apps is connected to your tailnet. With an API credential stored
+(`ovenlight auth set`, see [Share an app](#share-an-app)), that can also happen when none
+is.
 
 ```sh
 ovenlight pilot-light
