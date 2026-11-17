@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -180,6 +180,7 @@ type sim struct {
 	crng    *rand.Rand           // and the app node's map (see unmap, glitch and gap)
 	drng    *rand.Rand           // and the whole state folder restored (see restoreFolder)
 	krng    *rand.Rand           // and the computer's clock set hours off (see clockOff)
+	lrng    *rand.Rand           // and an owner's phone lost while push.json can't be saved (see lostUnsaved)
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -599,6 +600,9 @@ func (m *sim) step() {
 	}
 	if m.krng.IntN(40) == 0 {
 		m.clockOff()
+	}
+	if m.lrng.IntN(100) == 0 {
+		m.lostUnsaved()
 	}
 	switch k := m.rng.IntN(32); {
 	case k < 4:
@@ -1360,6 +1364,32 @@ func (m *sim) unsavedRegistration() {
 	m.phones = append(m.phones, p)
 }
 
+// lostUnsaved is the road design C closed: an owner's phone with a copy is deleted from the
+// tailnet while push.json can't be saved, so the guest sync forgets its registration in
+// memory alone, and its removal lands. A crash then brings the registration back from
+// push.json, still unsaved, and the start's first sync only notes the device missing, as
+// the guest sync's relist does, so the start's first round holds it. The next sync forgets
+// it (the redesign doc's residual for an owner's phone whose removal went while the
+// connector held no registration for it). It returns the phone.
+func (m *sim) lostUnsaved() *simPhone {
+	if _, failing := m.failing["push.json"]; failing {
+		m.disk("push.json") // so the phone's registration saves
+	}
+	p := m.owner()
+	m.live(time.Duration(2+m.rng.IntN(10)) * time.Minute)
+	m.disk("push.json")
+	if m.loseOf(p) == nil {
+		return p
+	}
+	m.live(time.Duration(5+m.rng.IntN(20)) * time.Minute)
+	m.note("crash")
+	delete(m.lost, p.dev.DeviceID)
+	m.restart(false, true)
+	m.lost[p.dev.DeviceID] = true
+	m.live(3 * time.Minute) // past the next sync, which forgets it
+	return p
+}
+
 // pick is a phone that still reaches the app, a guest's or the owner's, or nil.
 func (m *sim) pick(guest bool) *simPhone {
 	var out []*simPhone
@@ -1719,11 +1749,13 @@ func (m *sim) proofNow() string {
 }
 
 // lose has the guest sync find an owner's phone deleted from the tailnet.
-func (m *sim) lose() {
-	p := m.pick(false)
+func (m *sim) lose() { m.loseOf(m.pick(false)) }
+
+// loseOf is lose for p, which it returns, or nil when the sync finds no registration of it.
+func (m *sim) loseOf(p *simPhone) *simPhone {
 	// The sync finds only registered phones: one push.json lost has its removed record already.
 	if p == nil || !holdsKey(m.d.pilot.reg.All(), p.key) {
-		return
+		return nil
 	}
 	m.note("lose %s", p.dev.DeviceID)
 	from := m.requests()
@@ -1737,6 +1769,7 @@ func (m *sim) lose() {
 	delete(m.tailnet, p.dev.DeviceID)
 	m.tmu.Unlock()
 	m.sync()
+	return p
 }
 
 // sync is the guest sync's sweep, as every 3 minutes.
@@ -5338,6 +5371,29 @@ func TestMailboxSimulatorOwnerRegistrationBackWithoutACallKeepsItsRemoval(t *tes
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
 	m.live(3 * mailboxPace)
 	offThenCopy(t, m, p, puts)
+	m.settle()
+}
+
+// An owner's phone with a copy, deleted from the tailnet while push.json can't be saved,
+// keeps its removal past a crash that brings its registration back unsaved (see
+// lostUnsaved): the start's first round holds the registration, and nothing goes to the
+// phone's slot after its removal.
+func TestMailboxSimulatorLostOwnerUnsavedKeepsItsRemovalPastACrash(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.write("coach")
+	p := m.lostUnsaved()
+	i := slices.IndexFunc(m.puts, func(w simPut) bool { return w.who == p.dev.DeviceID && w.kind == mailbox.KindRemoved && w.landed() })
+	if !p.had || p.gone < 0 || i < 0 {
+		t.Fatalf("setup: the owner's phone had a copy %v, lost the app %v, and its removal landed %v: %v", p.had, p.gone >= 0, i >= 0, m.did)
+	}
+	m.live(time.Hour)
+	if w := slices.IndexFunc(m.puts[i+1:], func(w simPut) bool { return w.who == p.dev.DeviceID }); w >= 0 {
+		t.Errorf("the lost phone's slot was sent %q after its removal: %v", m.puts[i+1+w].kind, m.did)
+	}
 	m.settle()
 }
 
