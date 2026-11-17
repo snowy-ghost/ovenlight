@@ -384,6 +384,30 @@ func (s *Store) Saved(userID string) *Manifest {
 	return nil
 }
 
+// RefusalDue is whether the member's copy waits on a build to end it: the app has refused
+// the start page they opened for refusalGrace, and since then no build has made a copy or
+// failed, so their copy stands, made within the grace, however few builds asked. The next
+// build asks the app, as none is fresh: it ends the copy, finds the start page answered
+// again, or fails, and from then the caller's own waits govern. A clock set back during
+// the grace holds it until the clock catches up or the member's next build settles the
+// refusal. It asks the app nothing, and makes no member.
+func (s *Store) RefusalDue(userID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return false
+	}
+	s.loadLocked()
+	m, now := s.members[userID], s.Now()
+	if m == nil || m.Manifest == nil || m.RefusedSince.IsZero() || !m.openedLately(now) {
+		return false
+	}
+	// Made is to the second, so the grace ends at the first whole second past it here: a
+	// copy made before then came from a build begun within it.
+	ends := m.RefusedSince.Add(refusalGrace - time.Nanosecond).Truncate(time.Second).Add(time.Second)
+	return !now.Before(ends) && m.Manifest.Made.Before(ends) && !m.failedAt.After(ends) && !fresh(m.Manifest.Made, now) && !fresh(m.failedAt, now)
+}
+
 // settle moves the times noted while the clock ran ahead back to now, so they age from
 // when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
 // out as new, in a new manifest since a handler may still be writing the old one. A failed

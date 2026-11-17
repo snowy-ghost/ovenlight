@@ -1032,9 +1032,11 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 // failure: its last try didn't finish, or one of its slots that may take a copy now (see
 // mayCopy) holds no confirmed copy as its person, or wasn't built for since the app was
 // written to or the mailbox poked, or keeps a path its person's copy lost (see
-// removalDue). A slot the pace held back keeps its reason for when it may. A copy 12
-// hours old goes again too, but brings no round of its own: the backstop's comes within
-// 6 hours.
+// removalDue), or its person's copy waits on a build to end it once the app refused
+// their start page for the grace, whoever's build found it (see copies.Store.RefusalDue,
+// the redesign doc's rule 8). A slot the pace held back keeps its reason for when it may. A
+// copy 12 hours old goes again too, but brings no round of its own: the backstop's comes
+// within 6 hours.
 func (r *boxRound) consider(j *job) {
 	box := r.d.pilot.box
 	app := j.n.App().Slug
@@ -1058,6 +1060,7 @@ func (r *boxRound) consider(j *job) {
 	var saved *copies.Manifest
 	if j.inv == nil {
 		saved = j.n.copies.Saved(j.userID)
+		reason = reason || j.n.copies.RefusalDue(j.userID)
 	}
 	for _, key := range j.slots() {
 		if !box.mayCopy(j.paced(key), app, relayNow, r.boot) {
