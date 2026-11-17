@@ -10038,6 +10038,11 @@ func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T)
 		from := s.requests()
 		s.write("coach")
 		s.round(mailboxAfterWrite)
+		if pace == 4 {
+			// The first round since the start plans on the computer's clock, two hours
+			// behind the relay's, so its copies go in the next (the redesign doc's Pacing).
+			s.round(10 * time.Second)
+		}
 		n := len(went)
 		for _, slot := range s.manifestPuts(from) {
 			if name, ok := names[slot]; ok {
@@ -11841,6 +11846,9 @@ func (h *heldIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer res.Body.Close()
 	for k, v := range res.Header {
 		w.Header()[k] = v
+	}
+	if res.Header.Get("Date") == "" {
+		w.Header()["Date"] = nil // none, as the relay sent none (see fakeRelay)
 	}
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, res.Body)
@@ -15113,6 +15121,9 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 	crash := u.crashBeforeSettle(u.slot, false)
 	s.d.pilot.pokeMailboxSoon("coach") // as a write through the app does: Sam's copy builds again, the same
 	s.round(mailboxAfterWrite)
+	// That round planned on the computer's clock, an hour behind the relay's, so the copy
+	// goes in the next (the redesign doc's Pacing).
+	s.round(10 * time.Second)
 	copied := u.seq(u.slot)
 	if u.kind(u.slot) != mailbox.KindCopy {
 		t.Fatalf("setup: the relay holds %s at Sam's slot, not his copy again", u.kind(u.slot))
