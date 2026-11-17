@@ -318,6 +318,7 @@ type sim struct {
 	probeGuessed bool                         // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
 	crash        int                          // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
 	cutRow       int                          // the cuts in a row, which a start of another cause, a probe round not cut or a round that settles ends
+	quiet        bool                         // whether settle's quiet hour is running, which draws no cut (see quietHour)
 	cutSeqs      map[string]int64             // the seqs the relay held then
 	unsettled    map[string]bool              // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
@@ -2640,8 +2641,8 @@ func (m *sim) put(name, proof string, object []byte) {
 		}
 		// A cut comes at most twice in a row (see cutRow): a rebuild's probe round is 3 PUTs,
 		// so the draw would otherwise cut every start after, the crash on every restart that
-		// the redesign doc's residuals leave out.
-		if _, failing := m.failing["mailbox.json"]; !failing && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
+		// the redesign doc's residuals leave out. None comes in settle's quiet hour.
+		if _, failing := m.failing["mailbox.json"]; !failing && !m.quiet && m.cutRow < 2 && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
 		}
 	}
@@ -3233,6 +3234,22 @@ func (m *sim) outlived(p *simPhone) string {
 	return ""
 }
 
+// quietHour is settle's last hour, once the copies converged, and checks the loop is quiet:
+// 4 rounds at most. A round's index refused stale goes again at once a day ahead, so rounds
+// count by the minute, not by index. Every failure has stopped by then, so the hour draws no
+// cut, whose restart would resend each copy that landed since the round's answer, a round
+// and a write each (seed 8200722). A cut earlier in settle still comes, so settle's
+// convergence covers one.
+func (m *sim) quietHour() {
+	m.quiet = true
+	rounds := m.rounds
+	m.live(time.Hour)
+	m.quiet = false
+	if rounds = m.rounds - rounds; rounds > 4 {
+		m.fail("%d rounds in the hour after it converged", rounds)
+	}
+}
+
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
 const copyMaxAge = 30 * 24 * time.Hour
 
@@ -3303,13 +3320,7 @@ func (m *sim) settle() {
 			break
 		}
 	}
-	// A round's index refused stale goes again at once a day ahead, so rounds count by the
-	// minute, not by index.
-	rounds := m.rounds
-	m.live(time.Hour)
-	if rounds = m.rounds - rounds; rounds > 4 {
-		m.fail("%d rounds in the hour after it converged", rounds)
-	}
+	m.quietHour()
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
@@ -6283,6 +6294,62 @@ func TestMailboxSimulatorSettleNamesWhatOutlivedItsHour(t *testing.T) {
 	m.tmu.Unlock()
 	if why := m.outlived(g); why != "an unmap" {
 		t.Errorf("an unmap: %q", why)
+	}
+}
+
+// cutScene converges two guests' copies and sleeps a day, so the next round sends both
+// their 12-hour refreshes on a relay day the connector has no word of, the first as the
+// day's probe. The cut's draw takes the seed and the PUTs before it (see put), so of the
+// seeds 0, 1 and 2, exactly one draws a cut at that probe, whichever PUT it is.
+func cutScene(t *testing.T, seed int64) *sim {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.guest()
+	m.guest()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.note("sleep a day")
+	m.clock.add(24 * time.Hour)
+	m.seed = seed
+	return m
+}
+
+// cuts is whether m.did notes a cut from its i-th step on.
+func (m *sim) cuts(i int) bool {
+	return slices.ContainsFunc(m.did[i:], func(s string) bool { return strings.Contains(s, "the connector stops") })
+}
+
+// settle's quiet hour draws no cut, even at a probe whose round sends a second PUT after
+// its answer, the cut's place (seed 8200722).
+func TestMailboxSimulatorQuietHourDrawsNoCut(t *testing.T) {
+	for seed := range int64(3) {
+		m := cutScene(t, seed)
+		day, puts, did := m.relayNow().UTC().Truncate(24*time.Hour), len(m.puts), len(m.did)
+		m.quietHour()
+		if m.probes[day]+m.guessed[day] == 0 || len(m.puts) < puts+2 || m.puts[puts].round != m.puts[puts+1].round {
+			t.Fatalf("setup: the quiet hour's first round sent no probe with a second PUT after it: %v", m.did)
+		}
+		if m.cuts(did) {
+			t.Errorf("seed %d: a cut landed in settle's quiet hour: %v", seed, m.did)
+		}
+	}
+}
+
+// settle's hours before its quiet hour still draw a cut at a probe, so its convergence
+// covers one.
+func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
+	cut := false
+	for seed := range int64(3) {
+		m := cutScene(t, seed)
+		did := len(m.did)
+		m.settle()
+		cut = cut || m.cuts(did)
+	}
+	if !cut {
+		t.Error("no seed's probe in settle's first hour drew a cut")
 	}
 }
 
