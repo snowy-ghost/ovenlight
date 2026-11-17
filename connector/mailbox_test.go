@@ -5923,7 +5923,7 @@ func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
 // dates the relay's clock.
 func (s *scene) forgetRelay() {
 	s.d.pilot.mu.Lock()
-	s.d.pilot.clock = relayClock{}
+	s.d.pilot.clock, s.d.pilot.undated = relayClock{}, false
 	s.d.pilot.mu.Unlock()
 	s.d.pilot.box.mu.Lock()
 	s.d.pilot.box.heard = false
@@ -6902,6 +6902,274 @@ func TestMailboxRebuildRestartPacesByTheRelaysClock(t *testing.T) {
 	s.live(next.Add(3 * time.Minute).Sub(relay()))
 	if !s.current(owner) {
 		t.Errorf("3 minutes into the relay's pace of %s, the owner's copy didn't go", next.UTC().Format("15:04"))
+	}
+}
+
+// restartHeld readies seed 8900493's road on a short day for first and second, two phones
+// that share a floor and hold the same copy. While a lost ledger rebuilds, a write in a
+// fresh pace sends one phone's copy and holds the other's to the next pace. In that pace,
+// whose floors are still there, the connector starts again with the relay's clock off
+// ahead of the computer's (behind for off below 0) and the ledger still rebuilding, so no
+// index dates the relay's clock before the start's first copy goes as the probe. It
+// returns the relay's pace the start is in and the phone held.
+func restartHeld(t *testing.T, s *scene, first, second *phone, off time.Duration) (pace time.Time, held *phone) {
+	t.Helper()
+	s.write("coach")
+	s.live(2 * mailboxPace)
+	if !s.current(first) || !s.current(second) {
+		t.Fatal("setup: the two phones' copies didn't go in two paces")
+	}
+	pace = relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(s.clock.now()))
+	s.loseLedger()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if s.current(first) == s.current(second) {
+		t.Fatalf("setup: the rebuild's pace sent the first phone's copy %v and the second's %v, want one of them", s.current(first), s.current(second))
+	}
+	held = first
+	if s.current(first) {
+		held = second
+	}
+	pace = pace.Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(off) }
+	s.relay.mu.Unlock()
+	s.clock.step(-off)
+	s.restart()
+	return pace, held
+}
+
+// restartProbe is restartHeld, then the start's first round, whose probe is the held
+// phone's copy, its manifest alone since its bodies are on the relay. It returns the
+// relay's pace and the floor's stamp after the probe.
+func restartProbe(t *testing.T, s *scene, first, second *phone, guest bool, off time.Duration) (pace, stamp time.Time) {
+	t.Helper()
+	pace, held := restartHeld(t, s, first, second, off)
+	from := s.requests()
+	s.round(10 * time.Second)
+	s.relay.mu.Lock()
+	var puts []string
+	for _, c := range s.relay.requests[from:] {
+		if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && name != "index" {
+			puts = append(puts, name)
+		}
+	}
+	s.relay.mu.Unlock()
+	if !s.current(held) || !slices.Equal(puts, []string{slotOf(t, held.device)}) {
+		t.Fatalf("setup: the start's first round put %v, want the held phone's manifest alone", puts)
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	return pace, mailbox.Wire(*box.wentAt(guest))
+}
+
+// samsPhones is Sam's phone first, from shortDay, and his iPad, which holds the same copy.
+func samsPhones(t *testing.T, s *scene, person string, first *phone) [2]*phone {
+	t.Helper()
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSamPad", DeviceName: "sam-ipad"}
+	if code, out := claimApp(t, s.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("the iPad's claim: %d %v", code, out)
+	}
+	return [2]*phone{first, s.phone("coach", ipad, "Sam", "c3", true)}
+}
+
+// A start's probe that goes with no answer yet dating the relay's clock, which is 13 hours
+// ahead of the computer's, its manifest alone, takes its floor in the relay's pace from
+// its answer, never in the computer's (seed 8900493): another copy of its floor's class
+// goes in that pace only on the pace's share, which is spent, so none does, and the
+// next pace's floor sends one. The owner's phones share the owner's floor, and guests'
+// copies and invites' starters the guests'.
+func TestMailboxRestartProbeTakesItsFloorInTheRelaysPace(t *testing.T) {
+	for _, class := range []string{"owner", "guest", "starter"} {
+		t.Run(class, func(t *testing.T) {
+			var s *scene
+			var phones [2]*phone
+			if class == "owner" {
+				var owner *phone
+				s, owner, _, _ = shortDay(t, 60)
+				tablet := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+				phones = [2]*phone{owner, s.phone("coach", tablet, "Alex", "e5", true)}
+			} else {
+				ps, people := []*phone(nil), []string(nil)
+				s, _, ps, people = shortDay(t, 60, "Sam")
+				phones = samsPhones(t, s, people[0], ps[0])
+			}
+			pace, stamp := restartProbe(t, s, phones[0], phones[1], class != "owner", 13*time.Hour)
+			if !stamp.Equal(pace) {
+				t.Errorf("after the %s's probe, its floor's stamp is the pace of %s, want the relay's of %s", class, stamp.UTC().Format("15:04"), pace.UTC().Format("15:04"))
+			}
+			went := func(from int) bool {
+				puts := s.manifestPuts(from)
+				return slices.Contains(puts, slotOf(t, phones[0].device)) || slices.Contains(puts, slotOf(t, phones[1].device))
+			}
+			var lee *starter
+			if class == "starter" {
+				lee = s.invite("coach", "Lee")
+				went = func(from int) bool { return s.putsTo(lee.object) > from }
+			} else {
+				s.write("coach")
+			}
+			from := s.requests()
+			if lee != nil {
+				from = s.putsTo(lee.object)
+			}
+			relay := func() time.Time { return s.clock.now().Add(13 * time.Hour) }
+			s.live(pace.Add(mailboxPace - time.Minute).Sub(relay()))
+			if went(from) {
+				t.Errorf("a second %s copy went on the floor in the probe's pace of %s", class, pace.UTC().Format("15:04"))
+			}
+			s.live(pace.Add(mailboxPace + 3*time.Minute).Sub(relay()))
+			if !went(from) {
+				t.Errorf("3 minutes into the next pace, no %s copy went", class)
+			}
+		})
+	}
+}
+
+// With the computer's clock 20 minutes ahead of the relay's, the start's probe reads the
+// next pace on it before the relay's first answer: it takes its floor in the relay's pace
+// all the same, so the next pace's owner floor is still there.
+func TestMailboxRestartProbeAheadSpendsNoLaterFloor(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	tablet := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+	pace, stamp := restartProbe(t, s, owner, s.phone("coach", tablet, "Alex", "e5", true), false, -20*time.Minute)
+	if !stamp.Equal(pace) {
+		t.Errorf("after the probe, the owner's floor's stamp is the pace of %s, want the relay's of %s", stamp.UTC().Format("15:04"), pace.UTC().Format("15:04"))
+	}
+	if next := pace.Add(mailboxPace); !s.d.pilot.box.floor(mailbox.RelayDate(next.Add(time.Minute)), false) {
+		t.Errorf("after the probe, the owner's floor of the relay's next pace, from %s, is spent", next.UTC().Format("15:04"))
+	}
+}
+
+// A start's probe whose body the relay refuses with an answer that carries no Date, as one
+// through a proxy may, leaves the computer's clock standing in, 20 minutes ahead of the
+// relay's: the refusal takes no floor in the pace that clock reads, which is the relay's
+// next, so none is spent early.
+func TestMailboxUndatedBodyRefusalSpendsNoLaterFloor(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	tablet := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+	pace, _ := restartHeld(t, s, owner, s.phone("coach", tablet, "Alex", "e5", true), -20*time.Minute)
+	var undated atomic.Bool
+	s.relay.mu.Lock()
+	date := s.relay.date
+	s.relay.date = func() time.Time {
+		if undated.CompareAndSwap(true, false) {
+			return time.Time{} // the refusal's answer, read after its admission
+		}
+		return date()
+	}
+	s.relay.mu.Unlock()
+	refused := 0
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if !strings.HasPrefix(name, push.BoxBody+"/") || refused > 0 {
+			return nil
+		}
+		refused++
+		undated.Store(true)
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if refused == 0 {
+		t.Fatal("setup: no body was refused")
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at := mailbox.Wire(box.writes.OwnerAt)
+	box.mu.Unlock()
+	if at.After(pace) {
+		t.Errorf("after the undated refusal in the relay's pace of %s, the owner's floor is stamped in the pace of %s", pace.UTC().Format("15:04"), at.UTC().Format("15:04"))
+	}
+}
+
+// A copy's turn that reads the relay's clock before any answer dated it, though one came
+// since the start, as when the start's first answer lands on another goroutine between
+// the reading and the budget, here an index answered with no Date: with the computer's
+// clock 6 hours ahead of the relay's, the copy waits, moving neither the pace nor what's
+// left of it, and goes the next round, once the racing answer's Date is noted.
+func TestMailboxUndatedTurnWaitsForTheRelaysClock(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	ahead := 6 * time.Hour
+	relay := func() time.Time { return s.clock.now().Add(-ahead) }
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.now, s.relay.undated = nil, relay, true // its answers carry no Date
+	s.relay.mu.Unlock()
+	s.clock.step(ahead)
+	s.restart()
+	box := s.d.pilot.box
+	pace := func() (time.Time, int) {
+		box.mu.Lock()
+		defer box.mu.Unlock()
+		return mailbox.Wire(box.writes.PaceAt), box.writes.PaceLeft
+	}
+	at, left := pace()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if s.current(owner) {
+		t.Error("the owner's copy went on a reading no answer dated")
+	}
+	if a, l := pace(); !a.Equal(at) || l != left {
+		t.Errorf("the undated turn moved the pace from %s with %d left to %s with %d", at.UTC().Format("15:04"), left, a.UTC().Format("15:04"), l)
+	}
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.undated = relay, false
+	s.relay.mu.Unlock()
+	s.d.pilot.dated(relay())
+	s.round(10 * time.Second)
+	if !s.current(owner) {
+		t.Error("the next round, once an answer dated the relay's clock, didn't send the owner's copy")
+	}
+}
+
+// A start whose first copy goes as the probe, as no index answers first while a lost
+// ledger rebuilds, on a computer whose clock is 6 hours ahead of the relay's: the probe's
+// answer carries a Date, which dates the relay's clock before its PUT returns. The
+// owner's second copy, whose turn then reads another pace than the round's plan did on
+// the computer's clock, goes the next round, in the pace the relay's clock reads, which
+// starts with what the relay said was left before the probe.
+func TestMailboxStartsProbeDatesTheRoundsPace(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 10_000)
+	tablet := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+	s.write("coach")
+	s.live(2 * mailboxPace)
+	if !s.current(owner) || !s.current(tablet) {
+		t.Fatal("setup: the two owner phones' copies didn't go in two paces")
+	}
+	ahead := 6 * time.Hour
+	relay := func() time.Time { return s.clock.now().Add(-ahead) }
+	s.relay.mu.Lock()
+	s.relay.date = relay
+	s.relay.mu.Unlock()
+	s.clock.step(ahead)
+	s.loseLedger()
+	s.restart()
+	s.relay.mu.Lock()
+	left := s.relay.writes - s.relay.wrote[relay().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) && !s.current(tablet) {
+		t.Fatal("the start's first round sent no probe")
+	}
+	s.round(10 * time.Second)
+	if !s.current(owner) || !s.current(tablet) {
+		t.Errorf("by the round after the probe's, the phone's copy went %v and the tablet's %v, want both", s.current(owner), s.current(tablet))
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at, paceLeft := mailbox.Wire(box.writes.PaceAt), box.writes.PaceLeft
+	box.mu.Unlock()
+	if want := relayPace(relay()); !at.Equal(want) || paceLeft != left {
+		t.Errorf("the pace is %s with %d left as it began, want the relay's %s with %d", at.UTC().Format("15:04"), paceLeft, want.UTC().Format("15:04"), left)
 	}
 }
 
@@ -15316,4 +15584,64 @@ func seqsSaved(t *testing.T, saved []byte) int64 {
 		mark = max(mark, slot.Seq)
 	}
 	return mark
+}
+
+// No floor is stamped on a reading no answer dated, as the computer's clock standing in
+// may be in another pace than the relay's. A dated reading stamps each as before.
+func TestMailboxWentStampsNoFloorOnAnUndatedReading(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	s.clock.add(2 * mailboxPace)
+	box := s.d.pilot.box
+	now, dated := s.d.pilot.relayReading(s.clock.now())
+	if !dated {
+		t.Fatal("setup: no answer dated the relay's clock")
+	}
+	for _, guest := range []bool{false, true} {
+		box.went(now, false, guest)
+		if !box.floor(now, guest) {
+			t.Errorf("the floor (guests' %v) is shut after one went on an undated reading", guest)
+		}
+		box.went(now, true, guest)
+		if box.floor(now, guest) {
+			t.Errorf("the floor (guests' %v) is still open after one went on a dated reading", guest)
+		}
+	}
+}
+
+// A start's first round sends a floor copy in the round its probe goes in: the probe's
+// answer dates the relay's clock before the next copy's turn reads it, so that copy takes
+// its floor with the share the probe spent. That holds on a restart and on a connector's
+// first start.
+func TestMailboxStartsFirstRoundSendsAFloorCopyAfterItsProbe(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restart", true: "first start"}[first], func(t *testing.T) {
+			var s *scene
+			var owner, sam *phone
+			if first {
+				s = newScene(t, keepWarmEveryone)
+				s.relay.mu.Lock()
+				s.relay.date, s.relay.writes = s.clock.now, 10
+				s.relay.mu.Unlock()
+				owner = s.phone("coach", ownerID, "Alex", "a1", true)
+				s.guest("coach", "Sam", samDev)
+				sam = s.phone("coach", samDev, "Sam", "c000", true)
+			} else {
+				var phones []*phone
+				s, owner, phones, _ = shortDay(t, 60, "Sam")
+				sam = phones[0]
+				s.clock.add(relayPace(s.clock.now()).Add(mailboxPace + time.Minute).Sub(s.clock.now()))
+				s.restart()
+			}
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			if !s.current(owner) || !s.current(sam) {
+				t.Fatalf("the start's first round sent the owner's copy %v and Sam's %v, want both", s.current(owner), s.current(sam))
+			}
+			now, _ := s.d.pilot.relayReading(s.clock.now())
+			proof, _ := s.d.pilot.current()
+			if budget, _, _, _ := s.d.pilot.box.budget(now, proof); budget > -2 {
+				t.Errorf("the pace's budget is %d after the round, want a copy past the share, on its floor", budget)
+			}
+		})
+	}
 }

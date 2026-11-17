@@ -4923,6 +4923,71 @@ func TestMailboxSimulatorRelayStepBackWhileTheLedgerRebuilds(t *testing.T) {
 	m.paced()
 }
 
+// With the owner on two phones and the relay's clock 13 hours ahead of the computer's, a
+// start without mailbox.json while the relay is down leaves the ledger rebuilding into a
+// pace with a share of 1 (seed 8900493). A write there sends one phone's copy, which takes
+// the owner's floor, and holds the other's. The connector then starts again, the ledger
+// still rebuilding, so no index dates the relay's clock before the held copy goes as the
+// probe, its manifest alone since its body is on the relay. The probe takes the owner's
+// floor in the relay's pace from its answer, so the next write's copies wait for the next
+// pace: no second owner copy goes on the floor in that pace (invariant 4).
+func TestMailboxSimulatorRestartProbeTakesItsFloorInTheRelaysPace(t *testing.T) {
+	m := newSim(t, 4) // whose draws cut no probe's round short (see cut)
+	m.skew = 13 * time.Hour
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.made++
+	m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	m.newOwnerPhone()
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	pace := now.Truncate(mailboxPace).Add(2 * mailboxPace)
+	m.live(pace.Add(-2 * time.Minute).Sub(now))
+	m.setRelay("down")
+	m.restart(true, false)
+	m.live(2 * time.Minute)
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + int(day.Add(24*time.Hour).Sub(pace)/mailboxPace) // a pace's share of 1 to the day's end
+	m.relay.mu.Unlock()
+	m.setRelay("")
+	m.write("coach")
+	g, h := m.phones[0], m.phones[1]
+	for i := 0; g.had == h.had; i++ {
+		if i == 10 {
+			t.Fatalf("setup: no round sent one owner phone's copy and held the other's: %v", m.did)
+		}
+		m.live(time.Minute)
+	}
+	if h.had {
+		g, h = h, g
+	}
+	m.restart(false, false)
+	m.mu.Lock()
+	from := len(m.puts)
+	m.mu.Unlock()
+	for i := 0; !h.had; i++ {
+		if i == 5 {
+			t.Fatalf("setup: the held phone's copy never went after the start: %v", m.did)
+		}
+		m.live(time.Minute)
+	}
+	m.mu.Lock()
+	probe := m.puts[from:]
+	m.mu.Unlock()
+	if len(probe) != 1 || probe[0].who != h.dev.DeviceID || probe[0].cost != 1 || !probe[0].at.Truncate(mailboxPace).Equal(pace) {
+		var went []string
+		for _, w := range probe {
+			went = append(went, fmt.Sprintf("%s %s (%d) at %s", w.who, w.kind, w.cost, w.at.UTC().Format("15:04:05")))
+		}
+		t.Fatalf("setup: the start's first writes were %v, want the held phone's manifest alone in the pace from %s: %v", went, pace.UTC().Format("15:04"), m.did)
+	}
+	m.write("coach")
+	m.live(pace.Add(mailboxPace + 2*time.Minute).Sub(m.relayNow()))
+	m.paced()
+}
+
 // With the owner on five phones, two guests and a pace's share of 1, an invite's starter
 // goes into a down relay just past a pace's start, and the relay's clock then steps back 4
 // minutes (seed 7002309). The refusal's Date dates the connector's

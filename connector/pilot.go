@@ -236,8 +236,10 @@ type pilot struct {
 	// wake is when the heartbeat loop last ran, and since when the computer has been
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
-	// clock is the relay's time, as its last answer put it (see dated).
-	clock relayClock
+	// clock is the relay's time, as its last answer put it, and undated whether one with no
+	// Date came before any dated it, which is logged once (see dated).
+	clock   relayClock
+	undated bool
 	// mapMissed is when a sweep first found each owner device gone from the app nodes'
 	// maps, of the sweeps in a row that did, by the time since boot (see leftMaps), kept in
 	// memory: a restart waits for one more.
@@ -1574,10 +1576,15 @@ type relayClock struct {
 // no Date leaves the computer's clock standing in.
 func (p *pilot) dated(date time.Time) {
 	now, boot := p.now().Round(0), p.wake.bootNow()
+	p.mu.Lock()
+	first := date.IsZero() && p.clock.date.IsZero() && !p.undated
+	p.undated = p.undated || first
 	if !date.IsZero() {
-		p.mu.Lock()
 		p.clock = relayClock{date: mailbox.RelayDate(date), wall: now, boot: boot}
-		p.mu.Unlock()
+	}
+	p.mu.Unlock()
+	if first {
+		log.Printf("Pilot Light: the relay's answer had no Date, so Keep Warm copies wait for one that has")
 	}
 	p.box.mu.Lock()
 	p.box.heard = true
@@ -1616,10 +1623,16 @@ func bootSince(boot, base time.Duration) (time.Duration, bool) {
 
 // relayTime is the relay's time at now (see relayNowLocked).
 func (p *pilot) relayTime(now time.Time) mailbox.RelayTime {
+	t, _ := p.relayReading(now)
+	return t
+}
+
+// relayReading is relayNowLocked under p.mu: the relay's time at now, and whether an
+// answer dated it.
+func (p *pilot) relayReading(now time.Time) (mailbox.RelayTime, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	t, _ := p.relayNowLocked(now)
-	return t
+	return p.relayNowLocked(now)
 }
 
 // stampLocked is the at of a sleep alert or all-clear, in Unix seconds: the relay's time,
