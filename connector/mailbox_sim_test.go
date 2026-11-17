@@ -1713,7 +1713,7 @@ func (m *sim) proofNow() string {
 func (m *sim) lose() {
 	p := m.pick(false)
 	// The sync finds only registered phones: one push.json lost has its removed record already.
-	if p == nil || !holdsKey(m.d.pilot.reg.All(), p) {
+	if p == nil || !holdsKey(m.d.pilot.reg.All(), p.key) {
 		return
 	}
 	m.note("lose %s", p.dev.DeviceID)
@@ -2345,7 +2345,7 @@ func (m *sim) mapChecks(p *simPhone, man mailbox.Manifest) {
 	case man.Kind == mailbox.KindCopy && (absent || p.cut):
 		m.fail("%s took a copy after two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case p.person == "" || p.replaced || m.revived[p.person] || p.gone >= 0 && !p.cut || p.host != m.d.node("coach").DNSName() || m.unjudged(p):
-	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p) || !marked):
+	case man.Kind == mailbox.KindOff && !absent && !p.cut && !m.moved[m.personOf(p)] && !m.keepsNone(p) && !keepOff && (holdsKey(m.d.pilot.reg.All(), p.key) || !marked):
 		m.fail("%s took an off while no two sweeps' maps lacked its device (map)", p.dev.DeviceID)
 	case man.Kind == mailbox.KindRemoved && (absent || m.lacking(p)):
 		m.fail("%s took a removed record while its person stays a guest: the map's lack turns a copy off, never removes (map)", p.dev.DeviceID)
@@ -2460,7 +2460,7 @@ func (m *sim) put(name, proof string, object []byte) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
+				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p.key)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -2473,7 +2473,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == dv.key })
+				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), dv.key)
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 			}
 		}
@@ -3045,7 +3045,7 @@ func (m *sim) costs() {
 	m.scanned = len(m.puts)
 	states := map[string]string{} // by device, each phone's on it, as one device holds the app at each name it was added at
 	for _, p := range m.phones {
-		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name && m.page == "/", slotOf(m.t, p.device), holdsKey(regs, p))
+		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name && m.page == "/", slotOf(m.t, p.device), holdsKey(regs, p.key))
 	}
 	// A phone answered with an error is never followed, so its PUTs go by its slot (see
 	// put), and its access is whether the connector holds its registration: unsaved, until a
@@ -3563,7 +3563,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBack(p, regs)
+		free := clean && !m.gaps[key] && p.gone < 0 && m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p.key) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
@@ -3729,7 +3729,7 @@ func (m *sim) converge(ran time.Duration) {
 			if !m.isOff(p, man, ok, m.relay.object(slot)) {
 				owes[p] = "off"
 			}
-		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
+		case m.named(p) && !m.isUnmapped(p) && !m.lacking(p) && !m.keepsNone(p) && !m.unjudged(p) && holdsKey(regs, p.key) && !m.removedBackAt(p, regs, func() string { return slot }):
 			// A copy whose body a restore's index dropped is owed again from then, whatever the
 			// app writes since: its build changed since the restored ledger's, or lost marks it.
 			if path := m.redroppedIn(man); path != "" {
@@ -3801,9 +3801,9 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	}
 }
 
-// holdsKey is whether regs hold a registration with p's key.
-func holdsKey(regs []push.Registration, p *simPhone) bool {
-	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+// holdsKey is whether regs hold a registration with the key.
+func holdsKey(regs []push.Registration, key string) bool {
+	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == key })
 }
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
@@ -4121,7 +4121,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				// slot takes copies, but a slot at a name the node left takes none, and at the
 				// day's deadline the rebuild ends whatever is in doubt, so either goes whole and
 				// takes its next copy as it would after the redesign doc's lost-ledger residual.
-				live := holdsKey(regs, p)
+				live := holdsKey(regs, p.key)
 				doubted := m.unlearned[slot] && (!m.named(p) || !rb.Until.IsZero() && !m.clock.now().Before(rb.Until))
 				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && !doubted && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
@@ -5191,7 +5191,7 @@ func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int
 	m.note("crash")
 	m.restart(false, true)
 	until(mailbox.KindRemoved)
-	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || holdsKey(m.d.pilot.reg.All(), p) {
+	if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindRemoved || holdsKey(m.d.pilot.reg.All(), p.key) {
 		t.Fatalf("setup: the owner's slot holds %q, want removed with no registration held: %v", man.Kind, m.did)
 	}
 	m.disk("push.json")
@@ -5950,7 +5950,7 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 			m.setKeepWarm(tc.keep)
 			m.setKeepWarm(keepWarmEveryone)
 			m.opens(g)
-			if m.keepsNone(g) || tc.lose == holdsKey(m.d.pilot.reg.All(), g) {
+			if m.keepsNone(g) || tc.lose == holdsKey(m.d.pilot.reg.All(), g.key) {
 				t.Fatalf("setup: the app keeps the guest none after they opened / with Keep Warm everyone, or their registration is %v: %v", !tc.lose, m.did)
 			}
 			puts := len(m.puts)
@@ -6010,7 +6010,7 @@ func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 		t.Fatalf("setup: the guest's slot is %+v, want Revoked with no off landed: %v", slot, m.did)
 	}
 	m.losePush()
-	if holdsKey(m.d.pilot.reg.All(), g) || m.isUnmapped(g) {
+	if holdsKey(m.d.pilot.reg.All(), g.key) || m.isUnmapped(g) {
 		t.Fatalf("setup: the connector holds the guest's registration, or the map lacks the device: %v", m.did)
 	}
 	puts = len(m.puts)
@@ -6078,7 +6078,7 @@ func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	}
 	m.live(25 * time.Minute)
 	m.losePush()
-	if holdsKey(m.d.pilot.reg.All(), unsent) || m.isUnmapped(unsent) {
+	if holdsKey(m.d.pilot.reg.All(), unsent.key) || m.isUnmapped(unsent) {
 		t.Fatalf("setup: the connector holds %s's registration, or the map lacks the device: %v", unsent.dev.DeviceID, m.did)
 	}
 	puts = len(m.puts)
