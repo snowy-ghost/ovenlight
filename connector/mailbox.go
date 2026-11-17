@@ -100,10 +100,10 @@ const (
 
 // mailboxState is the loop's. All of it but the ledger and the day's writes, which a round
 // saves in it, is in memory and only says when: losing it at a restart costs an extra
-// build, upload or wake at most. Its times are on the boot clock (see sinceBoot), which
-// neither setting the computer's clock nor the relay's moves, but for the deadlines the
-// relay sets, in its time (see relayNowLocked): the hold, a held copy's pace and the day's
-// writes.
+// build, upload or wake at most, or keeps an owner's phone at its removal until it calls
+// again (see noteCall). Its times are on the boot clock (see sinceBoot), which neither
+// setting the computer's clock nor the relay's moves, but for the deadlines the relay sets,
+// in its time (see relayNowLocked): the hold, a held copy's pace and the day's writes.
 type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
@@ -138,6 +138,8 @@ type mailboxState struct {
 	wrote    map[string]stamp           // each app's last write through it, or member's first opening
 	poked    uint64                     // the last poke's gen
 	asked    map[string][]time.Duration // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
+	calls    uint64                     // counts the owner's phones' registration calls since the start (see noteCall)
+	called   map[string]uint64          // each phone's last call, by slot key, until a removal from a round begun after it lands
 }
 
 // stamp is when something happened, and the writes and pokes before it (see gen): one
@@ -190,7 +192,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	b := &mailboxState{ledger: l, poke: make(chan struct{}, 1), built: map[string]stamp{}, waits: map[string]wait{}, paced: map[string]pace{},
-		tooLarge: map[string]bool{}, wrote: map[string]stamp{}, asked: map[string][]time.Duration{}}
+		tooLarge: map[string]bool{}, wrote: map[string]stamp{}, asked: map[string][]time.Duration{}, called: map[string]uint64{}}
 	rec := l.Read()
 	b.seq = rec.Seq
 	for _, slot := range rec.Slots {
@@ -214,6 +216,23 @@ func (p *pilot) pokeMailbox() {
 	case p.box.poke <- struct{}{}:
 	default:
 	}
+}
+
+// noteCall marks a registration call from an owner's phone by its slot's key, once the
+// registry holds the registration: after Set, whose failed save keeps it in memory, or after
+// the check that found it unchanged and skipped the write. A removal never marks. desire
+// lifts an owner's phone's removal only with a mark, and a removal's landing drops the marks
+// its round counted (see put). The order makes that safe: the mark comes after Set, and
+// mailboxPlan reads the count before the plan reads the registry, so a call the round counts
+// had its Set before that read. Then the removal went because the registration was
+// forgotten after the call, and the phone must call again. A call after the round's count
+// keeps its mark past the landing, and the next round lifts the removal. The count is its
+// own, not gen, so every stamp keeps its meaning.
+func (p *pilot) noteCall(slot string) {
+	p.box.mu.Lock()
+	p.box.calls++
+	p.box.called[slot] = p.box.calls
+	p.box.mu.Unlock()
 }
 
 // pokeMailboxSoon notes that the app's copies may have changed: a write through it, or a
@@ -463,6 +482,10 @@ type boxRound struct {
 	uploaded map[string]error
 	// boot is now on the boot clock (see sinceBoot), which a device's pace is on.
 	boot time.Duration
+	// calls is the owner's phones' registration calls before it began, and called their
+	// marks then, by slot key (see noteCall).
+	calls  uint64
+	called map[string]uint64
 	// want is what each slot should hold this round, by key (see desire): a kind, or
 	// wantGone or wantUnnamed. The index, the revocations, the jobs and settle all read it.
 	want map[string]string
@@ -667,6 +690,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	relayNow := p.relayTime(now)
 	box.mu.Lock()
 	held, paused, gen := box.holdsLocked(relayNow, proof), box.copyOnly && !box.revoked, box.gen
+	calls, called := box.calls, maps.Clone(box.called) // before the plan reads the registry (see noteCall)
 	if box.began.IsZero() || box.began.After(now) {
 		box.began = now // or the clock ran ahead at it
 	}
@@ -678,7 +702,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, turn: box.take(), proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, calls: calls, called: called, turn: box.take(), proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -866,7 +890,8 @@ func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
 // its phone reaches the app as: the redesign doc's rules, the first that applies, from
 // what is on disk alone (the sharing state, the config, the registry, the copies store
 // and the slot), never from what the slot owed before or what a build found, so a restart
-// decides the same. A slot whose phone may hold its person's copy (see
+// decides the same, but for an owner's phone kept at its removal until it calls again
+// (below). A slot whose phone may hold its person's copy (see
 // mailbox.Slot.MayHold) holds off once the app keeps that person none, by Keep Warm or by
 // the copies store (see keeps), live or not: that one rule is rules 5, 7 and
 // 8's off. A live slot otherwise takes its person's copy, so a build finds whether the app
@@ -884,9 +909,11 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	switch {
 	case !isLive && slot.For != nil && r.onDevice[slot.App+" "+slot.For.Device+" "+slot.Host]:
 		return wantGone, person // its phone took a new key at the same host, and reads only that one's slot
-	case person == "" || isLive && reg.Owner && slot.Kind == mailbox.KindRemoved && !reg.Updated.After(slot.Sent):
-		// An owner's phone reaches the app past its removal only by registering since: a
-		// registration from before it came back with a push.json a crash didn't save.
+	case person == "" || isLive && reg.Owner && slot.Kind == mailbox.KindRemoved && r.called[key] == 0:
+		// An owner's phone reaches the app past its removal only by registering since this
+		// start and since the removal's round began (see noteCall): a registration from
+		// before may have come back with a push.json a crash didn't save, whatever the
+		// clocks say.
 		return mailbox.KindRemoved, person
 	case slot.As != "" && !sameUser(slot.As, person) || slot.Kind == mailbox.KindRemoved:
 		// A removal it reaches the app past (invited again) turns off: the phone may hold
@@ -2120,6 +2147,15 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		now.Wake = &push.Device{To: *w, Grant: t.to.Grant, Record: base64.StdEncoding.EncodeToString(object)}
 	}
 	r.rec.Slots[t.key] = now
+	if t.man.Kind == mailbox.KindRemoved {
+		// A phone that called before the round began left since (see noteCall).
+		box := r.d.pilot.box
+		box.mu.Lock()
+		if box.called[t.key] <= r.calls {
+			delete(box.called, t.key)
+		}
+		box.mu.Unlock()
+	}
 	if t.job != nil {
 		r.pace(t, false)
 	} else if t.placeholder() {
