@@ -482,6 +482,10 @@ type boxRound struct {
 	uploaded map[string]error
 	// boot is now on the boot clock (see sinceBoot), which a device's pace is on.
 	boot time.Duration
+	// relayNow is the relay's time as the plan read it, once, and paceAt its pace as the
+	// ledger read it then (see nowLocked): the plan judges every hold by the one reading,
+	// and the round spends from that pace alone (see send).
+	relayNow, paceAt mailbox.RelayTime
 	// calls is the owner's phones' registration calls before it began, and called their
 	// marks then, by slot key (see noteCall).
 	calls  uint64
@@ -689,6 +693,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	proof, refused := p.current()
 	relayNow := p.relayTime(now)
 	box.mu.Lock()
+	paceAt := paceOf(box.nowLocked(relayNow))
 	held, paused, gen := box.holdsLocked(relayNow, proof), box.copyOnly && !box.revoked, box.gen
 	calls, called := box.calls, maps.Clone(box.called) // before the plan reads the registry (see noteCall)
 	if box.began.IsZero() || box.began.After(now) {
@@ -702,7 +707,7 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, began: began, boot: boot, gen: gen, calls: calls, called: called, turn: box.take(), proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, relayNow: relayNow, paceAt: paceAt, began: began, boot: boot, gen: gen, calls: calls, called: called, turn: box.take(), proof: proof, rec: box.ledger.Read(), settles: true, sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		want: map[string]string{}, held: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -1003,7 +1008,8 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		}
 	}
 	held := map[string]bool{}
-	for key, slot := range r.rec.Slots {
+	for _, key := range slices.Sorted(maps.Keys(r.rec.Slots)) { // by name: send keeps the empty starters' order
+		slot := r.rec.Slots[key]
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
 			continue
 		}
@@ -1077,8 +1083,7 @@ func (r *boxRound) consider(j *job) {
 	// A spent day's copies and starters wait for the relay's next, with no build each pace,
 	// but for a person a slot's phone may hold the copy of: built at the pace all the same,
 	// to find an off, which goes on the room kept for revocations.
-	relayNow := r.d.pilot.relayTime(r.now)
-	j.spent = box.copies(relayNow, r.proof) == copiesWaiting
+	j.spent = box.copies(r.relayNow, r.proof) == copiesWaiting
 	if box.waiting(j.key, "", app, r.boot) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
 		return r.rec.Slots[key].MayHold(r.now)
 	})) {
@@ -1094,7 +1099,7 @@ func (r *boxRound) consider(j *job) {
 		reason = reason || j.n.copies.RefusalDue(j.userID)
 	}
 	for _, key := range j.slots() {
-		if !box.mayCopy(j.paced(key), app, relayNow, r.boot) {
+		if !box.mayCopy(j.paced(key), app, r.relayNow, r.boot) {
 			continue
 		}
 		j.to = append(j.to, key)
@@ -1903,6 +1908,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			// after it take up. Before the relay's first answer since the start there's no
 			// word (see knowsLocked): the copy goes as the probe.
 			budget, left, floors, known := p.box.budget(relayNow, r.proof)
+			if !paceOf(now).Equal(r.paceAt) {
+				// Its turn came in another pace than the plan saw: it goes in the next round,
+				// planned in that pace with every slot whose hold ended by then, so it takes the
+				// pace's share and floors ahead of none of them. It's left as the plan found it,
+				// neither held nor built for (see finish), so it keeps its reason and its job's
+				// place (see hold, and the redesign doc's Pacing).
+				t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
+				continue
+			}
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
 			if !known && !probing {
