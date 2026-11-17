@@ -8455,6 +8455,48 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	}
 }
 
+// The names a round holds with empty starters go in the same order every round, which
+// send keeps for them, so the same state sends the same PUTs.
+func TestStarterNamesHeldGoInOneOrder(t *testing.T) {
+	s := newScene(t, "")
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	names := map[string]string{}
+	var sts []*starter
+	for _, name := range []string{"Ann", "Bo", "Cy", "Di", "Ed", "Flo"} {
+		st := s.invite("coach", name)
+		sts, names[st.object] = append(sts, st), name
+	}
+	s.round(0)
+	for _, st := range sts {
+		if !s.starterCurrent(st) {
+			t.Fatalf("setup: %s's starter didn't land", st.name)
+		}
+		if _, _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var first []string
+	for i := range 20 {
+		r := s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot())
+		if r == nil {
+			t.Fatal("no round is due")
+		}
+		var held []string
+		for _, t := range r.targets {
+			if t.placeholder() {
+				held = append(held, names[t.key])
+			}
+		}
+		if i == 0 {
+			if first = held; len(held) != len(sts) {
+				t.Fatalf("the round holds %v", held)
+			}
+		} else if !slices.Equal(held, first) {
+			t.Fatalf("round %d holds the names in the order %v, round 1 in %v", i+1, held, first)
+		}
+	}
+}
+
 // An invite's starter planned just before the claim grace past its expiry ends, and sent
 // after, doesn't go: the recheck before its manifest reads the clock then, though the
 // sharing sweep hasn't marked the invite expired yet. The empty starter holds the name the

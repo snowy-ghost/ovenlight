@@ -1008,7 +1008,8 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		}
 	}
 	held := map[string]bool{}
-	for key, slot := range r.rec.Slots {
+	for _, key := range slices.Sorted(maps.Keys(r.rec.Slots)) { // by name: send keeps the empty starters' order
+		slot := r.rec.Slots[key]
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
 			continue
 		}
