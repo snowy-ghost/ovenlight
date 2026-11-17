@@ -13862,6 +13862,59 @@ func TestMailboxARefusalBringsOneBuildAfterTheGrace(t *testing.T) {
 	})
 }
 
+// A refusal found by the near phone's direct fetch, Sam having used only the start page so
+// that build failed, still goes off once the computer's clock is set back 5 minutes into
+// the grace, past that failure: the copies sweep, every reconcileEvery, settles the
+// refusal and the failure together, and the grace runs again from there. The off is the
+// only manifest PUT from the set-back, and it lands within a sweep, the grace and a tick.
+func TestMailboxARefusalSetBackPastItsFailedBuildStillGoesOff(t *testing.T) {
+	const grace = 10 * time.Minute // the copies store's refusal grace
+	for _, tc := range []struct {
+		name        string
+		back, first time.Duration // the set-back, and the first sweep after it
+	}{
+		{"just past what the failure held, swept at once", 15*time.Minute + 18*time.Second, 0},
+		{"an hour, swept a reconcile on", time.Hour, reconcileEvery},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, away := refusalScene(t, fetchRefusal)
+			s.live(5 * time.Minute)
+			s.relay.mu.Lock()
+			from := len(s.relay.requests)
+			s.relay.mu.Unlock()
+			s.clock.step(-tc.back)
+			bound := reconcileEvery + grace + time.Minute // the sweep, the grace from it, and the scene's tick
+			off := time.Duration(-1)
+			for el := time.Duration(0); el <= bound && off < 0; el += time.Minute {
+				s.clock.add(min(el, time.Minute))
+				if el >= tc.first && (el-tc.first)%reconcileEvery == 0 {
+					s.d.sweepCopies()
+				}
+				s.tick(0)
+				if s.manifest(away).Kind == mailbox.KindOff {
+					off = el
+				}
+			}
+			switch {
+			case off < 0:
+				t.Fatalf("set back %v 5 minutes into the grace, swept %v on: Sam's away slot holds a %s %v after the set-back, want an off", tc.back, tc.first, s.manifest(away).Kind, bound)
+			case off < tc.first+grace:
+				t.Fatalf("set back %v 5 minutes into the grace, swept %v on: the off went %v after the set-back, within the grace from the sweep", tc.back, tc.first, off)
+			}
+			var slots []string
+			for _, p := range s.phones {
+				slots = append(slots, slotOf(t, p.device))
+				if man := s.manifest(p); man.Kind != mailbox.KindOff {
+					t.Errorf("a slot of Sam's holds a %s, want an off", man.Kind)
+				}
+			}
+			if puts := s.manifestPuts(from); !slices.Equal(slices.Sorted(slices.Values(puts)), slices.Sorted(slices.Values(slots))) {
+				t.Errorf("manifests PUT from the set-back: %v, want the off to each of Sam's slots %v alone", puts, slots)
+			}
+		})
+	}
+}
+
 // The release lead's case: a move, then the refusal, and Sam never opens the app. Sam has
 // no copy until opening it again, so the slot goes off at the first round after the move
 // and stays off.

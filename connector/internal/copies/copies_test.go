@@ -430,6 +430,16 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	if n := a.asked.Load(); n != 2 {
 		t.Errorf("asked %d times once the clock was set back", n)
 	}
+	// Nor, once the sweep has settled it, when the clock catches up to it.
+	c.add(Fresh)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	c.add(-time.Hour)
+	s.Keep(func(string) bool { return true })
+	c.add(time.Hour)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if n := a.asked.Load(); n != 4 {
+		t.Errorf("asked %d times once the clock caught up to a failure the sweep settled", n)
+	}
 }
 
 // An app that refuses this person its start page, and still does a while later, has no

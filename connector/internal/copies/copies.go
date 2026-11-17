@@ -389,8 +389,9 @@ func (s *Store) Saved(userID string) *Manifest {
 // failed, so their copy stands, made within the grace, however few builds asked. The next
 // build asks the app, as none is fresh: it ends the copy, finds the start page answered
 // again, or fails, and from then the caller's own waits govern. A clock set back during
-// the grace holds it until the clock catches up or the member's next build settles the
-// refusal. It asks the app nothing, and makes no member.
+// the grace holds it until the clock catches up, or a grace after Keep or the member's
+// next build settles the refusal (see settle) if that's sooner. It asks the app nothing,
+// and makes no member.
 func (s *Store) RefusalDue(userID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -411,7 +412,9 @@ func (s *Store) RefusalDue(userID string) bool {
 // settle moves the times noted while the clock ran ahead back to now, so they age from
 // when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
 // out as new, in a new manifest since a handler may still be writing the old one. A failed
-// build's time stays, since fresh reads a time ahead as stale.
+// build's time does the same, so it isn't handed out as new either, nor left after the
+// grace of a refusal settled with it (see RefusalDue). That time isn't saved, so moving it
+// changes no file.
 func (m *member) settle(now time.Time) bool {
 	moved := false
 	back := func(t *time.Time) {
@@ -429,6 +432,9 @@ func (m *member) settle(now time.Time) bool {
 		stale := *m.Manifest
 		stale.Made, moved = now.Add(-Fresh).UTC().Truncate(time.Second), true
 		m.Manifest = &stale
+	}
+	if m.failedAt.After(now) {
+		m.failedAt = now.Add(-Fresh)
 	}
 	return moved
 }
