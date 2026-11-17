@@ -65,7 +65,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[[32]byte]bool{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -254,6 +254,13 @@ type sim struct {
 	replaced  []*simPhone // phones that took a new key, whose old slots nobody reads
 	steps     int         // the steps so far
 	again     []simAgain  // phones that register again some steps after push.json was lost
+	// regLost is the keys whose registration the connector lost by a fault the simulator
+	// drew: push.json lost or restored (see loseRegs), an answer of 500 before a restart, or
+	// another key registered from the same device, whose registration takes its place. A key
+	// leaves it when it registers with a 200 (see send). regUnsaved is the keys answered 500
+	// since the connector's last start. Rule 8's off checks excuse a phone by regLost (see
+	// regGone).
+	regLost, regUnsaved map[string]bool
 	// starters is each signed invite's starter, by its name on the relay, so put tells the
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
@@ -955,6 +962,68 @@ func (m *sim) foundNone(person string) bool {
 	return a.noCopy[person]
 }
 
+// refusalFound is whether the app refuses p's person the start page they opened, and a
+// build as them found that refusal by at (see copyApp.refusedAt), so the copies store's
+// grace for it began by then, on the computer's clock.
+func (m *sim) refusalFound(p *simPhone, at time.Time) bool {
+	if m.refused != p.name || m.page != "/" || m.how != "refuses" || m.soft {
+		return false
+	}
+	a := m.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found, ok := a.refusedAt[m.personOf(p)]
+	return ok && !found.After(at)
+}
+
+// fetchRefusal has the first phone of the person whose start page the app refuses fetch
+// its copy directly, as the phone does when opened, if no build as them has found the
+// refusal yet, so that settle's hour, which has no write, shows rule 8's own build ending
+// the copy.
+func (m *sim) fetchRefusal() {
+	if m.refused == "" || m.page != "/" || m.how != "refuses" || m.soft {
+		return
+	}
+	for _, p := range m.phones {
+		if p.name != m.refused || p.gone >= 0 || !m.named(p) {
+			continue
+		}
+		a := m.apps["coach"]
+		a.mu.Lock()
+		_, found := a.refusedAt[m.personOf(p)]
+		a.mu.Unlock()
+		if !found {
+			m.note("%s fetches its copy: %d", p.dev.DeviceID, m.send("coach", p.dev, http.MethodGet, copyPath, "").Code)
+		}
+		return
+	}
+}
+
+// quietRefusal shows rule 8 on a mailbox that has settled, as the run's own refusals rarely
+// last to settle on a phone holding its copy. While the app refuses no one, it refuses the
+// start page of the first guest whose phone at the node's name holds their current copy
+// and is registered with the connector, and that phone fetches its copy directly. With no
+// write since, each of the person's registered phones that had a copy holds off within rule
+// 8's worst case of 46 minutes and a round.
+func (m *sim) quietRefusal() {
+	i := slices.IndexFunc(m.phones, func(p *simPhone) bool {
+		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.regGone(p) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
+	})
+	if m.refused != "" || i < 0 {
+		return
+	}
+	g := m.phones[i]
+	m.refuseAs(g, "refuses")
+	m.note("%s fetches its copy: %d", g.dev.DeviceID, m.send("coach", g.dev, http.MethodGet, copyPath, "").Code)
+	began := m.clock.now()
+	m.live(47 * time.Minute)
+	for _, p := range m.phones {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p) && m.refusalFound(p, began) {
+			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
+		}
+	}
+}
+
 // holdsOff is whether p's slot holds off, or removed for an owner's phone whose
 // registration is gone, which wipes its copy too, or a copy that does as an off does there.
 func (m *sim) holdsOff(p *simPhone) (string, bool) {
@@ -1628,6 +1697,7 @@ func (m *sim) restoreFolder() {
 	a.mu.Unlock()
 	m.restart(false, true)
 	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
+	m.loseRegs()
 	m.restored.last = m.restored.from
 	for _, p := range m.phones {
 		if p.gone < 0 {
@@ -1965,9 +2035,9 @@ func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
 }
 
 // send is scene.send, but a device unmap deleted or a gap keeps out reaches no app. It
-// counts a registration call (register, not remove) the connector took from an owner's
-// phone: answered 200, or 500 for a save that failed, with the connector holding the
-// owner's registration with its key after it.
+// keeps regLost for a registration call (register, not remove) the connector took:
+// answered 200, or 500 for a save that failed. It counts the call too if it came from an
+// owner's phone, with the connector holding the owner's registration with its key after it.
 func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	m.tmu.Lock()
 	cut := m.unmapped[who.DeviceID] || m.realNow().Before(m.hidden[who.DeviceID])
@@ -1982,8 +2052,24 @@ func (m *sim) send(slug string, who Identity, method, path, body string) *httpte
 		Key    string `json:"key"`
 		Remove bool   `json:"remove"`
 	}
-	if method == http.MethodPost && path == pushPath && (rec.Code == http.StatusOK || rec.Code == http.StatusInternalServerError) && json.Unmarshal([]byte(body), &call) == nil && !call.Remove &&
-		slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Device == who.DeviceID && r.Key == call.Key }) {
+	if method != http.MethodPost || path != pushPath || json.Unmarshal([]byte(body), &call) != nil || call.Remove {
+		return rec
+	}
+	switch rec.Code {
+	case http.StatusOK:
+		delete(m.regLost, call.Key)
+		delete(m.regUnsaved, call.Key)
+	case http.StatusInternalServerError:
+		m.regUnsaved[call.Key] = true
+	default:
+		return rec
+	}
+	for _, p := range m.phones {
+		if p.dev.DeviceID == who.DeviceID && p.key != call.Key {
+			m.regLost[p.key] = true
+		}
+	}
+	if slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Device == who.DeviceID && r.Key == call.Key }) {
 		m.calls++
 		m.called[call.Key] = m.calls
 	}
@@ -2070,6 +2156,8 @@ func (m *sim) setRelay(mode string) {
 // crash saves nothing more: what their members changed since the loop last ran is gone,
 // as are their timers. A restart without the ledger comes after a crash.
 func (m *sim) restart(lost, crash bool) {
+	maps.Copy(m.regLost, m.regUnsaved) // a registration answered 500 may be gone with the registry's unsaved state
+	clear(m.regUnsaved)
 	if !m.cutting {
 		m.cutRow = 0
 	}
@@ -2250,6 +2338,7 @@ func (m *sim) reread(ledger string) {
 // and their access, and register again at their next start, each 1 to 15 steps later.
 func (m *sim) losePush() {
 	m.note("push.json is lost")
+	m.loseRegs()
 	delete(m.failing, "push.json")
 	os.RemoveAll(filepath.Join(m.d.stateDir, "push.json"))
 	m.restart(false, false)
@@ -3326,13 +3415,25 @@ func (m *sim) settle() {
 	}
 	m.setRelay("")
 	// Before any phone registers again, each that had a copy and whose person the app keeps
-	// none holds off within the hour.
+	// none holds off within the hour. So does each whose person's start page the app refuses,
+	// with no write to bring a build, once a build found that refusal before the hour: the
+	// grace and the mailbox's waits after it take less (rule 8). A slot at a name its node
+	// has since left holds what it holds, as does one whose phone the connector holds no
+	// registration of until it registers again. Then, while the app refuses no one, a refusal a
+	// direct fetch finds takes its person's slots off the same way (see quietRefusal).
+	m.fetchRefusal()
+	began := m.clock.now()
 	m.live(time.Hour)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && m.keepsNone(p) && !off {
+		switch kind, off := m.holdsOff(p); {
+		case p.gone >= 0 || !p.had || off:
+		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
+		case m.named(p) && !m.regGone(p) && m.refusalFound(p, began):
+			m.fail("an hour after failures stopped, with no write, the app has refused %s's person's start page since before the hour, as a build found, but its slot holds %q (off invariant)", p.dev.DeviceID, kind)
 		}
 	}
+	m.quietRefusal()
 	// Then the app keeps everyone a copy again. A build that found none waits for the app
 	// to change, so it is written once the phones open it.
 	m.pages.Lock()
@@ -3896,6 +3997,14 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
 		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
 	}
+}
+
+// regGone is whether the simulator's faults cost the connector p's registration (see
+// sim.regLost) and the connector holds none with its key now, which rule 8's off checks
+// excuse. A registration the connector drops on its own isn't in regLost, and one it holds
+// is owed its off, so neither is excused.
+func (m *sim) regGone(p *simPhone) bool {
+	return m.regLost[p.key] && !holdsKey(m.d.pilot.reg.All(), p.key)
 }
 
 // holdsKey is whether regs hold a registration with the key.
@@ -5897,6 +6006,31 @@ func TestMailboxSimulatorStartElsewhereRefused(t *testing.T) {
 	}
 }
 
+// A guest's phone holds their copy, made with a script too, and the app then refuses them
+// the start page. Only a direct fetch of the copy finds it, and no write follows: the off
+// goes within 40 minutes, the copies store's grace and the mailbox's waits after it (rule 8).
+func TestMailboxSimulatorARefusalADirectFetchFoundGoesOff(t *testing.T) {
+	m := startElsewhere(t)
+	m.startAt = "/"
+	g := m.guest()
+	m.send("coach", g.dev, http.MethodGet, "/app.js", "")
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !m.current(g) {
+		t.Fatalf("setup: the guest's slot doesn't hold their copy: %v", m.did)
+	}
+	m.refuseAs(g, "refuses")
+	rec := m.send("coach", g.dev, http.MethodGet, copyPath, "")
+	m.note("%s fetches its copy: %d", g.dev.DeviceID, rec.Code)
+	if rec.Code != http.StatusOK || !m.refusalFound(g, m.clock.now()) {
+		t.Fatalf("setup: the direct fetch answered %d, found the refusal %v: %v", rec.Code, m.refusalFound(g, m.clock.now()), m.did)
+	}
+	m.live(40 * time.Minute)
+	if kind, off := m.holdsOff(g); !off {
+		t.Errorf("the guest's slot holds %q 40 minutes after a direct fetch found the app refusing their start page, with no write since: %v", kind, m.did)
+	}
+}
+
 // The owner's phone that starts at /home and one that starts at / each took a copy in the
 // pace, and the app then 404s /home. Before any write, a third of the owner's phones
 // registers, so a copy without /home goes to it. The / phone's slot, held by the pace its
@@ -6236,21 +6370,24 @@ func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
 // from that backup, so the restored ledger says the slot holds the copy and the restored
 // copies store holds no refusal (the redesign doc's Accepted residuals). The restart's first
 // round builds every person's copy, since the start's poke, as the daemon's load pokes,
-// comes after every build the new start knows of, and the guest's off lands again within 40
-// minutes of that first refusing build. Each case takes its own road there:
+// comes after every build the new start knows of, and the guest's off lands again within 46
+// minutes of that first refusing build, rule 8's worst case, with no write or restart past
+// either grace: once a grace has passed with the copy standing, the copies store holds the
+// guest's job due (see copies.Store.RefusalDue) until a build ends the copy. Each case takes
+// its own road there:
 //   - a page changed: a write between the backup and the restore changed homePage, so the
 //     build makes a copy from the start page's last answer and homePage's new one. Its sum
 //     differs from the slot's, and the guest's own copy goes again over the landed off.
-//   - no page changed: clean restarts, not writes, bring the builds that find the refusal
-//     and end the copy before the restore, so homePage answers the build as it did the
-//     backup's. The build makes a copy from the same answers, its sum matches the slot's,
-//     and nothing goes, so the phone keeps the off.
+//   - no page changed: a clean restart, not a write, brings the build that finds the
+//     refusal before the restore, so homePage answers the build as it did the backup's.
+//     The build makes a copy from the same answers, its sum matches the slot's, and
+//     nothing goes, so the phone keeps the off.
 //   - only the start page: no other page is recorded, so within the grace no path answers
 //     and the build fails. The job's failure wait (5 minutes doubling to 30 at most) brings
 //     the first build past rule 8's 10 minutes.
 //
 // Where homePage answers, a build within the grace makes a copy and no failure wait
-// follows, so the scene's write past the grace brings the build that ends the copy.
+// follows, so the build that ends the copy comes at the job's pace once the grace has passed.
 func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -6288,13 +6425,7 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			m.refuseAs(g, "refuses")
 			person := m.personOf(g)
 			switch {
-			case tc.changed:
-				m.write("coach")
-				m.live(12 * time.Minute)
-				m.write("coach")
-			case tc.home:
-				m.restart(false, false)
-				m.live(12 * time.Minute)
+			case tc.home && !tc.changed:
 				m.restart(false, false)
 			default:
 				m.write("coach")
@@ -6351,20 +6482,14 @@ func TestMailboxSimulatorRestoreSendsTheRefusedCopyAgain(t *testing.T) {
 			if began.IsZero() {
 				t.Fatalf("setup: no build since the restore found the refusal: %v", m.did)
 			}
-			if tc.home {
-				for m.clock.now().Before(began.Add(12 * time.Minute)) {
-					m.live(time.Minute)
-				}
-				m.write("coach")
-			}
-			for m.clock.now().Before(began.Add(45 * time.Minute)) {
+			for m.clock.now().Before(began.Add(50 * time.Minute)) {
 				if _, off := m.holdsOff(g); off && len(m.landedFor(g, mailbox.KindOff, puts)) > 0 {
 					break
 				}
 				m.live(time.Minute)
 			}
-			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 40*time.Minute {
-				t.Errorf("the guest's off landed again %v, want within 40 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
+			if offs := m.landedFor(g, mailbox.KindOff, puts); len(offs) == 0 || offs[0].clock.Sub(began) > 46*time.Minute {
+				t.Errorf("the guest's off landed again %v, want within 46 minutes of the first refusing build after the restore at %v: %v", offs, began.Format("15:04:05"), m.did)
 			}
 			m.settle()
 		})
@@ -6807,6 +6932,13 @@ func TestMailboxSimulatorKeptRoomOutcome(t *testing.T) {
 		if got := keptRefusal([]simPut{c.kept}, removal); got != c.want {
 			t.Errorf("with %s kept write: %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// loseRegs marks every phone's registration lost (see sim.regLost).
+func (m *sim) loseRegs() {
+	for _, p := range m.phones {
+		m.regLost[p.key] = true
 	}
 }
 

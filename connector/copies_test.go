@@ -49,6 +49,7 @@ type copyApp struct {
 	refusedAt map[string]time.Time
 	unopened  map[string]bool
 	fails     string            // the user every path answers 500
+	startFail string            // the user whose start page answers 500
 	notesCSP  string            // when set, the Content-Security-Policy of every /notes/ page
 	hang      chan struct{}     // while set, every path waits for it to close
 	hangFor   string            // with hang, only this user's paths wait
@@ -71,7 +72,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang, after, csp, private, oversized := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private, a.oversized
+	refuses, fails, hang, after, csp, private, oversized, startFail := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private, a.oversized, a.startFail
 	if id, user := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"); a.now != nil && r.URL.Path == "/" && user != "" {
 		now, at := a.now(), a.refusedAt[id]
 		switch {
@@ -111,7 +112,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if fails != "" && r.Header.Get("Ovenlight-User") == fails {
+	if fails != "" && r.Header.Get("Ovenlight-User") == fails || r.URL.Path == "/" && startFail != "" && r.Header.Get("Ovenlight-User") == startFail {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

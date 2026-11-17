@@ -430,6 +430,16 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	if n := a.asked.Load(); n != 2 {
 		t.Errorf("asked %d times once the clock was set back", n)
 	}
+	// Nor, once the sweep has settled it, when the clock catches up to it.
+	c.add(Fresh)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	c.add(-time.Hour)
+	s.Keep(func(string) bool { return true })
+	c.add(time.Hour)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if n := a.asked.Load(); n != 4 {
+		t.Errorf("asked %d times once the clock caught up to a failure the sweep settled", n)
+	}
 }
 
 // An app that refuses this person its start page, and still does a while later, has no
@@ -543,6 +553,73 @@ func TestARefusalNotedAheadStillEnds(t *testing.T) {
 	}
 	if !errors.Is(err, ErrNoCopy) {
 		t.Errorf("refused for an hour since the clock was set right: err = %v", err)
+	}
+}
+
+// A refusal is due from the grace's end, a Fresh after the last copy or failure, until a
+// build finishes: whether it ends the copy, finds the start page answered again, keeps a
+// copy with the start page failing rather than refused, or fails. A start page answered
+// again within the grace ends it too. A clock set back during the grace holds it until the
+// clock catches up, or until a build settles the refusal and its grace passes from there.
+func TestARefusalIsDueUntilABuildAfterTheGrace(t *testing.T) {
+	type step struct {
+		answer string // what the app answers the build, if any: "pages", "refuses" its start page, "fails" its start page or is "down"
+		after  time.Duration
+		due    bool
+	}
+	grace := []step{{"", refusalGrace - time.Second, false}, {"", time.Second, true}}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+	}{
+		{"the copy ends", append(grace, step{"refuses", Fresh, false})},
+		{"answered again after the grace", append(grace, step{"pages", time.Hour, false})},
+		{"the start page fails after the grace", append(grace, step{"fails", time.Hour, false})},
+		{"the app is down after the grace", append(grace, step{"down", Fresh, false}, step{"", time.Hour, false})},
+		{"answered again within the grace", []step{{"pages", refusalGrace / 2, false}, {"", refusalGrace, false}}},
+		{"a copy made just before the grace's end", []step{{"refuses", refusalGrace - time.Second, false}, {"", Fresh - time.Second, false}, {"", time.Second, true}}},
+		{"a failure just before the grace's end", []step{{"down", refusalGrace - time.Second, false}, {"", Fresh - time.Second, false}, {"", time.Second, true}}},
+		{"a clock set back, until it catches up", []step{{"", refusalGrace / 2, false}, {"", -time.Hour, false}, {"", time.Hour + refusalGrace/2 - time.Second, false}, {"", time.Second, true}}},
+		{"a clock set back, then a build", []step{{"", refusalGrace / 2, false}, {"", -time.Hour, false}, {"refuses", time.Minute, false}, {"", refusalGrace - time.Second, false}, {"", time.Second, true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, c := storeIn(t)
+			var answer atomic.Value
+			answer.Store("pages")
+			a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+				switch start := r.URL.Path == "/"; {
+				case answer.Load() == "down":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case start && answer.Load() == "refuses":
+					w.WriteHeader(http.StatusForbidden)
+				case start && answer.Load() == "fails":
+					w.WriteHeader(http.StatusInternalServerError)
+				default:
+					w.Write([]byte("page " + r.URL.Path))
+				}
+			})
+			build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+			opens(t, s, "sam", "/", "text/html")
+			opens(t, s, "sam", "/app.js", "")
+			if _, err := build(); err != nil {
+				t.Fatal(err)
+			}
+			c.add(Fresh)
+			answer.Store("refuses")
+			if man, err := build(); err != nil || s.RefusalDue("sam") {
+				t.Fatalf("the refusal's first build: man = %+v, err = %v, due %v", man, err, s.RefusalDue("sam"))
+			}
+			for i, st := range tc.steps {
+				c.add(st.after)
+				if st.answer != "" {
+					answer.Store(st.answer)
+					build()
+				}
+				if got := s.RefusalDue("sam"); got != st.due {
+					t.Fatalf("step %d %+v: due %v, want %v", i, st, got, st.due)
+				}
+			}
+		})
 	}
 }
 

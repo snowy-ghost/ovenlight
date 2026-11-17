@@ -384,10 +384,39 @@ func (s *Store) Saved(userID string) *Manifest {
 	return nil
 }
 
+// RefusalDue is whether the member's copy waits on a build to end it: the app has refused
+// the start page they opened for refusalGrace, and since then no build has made a copy or
+// failed, so their copy stands, made within the grace, however few builds asked. The next
+// build asks the app, as none is fresh: it ends the copy, finds the start page answered
+// again, or fails, and from then the caller's own waits govern. A clock set back during
+// the grace or after it holds it until the clock is past the grace again, or, if the store
+// settles the member while the clock is behind the refusal (see settle), only until a
+// grace after that settle. Keep's sweep settles every member not mid-build, and the
+// member's own next request, build or read of their requests may settle them sooner. It
+// asks the app nothing, and makes no member.
+func (s *Store) RefusalDue(userID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return false
+	}
+	s.loadLocked()
+	m, now := s.members[userID], s.Now()
+	if m == nil || m.Manifest == nil || m.RefusedSince.IsZero() || !m.openedLately(now) {
+		return false
+	}
+	// Made is to the second, so the grace ends at the first whole second past it here: a
+	// copy made before then came from a build begun within it.
+	ends := m.RefusedSince.Add(refusalGrace - time.Nanosecond).Truncate(time.Second).Add(time.Second)
+	return !now.Before(ends) && m.Manifest.Made.Before(ends) && !m.failedAt.After(ends) && !fresh(m.Manifest.Made, now) && !fresh(m.failedAt, now)
+}
+
 // settle moves the times noted while the clock ran ahead back to now, so they age from
 // when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
 // out as new, in a new manifest since a handler may still be writing the old one. A failed
-// build's time stays, since fresh reads a time ahead as stale.
+// build's time does the same, so it isn't handed out as new either, nor left after the
+// grace of a refusal settled with it (see RefusalDue). That time isn't saved, so moving it
+// changes no file.
 func (m *member) settle(now time.Time) bool {
 	moved := false
 	back := func(t *time.Time) {
@@ -405,6 +434,9 @@ func (m *member) settle(now time.Time) bool {
 		stale := *m.Manifest
 		stale.Made, moved = now.Add(-Fresh).UTC().Truncate(time.Second), true
 		m.Manifest = &stale
+	}
+	if m.failedAt.After(now) {
+		m.failedAt = now.Add(-Fresh)
 	}
 	return moved
 }

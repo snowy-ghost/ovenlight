@@ -14000,6 +14000,188 @@ func TestMailboxARefusedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
 	refusedStartPageEnds(t, refusedStartPage{open: "/"}, "copy", "copy", "copy", "copy", "off", "off", "off")
 }
 
+// refusalScene is Sam's two phones holding Sam's copy, Sam having opened the start page and
+// any of paths, and then the app refusing Sam's start page. find has a build find the
+// refusal, the first to, and the phone away from the computer never asks for its copy.
+func refusalScene(t *testing.T, find func(*testing.T, *scene), paths ...string) (s *scene, away *phone) {
+	s = newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	near := s.phone("coach", samDev, "Sam", "a1", false)
+	away = s.phone("coach", kimDev, "Sam", "b2", false)
+	for _, path := range paths {
+		s.send("coach", samDev, http.MethodGet, path, "")
+	}
+	s.live(mailboxPace)
+	for _, p := range []*phone{near, away} {
+		if man := s.manifest(p); man.Kind != mailbox.KindCopy || !holdsStart(man) {
+			t.Fatalf("setup: a slot of Sam's holds %s with %d entries", man.Kind, len(man.Entries))
+		}
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	find(t, s)
+	return s, away
+}
+
+// fetchRefusal is the near phone's direct fetch of its copy finding the refusal.
+func fetchRefusal(t *testing.T, s *scene) {
+	if rec := getAs(s.d.nodes["coach"], samDev, copyPath); rec.Code == http.StatusNotFound {
+		t.Fatalf("setup: the first direct fetch after the refusal ended the copy: %s", rec.Body)
+	}
+}
+
+// A refusal reaches Sam's phone away from the computer as an off within 40 minutes of the
+// first build to find it, with no write, opening or refresh after that build (rule 8):
+// whether the near phone's direct fetch found it, and Sam used only the start page, so the
+// builds within the grace fail, or a script too, so they keep the start page's last answer
+// and make a copy; or the mailbox's own build after a write found it; or a restart within
+// the grace forgot the mailbox's waits, and its first round's build made a copy.
+func TestMailboxARefusalReachesTheOtherPhoneWithNoWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		find  func(*testing.T, *scene)
+	}{
+		{"start page alone, fetched", nil, fetchRefusal},
+		{"a script too, fetched", []string{"/app.js"}, fetchRefusal},
+		{"a script too, the mailbox's build", []string{"/app.js"}, func(t *testing.T, s *scene) {
+			before := s.builds("Sam")
+			s.write("coach")
+			s.live(2 * time.Minute)
+			if s.builds("Sam") == before {
+				t.Fatal("setup: no build of Sam's copy after the write")
+			}
+		}},
+		{"a script too, fetched, then a restart", []string{"/app.js"}, func(t *testing.T, s *scene) {
+			fetchRefusal(t, s)
+			s.clock.add(2 * time.Minute)
+			s.restartCopies("coach", false)
+			s.restart()
+			s.d.pilot.pokeMailbox() // as the start's config load does
+			before := s.builds("Sam")
+			s.tick(10 * time.Second)
+			if s.builds("Sam") == before {
+				t.Fatal("setup: the first round after the start built no copy of Sam's")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, away := refusalScene(t, tc.find, tc.paths...)
+			s.live(40 * time.Minute)
+			if man := s.manifest(away); man.Kind != mailbox.KindOff {
+				t.Errorf("40 minutes after a build found the app refusing Sam's start page, with no write since, Sam's away phone's slot still holds a %s, want an off", man.Kind)
+			}
+		})
+	}
+}
+
+// buildTimes runs the loop for d, a minute at a time, and returns how long after it began
+// each build of name's copy came.
+func buildTimes(s *scene, name string, d time.Duration) (at []time.Duration) {
+	start, n := s.clock.now(), s.builds(name)
+	for s.clock.now().Before(start.Add(d)) {
+		s.tick(time.Minute)
+		for ; n < s.builds(name); n++ {
+			at = append(at, s.clock.now().Sub(start))
+		}
+	}
+	return at
+}
+
+// A refusal's reason brings one build after the grace, whatever it finds, and the job's own
+// waits govern from then: the start page failing, not refused, while the script answers,
+// so the build keeps a copy and the app's refusal stands, or the app down, so the job's
+// failure waits alone bring the builds after it.
+func TestMailboxARefusalBringsOneBuildAfterTheGrace(t *testing.T) {
+	t.Run("the start page fails", func(t *testing.T) {
+		s, away := refusalScene(t, fetchRefusal, "/app.js")
+		s.live(9 * time.Minute)
+		a := s.apps["coach"]
+		a.mu.Lock()
+		a.refuses, a.startFail = "", "Sam"
+		a.mu.Unlock()
+		if at := buildTimes(s, "Sam", 2*time.Hour); len(at) != 1 {
+			t.Errorf("builds of Sam's copy in the 2 hours from just before the grace's end: %v, want one", at)
+		}
+		if man := s.manifest(away); man.Kind != mailbox.KindCopy {
+			t.Errorf("Sam's away slot holds a %s, want the copy the build after the grace kept", man.Kind)
+		}
+	})
+	t.Run("the app is down", func(t *testing.T) {
+		s, _ := refusalScene(t, fetchRefusal, "/app.js")
+		s.live(9 * time.Minute)
+		s.apps["coach"].down.Store(true)
+		at := buildTimes(s, "Sam", 2*time.Hour)
+		if len(at) == 0 {
+			t.Fatal("no build of Sam's copy after the grace")
+		}
+		for i := 1; i < len(at); i++ {
+			if wait := min(mailboxRetry<<(i-1), mailboxRetryMax); at[i]-at[i-1] < wait {
+				t.Errorf("builds of Sam's copy while the app is down, from just before the grace's end: %v, build %d %v after the one before, within its failure wait of %v", at, i+1, at[i]-at[i-1], wait)
+			}
+		}
+	})
+}
+
+// A refusal found by the near phone's direct fetch, Sam having used only the start page so
+// that build failed, still goes off once the computer's clock is set back 5 minutes into
+// the grace, past that failure: the copies sweep, every reconcileEvery, settles the
+// refusal and the failure together, and the grace runs again from there. The off is the
+// only manifest PUT from the set-back, and it lands within a sweep, the grace and a tick.
+func TestMailboxARefusalSetBackPastItsFailedBuildStillGoesOff(t *testing.T) {
+	const grace = 10 * time.Minute // the copies store's refusal grace
+	for _, tc := range []struct {
+		name        string
+		back, first time.Duration // the set-back, and the first sweep after it
+	}{
+		{"just past what the failure held, swept at once", 15*time.Minute + 18*time.Second, 0},
+		{"an hour, swept a reconcile on", time.Hour, reconcileEvery},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, away := refusalScene(t, fetchRefusal)
+			s.live(5 * time.Minute)
+			s.relay.mu.Lock()
+			from := len(s.relay.requests)
+			s.relay.mu.Unlock()
+			s.clock.step(-tc.back)
+			bound := reconcileEvery + grace + time.Minute // the sweep, the grace from it, and the scene's tick
+			off := time.Duration(-1)
+			for el := time.Duration(0); el <= bound && off < 0; el += time.Minute {
+				s.clock.add(min(el, time.Minute))
+				if el >= tc.first && (el-tc.first)%reconcileEvery == 0 {
+					s.d.sweepCopies()
+				}
+				s.tick(0)
+				if s.manifest(away).Kind == mailbox.KindOff {
+					off = el
+				}
+			}
+			switch {
+			case off < 0:
+				t.Fatalf("set back %v 5 minutes into the grace, swept %v on: Sam's away slot holds a %s %v after the set-back, want an off", tc.back, tc.first, s.manifest(away).Kind, bound)
+			case off < tc.first+grace:
+				t.Fatalf("set back %v 5 minutes into the grace, swept %v on: the off went %v after the set-back, within the grace from the sweep", tc.back, tc.first, off)
+			}
+			var slots []string
+			for _, p := range s.phones {
+				slots = append(slots, slotOf(t, p.device))
+				if man := s.manifest(p); man.Kind != mailbox.KindOff {
+					t.Errorf("a slot of Sam's holds a %s, want an off", man.Kind)
+				}
+			}
+			if puts := s.manifestPuts(from); !slices.Equal(slices.Sorted(slices.Values(puts)), slices.Sorted(slices.Values(slots))) {
+				t.Errorf("manifests PUT from the set-back: %v, want the off to each of Sam's slots %v alone", puts, slots)
+			}
+		})
+	}
+}
+
 // The release lead's case: a move, then the refusal, and Sam never opens the app. Sam has
 // no copy until opening it again, so the slot goes off at the first round after the move
 // and stays off.
