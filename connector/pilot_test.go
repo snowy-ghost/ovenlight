@@ -761,6 +761,22 @@ func TestPushRegistration(t *testing.T) {
 	}
 }
 
+// An unchanged registration is written again once a day has passed since it was saved, so
+// its date is never more than a day before the phone last registered.
+func TestPushRegistrationWrittenAgainADayOn(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	clock.add(24 * time.Hour)
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again a day on: %d %s", rec.Code, rec.Body)
+	}
+	if got := d.pilot.reg.All(); len(got) != 1 || !got[0].Updated.Equal(wireT0.Add(24*time.Hour)) {
+		t.Fatalf("an unchanged registration a day old wasn't written again: %+v", got)
+	}
+}
+
 // fcmToken is an FCM registration token as Firebase makes them, mixed case.
 const fcmToken = "eXaMpLe_Token:APA91bH-x.y" + "ZZ_yy-0123456789abcdefABCDEF"
 
