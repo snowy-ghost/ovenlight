@@ -989,12 +989,13 @@ func (m *sim) fetchRefusal() {
 
 // quietRefusal shows rule 8 on a mailbox that has settled, as the run's own refusals rarely
 // last to settle on a phone holding its copy. While the app refuses no one, it refuses the
-// start page of the first guest whose phone at the node's name holds their current copy,
-// and that phone fetches its copy directly. With no write since, each of the person's
-// phones that had a copy holds off within rule 8's worst case of 46 minutes and a round.
+// start page of the first guest whose phone at the node's name holds their current copy
+// and is registered with the connector, and that phone fetches its copy directly. With no
+// write since, each of the person's registered phones that had a copy holds off within rule
+// 8's worst case of 46 minutes and a round.
 func (m *sim) quietRefusal() {
 	i := slices.IndexFunc(m.phones, func(p *simPhone) bool {
-		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
+		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && holdsKey(m.d.pilot.reg.All(), p.key) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
 	})
 	if m.refused != "" || i < 0 {
 		return
@@ -1005,7 +1006,7 @@ func (m *sim) quietRefusal() {
 	began := m.clock.now()
 	m.live(47 * time.Minute)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && m.refusalFound(p, began) {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && holdsKey(m.d.pilot.reg.All(), p.key) && m.refusalFound(p, began) {
 			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
 		}
 	}
@@ -3351,7 +3352,8 @@ func (m *sim) settle() {
 	// none holds off within the hour. So does each whose person's start page the app refuses,
 	// with no write to bring a build, once a build found that refusal before the hour: the
 	// grace and the mailbox's waits after it take less (rule 8). A slot at a name its node
-	// has since left holds what it holds. Then, while the app refuses no one, a refusal a
+	// has since left holds what it holds, as does one whose phone the connector holds no
+	// registration of until it registers again. Then, while the app refuses no one, a refusal a
 	// direct fetch finds takes its person's slots off the same way (see quietRefusal).
 	m.fetchRefusal()
 	began := m.clock.now()
@@ -3361,7 +3363,7 @@ func (m *sim) settle() {
 		case p.gone >= 0 || !p.had || off:
 		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
-		case m.named(p) && m.refusalFound(p, began):
+		case m.named(p) && holdsKey(m.d.pilot.reg.All(), p.key) && m.refusalFound(p, began):
 			m.fail("an hour after failures stopped, with no write, the app has refused %s's person's start page since before the hour, as a build found, but its slot holds %q (off invariant)", p.dev.DeviceID, kind)
 		}
 	}
