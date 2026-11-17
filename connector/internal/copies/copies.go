@@ -389,9 +389,11 @@ func (s *Store) Saved(userID string) *Manifest {
 // failed, so their copy stands, made within the grace, however few builds asked. The next
 // build asks the app, as none is fresh: it ends the copy, finds the start page answered
 // again, or fails, and from then the caller's own waits govern. A clock set back during
-// the grace holds it until the clock catches up, or a grace after Keep or the member's
-// next build settles the refusal (see settle) if that's sooner. It asks the app nothing,
-// and makes no member.
+// the grace or after it holds it until the clock is past the grace again, or, if the store
+// settles the member while the clock is behind the refusal (see settle), only until a
+// grace after that settle. Keep's sweep settles every member, and the member's own next
+// request, build or read of their requests may settle them sooner. It asks the app
+// nothing, and makes no member.
 func (s *Store) RefusalDue(userID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
