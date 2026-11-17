@@ -202,7 +202,7 @@ type sim struct {
 	// tailnet is the devices the tailnet holds, which the app node's map lists (see netmap),
 	// under tmu: a phone's joins as it first registers, and leaves at its person's removal,
 	// at lose and at unmap. The map leaves out blink's devices on the next sweep's read
-	// alone (see glitch), and hidden's until a time (see gap).
+	// alone (see glitch), and hidden's until a time, in real time (see gap).
 	tailnet map[string]bool
 	blink   map[string]bool
 	hidden  map[string]time.Time
@@ -240,7 +240,7 @@ type sim struct {
 	seen   int                    // relay requests checked
 	copies map[string][]time.Time // the copies each device took since the last restart
 	wakes  map[string][]time.Time // the wakes each token took since the last restart
-	held   map[string]time.Time   // each signed invite's starter names the relay held, until their hold
+	held   map[string]time.Time   // each signed invite's starter names the relay held, until their hold, in the relay's time
 	// deniedHad is the denied slots a copy went to since the ledger started over, from a
 	// registration the connector held unsaved.
 	deniedHad map[string]bool
@@ -1016,6 +1016,15 @@ func (m *sim) fail(format string, args ...any) {
 // relayNow is the relay's clock.
 func (m *sim) relayNow() time.Time { return m.clock.now().Add(m.back + m.skew) }
 
+// realNow is real time, the computer's clock plus how far it was set back. The world's
+// deadlines run on it, as the connector's waits run on its boot clock, so a clock set back
+// or ahead neither stretches nor cuts them (seed 7002858): a gap's end (see gap) and the
+// wait after a busy or stale answer (see waiting). A relay's window runs on relayNow.
+func (m *sim) realNow() time.Time { return m.clock.now().Add(m.back) }
+
+// waiting is whether the connector still waits out mailboxRetry after w's answer.
+func (m *sim) waiting(w simPut) bool { return m.realNow().Sub(w.clock.Add(w.back)) < mailboxRetry }
+
 // connectorReading is the connector's reading of the relay's clock now: the last Date
 // moved on by the boot clock since (relayNowLocked, as fakeRelay.dated models it), which a
 // relay clock that drifted since leaves off the relay's, and zero before any answer since
@@ -1764,16 +1773,16 @@ func (m *sim) glitch() {
 }
 
 // gap has a policy edit keep every guest's device out of the app node's map, and so from
-// the app, for 10 to 50 minutes: each takes an off once two reads lacked it, and its copy
-// again once a read holds it.
+// the app, for 10 to 50 minutes of real time: each takes an off once two reads lacked it,
+// and its copy again once a read holds it.
 func (m *sim) gap() {
-	until := m.clock.now().Add(time.Duration(10+m.crng.IntN(41)) * time.Minute)
+	until := m.realNow().Add(time.Duration(10+m.crng.IntN(41)) * time.Minute)
 	m.tmu.Lock()
 	defer m.tmu.Unlock()
 	if len(m.hidden) > 0 {
 		return
 	}
-	m.note("a policy edit keeps every guest from the app until %s", until.Format("15:04"))
+	m.note("a policy edit keeps every guest from the app until %s", until.Add(-m.back).Format("15:04"))
 	for _, q := range m.phones {
 		if q.person != "" && q.gone < 0 && !m.unmapped[q.dev.DeviceID] {
 			m.hidden[q.dev.DeviceID] = until
@@ -1800,12 +1809,12 @@ func (m *sim) guestPhone() *simPhone {
 func (m *sim) isUnmapped(p *simPhone) bool {
 	m.tmu.Lock()
 	defer m.tmu.Unlock()
-	return m.unmapped[p.dev.DeviceID] || m.clock.now().Before(m.hidden[p.dev.DeviceID])
+	return m.unmapped[p.dev.DeviceID] || m.realNow().Before(m.hidden[p.dev.DeviceID])
 }
 
 // mapped is whether the app node's map holds dev now, under tmu.
 func (m *sim) mapped(dev string) bool {
-	return m.tailnet[dev] && !m.blink[dev] && !m.clock.now().Before(m.hidden[dev])
+	return m.tailnet[dev] && !m.blink[dev] && !m.realNow().Before(m.hidden[dev])
 }
 
 // lacking is whether the last sweep's read of the app node's map lacked p's device.
@@ -1830,7 +1839,7 @@ func (m *sim) absentAt(p *simPhone, at int) (by, absent bool) {
 // deleted has its phones lose the app once it is absent (see simPhone.cut). A gap's devices
 // come back as their gap ends, and blink's after one read.
 func (m *sim) mapRead() {
-	now, boot, from := m.clock.now(), time.Time{}.Add(m.clock.sinceBoot()), m.requests()
+	now, boot, from := m.realNow(), time.Time{}.Add(m.clock.sinceBoot()), m.requests()
 	for _, p := range m.phones {
 		dev := p.dev.DeviceID
 		first, seen := m.lack[dev]
@@ -1887,7 +1896,7 @@ func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
 // send is scene.send, but a device unmap deleted or a gap keeps out reaches no app.
 func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	m.tmu.Lock()
-	cut := m.unmapped[who.DeviceID] || m.clock.now().Before(m.hidden[who.DeviceID])
+	cut := m.unmapped[who.DeviceID] || m.realNow().Before(m.hidden[who.DeviceID])
 	m.tmu.Unlock()
 	if cut {
 		rec := httptest.NewRecorder()
@@ -2704,7 +2713,7 @@ func (m *sim) scan() {
 	}
 	m.d.sh.mu.Unlock()
 	for key, hold := range m.held {
-		if m.starters[key] != nil && m.clock.now().Before(hold) && m.relay.object(key) == nil {
+		if m.starters[key] != nil && m.relayNow().Before(hold) && m.relay.object(key) == nil {
 			m.fail("the relay dropped starter %s within its hold", key)
 		}
 	}
@@ -2754,7 +2763,7 @@ func (m *sim) answered(from int) {
 		}
 		retrying := func(kind string) bool {
 			return slices.ContainsFunc(m.puts, func(w simPut) bool {
-				return w.kind == kind && m.clock.now().Sub(w.clock) < mailboxRetry && (w.mode == "busy" && w.slot == slotOf(m.t, p.device) || w.stale && w.slot == slotName(p.device))
+				return w.kind == kind && m.waiting(w) && (w.mode == "busy" && w.slot == slotOf(m.t, p.device) || w.stale && w.slot == slotName(p.device))
 			})
 		}
 		by, _ := m.absentAt(p, from)
@@ -2763,8 +2772,8 @@ func (m *sim) answered(from int) {
 			m.fail("after a round the relay answered, two sweeps' maps lacked %s, but its slot holds %q (map)", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && p.had && !m.offLate(p, from) && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			revokes := w.kind == mailbox.KindRemoved || p.cut && w.kind == mailbox.KindOff
-			return w.mode == "busy" && revokes && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
-				w.stale && revokes && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && revokes && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
+				w.stale && revokes && w.slot == slotName(p.device) && m.waiting(w)
 		}):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		// A phone moved to another person after the ledger was lost gets no off, and keeps the
@@ -2772,13 +2781,13 @@ func (m *sim) answered(from int) {
 		// damaged mailbox.json), so only a phone whose slot held a copy since the ledger started
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
-				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
+				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.waiting(w)
 		}):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
 		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
-				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
+				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.waiting(w)
 		}):
 			if kind, off := m.holdsOff(p); !off {
 				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
@@ -3001,7 +3010,7 @@ func (m *sim) checkHeld(from int) {
 		m.read(p)
 		h, slot := m.heldOf(p), slotOf(m.t, p.device)
 		if h.old || slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.waiting(w)
 		}) {
 			continue
 		}
@@ -3176,6 +3185,27 @@ func (m *sim) noteGap(saved mailbox.Record) {
 	}
 }
 
+// outlived names what still keeps p from the app, or its slot's revocation waiting, as
+// settle registers it, an hour of real time after failures stopped, "" for none: a gap,
+// or a busy answer's retry wait, whose deadline should have passed by then, or an unmap,
+// which two sweeps' maps should have found by then, so p lost the app.
+func (m *sim) outlived(p *simPhone) string {
+	m.tmu.Lock()
+	unmapped, until := m.unmapped[p.dev.DeviceID], m.hidden[p.dev.DeviceID]
+	m.tmu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch slot := slotOf(m.t, p.device); {
+	case unmapped:
+		return "an unmap"
+	case m.realNow().Before(until):
+		return "a gap (" + until.Add(-m.back).Format("15:04") + " on the computer's clock)"
+	case slices.ContainsFunc(m.puts, func(w simPut) bool { return w.mode == "busy" && w.slot == slot && m.waiting(w) }):
+		return "a busy answer's retry wait"
+	}
+	return ""
+}
+
 // copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
 const copyMaxAge = 30 * 24 * time.Hour
 
@@ -3211,6 +3241,9 @@ func (m *sim) settle() {
 	live := 0
 	for _, p := range m.phones {
 		if p.gone < 0 && m.named(p) {
+			if why := m.outlived(p); why != "" {
+				m.fail("settle registers %s, but %s outlived settle's hour", p.dev.DeviceID, why)
+			}
 			m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 			m.opens(p)
 			live++
@@ -5637,7 +5670,7 @@ func TestMailboxSimulatorOffInDoubtGoesAgainUnregistered(t *testing.T) {
 	m.setRelay("lose")
 	puts := len(m.puts)
 	m.tmu.Lock()
-	m.hidden[g.dev.DeviceID] = m.clock.now().Add(20 * time.Minute)
+	m.hidden[g.dev.DeviceID] = m.realNow().Add(20 * time.Minute)
 	m.tmu.Unlock()
 	m.live(25 * time.Minute)
 	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.who == g.dev.DeviceID && w.kind == mailbox.KindOff }) {
@@ -5691,7 +5724,7 @@ func TestMailboxSimulatorOffNeverSentTakesItsMarkBack(t *testing.T) {
 	m.relay.mu.Unlock()
 	puts := len(m.puts)
 	m.tmu.Lock()
-	m.hidden[g.dev.DeviceID] = m.clock.now().Add(20 * time.Minute)
+	m.hidden[g.dev.DeviceID] = m.realNow().Add(20 * time.Minute)
 	m.hidden[h.dev.DeviceID] = m.hidden[g.dev.DeviceID]
 	m.tmu.Unlock()
 	for end := m.clock.now().Add(20 * time.Minute); !down && m.clock.now().Before(end); {
@@ -5760,6 +5793,69 @@ func TestMailboxSimulatorGapOnlyOverAnUnsavedMark(t *testing.T) {
 				t.Errorf("the slot is excused %v, want %v: %v", m.gaps[key], unsaved, m.did)
 			}
 		})
+	}
+}
+
+// A gap lasts its minutes of real time, so a clock set back hours while one keeps a guest's
+// device from the app doesn't stretch it past settle's hour (seed 7002858): the guest's
+// phone, which took an off in the gap, registers again and takes its copy back.
+func TestMailboxSimulatorGapEndsInRealTimeWhenTheClockIsSetBack(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds no copy: %v", m.did)
+	}
+	m.gap()
+	for range 50 {
+		if _, off := m.holdsOff(g); off || !m.isUnmapped(g) {
+			break
+		}
+		m.live(time.Minute)
+	}
+	if _, off := m.holdsOff(g); !off || !m.isUnmapped(g) {
+		t.Fatalf("setup: the gap ended before the guest's slot took an off: %v", m.did)
+	}
+	m.stepBack(8 * time.Hour)
+	m.settle()
+}
+
+// settle's guard names a gap, a busy answer's retry wait or an unmap that still holds a
+// phone it registers.
+func TestMailboxSimulatorSettleNamesWhatOutlivedItsHour(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	g := m.guest()
+	m.live(2 * time.Minute)
+	if why := m.outlived(g); why != "" {
+		t.Fatalf("setup: %s holds the guest's phone: %v", why, m.did)
+	}
+	m.tmu.Lock()
+	m.hidden[g.dev.DeviceID] = m.realNow().Add(3 * time.Hour)
+	m.tmu.Unlock()
+	if why := m.outlived(g); !strings.HasPrefix(why, "a gap") {
+		t.Errorf("a gap three hours from its end: %q", why)
+	}
+	m.tmu.Lock()
+	delete(m.hidden, g.dev.DeviceID)
+	m.tmu.Unlock()
+	m.mu.Lock()
+	m.puts = append(m.puts, simPut{clock: m.clock.now(), back: m.back, mode: "busy", kind: mailbox.KindOff, slot: slotOf(m.t, g.device)})
+	m.mu.Unlock()
+	if why := m.outlived(g); why != "a busy answer's retry wait" {
+		t.Errorf("an off answered busy now: %q", why)
+	}
+	m.tmu.Lock()
+	m.unmapped[g.dev.DeviceID] = true
+	m.tmu.Unlock()
+	if why := m.outlived(g); why != "an unmap" {
+		t.Errorf("an unmap: %q", why)
 	}
 }
 
