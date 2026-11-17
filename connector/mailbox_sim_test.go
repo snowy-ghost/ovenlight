@@ -257,8 +257,8 @@ type sim struct {
 	// drew: push.json lost or restored (see loseRegs), an answer of 500 before a restart, or
 	// another key registered from the same device, whose registration takes its place. A key
 	// leaves it when it registers with a 200 (see send). regUnsaved is the keys answered 500
-	// since the connector's last start. Rule 8's off checks excuse a phone by regLost, not by
-	// the connector's registry, so a registration the connector drops on its own fails them.
+	// since the connector's last start. Rule 8's off checks excuse a phone by regLost (see
+	// regGone).
 	regLost, regUnsaved map[string]bool
 	// starters is each signed invite's starter, by its name on the relay, so put tells the
 	// empty one that holds the name, which goes as a revocation does.
@@ -1002,7 +1002,7 @@ func (m *sim) fetchRefusal() {
 // 8's worst case of 46 minutes and a round.
 func (m *sim) quietRefusal() {
 	i := slices.IndexFunc(m.phones, func(p *simPhone) bool {
-		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.regLost[p.key] && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
+		return p.person != "" && p.gone < 0 && p.start == "/" && m.named(p) && !m.regGone(p) && !m.isUnmapped(p) && !m.keptOut(p) && !m.rootless(m.personOf(p)) && m.current(p)
 	})
 	if m.refused != "" || i < 0 {
 		return
@@ -1013,7 +1013,7 @@ func (m *sim) quietRefusal() {
 	began := m.clock.now()
 	m.live(47 * time.Minute)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regLost[p.key] && m.refusalFound(p, began) {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p) && m.refusalFound(p, began) {
 			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
 		}
 	}
@@ -3390,7 +3390,7 @@ func (m *sim) settle() {
 		case p.gone >= 0 || !p.had || off:
 		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
-		case m.named(p) && !m.regLost[p.key] && m.refusalFound(p, began):
+		case m.named(p) && !m.regGone(p) && m.refusalFound(p, began):
 			m.fail("an hour after failures stopped, with no write, the app has refused %s's person's start page since before the hour, as a build found, but its slot holds %q (off invariant)", p.dev.DeviceID, kind)
 		}
 	}
@@ -3958,6 +3958,14 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
 		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
 	}
+}
+
+// regGone is whether the simulator's faults cost the connector p's registration (see
+// sim.regLost) and the connector holds none with its key now, which rule 8's off checks
+// excuse. A registration the connector drops on its own isn't in regLost, and one it holds
+// is owed its off, so neither is excused.
+func (m *sim) regGone(p *simPhone) bool {
+	return m.regLost[p.key] && !holdsKey(m.d.pilot.reg.All(), p.key)
 }
 
 // holdsKey is whether regs hold a registration with the key.
