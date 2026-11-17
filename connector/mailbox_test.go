@@ -15096,9 +15096,10 @@ func TestMailboxARemovalAfterTwoJumpsFromOneMarkNeverTakesACopysSeq(t *testing.T
 }
 
 // The same, with the computer's clock set back an hour. As at a real start, nothing is
-// heard yet, so the renewal ask goes at once and its answer dates the relay's clock before
-// the first round plans (see askRenewal): that round plans in the relay's pace and sends
-// its copies.
+// heard yet, so the renewal ask goes at once (see askRenewal), and when its answer comes
+// before the first round plans, it dates the relay's clock, so that round plans in the
+// relay's pace and sends its copies. Should it come after, the round plans on the
+// computer's clock and leaves its copies to the next.
 func TestMailboxARemovalAfterTwoJumpsAnHourBackNeverTakesACopysSeq(t *testing.T) {
 	removalAfterTwoJumps(t, time.Hour, true)
 }
