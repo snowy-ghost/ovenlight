@@ -5158,11 +5158,11 @@ func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
 // unsavedOwnerRemoved is seed 7004181's road to an owner's phone registering again after its
 // removal. The owner writes and the phone registers while push.json can't be saved, so the
 // connector answers 500 and holds the registration in memory alone, and the phone's copy
-// lands. A crash
-// loses the registration, and the next round's removal lands at the slot while the phone
-// is still denied. push.json saves again, an hour passes, the computer's clock is set back
-// by back, and the phone registers again with its key, followed from then on. It returns
-// the simulator, the phone and how many puts went before it registered again.
+// lands. A crash loses the registration, and the next round's removal lands at the slot
+// while the phone is still denied. push.json saves again, an hour passes, the computer's
+// clock is set back by back, and the phone registers again with its key, followed from
+// then on. It returns the simulator, the phone and how many puts went before it registered
+// again.
 func unsavedOwnerRemoved(t *testing.T, back time.Duration) (*sim, *simPhone, int) {
 	m := newSim(t, 1)
 	m.skew = 0
