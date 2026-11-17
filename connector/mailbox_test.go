@@ -5372,6 +5372,210 @@ func TestMailboxOwnerRowBackAfterAStop(t *testing.T) {
 	}
 }
 
+// ownerPhone registers the owner's phone and lets its copy land.
+func (s *scene) ownerPhone() *phone {
+	s.t.Helper()
+	p := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	if got := s.manifest(p).Kind; got != mailbox.KindCopy {
+		s.t.Fatalf("setup: the owner's phone's slot holds %q", got)
+	}
+	return p
+}
+
+// lostOwner is the owner's phone with its copy, forgotten by a sweep as one deleted from
+// the tailnet is, and sent its removal. It returns the phone, its registration and
+// push.json as saved before the sweep.
+func (s *scene) lostOwner() (*phone, push.Registration, []byte) {
+	s.t.Helper()
+	p := s.ownerPhone()
+	reg := s.d.pilot.reg.All()[0]
+	saved, err := os.ReadFile(filepath.Join(s.d.stateDir, "push.json"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.d.sweepPush(func(push.Registration) bool { return false })
+	s.round(time.Minute)
+	if got := s.manifest(p).Kind; got != mailbox.KindRemoved {
+		s.t.Fatalf("setup: the forgotten phone's slot holds %q", got)
+	}
+	return p, reg, saved
+}
+
+// call is the owner's phone registering as Ovenlight does each time it comes to the front.
+func (s *scene) call(p *phone) *httptest.ResponseRecorder {
+	return s.send(p.app, ownerID, http.MethodPost, pushPath, p.device.body(true))
+}
+
+// lifts checks that the owner's phone's slot is off its removal within the hour, and
+// holds its copy.
+func (s *scene) lifts(p *phone) {
+	s.t.Helper()
+	s.live(time.Hour)
+	if got := s.manifest(p).Kind; got != mailbox.KindCopy {
+		s.t.Errorf("the owner's phone, which registered since its removal, has a slot holding %q", got)
+	}
+}
+
+// staysRemoved checks that the owner's phone's slot keeps its removal for the hour, with
+// nothing sent to it and no wake.
+func (s *scene) staysRemoved(p *phone, why string) {
+	s.t.Helper()
+	slot, from := slotOf(s.t, p.device), s.requests()
+	puts := s.putsTo(slot)
+	s.live(time.Hour)
+	if got, wakes := s.manifest(p).Kind, s.wakesOf(p, from); got != mailbox.KindRemoved || s.putsTo(slot) != puts || len(wakes) > 0 {
+		s.t.Errorf("%s, the owner's phone's slot holds %q after %d puts and %d wakes: it must keep its removal until the phone registers again", why, got, s.putsTo(slot)-puts, len(wakes))
+	}
+}
+
+// An owner's phone sent its removal, which registers again after the computer's clock
+// was set back, so its registration is dated before the removal, takes its copy at the
+// next round: the call lifts the removal, whatever the clocks say.
+func TestMailboxARemovedOwnerPhoneCallingAfterAClockSetBackTakesItsCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, _, _ := s.lostOwner()
+	s.clock.step(-5 * time.Hour)
+	if rec := s.call(p); rec.Code != http.StatusOK {
+		t.Fatalf("registering: %d", rec.Code)
+	}
+	s.lifts(p)
+}
+
+// An owner's phone that registers again while the round sending its removal is under
+// way, after that round counted the calls, keeps its call past the removal's landing:
+// the next round lifts it.
+func TestMailboxARemovedOwnerPhoneCallingDuringItsRemovalTakesItsCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p := s.ownerPhone()
+	slot := slotOf(t, p.device)
+	var called atomic.Bool
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == slot && called.CompareAndSwap(false, true) {
+			if rec := s.call(p); rec.Code != http.StatusOK {
+				t.Errorf("registering: %d", rec.Code)
+			}
+		}
+	}
+	s.relay.mu.Unlock()
+	s.d.sweepPush(func(push.Registration) bool { return false })
+	s.round(time.Minute)
+	if got := s.manifest(p).Kind; !called.Load() || got != mailbox.KindRemoved {
+		t.Fatalf("setup: the forgotten phone's slot holds %q, the phone registered during the round: %v", got, called.Load())
+	}
+	s.lifts(p)
+}
+
+// An owner's phone whose call began before a round and was recorded after it, while that
+// round sent its removal, takes its copy at the next round: the call is counted once the
+// registry holds its registration, so the round that read the registry without it never
+// counted it.
+func TestMailboxARemovedOwnerPhoneWhoseCallSpansItsRemovalTakesItsCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p := s.ownerPhone()
+	s.d.sweepPush(func(push.Registration) bool { return false })
+	pl, now := s.d.pilot, s.d.pilot.now
+	var during atomic.Bool
+	during.Store(true)
+	// The call dates its registration before recording it: the round runs then.
+	pl.now = func() time.Time {
+		if during.CompareAndSwap(true, false) {
+			s.round(time.Minute)
+		}
+		return now()
+	}
+	rec := s.call(p)
+	pl.now = now
+	if got := s.manifest(p).Kind; rec.Code != http.StatusOK || during.Load() || got != mailbox.KindRemoved {
+		t.Fatalf("setup: registering %d, the forgotten phone's slot holds %q", rec.Code, got)
+	}
+	s.lifts(p)
+}
+
+// An owner's phone that registered before the round that sent its removal, and was
+// forgotten after, keeps its removal when its registration reaches the app again with no
+// call: here set straight into the registry, as a crash's push.json brings it back but
+// for the start's own forgetting of every call.
+func TestMailboxAnOwnerPhoneThatCalledBeforeItsRemovalStaysRemoved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, reg, _ := s.lostOwner()
+	if err := s.d.pilot.reg.Set(reg); err != nil {
+		t.Fatal(err)
+	}
+	s.staysRemoved(p, "with its registration back and no call since its removal")
+}
+
+// An owner's phone that registers again after its removal, but before a restart that
+// comes ahead of any round, keeps its removal until it registers again since the start.
+func TestMailboxARemovedOwnerPhoneThatCalledBeforeARestartStaysRemoved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, _, _ := s.lostOwner()
+	if rec := s.call(p); rec.Code != http.StatusOK {
+		t.Fatalf("registering: %d", rec.Code)
+	}
+	s.restart()
+	s.staysRemoved(p, "after a restart with no call since")
+	if rec := s.call(p); rec.Code != http.StatusOK {
+		t.Fatalf("registering: %d", rec.Code)
+	}
+	s.lifts(p)
+}
+
+// An owner's phone that registers again after its removal while push.json can't be saved,
+// answered 500, takes its copy: the registration is made all the same in memory.
+func TestMailboxARemovedOwnerPhoneWhoseCallIsUnsavedTakesItsCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, _, _ := s.lostOwner()
+	t.Cleanup(s.unsavable("push.json"))
+	if rec := s.call(p); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("registering with push.json unsavable: %d", rec.Code)
+	}
+	s.lifts(p)
+}
+
+// An owner's phone whose registration came back with a push.json a crash didn't save
+// since its forgetting keeps its removal, and takes its copy at its next call, though the
+// registration is unchanged and not written again.
+func TestMailboxARemovedOwnerPhoneCallingUnchangedTakesItsCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, reg, saved := s.lostOwner()
+	path := filepath.Join(s.d.stateDir, "push.json")
+	if err := os.WriteFile(path, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	back, err := push.OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.reg = back
+	s.restart()
+	s.staysRemoved(p, "with its registration back from push.json")
+	if rec := s.call(p); rec.Code != http.StatusOK {
+		t.Fatalf("registering: %d", rec.Code)
+	}
+	if regs := s.d.pilot.reg.All(); len(regs) != 1 || !regs[0].Updated.Equal(reg.Updated) {
+		t.Fatalf("setup: the unchanged registration was written again: %+v", regs)
+	}
+	s.lifts(p)
+}
+
+// An owner's phone that removes the app after its removal, then whose registration
+// reaches the app again with no call (as in
+// TestMailboxAnOwnerPhoneThatCalledBeforeItsRemovalStaysRemoved), keeps its removal: a
+// removal call is no registration.
+func TestMailboxARemovedOwnerPhoneRemovingTheAppStaysRemoved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	p, reg, _ := s.lostOwner()
+	if rec := s.send(p.app, ownerID, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, p.key)); rec.Code != http.StatusOK {
+		t.Fatalf("removing: %d", rec.Code)
+	}
+	if err := s.d.pilot.reg.Set(reg); err != nil {
+		t.Fatal(err)
+	}
+	s.staysRemoved(p, "after a removal call and its registration back")
+}
+
 // A removal's revocation goes before any build, so a slow app, even one the removal's own
 // poke has rebuild, can't hold it back.
 func TestMailboxRevocationBeforeBuilds(t *testing.T) {
@@ -8890,6 +9094,104 @@ func TestSyncForgetsAnOwnerPhoneWithoutTheSleepAlert(t *testing.T) {
 			if want := map[bool]int{false: 0, true: 2}[tc.kept]; registered() != want {
 				t.Fatalf("a phone without the sleep alert: %d registrations left, want %d", registered(), want)
 			}
+		})
+	}
+}
+
+// A lost owner's phone deleted from the tailnet, whose forgetting push.json couldn't save,
+// keeps its removal after a restart brings its registration back from push.json: no off,
+// copy or wake goes to it, whatever the computer's clock did between the registration's
+// write and the removal's round. The restart's first sync only notes the phone missing,
+// and the mailbox's first round follows it.
+func TestMailboxAForgottenOwnerPhoneStaysRemovedPastARestart(t *testing.T) {
+	lostDev := Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel", DeviceName: "alex-pixel"}
+	for _, tc := range []struct {
+		name        string
+		ahead, back time.Duration // the clock ahead at the registration (then put right), and set back before the removal's round
+	}{
+		{"the clock right", 0, 0},
+		{"the clock set back before the removal", 0, 5 * time.Hour},
+		{"the clock ahead at the registration", 5 * time.Hour, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			if err := os.Remove(credentialsPath(s.d.configPath)); err != nil {
+				t.Fatal(err)
+			}
+			var gone atomic.Bool // the phone deleted from the tailnet, so gone from coach's map
+			macKey, phoneKey := key.NewNode().Public(), key.NewNode().Public()
+			s.d.node("coach").lcStat = func(context.Context) (*ipnstate.Status, error) {
+				peers := map[key.NodePublic]*ipnstate.PeerStatus{macKey: {ID: tailcfg.StableNodeID(ownerID.DeviceID), Online: true}}
+				if !gone.Load() {
+					peers[phoneKey] = &ipnstate.PeerStatus{ID: tailcfg.StableNodeID(lostDev.DeviceID), Online: true}
+				}
+				return &ipnstate.Status{BackendState: "Running", Peer: peers}, nil
+			}
+			s.clock.step(tc.ahead)
+			lost := s.phone("coach", lostDev, "Alex", "b2", true)
+			s.clock.step(-tc.ahead)
+			s.round(0)
+			s.live(time.Hour)
+			slot := slotOf(t, lost.device)
+			if got := s.manifest(lost); got.Kind != mailbox.KindCopy {
+				t.Fatalf("setup: before the loss the phone's slot holds %q", got.Kind)
+			}
+			// Lost and deleted from the tailnet while push.json can't be saved: two syncs
+			// relistAfter apart forget it in memory alone, and the round sends removed.
+			saves := s.unsavable("push.json")
+			gone.Store(true)
+			s.clock.step(-tc.back)
+			s.d.syncOnce()
+			s.clock.add(relistAfter)
+			s.d.syncOnce()
+			if n := len(s.d.pilot.reg.All()); n != 0 {
+				t.Fatalf("setup: the sync kept %d registrations of the lost phone", n)
+			}
+			s.live(mailboxPace)
+			removal := s.d.pilot.box.ledger.Read().Slots[slot]
+			if got := s.manifest(lost); got.Kind != mailbox.KindRemoved || removal.Kind != mailbox.KindRemoved {
+				t.Fatalf("setup: the forgotten phone's slot holds %q, the ledger %q", got.Kind, removal.Kind)
+			}
+			// The connector restarts, and push.json, never saved since, gives the
+			// registration back.
+			saves()
+			reg, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json"))
+			if err != nil || len(reg.All()) != 1 {
+				t.Fatalf("setup: push.json gave back %d registrations: %v", len(reg.All()), err)
+			}
+			t.Logf("the registration's Updated %s, the removal's Sent %s", reg.All()[0].Updated.Format(time.TimeOnly), removal.Sent.Format(time.TimeOnly))
+			s.d.pilot.reg = reg
+			s.d.pilot.mu.Lock()
+			s.d.pilot.mapMissed = nil
+			s.d.pilot.mu.Unlock()
+			s.d.sh.mu.Lock()
+			s.d.sh.pushMissed, s.d.sh.mapMissed = nil, nil
+			s.d.sh.mu.Unlock()
+			s.restart()
+			from, puts := s.requests(), s.putsTo(slot)
+			var kinds []string
+			watch := func(d time.Duration) {
+				for end := s.clock.now().Add(d); s.clock.now().Before(end); {
+					s.tick(time.Minute)
+					if n := s.putsTo(slot); n > puts {
+						kinds, puts = append(kinds, fmt.Sprintf("%s (%d puts)", s.manifest(lost).Kind, n-puts)), n
+					}
+				}
+			}
+			s.d.sweepPush(nil) // the load's
+			s.clock.add(15 * time.Second)
+			s.d.syncOnce() // the first sync, which the mailbox's first round waits for
+			held := len(s.d.pilot.reg.All())
+			watch(reconcileEvery)
+			wakes := s.wakesOf(lost, from)
+			if held == 1 && (len(kinds) > 0 || len(wakes) > 0) {
+				t.Errorf("after the restart, while its registration came back only from the unsaved push.json, the forgotten phone's slot was sent %q and %d wakes went to it: it must stay removed, with no off, copy or wake", kinds, len(wakes))
+			}
+			s.d.syncOnce() // the second sync
+			t.Logf("first sync kept %d registrations, the second %d", held, len(s.d.pilot.reg.All()))
+			before := len(kinds)
+			watch(10 * time.Minute)
+			t.Logf("after the second sync the slot was sent %q, and holds %q", kinds[before:], s.manifest(lost).Kind)
 		})
 	}
 }
