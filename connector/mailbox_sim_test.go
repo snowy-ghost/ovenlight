@@ -74,7 +74,11 @@ func newSim(t *testing.T, seed int64) *sim {
 	m.proof = m.proofNow()
 	a := m.apps["coach"]
 	a.mu.Lock()
-	a.now, a.noCopy, a.refusedAt, a.unopened = m.clock.now, map[string]bool{}, map[string]time.Time{}, map[string]bool{}
+	a.now, a.noCopy, a.refusedAt = m.clock.now, map[string]bool{}, map[string]time.Time{}
+	a.opened = func(id string) bool {
+		_, opened := m.asks(id, "/")
+		return opened
+	}
 	a.mu.Unlock()
 	srv := httptest.NewServer(m.serve(a))
 	t.Cleanup(srv.Close)
@@ -800,7 +804,7 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	a.mu.Lock()
 	for _, id := range slices.Concat(people, slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
 		if out(keepWarm, id) || out(was, id) {
-			a.noCopy[id], a.unopened[id] = true, true
+			a.noCopy[id] = true
 			delete(a.refusedAt, id)
 			m.pages.Lock()
 			m.lacks[id] = "forgot"
@@ -852,9 +856,6 @@ func (m *sim) refuseAs(p *simPhone, how string) {
 	a := m.apps["coach"]
 	a.mu.Lock()
 	a.refuses, a.private = "", ""
-	if soft {
-		a.unopened[m.personOf(p)] = true
-	}
 	switch {
 	case page != "/":
 	case how == "refuses":
@@ -6233,6 +6234,31 @@ func TestMailboxSimulatorStartElsewhereTapsARefusedRoot(t *testing.T) {
 	m.read(g)
 	if h := m.heldOf(g); h.person != m.personOf(g) || !m.current(g) {
 		t.Errorf("the guest's phone holds %q's copy, their slot current %v, 18 minutes after they opened a refused /: %v", h.person, m.current(g), m.did)
+	}
+}
+
+// The owner's phone opens / live, and a crash loses that opening before the copies store
+// saved it. The app then refuses the owner /, which the store counts as never opened, so
+// the refusal drops / alone (rule 8), past its grace too. An owner's phone that starts at
+// /home then registers, and its slot takes the owner's copy with /home (seed 9109103).
+func TestMailboxSimulatorCrashLostRootOpeningThenRefused(t *testing.T) {
+	m := startElsewhere(t)
+	m.startAt = "/"
+	r := m.owner()
+	m.restart(false, true)
+	if _, opened := m.asks(ownerID.Login, "/"); opened {
+		t.Fatalf("setup: the crash kept the owner's opening of /: %v", m.did)
+	}
+	m.refuseAs(r, "refuses")
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.startAt = homePage
+	h := m.owner()
+	m.write("coach")
+	m.live(mailboxPace + 2*time.Minute)
+	man, ok := m.open(h)
+	if !ok || man.Kind != mailbox.KindCopy || !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == homePage }) {
+		t.Errorf("the /home phone's slot holds %q without /home a pace after it registered: %v", man.Kind, m.did)
 	}
 }
 
