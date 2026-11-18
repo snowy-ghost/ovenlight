@@ -354,6 +354,7 @@ type sim struct {
 	slots        map[string]*simSlot          // by slot
 	watched      int                          // the puts watch has seen
 	seen1        time.Time                    // when watch last ran
+	leapt        bool                         // the simulator slept or drifted the relay ahead since watch last ran (see sleep)
 	short        time.Time                    // the day whose writes ran short of the copies due, until it ends
 	dawn         time.Time                    // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
 	paceAt       time.Time                    // the pace watch is in
@@ -585,6 +586,13 @@ func (m *sim) stepBack(back time.Duration) {
 	m.clock.step(-back)
 }
 
+// sleep moves the clocks d ahead at once, as a computer asleep for d wakes to: the rounds
+// the paces between would have run never ran, so watch judges none of them (see leapt).
+func (m *sim) sleep(d time.Duration) {
+	m.clock.add(d)
+	m.leapt = true
+}
+
 // clockOff sets the computer's clock hours off while the app is busy with three guests or
 // more, as a computer that starts two operating systems has it until its first time sync,
 // since one keeps the hardware clock in local time and the other in UTC: back, or ahead
@@ -681,7 +689,7 @@ func (m *sim) step() {
 	case k == 16:
 		if m.rng.IntN(2) == 0 {
 			m.note("sleep")
-			m.clock.add(time.Duration(1+m.rng.IntN(8)) * time.Hour)
+			m.sleep(time.Duration(1+m.rng.IntN(8)) * time.Hour)
 		} else {
 			m.note("clock set back")
 			m.stepBack(time.Duration(1+m.rng.IntN(10)) * time.Minute)
@@ -3616,7 +3624,7 @@ func (m *sim) settle() {
 		now := m.relayNow()
 		if !m.short.IsZero() || m.left(now) < live*max(m.most, 3+int(m.apps["coach"].scripts.Load())) {
 			m.note("sleep to the relay's 00:00")
-			m.clock.add(now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now))
+			m.sleep(now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now))
 		}
 		m.live(max(time.Hour, time.Duration(live+3)*mailboxPace))
 		// A day the cap cut short holds every copy to its end without running short.
@@ -3793,7 +3801,12 @@ func (m *sim) watch() {
 			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, mailbox.Wire(release).UTC().Format("15:04:05"), early)
 		}
 	}
-	jumped := !m.seen1.IsZero() && now.Sub(m.seen1) > 2*time.Minute
+	// A sleep, or the relay's clock drifting ahead, since the last watch moved the relay's
+	// clock on with no round run across the gap. A clock set moves no pace (see stepBack),
+	// and a drift back is back's. A long round is no jump: watch runs after each, its length
+	// and a tick apart.
+	jumped := m.leapt
+	m.leapt = false
 	// A relay clock that drifts back across a pace's start leaves that pace minutes in, too
 	// soon to judge (invariant 1), and the pace it goes back into begins again.
 	back := now.Before(m.seen1)
@@ -5281,7 +5294,7 @@ func (m *sim) stepBackAcross(mid time.Time, by time.Duration) {
 // drift moves the relay's clock by d, noting a step back across 00:00 when its day goes back.
 func (m *sim) drift(d time.Duration) {
 	day := m.relayNow().UTC().Truncate(24 * time.Hour)
-	m.skew, m.drifted = m.skew+d, m.relayNow()
+	m.skew, m.drifted, m.leapt = m.skew+d, m.relayNow(), m.leapt || d > 0
 	if m.relayNow().UTC().Truncate(24 * time.Hour).Before(day) {
 		m.crossed = m.drifted
 	}
@@ -6579,7 +6592,7 @@ func TestMailboxSimulatorCostExcusesAStartsResends(t *testing.T) {
 	}
 	m.restart(false, false)
 	m.note("sleep")
-	m.clock.add(2 * time.Hour)
+	m.sleep(2 * time.Hour)
 	puts = len(m.puts)
 	m.live(5 * time.Minute)
 	landed := m.landedFor(g, mailbox.KindRemoved, puts)
@@ -7206,7 +7219,7 @@ func cutScene(t *testing.T, seed int64) *sim {
 	m.write("coach")
 	m.live(20 * time.Minute)
 	m.note("sleep a day")
-	m.clock.add(24 * time.Hour)
+	m.sleep(24 * time.Hour)
 	m.seed = seed
 	return m
 }
