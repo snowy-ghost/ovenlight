@@ -1987,10 +1987,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
-				if !ok && boxRefused(err) {
-					// The relay counted it, or gives it back only while the day's refunds last
-					// (see store), so it takes the floor as one that went, in the pace the
-					// refusal dated.
+				if !ok && (boxRefused(err) || errors.As(err, new(paceCounted))) {
+					// The relay counted it, or gives it back only while the day's refunds last,
+					// or its answer was lost or failed and it may have landed (see store), so
+					// it takes the floor as one that went, in the pace the reading dated.
 					relayNow, dated := p.relayReading(p.now())
 					p.box.went(relayNow, dated, asGuest)
 				}
@@ -2370,10 +2370,12 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	} else if e := (*push.Error)(nil); err != nil && copying && dated && ctx.Err() == nil && (!errors.As(err, &e) || e.Status >= 500) {
 		// A copy's write with no answer, or with the relay's own failure, may have landed and
 		// says nothing of the day: it counts in the pace as a refusal does (a busy, a 503, is
-		// one already). One the round's own end cut off doesn't, as no write of it follows.
+		// one already), and says so (paceCounted). One the round's own end cut off doesn't, as
+		// no write of it follows, and neither does Hold's 402, which answers before any request.
 		p.box.mu.Lock()
 		p.box.writes.PaceRefused++
 		p.box.mu.Unlock()
+		err = paceCounted{err}
 	}
 	if !r.settles && (left >= 0 || boxRefused(err)) {
 		p.box.saveWrites()
@@ -3258,6 +3260,13 @@ func charged(err error) bool {
 func outOfTime(round context.Context, err error) bool {
 	return !errors.As(err, new(*push.Error)) && errors.Is(round.Err(), context.DeadlineExceeded)
 }
+
+// paceCounted is store's error for a copy's write it counted in the pace with no answer,
+// or with the relay's own failure: a body's takes the floor as a refused one does (see
+// send). It reads as the error it carries.
+type paceCounted struct{ error }
+
+func (e paceCounted) Unwrap() error { return e.error }
 
 // relayCode is the code of the relay's answer err, or "" for none.
 func relayCode(err error) string {
