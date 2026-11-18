@@ -3574,9 +3574,9 @@ func slotName(dv device) string {
 }
 
 // carries is whether a wake's record is the one the relay holds at the phone's slot, or
-// that record sealed again with a later made: a revocation the relay answered stale at the
-// seq it went under before had landed then, and its wake carries the resend's made (the
-// redesign doc's step 4).
+// that record sealed again with another made: a revocation the relay answered stale at the
+// seq it went under before had landed then, and its wake carries the resend's made, which
+// a clock set back between can put before the first's (the redesign doc's step 4).
 func (m *sim) carries(p *simPhone, record string) bool {
 	held := m.relay.object(slotOf(m.t, p.device))
 	if record == base64.StdEncoding.EncodeToString(held) {
@@ -3589,7 +3589,7 @@ func (m *sim) carries(p *simPhone, record string) bool {
 	raw, err := base64.StdEncoding.DecodeString(record)
 	got, ok := open(raw)
 	want, opened := open(held)
-	if err != nil || !ok || !opened || got.Made.Before(want.Made) {
+	if err != nil || !ok || !opened {
 		return false
 	}
 	got.Made = want.Made
@@ -6962,8 +6962,8 @@ func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
 }
 
 // carries takes a wake's record as the one the relay holds when it is that record or the
-// same one sealed again with a later made, as a revocation the relay answered stale at the
-// seq it went under before carries it: never one made earlier, nor another record.
+// same one sealed again with another made, earlier or later, as a revocation the relay
+// answered stale at the seq it went under before carries it: never another record.
 func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -6997,7 +6997,7 @@ func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
 		name string
 		man  mailbox.Manifest
 		want bool
-	}{{"sealed again", held, true}, {"made later", later, true}, {"made earlier", earlier, false}, {"another record", other, false}} {
+	}{{"sealed again", held, true}, {"made later", later, true}, {"made earlier", earlier, true}, {"another record", other, false}} {
 		if got := m.carries(g, record(c.man)); got != c.want {
 			t.Errorf("%s: carries %v, want %v", c.name, got, c.want)
 		}

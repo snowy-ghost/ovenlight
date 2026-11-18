@@ -3664,10 +3664,8 @@ func savedConnector(t *testing.T) (dir, code string) {
 	return dir, code
 }
 
-// Doctor warns while this computer's clock is more than a day off the relay's either way:
-// behind, a Keep Warm copy leaves a phone that much early, or never stays once it's 30 days,
-// and with the sleep alert on the phones take it quietly. Ahead, a copy can stay that much
-// past its 30 days.
+// Doctor's clock warning: ahead, behind under 30 days and from 30, each with the sleep
+// alert on and off, and none within a day.
 func TestDoctorWarnsOfAClockDaysOff(t *testing.T) {
 	const (
 		early = "so a Keep Warm copy that reaches a phone through Pilot Light leaves it that much early"
