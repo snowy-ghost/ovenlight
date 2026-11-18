@@ -1162,9 +1162,10 @@ class MailboxTests {
                 "chunk" to JsonPrimitive("$letter".uppercase().repeat(22)),
             ),
         )
-        // Each version's first body comes, and its second never does.
+        // Each version's start page has a body of its own, which comes, and its second body never does.
         fun serveVersion(first: Char, second: Char, etag: String) {
-            val version = JsonObject(plain + ("entries" to JsonArray(listOf(entry, added(first), added(second)))))
+            val start = JsonObject(added(first) + ("path" to JsonPrimitive("/")))
+            val version = JsonObject(plain + ("entries" to JsonArray(listOf(start, added(second)))))
             relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(version.toString().toByteArray(), key), mapOf("ETag" to etag))
             relayStub.answers["/v1/box/c/${"$first".uppercase().repeat(22)}"] = FetchResponse(200, ByteArray(4))
         }
@@ -1179,7 +1180,9 @@ class MailboxTests {
         assertTrue("the copy staged before keeps its body", File(folder, MailboxVectors.CHUNK).exists())
         relayStub.answers.clear()
         assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
-        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), store.copy(storeID, now)?.manifest?.made)
+        val kept = store.copy(storeID, now)
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), kept?.manifest?.made)
+        assertEquals("whole", listOf("/"), kept?.manifest?.entries?.map { it.path })
         assertEquals(MailboxVectors.bodyPlain, bodyText())
     }
 
