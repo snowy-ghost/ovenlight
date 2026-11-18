@@ -391,14 +391,15 @@ type simPut struct {
 	guest                 bool
 	cost, left            int
 	counts, refused, kept bool
-	sealed                int  // the object's bytes
-	stale                 bool // refused for its seq
-	equal                 bool // refused stale for the very seq the relay holds: a resend of one that landed (see send)
-	busy                  bool // answered busy: landed nothing, said nothing of the day
-	lost                  bool // refused for a seq the relay held from before a ledger lost it
-	again                 bool // the at-once resend of a manifest the relay just refused stale
-	copy                  int  // the copy it is a write of (see copyID)
-	round                 int  // the indexes put before it: a round's index goes first, so its puts share one (-1 while the ledger rebuilds, when none does)
+	sealed                int       // the object's bytes
+	stale                 bool      // refused for its seq
+	equal                 bool      // refused stale for the very seq the relay holds: a resend of one that landed (see send)
+	busy                  bool      // answered busy: landed nothing, said nothing of the day
+	lost                  bool      // refused for a seq the relay held from before a ledger lost it
+	reached               time.Time // the pace the connector's ledger had begun as it went, once the relay's clock had read it, or zero
+	again                 bool      // the at-once resend of a manifest the relay just refused stale
+	copy                  int       // the copy it is a write of (see copyID)
+	round                 int       // the indexes put before it: a round's index goes first, so its puts share one (-1 while the ledger rebuilds, when none does)
 	// unheld is whether a removal went while the connector held no registration with its
 	// slot's key, or held an owner's with no call from the phone since the connector's last
 	// start while its ledger already read the slot removed, as desire's rule for an owner's
@@ -2611,6 +2612,14 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 		w.round = -1
 	}
+	m.relay.mu.Lock()
+	high := m.relay.high
+	m.relay.mu.Unlock()
+	m.d.pilot.box.mu.Lock()
+	if began := mailbox.Wire(m.d.pilot.box.writes.PaceAt); !began.IsZero() && !began.After(high) {
+		w.reached = began
+	}
+	m.d.pilot.box.mu.Unlock()
 	w.word = -1
 	if m.overstated && m.reading.ok && m.reading.day.Equal(day) {
 		w.word = m.reading.left
@@ -4188,6 +4197,15 @@ func (m *sim) paced() {
 	}
 	for i, w := range m.puts {
 		restarts(i)
+		// A pace budget began on a reading the relay's clock gave, for a copy it then held
+		// or deferred, is one the connector reached too: a step back across its start
+		// stays there (nowLocked). That's a pace begun since the put before, which that
+		// put's own answer, dated before the pace, can't have begun: a beginning at an
+		// answer is store's, and the rules below judge which answers may make one.
+		if i > 0 && w.reached.Equal(w.at.Truncate(mailboxPace).Add(mailboxPace)) && w.reached.After(reached) &&
+			!w.reached.Equal(m.puts[i-1].reached) && m.puts[i-1].at.Before(w.reached) {
+			reached = w.reached
+		}
 		at := paceAt(w.at)
 		if c := connectorPace(w.at, w.reading); c.After(at) {
 			at = c
