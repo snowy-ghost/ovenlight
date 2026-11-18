@@ -10019,8 +10019,8 @@ func TestMailboxBusyBodyIsRefunded(t *testing.T) {
 }
 
 // A body the relay refuses before it counts the write, too large or with a server error,
-// spent nothing (see boxRefused): it takes no write off what's left. It left the computer
-// all the same, so it takes the floor of its owner's or guests' copy (see store).
+// takes no write off what's left (see boxRefused). It left the computer all the same, so
+// it takes the floor of its owner's or guests' copy (see store).
 func TestMailboxAnUnchargedBodyRefusalTakesNoWrite(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -11911,6 +11911,32 @@ func TestMailboxBudgetCopyStoppedAfterABodyTakesItsFloor(t *testing.T) {
 	}
 	if box := s.d.pilot.box; box.floor(s.d.pilot.relayTime(s.clock.now()), false) {
 		t.Error("after a copy stopped with its start page landed, the owner's floor of the pace is still free")
+	}
+}
+
+// A copy's write whose round ended before its request, by a shutdown or the round's
+// deadline, never left: it takes no floor, the owner's or the guests'.
+func TestMailboxBudgetWriteAfterItsRoundEndedTakesNoFloor(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		class copyClass
+	}{{"the owner's", ownersCopy}, {"a guest's", guestsCopy}} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _, _ := shortDay(t, 360)
+			s.live(mailboxPace)
+			spentPace(t, s)
+			proof, _ := s.d.pilot.current()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			puts := s.relay.putsOf(push.BoxBody)
+			r := &boxRound{d: s.d, proof: proof, settles: true}
+			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class); err == nil || s.relay.putsOf(push.BoxBody) != puts {
+				t.Fatalf("setup: a write after its round ended answered %v, with %d PUTs", err, s.relay.putsOf(push.BoxBody)-puts)
+			}
+			if now := s.d.pilot.relayTime(s.clock.now()); !s.d.pilot.box.floor(now, false) || !s.d.pilot.box.floor(now, true) {
+				t.Errorf("after %s write that never left, the floors free: the owner's %v, the guests' %v", c.name, s.d.pilot.box.floor(now, false), s.d.pilot.box.floor(now, true))
+			}
+		})
 	}
 }
 

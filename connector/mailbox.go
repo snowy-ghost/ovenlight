@@ -2315,39 +2315,40 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new day starts the pace with what was left before this write (see budget),
 // and so does the first of a copy's or a starter copy's writes in a pace (class not
-// notACopy), so one that goes as a pace ends is charged where its writes land. A new proof on the same
-// day doesn't, unless more is left than the pace began with: the relay counts a purchase's
-// writes across its renewals, and a smaller pool of another purchase only holds copies to
-// the next pace. An empty starter's write, a reserved name's too, begins a pace only as a
-// revocation's does. A write refused busy or stale counts in the pace (see budget), not in
-// the writes left. The relay gives one back only when it refused it before any put, and
-// only while the day's refunds last. One past them stays charged, and so does a busy from
-// the put. No refusal says which, so the writes left read one high for such a write until
-// the next answer. A copy's write with no answer, or the relay's own failure, counts in
-// the pace too. The first answer for a day or proof is saved at once (see saveWrites),
-// and so are the writes left once they fall to 0, by an answer or a refusal charged, which
-// holds copies for the rest of the day. Outside a round every answer and refusal is saved,
-// since no settle follows to save it, and a restart before the next round's would otherwise
-// read more writes left than the relay counts.
+// notACopy), so one that goes as a pace ends is charged where its writes land. A new proof
+// on the same day doesn't, unless more is left than the pace began with: the relay counts a
+// purchase's writes across its renewals, and a smaller pool of another purchase only holds
+// copies to the next pace. An empty starter's write, a reserved name's too, begins a pace
+// only as a revocation's does. A write refused busy or stale counts in the pace (see
+// budget), not in the writes left. The relay gives one back only when it refused it before
+// any put, and only while the day's refunds last. One past them stays charged, and so does
+// a busy from the put. No refusal says which, so the writes left read one high for such a
+// write until the next answer. A copy's write with no answer, or the relay's own failure,
+// counts in the pace too. The first answer for a day or proof is saved at once (see
+// saveWrites), and so are the writes left once they fall to 0, by an answer or a refusal
+// charged, which holds copies for the rest of the day. Outside a round every answer and
+// refusal is saved, since no settle follows to save it, and a restart before the next
+// round's would otherwise read more writes left than the relay counts.
 //
 // A class's floor for a pace is taken by the first of its writes to leave in that pace,
 // whatever answer comes (see floor): it's stamped before the request on a reading an answer
 // dated, and else after the answer, on the reading that answer dates, never on the clock
 // standing in. So a body that landed takes it even when its copy stops short of its
 // manifest. Before the relay's first answer since the start only the probe goes, and its
-// own answer dates its pace.
+// own answer dates its pace. A write whose round ended before its request, by the round's
+// deadline or a shutdown, never left and takes none.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass) error {
 	p := r.d.pilot
-	copying := class != notACopy
+	copying, leaves := class != notACopy, ctx.Err() == nil
 	before, stamped := p.relayReading(p.now())
-	if copying {
+	if copying && leaves {
 		p.box.went(before, stamped, class == guestsCopy)
 	}
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
 	// Only on a reading an answer dated are the pace and the day's writes the relay's: one
 	// on the clock standing in moves neither (see knowsLocked).
 	now, dated := p.relayReading(p.now())
-	if copying && !stamped {
+	if copying && leaves && !stamped {
 		p.box.went(now, dated, class == guestsCopy)
 	}
 	if left >= 0 && dated {
