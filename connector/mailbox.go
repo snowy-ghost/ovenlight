@@ -1640,10 +1640,9 @@ func roleOf(reg push.Registration) Role {
 
 // revocation is a removed or an off for the phone at key. An off's whoami names person, the
 // user ID desire found the phone reaches the app as, which a copy's whoami names too (see
-// memberCaller): a phone holding a copy as anyone else wipes it whatever the clocks say,
-// and weighs one naming its own person against its copy's made. desire owes an off only to
-// a phone that reaches the app as someone, so every off names a person. A removed names no
-// one.
+// memberCaller). The phone wipes its copy for either kind, ordered by seq alone. desire
+// owes an off only to a phone that reaches the app as someone, so every off names a person.
+// A removed names no one.
 func revocation(key, app, host, kind, person string, pushKey []byte, to *mailbox.Recipient) *boxTarget {
 	whoami := json.RawMessage("null")
 	if kind == mailbox.KindOff {
@@ -2180,14 +2179,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	man := t.man
 	man.Seq = seq
 	if man.Made.IsZero() {
-		made := r.now
-		// Both phones refuse an off for the person they hold a copy as that was made before
-		// that copy, as it came: the relay's clock, which a wall clock set back since doesn't
-		// move, keeps a revocation after it.
-		if relayNow := mailbox.Wire(r.d.pilot.relayTime(r.now)); t.revocation() && relayNow.After(made) {
-			made = relayNow
-		}
-		man.Made = made.UTC().Truncate(time.Second)
+		man.Made = r.now.UTC().Truncate(time.Second)
 	}
 	plain, err := push.Marshal(man)
 	if err != nil {

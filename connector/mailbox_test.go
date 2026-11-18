@@ -14328,8 +14328,7 @@ func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
 }
 
 // Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
-// what it names is in its sum, so a phone that refused the first for its made, and still
-// holds Sam's copy, wipes it whatever the clocks say.
+// what it names is in its sum.
 func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
 	s, _, annie, old := moveRenameScene(t)
 	s.keepWarm("coach", keepWarmOff)
@@ -15472,8 +15471,8 @@ func TestMailboxAnUnsavedRevocationGap(t *testing.T) {
 // restarts from the save before it. Keep Warm returns to everyone before the copies store's
 // sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another record: a copy
 // written ahead whose PUT never reaches the relay, or, once his tablet unregisters, no
-// Kind. The off wanted again at T2 must be made past that copy, so it goes under a new seq,
-// never read as landed from the first's. (Swept, the copies store keeps Sam no copy, so the
+// Kind. The off wanted again at T2 follows that record, so it goes under a new seq, never
+// read as landed from the first's. (Swept, the copies store keeps Sam no copy, so the
 // off in doubt goes again first, and lands.)
 func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 	for _, through := range []string{"copy written ahead", "unnamed"} {
@@ -15521,7 +15520,6 @@ func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 			}
 			u.keepWarmUnswept(keepWarmEveryone)
 			s.send("coach", u.dev, http.MethodGet, "/", "")
-			copied := s.clock.now() // the tablet's copy, fetched from the app
 			s.refusePut(func(name string, _ []byte) *push.Error {
 				if name == u.slot {
 					return errCut
@@ -15542,8 +15540,8 @@ func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 				u.register(u.dev, u.tablet)
 			}
 			s.live(mailboxRetry + mailboxPace)
-			if got := s.manifest(u.tablet); got.Kind != mailbox.KindOff || !got.Made.After(copied) || u.seq(u.slot) == first {
-				t.Errorf("the off wanted again: the relay holds %s made %v at seq %d (the first %d), the copy made %v", got.Kind, got.Made, u.seq(u.slot), first, copied)
+			if got := s.manifest(u.tablet); got.Kind != mailbox.KindOff || u.seq(u.slot) == first {
+				t.Errorf("the off wanted again: the relay holds %s at seq %d (the first %d)", got.Kind, u.seq(u.slot), first)
 			}
 		})
 	}

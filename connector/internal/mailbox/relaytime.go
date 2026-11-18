@@ -26,8 +26,7 @@ func TailscaleTime(t time.Time) RelayTime { return RelayTime{t} }
 func StandIn(now time.Time) RelayTime { return RelayTime{now} }
 
 // Wire is t as it goes out, to the relay, the phones or the command line: the relay reads
-// it in its own clock, and the phones go by the relay's, or by the later of it and the
-// computer's for a revocation's made (see boxRound.put).
+// it in its own clock, and the phones go by the relay's.
 func Wire(t RelayTime) time.Time { return t.t }
 
 // WireOnComputer is t as it went out (see Wire) on the computer's clock at now, relayNow
