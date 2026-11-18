@@ -437,7 +437,9 @@ struct Mailbox: Sendable {
 
     /// Keeps a manifest and the bodies the store lacks, still sealed, until the iPhone is
     /// unlocked, when `finishStaged` checks it again and commits it. Bodies an earlier try
-    /// staged stay, so a wake cut short doesn't fetch them again.
+    /// staged stay, so a wake cut short doesn't fetch them again, and a copy staged before stays
+    /// whole until the new manifest replaces its own. A revocation never comes here: `apply`
+    /// deletes what was staged before it writes anything.
     private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
                        for target: Target) async -> Bool {
         let folder = stagingFolder(target.storeID)
@@ -451,20 +453,25 @@ struct Mailbox: Sendable {
         guard unstaged.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(unstaged.values.reduce(0, +))) else { return false }
         let wanted = Set(missing.compactMap { sealedBodies[$0.body]?.chunk })
         do {
-            // First, since it marks the staging complete.
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent("manifest"))
+            // Every body first, deleting nothing, so a fetch that fails leaves what was staged as it was.
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !wanted.contains(name) {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-            }
             for entry in missing {
                 guard let chunk = sealedBodies[entry.body]?.chunk else { continue }
                 if FileManager.default.fileExists(atPath: folder.appendingPathComponent(chunk).path) { continue }
                 guard let object = await fetchBody(chunk, size: entry.size), !Task.isCancelled else { throw CocoaError(.fileReadUnknown) }
                 try object.write(to: folder.appendingPathComponent(chunk), options: options)
             }
-            try Data((etag ?? "").utf8).write(to: folder.appendingPathComponent("etag"), options: options)
-            try sealed.write(to: folder.appendingPathComponent("manifest"), options: options)
+            // A staging's files. The manifest marks it complete, and an etag on disk always
+            // describes the manifest on disk: the old etag goes before a new manifest is written.
+            let manifestFile = folder.appendingPathComponent("manifest"), etagFile = folder.appendingPathComponent("etag")
+            try? FileManager.default.removeItem(at: etagFile)
+            if FileManager.default.fileExists(atPath: etagFile.path) { throw CocoaError(.fileWriteNoPermission) }
+            try sealed.write(to: manifestFile, options: options)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where !wanted.contains(name) && name != manifestFile.lastPathComponent && name != etagFile.lastPathComponent {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+            try Data((etag ?? "").utf8).write(to: etagFile, options: options)
         } catch {
             return false
         }

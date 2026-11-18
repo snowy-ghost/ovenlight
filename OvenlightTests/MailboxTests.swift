@@ -727,6 +727,87 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
+    /// A newer copy's stage cut short by the wake's time leaves the copy staged before it whole:
+    /// the iPhone unlocks to that copy, and nothing of the newer one comes in with it.
+    func testAStageCutShortKeepsTheCopyStagedBefore() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        let entry = try XCTUnwrap((plain["entries"] as? [[String: Any]])?.first)
+        plain["made"] = "2026-10-23T19:30:00Z"
+        plain["seq"] = 1761247800000
+        let added: [[String: Any]] = ["a", "b"].map { letter in
+            entry.merging(["path": "/\(letter)", "body": String(repeating: letter, count: 64), "size": 4,
+                           "chunk": String(repeating: letter.uppercased(), count: 22)]) { $1 }
+        }
+        plain["entries"] = [entry] + added
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"2\""],
+                                                                    try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+        StubProtocol.answers["/v1/box/c/AAAAAAAAAAAAAAAAAAAAAA"] = (200, [:], Data(count: 4))
+        // Answered once released, so only the cancel can fail the stage.
+        StubProtocol.answers["/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB"] = (200, [:], Data(count: 4))
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path == "/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB" { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
+        addTeardownBlock { StubProtocol.onRequest = nil }
+        let mailbox: Mailbox = mailbox, target: Mailbox.Target = target, now = now
+        let wake = Task { await mailbox.refresh(target, unlocked: false, now: now) }
+        try await waitFor(asked, "the newer copy's last body asked for")
+        // The wake's time runs out.
+        wake.cancel()
+        release.signal()
+        let cut = await wake.value
+        XCTAssertEqual(cut, .failed)
+        let folder = mailbox.staging.appendingPathComponent(storeID.uuidString)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("AAAAAAAAAAAAAAAAAAAAAA").path), "the newer copy's first body came")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        let kept = store.copy(for: storeID, now: now)
+        XCTAssertEqual(kept?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        XCTAssertEqual(kept?.manifest.entries.map(\.path), ["/"], "whole")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+        XCTAssertFalse(store.hasBody(String(repeating: "a", count: 64), in: storeID), "no body of the newer copy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "nothing left staged")
+    }
+
+    /// A revocation takes what was staged before it writes anything of its own, so one whose
+    /// ledger write fails leaves no copy for the unlock to commit.
+    func testARevocationWhoseWriteFailsLeavesNothingStaged() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // No file can replace a folder that isn't empty.
+        let ledger = mailbox.staging.deletingLastPathComponent().appendingPathComponent("mailbox.json")
+        try FileManager.default.createDirectory(at: ledger.appendingPathComponent("held"), withIntermediateDirectories: true)
+        try serve("off", etag: "\"2\"")
+        let off = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(off, .off)
+        var isFolder: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ledger.path, isDirectory: &isFolder) && isFolder.boolValue, "its write failed")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertNil(unlocked, "nothing staged")
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// A stage that can't take away the staged ETag stops before it writes the newer manifest, so
+    /// the ETag left never names a manifest it didn't come with, and the copy staged before stays.
+    func testAStageThatCantClearTheETagKeepsTheManifestItHad() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // No delete takes a file marked immutable.
+        let etag = mailbox.staging.appendingPathComponent(storeID.uuidString).appendingPathComponent("etag")
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: etag.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: etag.path) }
+        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761247800000, etag: "\"2\"")
+        let failed = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(failed, .failed)
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+    }
+
     /// A locked wake counts a body two entries share once against the free space a download
     /// must leave.
     func testStagingCountsASharedBodyOnce() async throws {
