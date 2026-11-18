@@ -35,6 +35,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
@@ -16467,5 +16468,260 @@ func TestMailboxBoundsMatchDocs(t *testing.T) {
 		} else if b.says != b.got {
 			t.Errorf("docs/connector.md says %q, but %s is %v", b.phrase, b.of, b.got)
 		}
+	}
+}
+
+// offsScene is the owner's phone, Sam's tablet and Kim's phone on coach, on a tailnet
+// that lists the three, with every copy landed. Then Sam's tablet removes the app: its
+// slot goes unnamed, and keeps its recipient while the phone may keep the copy.
+type offsScene struct {
+	*scene
+	alex, tablet, kim *phone
+	sam               string
+	list              func(sam bool) // the tailnet's devices, with Sam's or without
+}
+
+func newOffsScene(t *testing.T) *offsScene {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	f := s.tailnet()
+	o := &offsScene{scene: s}
+	o.list = func(sam bool) {
+		devices := []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "m", NodeID: ownerID.DeviceID},
+			{ID: "k", NodeID: kimDev.DeviceID, Tags: []string{guestTag}, Authorized: true}}
+		if sam {
+			devices = append(devices, tsapi.Device{ID: "s", NodeID: samDev.DeviceID, Tags: []string{guestTag}, Authorized: true})
+		}
+		f.Mu.Lock()
+		f.Devices = devices
+		f.Mu.Unlock()
+	}
+	o.alex = s.phone("coach", ownerID, "Alex", "a1", true)
+	o.sam = s.guest("coach", "Sam", samDev)
+	o.tablet = s.phone("coach", samDev, "Sam", "b2", true)
+	s.guest("coach", "Kim", kimDev)
+	o.kim = s.phone("coach", kimDev, "Kim", "c3", true)
+	o.list(true)
+	s.sync()
+	s.converged()
+	o.leave(o.tablet, samDev)
+	s.live(mailboxPace)
+	if !s.unnamed(o.tablet) {
+		t.Fatal("setup: Sam's tablet removed the app, and its slot didn't go unnamed")
+	}
+	return o
+}
+
+// leave is the phone removing the app, which asks the computer to forget it.
+func (o *offsScene) leave(p *phone, who Identity) {
+	o.t.Helper()
+	if rec := o.send(p.app, who, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, p.key)); rec.Code != http.StatusOK {
+		o.t.Fatalf("removing the app: %d", rec.Code)
+	}
+}
+
+// undoes runs a round that leaves something undone, which the redesign doc's invariant 7
+// waits mailboxRetry after, but for a poke or a revocation newly owed.
+func (o *offsScene) undoes(round func()) {
+	o.t.Helper()
+	before := o.d.pilot.box.undone
+	round()
+	if o.d.pilot.box.undone == before {
+		o.t.Fatal("setup: the round left nothing undone")
+	}
+}
+
+// writeRound has the owner write to coach and runs the round its copies go in.
+func (o *offsScene) writeRound() {
+	o.write("coach")
+	o.round(mailboxPace)
+}
+
+// undoneCauses are what leaves a round undone, each with its failure cleared after the
+// round, so the relay answers the next.
+var undoneCauses = []struct {
+	name string
+	undo func(o *offsScene)
+}{
+	{"a copy's server error", func(o *offsScene) {
+		o.refusePut(func(name string, _ []byte) *push.Error {
+			if strings.HasPrefix(name, push.BoxBody+"/") {
+				return &push.Error{Status: http.StatusServiceUnavailable}
+			}
+			return nil
+		})
+		defer o.refusePut(nil)
+		o.writeRound()
+	}},
+	{"a round its deadline cut off", func(o *offsScene) {
+		o.hung(time.Second, 2*time.Second)
+	}},
+	{"a lane item's lost answer", func(o *offsScene) {
+		o.leeLeaves(func(slot string) func(string) *push.Error {
+			return func(path string) *push.Error {
+				if path == slot {
+					return errCut
+				}
+				return nil
+			}
+		})
+	}},
+	{"a job left unbuilt", func(o *offsScene) {
+		o.hung(3*time.Second, time.Second)
+	}},
+	{"a failed owed wake", func(o *offsScene) {
+		o.leeLeaves(func(string) func(string) *push.Error {
+			return func(path string) *push.Error {
+				if path == "/v1/wake" {
+					return &push.Error{Status: http.StatusServiceUnavailable}
+				}
+				return nil
+			}
+		})
+	}},
+}
+
+// leeLeaves has a guest, Lee, take coach's copy on a phone, then be removed in a round
+// whose requests refuse fails, given the path of Lee's slot.
+func (o *offsScene) leeLeaves(refuse func(slot string) func(path string) *push.Error) {
+	o.t.Helper()
+	lee := o.guest("coach", "Lee", leeDev)
+	p := o.phone("coach", leeDev, "Lee", "d4", true)
+	o.live(mailboxPace)
+	o.refuseFor(refuse("/v1/box/" + slotOf(o.t, p.device)))
+	defer o.refuseFor(nil)
+	o.remove(lee)
+	o.round(time.Second)
+}
+
+// hung runs the write's round with coach hanging its builds, under a round's deadline and
+// building's of its own.
+func (o *offsScene) hung(round, building time.Duration) {
+	was, wasPlan := roundTimeout, planTimeout
+	roundTimeout, planTimeout = round, building
+	defer func() { roundTimeout, planTimeout = was, wasPlan }()
+	o.write("coach")
+	a, hang := o.apps["coach"], make(chan struct{})
+	a.mu.Lock()
+	a.hang = hang
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.hang = nil
+		a.mu.Unlock()
+		close(hang)
+	}()
+	o.round(mailboxPace)
+}
+
+// lands checks that the phone's slot holds kind after the loop's next tick.
+func (o *offsScene) lands(p *phone, kind, what string) {
+	o.t.Helper()
+	if got, _ := o.slotHolds(p); got == kind {
+		o.t.Fatalf("setup: %s's slot holds %s already", p.name, kind)
+	}
+	o.tick(10 * time.Second)
+	if got, _ := o.slotHolds(p); got != kind {
+		o.t.Errorf("at the next tick after %s, %s's slot holds %q, not %s", what, p.name, got, kind)
+	}
+}
+
+// A guest sync that removes a guest whose phone has no registration owes the phone's slot
+// a removal, and it goes at the next tick, whatever left the last round undone: only the
+// revocations that round held wait out mailboxRetry.
+func TestMailboxASyncsRemovalGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) {
+	for _, c := range undoneCauses {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOffsScene(t)
+			o.list(false)
+			o.sync()
+			o.undoes(func() { c.undo(o) })
+			o.d.sh.now = func() time.Time { return time.Now().Add(relistAfter) } // the guest list's clock, which claims go by
+			o.sync()
+			if o.d.sh.guestFor(samDev.DeviceID, "coach") != nil {
+				t.Fatal("setup: the second list lacking Sam's device relistAfter on kept Sam")
+			}
+			o.lands(o.tablet, mailbox.KindRemoved, "the sync removed Sam")
+		})
+	}
+}
+
+// The owner's phone removing the app owes its slot a removal, which goes at the next tick
+// after an undone round.
+func TestMailboxAnOwnerPhonesRemovalGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) {
+	for _, c := range undoneCauses {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOffsScene(t)
+			o.undoes(func() { c.undo(o) })
+			o.leave(o.alex, ownerID)
+			o.lands(o.alex, mailbox.KindRemoved, "the owner's phone removed the app")
+		})
+	}
+}
+
+// Sam's tablet registering its key again through Kim's device reaches the app as Kim: the
+// slot, whose phone may hold Sam's copy, owes an off, which goes at the next tick after an
+// undone round.
+func TestMailboxAnOffForARegistrationAsAnotherGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) {
+	for _, c := range undoneCauses {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOffsScene(t)
+			o.undoes(func() { c.undo(o) })
+			if rec := o.send("coach", kimDev, http.MethodPost, pushPath, o.tablet.body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			o.lands(o.tablet, mailbox.KindOff, "the tablet registered as Kim")
+		})
+	}
+}
+
+// A revocation that fails against a relay that's down brings no round before mailboxRetry:
+// the round it failed in held it, so it isn't newly owed.
+func TestMailboxAFailingRevocationBringsNoRoundBeforeMailboxRetry(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		refuse func(o *offsScene) func(path string) *push.Error
+	}{
+		{"every request", func(*offsScene) func(string) *push.Error {
+			return func(string) *push.Error { return &push.Error{Status: http.StatusBadGateway} }
+		}},
+		{"its own write", func(o *offsScene) func(string) *push.Error {
+			slot := "/v1/box/" + slotOf(o.t, o.alex.device)
+			return func(path string) *push.Error {
+				if path == slot {
+					return &push.Error{Status: http.StatusBadGateway}
+				}
+				return nil
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOffsScene(t)
+			o.refuseFor(c.refuse(o))
+			o.leave(o.alex, ownerID)
+			if rounds := o.live(mailboxRetry - time.Minute); rounds != 1 {
+				t.Errorf("with the relay failing the owner's phone's removal, %d rounds in the %v after it: want 1", rounds, mailboxRetry-time.Minute)
+			}
+			o.refuseFor(nil)
+			o.live(2 * time.Minute)
+			if got, _ := o.slotHolds(o.alex); got != mailbox.KindRemoved {
+				t.Errorf("once the relay answered again, the owner's phone's slot holds %q", got)
+			}
+		})
+	}
+}
+
+// Kim's copy ages as a guest sync's sweep finds Kim hasn't opened the app in a month: the
+// slot, whose phone may hold it, owes an off, which goes at the next tick after an undone
+// round.
+func TestMailboxAnAgedCopysOffGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) {
+	for _, c := range undoneCauses {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOffsScene(t)
+			o.undoes(func() { c.undo(o) })
+			o.d.node("coach").copies.Now = func() time.Time { return o.clock.now().Add(31 * 24 * time.Hour) }
+			o.sync()
+			o.lands(o.kim, mailbox.KindOff, "Kim's copy aged")
+		})
 	}
 }

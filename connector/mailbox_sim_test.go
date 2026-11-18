@@ -2415,7 +2415,7 @@ func (m *sim) live(d time.Duration) {
 		for _, n := range m.d.nodes {
 			n.copies.Flush()
 		}
-		poked, indexes, was, from := len(m.d.pilot.box.poke) > 0, m.indexes(), m.clock.now(), m.requests()
+		poked, owing, indexes, was, from := len(m.d.pilot.box.poke) > 0, m.d.pilot.box.owing, m.indexes(), m.clock.now(), m.requests()
 		m.relay.mu.Lock()
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
@@ -2446,8 +2446,9 @@ func (m *sim) live(d time.Duration) {
 		if !ran {
 			continue
 		}
-		// While the relay fails, rounds come 5 minutes apart at most often.
-		if (m.mode == "down" || m.mode == "cut") && !poked && !last.IsZero() && m.clock.now().Sub(last) < mailboxRetry {
+		// While the relay fails, rounds come 5 minutes apart at most often, but for those a
+		// poke or a newly owed revocation brings.
+		if (m.mode == "down" || m.mode == "cut") && !poked && !m.owedAnew(owing) && !last.IsZero() && m.clock.now().Sub(last) < mailboxRetry {
 			m.fail("rounds %v apart while failing", m.clock.now().Sub(last))
 		}
 		last = m.clock.now()
@@ -2455,6 +2456,17 @@ func (m *sim) live(d time.Duration) {
 			m.answered(from)
 		}
 	}
+}
+
+// owedAnew is whether the round just run, which the relay failing left undone, held a
+// revocation the undone round before it didn't, given the ones that round held (see due).
+func (m *sim) owedAnew(owing map[string]string) bool {
+	for key, sum := range m.d.pilot.box.owing {
+		if owing[key] != sum {
+			return true
+		}
+	}
+	return false
 }
 
 // revoking is whether a manifest of kind revokes, the person removed or the copy turned off,
