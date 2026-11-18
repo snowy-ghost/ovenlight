@@ -11806,19 +11806,19 @@ func paceOfBox(s *scene) paceRead {
 }
 
 // On a relay whose answers carry no Date, the clock standing in for the relay's reads
-// neither its pace nor its day. The start's probe goes, and its answer moves neither the
-// pace nor the day's writes. A fresh owner slot's copy waits for an answer with a Date,
-// whatever the writes left say, and goes in the round after one comes, in the relay's pace.
+// neither its pace nor its day. The start's probe stops at its first answer, which moves
+// neither the pace nor the day's writes. Copies wait for an answer with a Date, whatever
+// the writes left say, and go in the round after one comes, in the relay's pace.
 func TestMailboxUndatedAnswersMoveNoWritesAndCopiesWaitForADate(t *testing.T) {
 	s, owner, relay := undatedAcrossDays(t, time.Hour)
 	if r, c := relay().UTC(), s.clock.now().UTC(); r.Day() == c.Day() {
 		t.Fatalf("setup: relay %s and computer %s on the same UTC day", r, c)
 	}
-	before := paceOfBox(s)
+	before, puts := paceOfBox(s), s.relay.puts()
 	s.write("coach")
 	s.round(mailboxAfterWrite)
-	if !s.current(owner) {
-		t.Fatal("setup: the start's probe didn't go")
+	if got := s.relay.puts() - puts; got != 1 || s.current(owner) {
+		t.Errorf("the start's probe made %d PUTs on answers with no Date, and its copy current is %v", got, s.current(owner))
 	}
 	if after := paceOfBox(s); after != before {
 		t.Errorf("the undated probe's answer moved the writes from %+v to %+v", before, after)
@@ -11840,8 +11840,8 @@ func TestMailboxUndatedAnswersMoveNoWritesAndCopiesWaitForADate(t *testing.T) {
 	s.relay.mu.Unlock()
 	s.d.pilot.dated(relay())
 	s.round(10 * time.Second)
-	if s.relay.object(slotOf(t, tablet.device)) == nil {
-		t.Error("once an answer dated the relay's clock, the fresh owner slot's copy didn't go")
+	if s.relay.object(slotOf(t, tablet.device)) == nil || !s.current(owner) {
+		t.Errorf("once an answer dated the relay's clock, the fresh owner slot's copy went %v and the probe's copy is current %v", s.relay.object(slotOf(t, tablet.device)) != nil, s.current(owner))
 	}
 	if at, want := paceOfBox(s).at, relayPace(relay()); !at.Equal(want) {
 		t.Errorf("the dated round's pace is %s, want the relay's %s", at.Format("Jan 2 15:04"), want.Format("Jan 2 15:04"))
