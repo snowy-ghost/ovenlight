@@ -185,8 +185,9 @@ func cmdPilotLight(args []string) error {
 	reply, err := callDaemonWith(p.state, req, 15*time.Second)
 	switch {
 	// A refused folder is taken as one with no connector, since the connector refuses it
-	// at its start too. stopWatchHere's lock still finds one that runs there.
-	case (errors.Is(err, errDaemonDown) || errors.As(err, new(stateFolderError))) && req.Cmd == "uninstalling":
+	// at its start too, and so is a refused connection. stopWatchHere's lock still finds
+	// one that runs there.
+	case (errors.Is(err, errDaemonDown) || errors.Is(err, errDaemonUnreachable) || errors.As(err, new(stateFolderError))) && req.Cmd == "uninstalling":
 		return stopWatchHere(p.state)
 	case err != nil:
 		return daemonRequired(p, err)

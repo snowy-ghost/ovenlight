@@ -870,20 +870,15 @@ func (d *daemon) handleControl(conn net.Conn) {
 	json.NewEncoder(conn).Encode(reply)
 }
 
-// callDaemon sends one control request. It returns errDaemonDown when nothing listens.
+// callDaemon sends one control request, with dialDaemon's errors.
 func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, error) {
 	return callDaemonWith(stateDir, controlRequest{Cmd: cmd}, timeout)
 }
 
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
-	if err := stateFolderPrivate(stateDir); errors.Is(err, os.ErrNotExist) {
-		return nil, errDaemonDown
-	} else if err != nil {
-		return nil, err
-	}
-	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
+	conn, err := dialDaemon(stateDir)
 	if err != nil {
-		return nil, errDaemonDown
+		return nil, err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(timeout))
@@ -901,7 +896,55 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 	return &reply, nil
 }
 
+// dialDaemon connects to the control socket. It returns errDaemonDown when nothing
+// listens, and errDaemonUnreachable when the system keeps this process from the socket.
+func dialDaemon(stateDir string) (net.Conn, error) {
+	if err := stateFolderPrivate(stateDir); errors.Is(err, os.ErrNotExist) {
+		return nil, errDaemonDown
+	} else if errors.Is(err, os.ErrPermission) {
+		return nil, errDaemonUnreachable
+	} else if err != nil {
+		return nil, err
+	}
+	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
+	if err != nil {
+		return nil, dialError(err)
+	}
+	return conn, nil
+}
+
+// refusedReach is errDaemonUnreachable when the system keeps this process from the
+// connector, and nil otherwise, for a command to learn before it changes anything.
+func refusedReach(stateDir string) error {
+	conn, err := dialDaemon(stateDir)
+	if conn != nil {
+		conn.Close()
+	}
+	if errors.Is(err, errDaemonUnreachable) {
+		return err
+	}
+	return nil
+}
+
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
+
+// errDaemonUnreachable is a connection, or a look at the state folder, the system refused,
+// as an agent's sandbox does (EPERM from macOS seatbelt and Linux seccomp, WSAEACCES on
+// Windows). The connector may be running, and starting one is no fix, so its message
+// stands alone: no fix to start or restart the connector, no other check that would go
+// through the same sandbox (its loopback probes fail too), and nothing saved that the
+// connector would then never confirm.
+var errDaemonUnreachable = errors.New("this command isn't allowed to reach the Ovenlight connector, which may well be running. " +
+	"If an agent runs it in a sandbox, let the agent run it outside the sandbox, or run it in your own terminal")
+
+// dialError is what a failed dial of the control socket means.
+func dialError(err error) error {
+	var errno syscall.Errno
+	if errors.Is(err, os.ErrPermission) || runtime.GOOS == "windows" && errors.As(err, &errno) && errno == 10013 { // WSAEACCES
+		return errDaemonUnreachable
+	}
+	return errDaemonDown
+}
 
 // ownFolder makes the owner's state folder, app log folder or default config folder
 // theirs alone, as install.sh and MkdirPrivate make it, where only its mode lets others

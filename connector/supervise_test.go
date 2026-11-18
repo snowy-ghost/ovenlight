@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2378,6 +2379,56 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || !strings.HasPrefix(c.Message, refused+", so this checked") || c.Fix != "" {
 		t.Errorf("check, folder refused: %+v", c)
+	}
+
+	// A state folder the system keeps this command from, as an agent's sandbox does, may
+	// hold a running connector: each says so alone, with no start or restart, and publish
+	// and unpublish save nothing.
+	if os.Geteuid() == 0 {
+		return // root passes the folder's mode
+	}
+	shut, err := os.MkdirTemp("", "ol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(shut) })
+	p = &paths{config: filepath.Join(state, "config.json"), state: filepath.Join(shut, "s")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(p.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(shut, 0o700) })
+	if _, err := collectStatus(p, nil); err != errDaemonUnreachable {
+		t.Errorf("status, kept out: %v", err)
+	}
+	if c := runDoctor(&Config{}, p.state, p.config, newFence(othersChose)); !slices.Equal(c, unreachableChecks()) {
+		t.Errorf("doctor, kept out: %+v", c)
+	}
+	if c, err := checkPublished(p, "coach", plain); err != nil || !slices.Equal(c, unreachableChecks()) {
+		t.Errorf("check, kept out: %+v, %v", c, err)
+	}
+	for tool, args := range map[string]string{"doctor": `{}`, "check_app": `{"slug": "coach"}`} {
+		if _, err := callTool(tool, json.RawMessage(args), p); err != errDaemonUnreachable {
+			t.Errorf("MCP %s, kept out: %v", tool, err)
+		}
+	}
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4318}, nil, nil, false, plain, nil); err != errDaemonUnreachable {
+		t.Errorf("publish, kept out: %v", err)
+	}
+	if _, err := unpublishApp(p, "coach"); err != errDaemonUnreachable {
+		t.Errorf("unpublish, kept out: %v", err)
+	}
+	if now, err := os.ReadFile(p.config); err != nil || !bytes.Equal(now, saved) {
+		t.Errorf("the config changed: %s, %v", now, err)
 	}
 }
 

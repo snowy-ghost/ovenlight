@@ -456,7 +456,7 @@ func portTaken(cfg *Config, app App) error {
 // waiting, when not nil, gets the line saying publish waits for the app to answer.
 func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(string) string, waiting func(string)) (*publishResult, error) {
 	app.Run, app.Dir = "", ""
-	if err := app.Validate(); err != nil {
+	if err := cmp.Or(app.Validate(), refusedReach(p.state)); err != nil {
 		return nil, err
 	}
 	res := &publishResult{}
@@ -649,9 +649,9 @@ func restartFix(p *paths) string {
 }
 
 // daemonFix is restartFix for a connector that doesn't answer, and none for a state folder
-// a command refuses, whose message says what to do.
+// a command refuses, whose message says what to do, or for errDaemonUnreachable.
 func daemonFix(p *paths, err error) string {
-	if errors.As(err, new(stateFolderError)) {
+	if errors.As(err, new(stateFolderError)) || errors.Is(err, errDaemonUnreachable) {
 		return ""
 	}
 	return restartFix(p)
@@ -710,7 +710,7 @@ func cmdPublish(args []string) error {
 		*slug = Slugify(*name)
 	}
 	cfg, err := LoadConfig(p.config)
-	if err != nil {
+	if err := cmp.Or(err, refusedReach(p.state)); err != nil { // before any line about the change
 		return err
 	}
 	inherited := false
@@ -867,6 +867,9 @@ func startedWith(app App) string {
 // reload (errDaemonDown when it isn't running), which leaves the app's guests to be
 // removed when it next loads the config (see retireUnpublished).
 func unpublishApp(p *paths, slug string) (reloadErr, err error) {
+	if err := refusedReach(p.state); err != nil {
+		return nil, err
+	}
 	err = UpdateConfig(p.config, func(cfg *Config) error {
 		app, err := cfg.Published(slug)
 		if err != nil {

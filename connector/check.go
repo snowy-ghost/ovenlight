@@ -72,6 +72,9 @@ func checkPublished(p *paths, slug string, quote func(string) string) ([]Check, 
 	if err != nil {
 		return nil, err
 	}
+	if refusedReach(p.state) != nil {
+		return unreachableChecks(), nil
+	}
 	host, status, problem := tailnetHost(p, app)
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app, quote)
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state, quote); c != nil {
