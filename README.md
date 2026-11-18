@@ -343,8 +343,8 @@ laptop and run your apps on a Linux server of your own,
 [Let your agent send your apps](docs/always-on.md#let-your-agent-send-your-apps) instead.
 
 In Claude Code, install Ovenlight's plugin. It adds the MCP server and a skill that reads
-the guide whenever you ask to put an app on your phone. The skill is Claude Code's own:
-any agent connected to the MCP server gets the same tools and the guide.
+the guide whenever you ask to put an app on your phone. Any agent connected to the MCP
+server gets the same tools and the guide.
 
 ```
 /plugin marketplace add snowy-ghost/ovenlight
@@ -370,7 +370,15 @@ when that's set). On Windows, in PowerShell:
 claude mcp add --scope user ovenlight -- "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe" mcp
 ```
 
-In Codex, on a Mac (on Linux, with the path above):
+In Codex, Ovenlight's plugin adds the same skill, which runs the connector's commands in
+your shell. In a terminal, run:
+
+```sh
+codex plugin marketplace add snowy-ghost/ovenlight
+codex plugin add ovenlight@snowy-ghost
+```
+
+To give Codex the MCP server too, on a Mac (on Linux, with the path above):
 
 ```sh
 codex mcp add ovenlight -- \

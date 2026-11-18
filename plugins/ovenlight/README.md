@@ -23,9 +23,10 @@ from their phones.
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
 
 The plugin works in Claude Code. In claude.ai chat, the skill loads but the MCP server
-doesn't. Another agent that supports local MCP servers can use the connector's MCP server
-directly, as the [README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent)
-shows.
+doesn't. In Codex, the plugin adds the skill alone, which runs the connector's commands in
+the shell. Another agent that supports local MCP servers can use the connector's MCP server
+directly. The [README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows
+both.
 
 ## Install
 
