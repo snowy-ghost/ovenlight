@@ -2307,7 +2307,8 @@ func (m *sim) restart(lost, crash bool) {
 	now := m.relayNow()
 	left := m.left(now)
 	p.box.mu.Lock()
-	m.overstated = behind && p.box.writes.Day == now.Unix()/86_400 && p.box.writes.Left > left
+	// A lost answer's mark outlasts a clean start, whose ledger keeps the word it overstated.
+	m.overstated = (behind || m.overstated) && p.box.writes.Day == now.Unix()/86_400 && p.box.writes.Left > left
 	p.box.mu.Unlock()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
@@ -6049,6 +6050,39 @@ func TestMailboxSimulatorOverstatedCopyStopsAtAnAnsweredZero(t *testing.T) {
 				t.Errorf("no copy went with %d writes left: %v", n, m.did)
 			}
 		})
+	}
+}
+
+// Writes the relay counted whose answers were lost leave the connector reading more writes
+// left than the relay counts: the mark they set outlasts a clean restart, whose ledger
+// keeps that word, and ends at an answer that says what's left.
+func TestMailboxSimulatorLostAnswersOverstateUntilAnAnswer(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 100_000
+	m.relay.mu.Unlock()
+	for range 6 {
+		m.guest()
+	}
+	m.write("coach")
+	m.live(20 * time.Minute)
+	m.setRelay("lose")
+	m.write("coach")
+	m.live(20 * time.Minute)
+	if !m.overstated {
+		t.Fatalf("setup: writes whose answers were lost left no mark: %v", m.did)
+	}
+	m.restart(false, false)
+	if !m.overstated {
+		t.Errorf("a clean restart ended the mark, though its ledger keeps the word the lost answers overstated: %v", m.did)
+	}
+	m.setRelay("")
+	m.write("coach")
+	m.live(20 * time.Minute)
+	if m.overstated {
+		t.Errorf("writes answered with what's left kept the mark: %v", m.did)
 	}
 }
 
