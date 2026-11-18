@@ -49,7 +49,7 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    coding agent that can, Claude Code for example, and publish it from there. When you
    give the person an app's address, tell them it opens in Ovenlight on their phone, and
    in a browser only on a device running the Tailscale app signed in to their own
-   Tailscale account. Without the MCP server, each tool is a command in the shell:
+   Tailscale account. Without the MCP server, the other tools are commands in the shell:
    `ovenlight status --json`, `ovenlight doctor --json`, `ovenlight check <slug> --json`,
    `ovenlight logs <slug>`, `ovenlight restart <slug>` and
    `ovenlight feedback --app <slug> --json`, with the connector's full path from step 3
@@ -58,12 +58,12 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    the person's approval: inside it they can't reach the connector, and `status` says it
    isn't running when it is.
 5. **The build ends with the share.** Once the app opens on the person's phone, ask who
-   it's for. When it's for someone else, give them the two steps, in plain words: run
-   `ovenlight publish --slug <slug> --shareable` in their own terminal and type `yes`,
-   then touch and hold the app in Ovenlight and choose Share. The first step needs a
-   Tailscale API access token, which they store by running `ovenlight auth set` there,
-   never by pasting it to you. Ovenlight gives you no tool to share an app or let anyone
-   in, so leave both steps to them.
+   it's for. When it's for someone else, give the person the two steps, in plain words:
+   run `ovenlight publish --slug <slug> --shareable` in their own terminal and answer its
+   questions, then touch and hold the app in Ovenlight and choose Share. The first step
+   needs a Tailscale API access token, which they store by running `ovenlight auth set`
+   there, never by pasting it to you. Ovenlight gives you no tool to share an app or let
+   anyone in, so leave both steps to them.
 6. **The connector updates itself.** When `status` shows a failed update, tell the
    person what failed, in plain words. With updates on, it tries again the next night, and
    a release waiting its turn needs nothing from either of you. When `doctor`'s `update`
