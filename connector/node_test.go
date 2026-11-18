@@ -34,7 +34,7 @@ func TestNodeTakesAReusedPortAtOnce(t *testing.T) {
 	from := tcpip.FullAddress{Addr: tcpip.AddrFrom4(phoneIP.As4()), Port: 40000}
 	to := tcpip.FullAddress{Addr: tcpip.AddrFrom4(nodeIP.As4()), Port: 443}
 	stk := phoneStack(t, phone)
-	visit := func() time.Duration {
+	visit := func(ctx context.Context) time.Duration {
 		t.Helper()
 		start := time.Now()
 		c, err := gonet.DialTCPWithBind(ctx, stk, from, to, ipv4.ProtocolNumber)
@@ -55,11 +55,14 @@ func TestNodeTakesAReusedPortAtOnce(t *testing.T) {
 		}
 		return took
 	}
-	visit()
+	visit(ctx)
 	time.Sleep(timeWait + timeWait/2)
 	// gVisor sends a dropped SYN again 1 s, 3 s and 7 s after the first: a connect under
-	// 2.5 s means the node took the first SYN or the second.
-	took := visit()
+	// 2.5 s means the node took the first SYN or the second. A node that still held the
+	// four-tuple would take none for a minute, so the connect gives up at 5 s.
+	again, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	took := visit(again)
 	t.Logf("connected again from port %d in %v", from.Port, took)
 	if took > 2500*time.Millisecond {
 		t.Errorf("connecting again from port %d took %v", from.Port, took)
