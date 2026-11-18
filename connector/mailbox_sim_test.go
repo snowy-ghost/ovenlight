@@ -402,8 +402,10 @@ type simPut struct {
 	copy                  int  // the copy it is a write of (see copyID)
 	round                 int  // the indexes put before it: a round's index goes first, so its puts share one (-1 while the ledger rebuilds, when none does)
 	// unheld is whether a removal went while the connector held no registration with its
-	// slot's key, or held one with no call from the phone since the connector's last start,
-	// as desire's rule for an owner's phone sends one (see removedBack).
+	// slot's key, or held an owner's with no call from the phone since the connector's last
+	// start while its ledger already read the slot removed, as desire's rule for an owner's
+	// phone sends one (see removedBack). The ledger's Kind at the PUT is the one the round
+	// planned from, since the mark before a PUT changes only Revoked and Sum (see send).
 	unheld bool
 	// calls is sim.calls as it went. No call reaches the connector during a round, and a
 	// round's puts follow its plan, so it is the count as the round began (see removedBack).
@@ -2648,7 +2650,9 @@ func (m *sim) put(name, proof string, object []byte) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), p.key) || m.called[p.key] <= m.startCall)
+				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), p.key) ||
+					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == p.key }) &&
+						m.called[p.key] <= m.startCall && m.d.pilot.box.ledger.Read().Slots[name].Kind == mailbox.KindRemoved)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -2661,7 +2665,9 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), dv.key) || m.called[dv.key] <= m.startCall)
+				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), dv.key) ||
+					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == dv.key }) &&
+						m.called[dv.key] <= m.startCall && m.d.pilot.box.ledger.Read().Slots[name].Kind == mailbox.KindRemoved)
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 				// Its copies count toward the three a pace by its slot, the only name it has.
 				if man.Kind == mailbox.KindCopy && !w.stale {
@@ -4034,7 +4040,8 @@ func (m *sim) bodilessAt(slot string) bool {
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residuals: the slot holds a removal that went while the connector held no
 // registration with its key, or held one with no call from the phone since its last start
-// (desire's owner rule sends it again then, as after a lifting off that landed unheard),
+// while its ledger read the slot removed (desire's owner rule sends it again then, as after
+// a lifting off that landed unheard),
 // and the phone has made no registration call (register, not remove) with its key since
 // both that removal's round began and the connector's last start. A crash that lost the
 // push.json save which forgot the registration leads there, and the phone's next call
