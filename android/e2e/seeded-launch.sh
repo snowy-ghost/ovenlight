@@ -50,9 +50,8 @@ echo '[{"name":"Chores","startURL":"https://chores.example.ts.net/","discovered"
 echo '[{"kind":"future","n":-1e999}]' | put files/Ovenlight/memberships.json || refuse "memberships.json wasn't written"
 echo '["guide.t.ts.net",-1e999]' | put files/Ovenlight/dismissed-hosts.json || refuse "dismissed-hosts.json wasn't written"
 echo '{"kept":{"seq":5},"hostile":{"seq":-1e999,"etag":{},"store":"x"}}' | put no_backup/Ovenlight/mailbox.json || refuse "mailbox.json wasn't written"
-# A copy that won't open, a made time that isn't one, and a person record that isn't text.
+# A copy that won't open, and a person record that isn't text.
 echo '{"fetched":"+10000-01-01T00:00:00Z"}' | put no_backup/Ovenlight/copies/$copy/copy.json || refuse "the copy wasn't written"
-echo nan | put no_backup/Ovenlight/copies/$copy/made || refuse "the made time wasn't written"
 printf '\xc3\x28' | put no_backup/Ovenlight/people/$copy || refuse "the person record wasn't written"
 # Left the front at the earliest instant there is, in this boot, a Pilot Light expiry past any
 # date, a node gone since before any clock, and a purchase that asks for the Pilot Light job.
@@ -70,7 +69,7 @@ put shared_prefs/settings.xml <<EOF || refuse "the prefs weren't written"
 EOF
 # exec-in passes on no exit status, so each file is looked for.
 a shell "run-as $PKG ls files/Ovenlight/apps.json files/Ovenlight/memberships.json files/Ovenlight/dismissed-hosts.json \
-  no_backup/Ovenlight/mailbox.json no_backup/Ovenlight/copies/$copy/copy.json no_backup/Ovenlight/copies/$copy/made \
+  no_backup/Ovenlight/mailbox.json no_backup/Ovenlight/copies/$copy/copy.json \
   no_backup/Ovenlight/people/$copy shared_prefs/settings.xml" >/dev/null || refuse "a seeded file isn't there"
 
 phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }

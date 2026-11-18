@@ -93,10 +93,10 @@ struct CopyManifest: Decodable, Equatable {
 
 /// The copies on this iPhone, one per app's data store: a copy is part of what the app
 /// keeps here, so it lives and dies with the store. Each is a folder in Application
-/// Support named after the store, holding `copy.json` (the manifest as fetched, and when),
-/// `made` (when the copy was made) and its bodies by hash. Copies stay out of backups and are
-/// readable only while the iPhone is unlocked. Beside them, `people` keeps whom each store's
-/// computer takes this iPhone for (`person(of:)`).
+/// Support named after the store, holding `copy.json` (the manifest as fetched, and when) and
+/// its bodies by hash. Copies stay out of backups and are readable only while the iPhone is
+/// unlocked. Beside them, `people` keeps whom each store's computer takes this iPhone for
+/// (`person(of:)`).
 struct CopyStore: Sendable {
     let root: URL
     /// What `warm` and `readStamp` read, by store, and what commits and removals since have
@@ -162,20 +162,8 @@ struct CopyStore: Sendable {
     /// How deep `copy.json` may nest: it holds the manifest `commit` took one level down.
     private static let fileDepth = Data.maxJSONDepth + 1
 
-    private func madeFile(_ storeID: UUID) -> URL {
-        directory(for: storeID).appendingPathComponent("made")
-    }
-
     /// Outside every store's folder, so no removal of a copy takes it.
     private var people: URL { root.deletingLastPathComponent().appendingPathComponent("people", isDirectory: true) }
-
-    /// When the store's copy was made, or when it came if that's sooner, kept beside it and
-    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: an
-    /// `off` or a mailbox copy made before it is stale. A copy can't have been made after it
-    /// came, so one from a computer whose clock ran ahead holds back nothing made since.
-    func made(of storeID: UUID) -> Date? {
-        (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-    }
 
     /// The store's copy, unless there's none, it's too old, which is then deleted, or it was
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
@@ -299,23 +287,38 @@ struct CopyStore: Sendable {
         fetches.withLock { $0[storeID] = underWay ? ($0[storeID] ?? 0) + 1 : $0[storeID].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
+    /// Marks a fetch as over, as its `defer` does whether it failed or was cancelled. Once the
+    /// last one ends, a copy aged at `now` goes whole, as `warm` would take it, read from disk
+    /// first when not known yet. One that can't be read, as while the iPhone is locked, goes at
+    /// the first fetch end or `warm` after it opens. One fetched after `now` is a later fetch's,
+    /// left for it or `warm`, which still takes one fetched while the clock ran ahead.
+    func fetched(_ storeID: UUID, now: Date) {
+        fetching(storeID, false)
+        _ = readStamp(for: storeID, now: now)
+        // Under the count's lock, as in `expire`, so no fetch commits between the look and the removal.
+        fetches.withLock {
+            guard $0[storeID] == nil, case .copy(let stamp)? = stamps.withLock({ $0[storeID] }), stamp.fetched <= now, !Self.young(stamp.fetched, now: now) else { return }
+            remove(storeID)
+        }
+    }
+
     #if DEBUG
     /// Tests: runs `body` holding the lock the fetches are counted under, as a delete does.
     func holdingFetchCount(_ body: () -> Void) { fetches.withLock { _ in body() } }
     #endif
 
-    /// The store's stamp as its copy file says, or nil while the file can't be read yet.
+    /// The store's stamp as its copy file says, or nil while the file can't be read yet. An
+    /// aged copy goes now (`expire`), or stays known by its stamp, so one a fetch under way
+    /// keeps goes by the same age after.
     private func read(_ storeID: UUID, now: Date) -> Known? {
         guard FileManager.default.fileExists(atPath: copyFile(storeID).path) else { return Known.none }
         guard let data = try? Data(contentsOf: copyFile(storeID)) else { return nil }
         guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data.shallowJSON(limit: Self.fileDepth)), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
-        guard Self.young(file.fetched, now: now) else {
-            expire(storeID, now: now)
-            return Known.none
-        }
-        return .copy(Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id))
+        let stamp = Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id)
+        if !Self.young(file.fetched, now: now) { expire(storeID, now: now) }
+        return .copy(stamp)
     }
 
     func hasBody(_ hash: String, in storeID: UUID) -> Bool {
@@ -346,9 +349,6 @@ struct CopyStore: Sendable {
         else { throw CocoaError(.fileWriteUnknown) }
         try prepare(storeID)
         try Self.wrap(raw, fetched: fetched).write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
-        // After the copy, so a write cut short leaves it older, never newer, than the copy.
-        try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
-            .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         // Never over a whoami seen or written meanwhile.
         if names, person == nil, let id = manifest.person {
@@ -359,35 +359,35 @@ struct CopyStore: Sendable {
                 persons[storeID] = id
             }
         }
-        collect(storeID)
+        collect(storeID, now: now)
     }
 
     /// Deletes the bodies neither the copy here nor `manifest`, about to be fetched, names, as
     /// `Mailbox.stage` does its own, so failed fetches of a changing copy leave one copy's worth
-    /// at most. Never while the copy here can't be read or has aged, nor while another fetch is
-    /// under way: it may have written or counted on a body for a copy it hasn't saved yet, and
-    /// a later collection takes what this one leaves. The copy is read under the lock the
-    /// fetches are counted under, so none commits or starts partway through.
-    func collect(_ storeID: UUID, keeping manifest: CopyManifest? = nil) {
+    /// at most. Never while the copy here can't be read or has aged at `now`, nor while
+    /// another fetch is under way: it may have written or counted on a body for a copy it
+    /// hasn't saved yet, and a later collection takes what this one leaves. The copy is read
+    /// under the lock the fetches are counted under, so none commits or starts partway through.
+    func collect(_ storeID: UUID, keeping manifest: CopyManifest? = nil, now: Date) {
         let folder = directory(for: storeID)
         fetches.withLock { fetches in
             guard fetches[storeID] ?? 0 <= 1 else { return }
             var named = Set(manifest?.entries.map(\.body) ?? [])
             if exists(storeID) {
-                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: .now) else { return }
+                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: now) else { return }
                 named.formUnion(copy.manifest.entries.map(\.body))
             }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-                where name != "copy.json" && name != "made" && !named.contains(name) {
+                where name != "copy.json" && !named.contains(name) {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             }
         }
     }
 
     /// Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made
-    /// after it, or after it came if that's sooner, as `made(of:)` keeps it, from the computer or
-    /// the mailbox. From its stamp, read from disk when not known yet (`readStamp`), so a copy
-    /// `warm` hasn't read still holds back an older one. Off the main thread.
+    /// after it, or after it came if that's sooner, from the computer or the mailbox. From its
+    /// stamp, read from disk when not known yet (`readStamp`), so a copy `warm` hasn't read still
+    /// holds back an older one. Off the main thread.
     func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date) -> Bool {
         guard let here = readStamp(for: storeID, now: now), here.person == copy.person else { return false }
         return min(here.made, here.fetched) > copy.made
@@ -403,7 +403,8 @@ struct CopyStore: Sendable {
     /// it after that: without the computer's clock nothing tells a mailbox copy made before a
     /// move from one made after a move back, and a direct one could have been made before a
     /// move its whoami since told of. Only that person's copies come in or open. Kept outside
-    /// the copies, readable as `made` is, so a removal of the copy keeps it, until the store goes.
+    /// the copies, readable after the first unlock, so a removal of the copy keeps it, until the
+    /// store goes.
     /// Once said since launch, it's what was said, though the record couldn't be written.
     func person(of storeID: UUID) -> String? {
         persons.withLock { $0[storeID] } ?? recorded(storeID)

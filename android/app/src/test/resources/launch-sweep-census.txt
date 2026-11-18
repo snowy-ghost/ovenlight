@@ -16,7 +16,6 @@ file no_backup/Ovenlight/push-keys.json.refused a launch name, read in runCatchi
 file no_backup/Ovenlight/mailbox.json swept
 file no_backup/Ovenlight/mailbox/** staged mailbox copies, read only by a mailbox fetch, through the copies' checks
 file no_backup/Ovenlight/copies/*/copy.json swept
-file no_backup/Ovenlight/copies/*/made swept
 file no_backup/Ovenlight/copies/** sealed bodies, opened by hash as a page asks
 file no_backup/Ovenlight/copies.refused a launch name, read in runCatching and compared as a string
 file no_backup/Ovenlight/people/* swept

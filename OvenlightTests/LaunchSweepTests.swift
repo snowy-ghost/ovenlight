@@ -153,10 +153,10 @@ final class LaunchSweepTests: XCTestCase {
         XCTAssertEqual(MailboxLedger(file: file).read(), ["a": .init(seq: 9_007_199_254_740_991, etag: "e", store: store)])
     }
 
-    /// Copies whose dates, made file or person record are hostile open as a copy or none, warm
-    /// runs over them, the copy beside stays, and an expired one still goes.
+    /// Copies whose dates or person record are hostile open as a copy or none, warm runs over
+    /// them, the copy beside stays, and an expired one still goes.
     func testCopiesLoadOverHostileFiles() throws {
-        ["copies/*/copy.json", "copies/*/made", "people/*"].forEach { swept("file Library/Application%20Support/Ovenlight/\($0)") }
+        ["copies/*/copy.json", "people/*"].forEach { swept("file Library/Application%20Support/Ovenlight/\($0)") }
         let root = folder.appendingPathComponent("Ovenlight/copies", isDirectory: true), store = CopyStore(root: root)
         func manifest(_ made: String) -> String { #"{"version":1,"made":\#(made),"whoami":{"userId":"guest:p-sam"},"entries":[]}"# }
         let now = Date.now, expired = UUID(), good = UUID()
@@ -164,20 +164,18 @@ final class LaunchSweepTests: XCTestCase {
         try store.commit(manifest: Data(manifest("\"2026-10-01T14:02:07Z\"").utf8), fetched: now, for: good)
         let dates = [#""0000-01-01T00:00:00Z""#, #""+10000-01-01T00:00:00Z""#, #""-999999999-01-01T00:00:00Z""#, #""""#, "null", "{}"] + Self.numbers
         let plains = dates.map { Data(#"{"fetched":\#($0),"manifest":\#(manifest($0))}"#.utf8) } + Self.damaged
-        let made = dates.map { $0.trimmingCharacters(in: ["\""]) } + ["inf", "-inf", "nan"]
         let people = root.deletingLastPathComponent().appendingPathComponent("people", isDirectory: true)
         try FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
         let hostile = try plains.enumerated().map { i, plain in
             let id = UUID(), directory = store.directory(for: id)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try plain.write(to: directory.appendingPathComponent("copy.json"))
-            try write(made[i % made.count], to: directory.appendingPathComponent("made"))
             try Self.damaged[i % Self.damaged.count].write(to: people.appendingPathComponent(id.uuidString))
             return id
         }
         timed("warm over hostile copies") { _ = store.warm(now: now) }
         for (i, id) in hostile.enumerated() {
-            timed("hostile copy \(i)") { _ = (store.copy(for: id, now: now), store.readStamp(for: id, now: now), store.made(of: id)) }
+            timed("hostile copy \(i)") { _ = (store.copy(for: id, now: now), store.readStamp(for: id, now: now)) }
         }
         XCTAssertFalse(store.exists(expired), "an expired copy goes")
         XCTAssertNotNil(store.copy(for: good, now: now), "the copy beside stays")

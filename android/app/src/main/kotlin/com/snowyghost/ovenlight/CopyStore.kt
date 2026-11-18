@@ -270,9 +270,9 @@ internal class Refusals(private val file: File, private val launch: String) {
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps
  * here, so it lives and dies with the store. Each is a folder named after the store, holding
  * `copy.json` (the manifest as fetched, and when) and its bodies by hash, each sealed by
- * [seal], and `made` (when the copy was made), which isn't. The folder is in noBackupFilesDir,
- * out of backups and out of the cache Android empties when it needs room. Beside it, `people`
- * keeps whom each store's computer takes this phone for ([person]).
+ * [seal]. The folder is in noBackupFilesDir, out of backups and out of the cache Android empties
+ * when it needs room. Beside it, `people` keeps whom each store's computer takes this phone for
+ * ([person]).
  */
 class CopyStore(val root: File, private val seal: CopySeal, launch: String = THIS_LAUNCH) {
     /** Beside [root], whose folders the sweep owns. */
@@ -317,14 +317,22 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     /**
      * Runs [work], a fetch that may write to the store, with no age expiry taking the store
-     * meanwhile: it would take the bodies brought so far, or the copy just committed.
+     * meanwhile: it would take the bodies brought so far, or the copy just committed. Once the
+     * last one ends, failed or cancelled too, a copy aged at [now] goes whole, as [warm] would
+     * take it, read from disk first when not known yet. One that can't be read, as while the phone
+     * is locked, goes at the first fetch end or [warm] after it opens. One fetched after [now] is
+     * a later fetch's, left for it or [warm], which still takes one fetched while the clock ran
+     * ahead. Nothing there suspends, so a cancelled fetch gets there too.
      */
-    suspend fun <T> fetching(storeID: UUID, work: suspend () -> T): T {
+    suspend fun <T> fetching(storeID: UUID, now: Instant = Instant.now(), work: suspend () -> T): T {
         fetching(storeID, true)
         try {
             return work()
         } finally {
             fetching(storeID, false)
+            readStamp(storeID, now)
+            // Under the store's lock, so no fetch commits between the look and the removal.
+            locked(storeID) { if ((stamps[storeID] as? Known.Copy)?.stamp?.fetched?.isAfter(now) != true) expireIfAged(storeID, now) }
         }
     }
 
@@ -338,10 +346,10 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     }
 
     /**
-     * Deletes a copy too old to show, as [discard] does. A fetch under way keeps the store's bodies,
-     * which it may be about to save a copy of, but not the old copy: it counted before it read it.
+     * Deletes a copy too old to show, as [discard] does, unless a fetch may be writing to the
+     * store: it then stays whole until the last fetch ends ([fetching]).
      */
-    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { discard(storeID, sealed, bodiesToo = fetches[storeID] == null) }
+    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { if (fetches[storeID] == null) discard(storeID, sealed) }
 
     /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
@@ -374,13 +382,6 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     /** Outside every store's folder, so no removal of a copy takes it. */
     private val people = File(root.parentFile, "people")
 
-    /**
-     * When the store's copy was made, or came if that's earlier, kept beside it unsealed and so
-     * readable while the phone is locked, where the copy isn't: a mailbox copy or an `off` made
-     * before the copy here is stale (see [holdsNewer] and Mailbox).
-     */
-    fun made(storeID: UUID): Instant? = runCatching { Instant.parse(File(directory(storeID), MADE_FILE).readText()) }.getOrNull()
-
     /** Whether the phone is locked, so a copy can't be written now (see [CopySeal.isLocked]). */
     val isLocked: Boolean get() = seal.isLocked
 
@@ -409,16 +410,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         }
     }
 
-    /** Deletes the store's copy, and with [bodiesToo] its bodies, if [sealed] is still its copy file, not one a commit put in place since. */
-    private fun discard(storeID: UUID, sealed: ByteArray, bodiesToo: Boolean = true) = locked(storeID) {
-        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) != true) return@locked
-        if (bodiesToo) {
-            remove(storeID)
-        } else {
-            copyFile(storeID).delete()
-            File(directory(storeID), MADE_FILE).delete()
-            know(storeID, Known.None)
-        }
+    /** Deletes the store's copy and its bodies, if [sealed] is still its copy file, not one a commit put in place since. */
+    private fun discard(storeID: UUID, sealed: ByteArray) = locked(storeID) {
+        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) == true) remove(storeID)
     }
 
     /**
@@ -432,12 +426,13 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val fetched = file.date("fetched") ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw) ?: return null
+        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better. An aged
+        // one too, so one a fetch keeps goes when it ends.
+        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (!young(fetched, now)) {
             expire(storeID, opened.sealed)
             return null
         }
-        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
-        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), ::unsealed)
     }
@@ -502,7 +497,11 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         mutableStamped.update { it + 1 }
     }
 
-    /** The store's stamp as its copy file says, or null while the file can't be opened yet, as while the phone is locked. */
+    /**
+     * The store's stamp as its copy file says, or null while the file can't be opened yet, as while
+     * the phone is locked. An aged copy goes now ([expire]), or stays known by its stamp, so one a
+     * fetch keeps goes by the same age when it ends.
+     */
     private fun read(storeID: UUID, now: Instant): Known? {
         val opened = opened(storeID) ?: return if (exists(storeID)) null else Known.None
         // What `copy.json`, which [commit] checked whole, says of the dates and the person, read as
@@ -512,10 +511,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val made = manifest?.date("made")
         val fetched = file?.date("fetched")
         if (made == null || fetched == null) return Known.None
-        if (!young(fetched, now)) {
-            expire(storeID, opened.sealed)
-            return Known.None
-        }
+        if (!young(fetched, now)) expire(storeID, opened.sealed)
         return Known.Copy(Stamp(made, fetched, CopyManifest.person(manifest["whoami"])))
     }
 
@@ -554,10 +550,6 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
             require(direct || !holdsNewer(decoded, storeID, now)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
-            // After the copy, so a write cut short leaves it older, never newer, than the copy. No
-            // later than it came: one made while its computer's clock ran ahead would otherwise
-            // hold back every later copy and `off` until real time caught up.
-            runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
             // Never over a whoami written meanwhile.
             if (names && person == null) decoded.person?.let { id ->
@@ -573,9 +565,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
      * names, as Mailbox.stage does its own, so failed fetches of a changing copy leave one
      * copy's worth at most. Never while the copy here can't be read.
      */
-    fun collect(storeID: UUID, manifest: CopyManifest) = locked(storeID) {
+    fun collect(storeID: UUID, manifest: CopyManifest, now: Instant) = locked(storeID) {
         // Read under the lock that deletes, so a copy another fetch commits meanwhile keeps its bodies.
-        val copy = copy(storeID)
+        val copy = copy(storeID, now)
         if (copy == null && exists(storeID)) return@locked
         collectLocked(storeID, (manifest.entries + copy?.manifest?.entries.orEmpty()).map { it.body }.toSet())
     }
@@ -583,15 +575,15 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     /** Deletes the bodies [named] leaves out, once no other fetch is under way: one may have written or counted on them. */
     private fun collectLocked(storeID: UUID, named: Set<String>) {
         if ((fetches[storeID] ?: 0) > 1) return
-        val kept = named + COPY_FILE + MADE_FILE
+        val kept = named + COPY_FILE
         directory(storeID).listFiles()?.filter { it.name !in kept }?.forEach { it.delete() }
     }
 
     /**
      * Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made after
-     * it, or after it came if that's sooner, as [made] keeps it, from the computer or the mailbox.
-     * From its stamp, read from disk when not known yet ([readStamp]), so a copy [warm] hasn't read
-     * still holds back an older one. Off the main thread.
+     * it, or after it came if that's sooner, from the computer or the mailbox. From its stamp, read
+     * from disk when not known yet ([readStamp]), so a copy [warm] hasn't read still holds back an
+     * older one. Off the main thread.
      */
     fun holdsNewer(copy: CopyManifest, storeID: UUID, now: Instant): Boolean =
         readStamp(storeID, now)?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
@@ -615,9 +607,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
      * its last whoami ([see]), or before any, the first copy that came. No copy changes it after
      * that: without the computer's clock nothing tells a mailbox copy made before a move from one
      * made after a move back, and a direct one could have been made before a move its whoami since
-     * told of. Only that person's copies come in or open. Kept outside the copies, unsealed as
-     * `made` is, so a removal of the copy keeps it, until the store goes. An empty file, the first
-     * copy's create-only write cut short, is none.
+     * told of. Only that person's copies come in or open. Kept outside the copies, unsealed, so a
+     * removal of the copy keeps it, until the store goes. An empty file, the first copy's
+     * create-only write cut short, is none.
      */
     fun person(storeID: UUID): String? =
         persons.computeIfAbsent(storeID) { runCatching { personFile(storeID).readText() }.getOrNull().orEmpty() }.ifEmpty { null }
@@ -724,7 +716,6 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     companion object {
         private const val COPY_FILE = "copy.json"
-        private const val MADE_FILE = "made"
 
         /**
          * Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves

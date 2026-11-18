@@ -1015,10 +1015,13 @@ class NodeManager(
     val ownerSignOutPending: Boolean get() = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
 
     fun enableOwner() {
+        val signingOut = ownerSignOutPending
+        // A fresh start of the owner's node comes up under a fresh name, since a Sign Out before
+        // 1.1.0 left the old one behind. Never once its node has state to start from.
+        if (!mutableOwnerEnabled.value && !signingOut && hasNoOwnerState()) preferences.remove(HOST_NAME_KEY)
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        val signingOut = ownerSignOutPending
         preferences.putBoolean(if (signingOut) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
         // During a Sign Out the node starts when it ends ([forgetOwner]), under a name made after the old one went.
         if (!signingOut) scope.launch { owner.start() }
@@ -1097,7 +1100,7 @@ class NodeManager(
     suspend fun finishSignOut() = withContext(NonCancellable) {
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
         val marked = ownerSignOutPending
-        if (!marked && (mutableOwnerEnabled.value || !stateDirectory(Membership.ownerID).exists())) return@withContext
+        if (!marked && (mutableOwnerEnabled.value || hasNoOwnerState())) return@withContext
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         forgetOwner()
@@ -1244,6 +1247,9 @@ class NodeManager(
     // Configuration
 
     fun stateDirectory(membershipID: String): File = File(nodesDirectory, membershipID)
+
+    /** No owner's node state on disk, as a phone signed out of its own computers has: what [finishSignOut] and [enableOwner] both read. */
+    private fun hasNoOwnerState(): Boolean = !stateDirectory(Membership.ownerID).exists()
 
     /** The owner's node's name, chosen once so the device keeps it. Guest nodes each have their own. */
     val hostName: String
