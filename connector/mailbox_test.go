@@ -7634,6 +7634,74 @@ func TestMailboxATryAloneHoldsNoPaceAfterABoot(t *testing.T) {
 	}
 }
 
+// A copy write Pilot Light's hold keeps back never leaves the computer, so it takes no
+// floor and no turn (see store): once another request learns mid-round that the purchase
+// lapsed, the guest's copy that goes after the owner's spends neither the guests' floor
+// for the pace nor its phone's turn. Under a purchase the relay still takes, the same
+// write takes both, the floor before its request.
+func TestMailboxAWriteTheHoldKeepsBackTakesNoFloorOrTurn(t *testing.T) {
+	for _, lapsed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("lapsed %v", lapsed), func(t *testing.T) {
+			s, owner, guests, _ := shortDay(t, 10_000, "Sam")
+			s.live(mailboxPace)
+			box, key := s.d.pilot.box, "coach nG0"
+			ownerSlot, guestSlot := slotOf(t, owner.device), slotOf(t, guests[0].device)
+			var mu sync.Mutex
+			var ownerWent, seen bool
+			var atRequest mailbox.RelayTime
+			var lapse atomic.Bool
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name, _ string, _ []byte) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case name == ownerSlot:
+					ownerWent = true
+					lapse.Store(lapsed)
+				case ownerWent && !seen: // the guest's copy's first write, as it reaches the relay
+					box.mu.Lock()
+					atRequest, seen = box.writes.GuestAt, true
+					box.mu.Unlock()
+				}
+			}
+			s.relay.mu.Unlock()
+			done := s.d.pilot.relay.Done
+			s.d.pilot.relay.Done = func(proof string, err error) {
+				done(proof, err)
+				if lapse.CompareAndSwap(true, false) {
+					// Another request, the heartbeat's say, learns that the purchase lapsed as the
+					// owner's manifest lands.
+					s.d.pilot.paid(proof, &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+				}
+			}
+			box.mu.Lock()
+			floor := box.writes.GuestAt
+			box.mu.Unlock()
+			tried, puts := box.paced[key].tried, s.putsTo(guestSlot)
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			box.mu.Lock()
+			after := box.writes.GuestAt
+			box.mu.Unlock()
+			mu.Lock()
+			defer mu.Unlock()
+			pace, got := paceOf(s.d.pilot.relayTime(s.clock.now())), box.paced[key].tried
+			if _, held := s.d.pilot.current(); !ownerWent || !s.current(owner) || held != lapsed || floor.Equal(pace) {
+				t.Fatalf("setup: the owner's copy went %v and landed %v, the purchase held %v, the guests' floor already this pace's %v", ownerWent, s.current(owner), held, floor.Equal(pace))
+			}
+			if lapsed {
+				if !after.Equal(floor) || got != tried || seen || s.putsTo(guestSlot) != puts {
+					t.Errorf("Sam's copy the hold kept back took the guests' floor %v and turn %d over %d, and reached the relay %v", !after.Equal(floor), got, tried, seen)
+				}
+				return
+			}
+			if !seen || !atRequest.Equal(pace) || got <= tried || !s.current(guests[0]) {
+				t.Errorf("Sam's copy's first write reached the relay %v with the guests' floor this pace's %v, took turn %d over %d, and landed %v", seen, atRequest.Equal(pace), got, tried, s.current(guests[0]))
+			}
+		})
+	}
+}
+
 // A slot the relay holds no copy of is ordered by the copy last tried for its phone: a
 // guest's first copy whose manifest the relay refused over_quota (charged, so the try is
 // stamped) sorts behind a guest whose last confirmed copy came before it.

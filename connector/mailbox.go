@@ -2356,10 +2356,12 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // standing in. So a body that landed takes it even when its copy stops short of its
 // manifest. Before the relay's first answer since the start only the probe goes, and its
 // own answer dates its pace. A write whose round ended before its request, by the round's
-// deadline or a shutdown, never left and takes none.
+// deadline or a shutdown, or that Pilot Light's hold keeps back (see pilot.hold), never
+// left and takes none. A hold that begins between that check and the request costs the
+// write its class's floor and its device's turn, once.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass, t *boxTarget) error {
 	p := r.d.pilot
-	copying, leaves := class != notACopy, ctx.Err() == nil
+	copying, leaves := class != notACopy, ctx.Err() == nil && !p.held(r.proof)
 	before, stamped := p.relayReading(p.now())
 	if copying && leaves {
 		p.box.went(before, stamped, class == guestsCopy)
