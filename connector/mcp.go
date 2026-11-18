@@ -185,6 +185,9 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 			text := err.Error()
 			if sandboxed := (sandboxedError{}); errors.As(err, &sandboxed) {
 				text = sandboxed.mcp()
+			} else if errors.Is(err, errDaemonUnreachable) {
+				text = "Ovenlight's MCP server isn't allowed to reach the Ovenlight connector, which may well be running. " +
+					"Have your agent start the server outside its sandbox (in VS Code, turn off chat.agent.sandbox.mcpServers), or run ovenlight in your own terminal."
 			}
 			return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": true}, nil
 		}
@@ -636,6 +639,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := refusedReach(p.state); err != nil {
+			return nil, err // with the MCP text, where the finding has the command's
+		}
 		f := newFence(othersChose)
 		checks := runDoctor(cfg, p.state, p.config, f)
 		for _, app := range cfg.Apps {
@@ -687,6 +693,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		return res, nil
 	case "check_app":
+		if err := refusedReach(p.state); err != nil {
+			return nil, err // with the MCP text, where the finding has the command's
+		}
 		f := newFence(servedNotice)
 		checks, err := checkPublished(p, args.Slug, f.wrap)
 		if err != nil {

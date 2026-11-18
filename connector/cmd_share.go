@@ -290,12 +290,16 @@ func cmdGuests(args []string) error {
 	switch {
 	case err == nil:
 		list = *reply.Guests
-	case errors.Is(err, errDaemonDown):
+	case errors.Is(err, errDaemonDown), errors.Is(err, errDaemonUnreachable):
+		why := "the connector isn't running"
+		if errors.Is(err, errDaemonUnreachable) {
+			why = "this command isn't allowed to reach the connector"
+		}
 		st, err := loadSharingState(sharingPath(p.state))
 		if err != nil {
 			return err
 		}
-		list = buildGuestList(st, nil, nil, time.Time{}, "the connector isn't running", time.Now())
+		list = buildGuestList(st, nil, nil, time.Time{}, why, time.Now())
 	default:
 		return err
 	}

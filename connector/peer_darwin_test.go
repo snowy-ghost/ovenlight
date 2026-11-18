@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,12 +13,15 @@ import (
 
 // A command in a sandbox that refuses it the network, as Codex's and Claude Code's do on
 // macOS, can read the state folder but not connect to the control socket: it says the
-// connector may be running, not that it isn't. It skips without sandbox-exec, or inside
-// a sandbox that can't start another.
+// connector may be running, not that it isn't, and guests shows the saved list with
+// that. It skips without sandbox-exec, or inside a sandbox that can't start another.
 func TestSeatbeltDial(t *testing.T) {
 	if state := os.Getenv("OVENLIGHT_TEST_SEATBELT_DIAL"); state != "" {
 		_, err := callDaemon(state, "status", time.Second)
-		os.Stdout.WriteString(err.Error())
+		out, _, gerr := captureOutput(t, func() error {
+			return cmdGuests([]string{"--config", filepath.Join(state, "config.json"), "--state", state})
+		})
+		fmt.Printf("%v\n%s%v", err, out, gerr)
 		return
 	}
 	sandboxExec, err := exec.LookPath("sandbox-exec")
@@ -42,7 +47,8 @@ func TestSeatbeltDial(t *testing.T) {
 	if strings.Contains(string(out), "sandbox_apply") {
 		t.Skipf("sandbox-exec can't start a sandbox here: %s", out)
 	}
-	if err != nil || !strings.HasPrefix(string(out), errDaemonUnreachable.Error()) {
-		t.Errorf("in the sandbox (%v):\n%s\nwant: %s", err, out, errDaemonUnreachable)
+	want := errDaemonUnreachable.Error() + "\nNo guests yet.\n\nNot synced with the tailnet: this command isn't allowed to reach the connector\n<nil>"
+	if err != nil || !strings.HasPrefix(string(out), want) {
+		t.Errorf("in the sandbox (%v):\n%s\nwant:\n%s", err, out, want)
 	}
 }
