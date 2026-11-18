@@ -57,8 +57,13 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    Codex does unless the person changes it, run the `ovenlight` commands outside it, with
    the person's approval: inside it they can't reach the connector, and `status` says it
    isn't running when it is.
-5. **You can't share an app.** When the person wants to share, tell them the steps from
-   the guide and let them do it.
+5. **The build ends with the share.** Once the app opens on the person's phone, ask who
+   it's for. When it's for someone else, give them the two steps, in plain words: run
+   `ovenlight publish --slug <slug> --shareable` in their own terminal and type `yes`,
+   then touch and hold the app in Ovenlight and choose Share. The first step needs a
+   Tailscale API access token, which they store by running `ovenlight auth set` there,
+   never by pasting it to you. Ovenlight gives you no tool to share an app or let anyone
+   in, so leave both steps to them.
 6. **The connector updates itself.** When `status` shows a failed update, tell the
    person what failed, in plain words. With updates on, it tries again the next night, and
    a release waiting its turn needs nothing from either of you. When `doctor`'s `update`
