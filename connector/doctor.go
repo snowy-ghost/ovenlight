@@ -256,9 +256,12 @@ const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages a
 // keepableFix is what makes a start page one a copy keeps, for the rest of what copies.Unkept says.
 const keepableFix = "Have / lead to a page a copy can keep: a 200 under 8 MB that isn't a stream. Redirect on the way only with 301, 302, 303, 307 or 308, to a path on the app such as /app, with no # and no query that may hold a secret."
 
+// acceptTimeout bounds accepts' dial.
+const acceptTimeout = time.Second
+
 // accepts reports whether something accepts a connection on the port at host.
 func accepts(host string, port int) bool {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), time.Second)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), acceptTimeout)
 	if err != nil {
 		return false
 	}
