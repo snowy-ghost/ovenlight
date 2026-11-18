@@ -160,6 +160,8 @@ cleanup() {
   for g in $groups; do kill -- -"$g" 2>/dev/null || true; wait "$g" 2>/dev/null || true; done
   cp $D/*.jsonl $D/st/mailbox.json $D/st/push.json $OUT/ 2>/dev/null || true
   cp $D/*.log $OUT/ 2>/dev/null || true
+  # Each node's tsnet log, the only trace of a stall below HTTP (a WireGuard session the peer reset).
+  for f in $D/st/nodes/*/backend.log; do [[ ! -f $f ]] || cp $f $OUT/backend-$(basename "$(dirname $f)").log 2>/dev/null || true; done
   if [[ -n $emulator_port ]]; then
     a logcat -d > $OUT/logcat.log 2>/dev/null || true
     # Chrome without the flags chrome_without_first_run gave it, so the AVD is as it was.
