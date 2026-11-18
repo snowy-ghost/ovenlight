@@ -503,8 +503,10 @@ type boxRound struct {
 	jobs    map[string][]*job     // the jobs that may build, by app
 	targets []*boxTarget
 	ahead   []*boxTarget // those written ahead (see unwrite)
-	// uploaded is each body tried this round, and how it went.
+	// uploaded is each body tried this round, and how it went, and missing what the relay
+	// found missing of this round's index, nil while none answered (see unwrite).
 	uploaded map[string]error
+	missing  map[string]bool
 	// boot is now on the boot clock (see sinceBoot), which a device's pace is on.
 	boot time.Duration
 	// relayNow is the relay's time as the plan read it, once, and paceAt its pace as the
@@ -678,7 +680,7 @@ func (d *daemon) mailboxRound() bool {
 			// next index names its slot. Copies and starters go after one.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !t.placeholder() })
 		} else {
-			box.last, box.indexed = boot, names
+			box.last, box.indexed, r.missing = boot, names, set(missing)
 			if rb := r.rec.Rebuilding; rb != nil {
 				// The index dropped the copies and starters not landed since the ledger started
 				// over (see named): they go the next round, which finds them missing. They
@@ -1618,9 +1620,10 @@ func (r *boxRound) writeAhead() {
 
 // unwrite takes the bodies written ahead for a copy or starter whose PUT never went, or
 // that the relay answered it wrote nothing for (see push.Error.WroteNothing), back off its
-// slot, since no manifest the relay may hold names them, but
-// for those the relay took, which its next try then needn't send again: they stay as the
-// slot's Unsent until the next copy written ahead keeps those it names (see writeAhead).
+// slot, since no manifest the relay may hold names them, but for those the relay took or
+// this round's answered index found it holding, which its next try then needn't send again:
+// they stay as the slot's Unsent until the next copy written ahead keeps those it names
+// (see writeAhead), or the slot's next record lands or it leaves the ledger.
 // One with no answer may have landed too, but forgetting it is safe: the next index
 // deletes it, as no manifest names it. It forgets the bodies no slot names then, so an
 // index without them is no change. While the relay doesn't answer, or refuses what goes,
@@ -1633,7 +1636,7 @@ func (r *boxRound) unwrite() {
 	}
 	held := func(h string) bool {
 		err, tried := r.uploaded[h]
-		return tried && err == nil
+		return tried && err == nil || r.missing != nil && !r.missing[push.BoxBody+"/"+r.rec.Bodies[h].Name]
 	}
 	box := r.d.pilot.box
 	var gone map[string]bool

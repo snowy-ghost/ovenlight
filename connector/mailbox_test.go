@@ -17302,40 +17302,178 @@ func TestMailboxARemovedGuestsBodiesLeaveAfterTheRoundHoldingCopiesBack(t *testi
 	if len(theirs) == 0 {
 		t.Fatal("setup: the guest's copy names no body of its own")
 	}
-	inLedger := func() (in []string) {
-		for _, c := range s.d.pilot.box.ledger.Read().Bodies {
-			if slices.Contains(theirs, c.Name) {
-				in = append(in, c.Name)
-			}
-		}
-		return in
-	}
 	s.remove(lee)
 	s.round(time.Minute)
 	if got := s.manifest(lp).Kind; got != mailbox.KindRemoved {
 		t.Fatalf("setup: the guest's slot holds %q", got)
 	}
-	if len(inLedger()) != len(theirs) {
-		t.Fatalf("setup: the removal's round kept %v of the guest's bodies %v in the ledger, so it held no copies back", inLedger(), theirs)
+	if got := s.inLedger(theirs); len(got) != len(theirs) {
+		t.Fatalf("setup: the removal's round kept %v of the guest's bodies %v in the ledger, so it held no copies back", got, theirs)
 	}
+	s.leave(theirs)
+}
+
+// inLedger is those of the body object names the ledger holds.
+func (s *scene) inLedger(names []string) (in []string) {
+	for _, c := range s.d.pilot.box.ledger.Read().Bodies {
+		if slices.Contains(names, c.Name) {
+			in = append(in, c.Name)
+		}
+	}
+	return in
+}
+
+// leave checks that a removed person's bodies, by object name, are out of the next index,
+// then off the relay and out of the ledger once a round that keeps its jobs ran.
+func (s *scene) leave(theirs []string) {
+	s.t.Helper()
 	from := len(s.relay.calls("/v1/box/index"))
 	s.write("coach") // a round that keeps its jobs
 	s.live(time.Hour)
 	indexes := s.relay.calls("/v1/box/index")[from:]
 	if len(indexes) == 0 {
-		t.Fatal("no index went after the removal")
+		s.t.Fatal("no index went after the removal")
 	}
 	for _, name := range indexes[0].Body["names"].([]any) {
 		if slices.Contains(theirs, strings.TrimPrefix(name.(string), push.BoxBody+"/")) {
-			t.Errorf("the index after the removal names the guest's body %s", name)
+			s.t.Errorf("the index after the removal names the removed person's body %s", name)
 		}
 	}
 	for _, name := range theirs {
 		if s.relay.object(push.BoxBody+"/"+name) != nil {
-			t.Errorf("the relay still holds the guest's body %s", name)
+			s.t.Errorf("the relay still holds the removed person's body %s", name)
 		}
 	}
-	if got := inLedger(); len(got) > 0 {
-		t.Errorf("the ledger still holds the guest's bodies %v", got)
+	if got := s.inLedger(theirs); len(got) > 0 {
+		s.t.Errorf("the ledger still holds the removed person's bodies %v", got)
+	}
+}
+
+// The owner's two phones hold the same copy: the second's goes in a pace whose share the
+// first's took, so it's written ahead under the first's body names, which the index finds
+// on the relay, and held. The first phone then leaves the tailnet, its removal lands, and a
+// guest's first copy goes in a round that keeps its jobs. The held copy kept the names the
+// relay holds, so in its pace it goes as its manifest alone, under them.
+func TestMailboxACopyHeldForThePaceKeepsTheBodiesTheRelayHolds(t *testing.T) {
+	s, a, _, _ := shortDay(t, 10)
+	pace := relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(a) {
+		t.Fatal("setup: the first phone's copy didn't go")
+	}
+	old := chunksOf(s.manifest(a))
+	b := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+	s.round(time.Minute)
+	if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, b.device)]; slot.Kind != mailbox.KindCopy || s.relay.object(slotOf(t, b.device)) != nil {
+		t.Fatalf("setup: the second phone's copy wasn't written ahead and held: its slot %+v, on the relay %v", slot, s.relay.object(slotOf(t, b.device)) != nil)
+	}
+	s.d.sweepPush(func(reg push.Registration) bool { return reg.Device != ownerID.DeviceID })
+	s.round(time.Minute)
+	if got := s.manifest(a).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("setup: the first phone's slot holds %q", got)
+	}
+	s.guest("coach", "Lee", leeDev)
+	s.phone("coach", leeDev, "Lee", "e1", true)
+	s.round(time.Minute)
+	if relayPace(s.clock.now()) != pace {
+		t.Fatal("setup: the guest's copy went in another pace than the held copy's")
+	}
+	puts := map[string]int{}
+	for _, name := range old {
+		puts[name] = s.putsTo(push.BoxBody + "/" + name)
+	}
+	slot := slotOf(t, b.device)
+	from := s.putsTo(slot)
+	s.live(mailboxPace)
+	if got := s.putsTo(slot) - from; got != 1 {
+		t.Errorf("the held copy went %d times in its pace", got)
+	}
+	if got := chunksOf(s.manifest(b)); !slices.Equal(got, old) {
+		t.Errorf("the held copy names %v, not the first phone's %v", got, old)
+	}
+	for _, name := range old {
+		if got := s.putsTo(push.BoxBody+"/"+name) - puts[name]; got != 0 {
+			t.Errorf("the body %s the relay held went %d times again", name, got)
+		}
+	}
+}
+
+// A guest's two phones hold the same copy, the second's written ahead and held for the
+// guests' share of the pace, so its slot keeps the body the relay holds. Removing the
+// guest takes that body out of the next index, off the relay and out of the ledger.
+func TestMailboxARemovedGuestsHeldCopyLeavesNoBody(t *testing.T) {
+	s, owner, phones, people := shortDay(t, 10, "Sam")
+	pace := relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(phones[0]) {
+		t.Fatal("setup: the guest's first phone's copy didn't go")
+	}
+	theirs := slices.DeleteFunc(chunksOf(s.manifest(phones[0])), func(name string) bool { return slices.Contains(chunksOf(s.manifest(owner)), name) })
+	res, err := s.d.createInvite(guestRef{Person: people[0]}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0b", DeviceName: "guest-0-ipad"}
+	if code, out := claimApp(t, s.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("the second phone's claim: %d %v", code, out)
+	}
+	second := s.phone("coach", ipad, "Guest 0", "c3", true)
+	s.round(time.Minute)
+	if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, second.device)]; slot.Kind != mailbox.KindCopy || len(slot.Unsent) == 0 || s.relay.object(slotOf(t, second.device)) != nil {
+		t.Fatalf("setup: the second phone's copy wasn't written ahead and held with the body the relay holds: its slot %+v", slot)
+	}
+	s.relay.mu.Lock()
+	s.relay.writes = 100_000 // so the rounds after the removal send what they build
+	s.relay.mu.Unlock()
+	s.remove(people[0])
+	s.live(time.Minute)
+	for _, p := range []*phone{phones[0], second} {
+		if got := s.manifest(p).Kind; got != mailbox.KindRemoved {
+			t.Fatalf("setup: a guest's phone's slot holds %q", got)
+		}
+	}
+	s.leave(theirs)
+}
+
+// A new phone whose copy isn't written ahead in the round that keeps its jobs after the
+// owner's only copied phone's removal, here as its build fails, finds the removed phone's
+// bodies forgotten: its copy uploads each of them once again, under new names.
+func TestMailboxANewPhoneNotWrittenAheadAfterARemovalUploadsTheBodiesOnce(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.ownerPhone()
+	old := chunksOf(s.manifest(a))
+	s.d.sweepPush(func(push.Registration) bool { return false })
+	b := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+	app := s.apps["coach"]
+	app.mu.Lock()
+	app.fails = "Alex"
+	app.mu.Unlock()
+	s.round(time.Minute)
+	if got := s.manifest(a).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("setup: the lost phone's slot holds %q", got)
+	}
+	s.round(time.Minute)
+	if s.relay.object(slotOf(t, b.device)) != nil || len(s.inLedger(old)) != 0 {
+		t.Fatalf("setup: the round after the removal sent the new phone's copy, or kept the removed phone's bodies %v", s.inLedger(old))
+	}
+	app.mu.Lock()
+	app.fails = ""
+	app.mu.Unlock()
+	bodies := s.relay.putsOf(push.BoxBody)
+	s.live(time.Hour)
+	if !s.current(b) {
+		t.Fatal("the new phone's copy didn't go once its build came back")
+	}
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != len(old) {
+		t.Errorf("the new phone's copy sent %d bodies, want the removed phone's %d once again", got, len(old))
+	}
+	if got := chunksOf(s.manifest(b)); slices.ContainsFunc(got, func(name string) bool { return slices.Contains(old, name) }) {
+		t.Errorf("the new phone's copy names %v, some of the removed phone's forgotten %v", got, old)
 	}
 }
