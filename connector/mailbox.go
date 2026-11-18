@@ -2098,7 +2098,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			// relay's next day is the day's writes spent, by another computer on the purchase
 			// perhaps: none left holds copies to then as a hold would, and a spent day still
 			// builds to find an off (see consider), which a hold's rounds don't.
-			if e := (*push.Error)(nil); !t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && p.box.spend(p.relayTime(p.now()), r.proof, e.RetryAfter) {
+			relayNow, dated := p.relayReading(p.now())
+			if e := (*push.Error)(nil); !t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && p.box.spend(relayNow, dated, r.proof, e.RetryAfter) {
 				log.Printf("Pilot Light: uploading to the mailbox: %v", err)
 			} else {
 				r.failed("uploading to the mailbox", err)
@@ -2501,16 +2502,15 @@ func (b *mailboxState) saveWrites() {
 // spend notes that none of the day's writes are left under proof, and saves it, if a 429's
 // Retry-After at now, in the relay's time, ends with the relay's day, as only its daily
 // cap's does (its per-address limits answer a minute). That holds on a day not heard of
-// yet, as when another computer on the purchase spent it.
-func (b *mailboxState) spend(now mailbox.RelayTime, proof string, retryAfter time.Duration) bool {
-	if d := now.Add(retryAfter).Sub(dayEnd(now)); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
+// yet, as when another computer on the purchase spent it. dated is whether an answer had
+// dated the relay's clock when now was read (see relayReading). A reading on the clock
+// standing in may fall on another day than the relay's, so spend notes nothing from one,
+// even after a later answer dates the clock.
+func (b *mailboxState) spend(now mailbox.RelayTime, dated bool, proof string, retryAfter time.Duration) bool {
+	if d := now.Add(retryAfter).Sub(dayEnd(now)); !dated || retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
 		return false
 	}
 	b.mu.Lock()
-	if !b.heard { // now is the clock standing in, whose day may not be the relay's
-		b.mu.Unlock()
-		return false
-	}
 	b.writes.Day, b.writes.For, b.writes.Left = now.Day(), proofSum(proof), 0
 	b.mu.Unlock()
 	b.saveWrites()
