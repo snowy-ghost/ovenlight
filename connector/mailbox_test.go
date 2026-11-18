@@ -11771,6 +11771,83 @@ func TestMailboxBudgetStopsAProbeItsOwnFirstAnswerFindsShort(t *testing.T) {
 	}
 }
 
+// undatedAcrossDays is a lost ledger rebuilding behind a relay whose answers carry no Date,
+// the relay's clock at 23:05 UTC and the computer's ahead of it by skew.
+func undatedAcrossDays(t *testing.T, skew time.Duration) (s *scene, owner *phone, relay func() time.Time) {
+	t.Helper()
+	s, owner, _, _ = shortDay(t, 10_000)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.clock.add(day.Add(23*time.Hour + 5*time.Minute).Sub(s.clock.now()))
+	relay = func() time.Time { return s.clock.now().Add(-skew) }
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.now, s.relay.undated = nil, relay, true
+	s.relay.mu.Unlock()
+	s.clock.step(skew)
+	s.loseLedger()
+	s.restart()
+	return s, owner, relay
+}
+
+// paceRead is the pace and the day's writes as the box holds them.
+type paceRead struct {
+	at            time.Time
+	left, refused int
+	day           int64
+	dayLeft       int
+	pool          string
+}
+
+func paceOfBox(s *scene) paceRead {
+	box := s.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	w := box.writes
+	return paceRead{mailbox.Wire(w.PaceAt), w.PaceLeft, w.PaceRefused, w.Day, w.Left, w.For}
+}
+
+// On a relay whose answers carry no Date, the clock standing in for the relay's reads
+// neither its pace nor its day. The start's probe goes, and its answer moves neither the
+// pace nor the day's writes. A fresh owner slot's copy waits for an answer with a Date,
+// whatever the writes left say, and goes in the round after one comes, in the relay's pace.
+func TestMailboxUndatedAnswersMoveNoWritesAndCopiesWaitForADate(t *testing.T) {
+	s, owner, relay := undatedAcrossDays(t, time.Hour)
+	if r, c := relay().UTC(), s.clock.now().UTC(); r.Day() == c.Day() {
+		t.Fatalf("setup: relay %s and computer %s on the same UTC day", r, c)
+	}
+	before := paceOfBox(s)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Fatal("setup: the start's probe didn't go")
+	}
+	if after := paceOfBox(s); after != before {
+		t.Errorf("the undated probe's answer moved the writes from %+v to %+v", before, after)
+	}
+	tablet := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+	s.round(10 * time.Second)
+	if relayPace(relay()) != relayPace(relay().Add(-10*time.Second-mailboxAfterWrite)) {
+		t.Fatal("setup: the second round left the relay's pace")
+	}
+	if s.relay.object(slotOf(t, tablet.device)) != nil {
+		t.Errorf("a fresh owner slot's copy went as the next round's probe on an undated reading (relay %s, computer %s)", relay().UTC().Format("Jan 2 15:04"), s.clock.now().UTC().Format("Jan 2 15:04"))
+	}
+	s.round(time.Minute)
+	if s.relay.object(slotOf(t, tablet.device)) != nil {
+		t.Error("a later undated round sent the fresh owner slot's copy")
+	}
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.undated = relay, false
+	s.relay.mu.Unlock()
+	s.d.pilot.dated(relay())
+	s.round(10 * time.Second)
+	if s.relay.object(slotOf(t, tablet.device)) == nil {
+		t.Error("once an answer dated the relay's clock, the fresh owner slot's copy didn't go")
+	}
+	if at, want := paceOfBox(s).at, relayPace(relay()); !at.Equal(want) {
+		t.Errorf("the dated round's pace is %s, want the relay's %s", at.Format("Jan 2 15:04"), want.Format("Jan 2 15:04"))
+	}
+}
+
 // A refusal the relay counted, which charges the last of the day's writes, is saved as an
 // answer of none left is: of three offs, the first lands with one write left, the second
 // is refused over quota, and the ledger on disk reads 0 left as the third goes.
