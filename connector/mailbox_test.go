@@ -7302,6 +7302,299 @@ func TestMailboxNewGuestSlotWaitsLongest(t *testing.T) {
 	}
 }
 
+// A copy that always fails at the relay, its writes leaving and cut off before any answer,
+// ranks behind its class's other copies once it has tried (see send), so it takes its
+// class's floor no more often than they do. With every pace's budget spent, so only the
+// floors go, the other phones of its class, stale at once, land within rule 2's bound
+// (invariant 2 in the simulator): G+2 paces for G guests' phones, and O+1 for O of the
+// owner's. So does the failing one once its writes stop failing, with its class's copies
+// going stale every pace. In the body form the failing copy's own body is cut off on every
+// PUT, so its manifest never goes. In the manifest form its copy names no new body (its
+// guest is greeted as the owner is, and the owner's copy, which goes first, carries that
+// body, or it's one of the owner's phones) and every PUT of its manifest is cut off. Its
+// slot's Turn is the oldest, or the relay holds no copy of it, so it ranks by its phone's
+// try alone. Tries live in memory alone (see pace), so a restart puts the failing slot
+// first again, once: it spends one of the bound's two spare paces. The worst waits here,
+// in paces, the others' and then the failing one's: 4 and 0 for 5 guests' phones and 7 and
+// 0 for 8, in either form, 3 and 0 for a copy the relay never held, 4 and 0 for 5 of the
+// owner's, and 5 and 0 after a restart.
+func TestMailboxFloorBoundWithAFailingGuest(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		form    string
+		n       int  // the phones of the failing one's class
+		owner   bool // the owner's phones, not guests'
+		fresh   bool // the relay never held the failing one's copy
+		restart int  // the pace a restart begins, or -1
+	}{
+		{"body G=5", "body", 5, false, false, -1},
+		{"body G=8", "body", 8, false, false, -1},
+		{"manifest G=5", "manifest", 5, false, false, -1},
+		{"manifest G=8", "manifest", 8, false, false, -1},
+		{"fresh body G=5", "body", 5, false, true, -1},
+		{"owner's manifest O=5", "manifest", 5, true, false, -1},
+		{"restart body G=5", "body", 5, false, false, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+			s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
+			s.relay.mu.Lock()
+			s.relay.date, s.relay.writes = s.clock.now, 100_000
+			s.relay.mu.Unlock()
+			// Every PUT of the failing copy's write leaves and its connection breaks before any
+			// answer: the relay stores nothing.
+			var slot0 string
+			var cutting bool
+			var cut atomic.Int32
+			s.refusePut(func(name string, _ []byte) *push.Error { // under the relay's mu
+				if !cutting {
+					return nil
+				}
+				if c.form == "manifest" {
+					if name == slot0 {
+						cut.Add(1)
+						return errCut
+					}
+					return nil
+				}
+				if !strings.HasPrefix(name, push.BoxBody+"/") {
+					return nil
+				}
+				rec := s.d.pilot.box.ledger.Read()
+				for _, h := range rec.Slots[slot0].Bodies {
+					if push.BoxBody+"/"+rec.Bodies[h].Name != name {
+						continue
+					}
+					for key, slot := range rec.Slots {
+						if key != slot0 && slices.Contains(slot.Bodies, h) {
+							return nil
+						}
+					}
+					cut.Add(1)
+					return errCut
+				}
+				return nil
+			})
+			// has is whether the relay holds p's current copy, none for a slot it never held.
+			has := func(p *phone) bool { return s.relay.object(slotOf(t, p.device)) != nil && s.current(p) }
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.addApp("zeta")
+			s.phone("zeta", ownerID, "Alex", "a2", true)
+			var phones []*phone
+			names := []string{"Al", "Bo", "Cy", "Di", "Ed", "Flo", "Gil", "Hal"}[:c.n]
+			if c.form == "manifest" {
+				names[0] = "Alex"
+			}
+			for i, name := range names {
+				switch {
+				case c.owner && i == 0:
+					phones = append(phones, owner)
+				case c.owner:
+					phones = append(phones, s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nO%d", i)}, "Alex", fmt.Sprintf("%04x", 0xe000+i), true))
+				default:
+					dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+					s.guest("coach", name, dev)
+					phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+				}
+				if i == 0 {
+					slot0, cutting = slotOf(t, phones[0].device), c.fresh
+					s.live(30 * time.Minute) // its copy lands a round before the others', so its Turn is the oldest
+				}
+			}
+			s.live(time.Hour)
+			// The day's writes left fall to 360, which the owner's copy of zeta hears.
+			s.relay.mu.Lock()
+			s.relay.writes = s.relay.wrote[day] + 360
+			s.relay.mu.Unlock()
+			s.write("zeta")
+			s.live(mailboxPace)
+			rec := s.d.pilot.box.ledger.Read()
+			for k, p := range phones {
+				if k == 0 && c.fresh {
+					if s.relay.object(slot0) != nil {
+						t.Fatalf("setup: the relay holds the failing phone's copy")
+					}
+					continue
+				}
+				if !s.current(p) {
+					t.Fatalf("setup: %s's copy isn't current", p.device.token)
+				}
+				if k > 0 && !c.fresh && rec.Slots[slotOf(t, p.device)].Turn <= rec.Slots[slot0].Turn {
+					t.Fatalf("setup: %s's Turn %d isn't past the failing slot's %d", p.device.token, rec.Slots[slotOf(t, p.device)].Turn, rec.Slots[slot0].Turn)
+				}
+			}
+			s.d.pilot.box.mu.Lock()
+			left := s.d.pilot.box.writes.Left
+			s.d.pilot.box.mu.Unlock()
+			if left > 360 || left < 300 {
+				t.Fatalf("setup: the writes left read %d, want about 360", left)
+			}
+			if c.form == "manifest" && !c.owner && s.start(phones[0]) != s.start(owner) {
+				t.Fatalf("setup: %s's start page isn't the owner's", names[0])
+			}
+			cutting = true
+			// Each pace's budget is spent from its start, as spending more writes than its share
+			// would leave it, while the writes left keep its floors. After a restart the pace is
+			// begun here, as no answer has dated it yet.
+			spend := func() {
+				box := s.d.pilot.box
+				now := s.d.pilot.relayTime(s.clock.now())
+				proof, _ := s.d.pilot.current()
+				box.mu.Lock()
+				box.writes.PaceAt, box.writes.PaceLeft, box.writes.PaceRefused = paceOf(box.nowLocked(now)), box.writes.Left+1000, 0
+				box.mu.Unlock()
+				if budget, _, floors, known := box.budget(now, proof); known && (budget > 0 || !floors) || !box.floor(now, c.owner) {
+					t.Fatalf("setup: the pace's budget is %d, floors %v, known %v, the floor free %v", budget, floors, known, box.floor(now, c.owner))
+				}
+			}
+			window, bound := 4*(c.n+2), c.n+2
+			if c.owner {
+				bound = c.n + 1
+			}
+			landed := make([]int, c.n)
+			for i := range landed {
+				landed[i] = -1
+			}
+			start := relayPace(s.clock.now()).Add(mailboxPace)
+			i := 0
+			for ; i < window; i++ {
+				s.clock.add(start.Add(time.Duration(i)*mailboxPace + 10*time.Second).Sub(s.clock.now()))
+				if i == c.restart {
+					s.restart()
+				}
+				spend()
+				from := make([]int, c.n)
+				for k, p := range phones {
+					from[k] = s.putsTo(slotOf(t, p.device))
+				}
+				cuts := cut.Load()
+				if i == 0 {
+					s.write("coach") // every copy goes stale in the same round
+				}
+				s.live(mailboxPace - time.Minute)
+				var took []string
+				if n := cut.Load() - cuts; n > 0 {
+					took = append(took, fmt.Sprintf("the failing %s cut x%d", c.form, n))
+				}
+				for k, p := range phones {
+					if n := s.putsTo(slotOf(t, p.device)) - from[k]; n > 0 && (k > 0 || c.form == "body") {
+						took = append(took, fmt.Sprintf("%s's manifest x%d", p.device.token, n))
+					}
+				}
+				t.Logf("%s pace %d: writes %s", c.name, i, cmp.Or(strings.Join(took, ", "), "none"))
+				if i == 0 && c.form == "manifest" && !c.owner && !s.current(owner) {
+					t.Fatalf("setup: the owner's copy, which carries %s's body, didn't land in the first pace", names[0])
+				}
+				all := true
+				for k, p := range phones {
+					if landed[k] < 0 && has(p) {
+						landed[k] = i
+					}
+					all = all && (k == 0 || landed[k] >= 0)
+				}
+				if all {
+					break
+				}
+			}
+			worst := 0
+			for k, p := range phones[1:] {
+				wait := landed[k+1]
+				if wait < 0 {
+					wait = window
+				}
+				t.Logf("%s: %s landed at pace %d", c.name, p.device.token, landed[k+1])
+				worst = max(worst, wait)
+			}
+			// The failing copy's writes land from the next pace, as its class's copies go stale
+			// every pace: a write in each pace's last minute has them all due as the next begins,
+			// so it waits behind those that haven't tried since its last try.
+			cutting = false
+			own := -1
+			for j := range window {
+				s.write("coach")
+				s.clock.add(start.Add(time.Duration(i+1+j)*mailboxPace + 10*time.Second).Sub(s.clock.now()))
+				spend()
+				s.live(mailboxPace - time.Minute)
+				if has(phones[0]) {
+					own = j
+					break
+				}
+			}
+			t.Logf("%s: worst=%d own=%d bound=%d", c.name, worst, own, bound)
+			if worst > bound {
+				t.Errorf("the other phones of the failing one's class waited up to %d paces, past the bound of %d", worst, bound)
+			}
+			if own < 0 || own > bound {
+				t.Errorf("once its writes stopped failing, the failing phone's copy landed after %d paces (-1 for none in %d), past the bound of %d", own, window, bound)
+			}
+		})
+	}
+}
+
+// A copy's first write that leaves takes its device's next turn though no answer dated the
+// relay's clock (see store): a start's probe, with the relay's answers carrying no Date and
+// no index first as the lost ledger rebuilds, whose body gets no answer, ranks behind the
+// copies that haven't tried since.
+func TestMailboxUndatedProbeThatFailedTakesItsTurn(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	s.undated()
+	s.loseLedger()
+	s.restart()
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			return errCut
+		}
+		return nil
+	})
+	key, slot := "coach "+ownerID.DeviceID, slotOf(t, owner.device)
+	before, puts := s.d.pilot.box.paced[key].tried, s.putsTo(slot)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if s.relay.putsOf(push.BoxBody) == 0 || s.putsTo(slot) != puts {
+		t.Fatalf("setup: the probe's bodies went %d times, and its manifest %d", s.relay.putsOf(push.BoxBody), s.putsTo(slot)-puts)
+	}
+	if got := s.d.pilot.box.paced[key].tried; got <= before {
+		t.Errorf("after the undated probe's body went and failed, its device's try is turn %d, as before it (%d)", got, before)
+	}
+}
+
+// A copy whose round ended before its first write left keeps its device's turn, so its
+// slot keeps its place: the owner's copy lands, the round's deadline passes before the
+// guests' copies' first writes, and neither takes a turn (see store).
+func TestMailboxCopyCutBeforeItsWriteKeepsItsPlace(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 10_000, "Sam", "Kim")
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	var stall atomic.Bool
+	ownerSlot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) { stall.Store(stall.Load() || name == ownerSlot) }
+	s.relay.mu.Unlock()
+	done := s.d.pilot.relay.Done
+	s.d.pilot.relay.Done = func(proof string, err error) {
+		done(proof, err)
+		if stall.CompareAndSwap(true, false) {
+			time.Sleep(2 * roundTimeout) // the owner's manifest answers past the round's end
+		}
+	}
+	tried, puts := map[int]int64{}, map[int]int{}
+	for i, g := range guests {
+		tried[i], puts[i] = s.d.pilot.box.paced[fmt.Sprintf("coach nG%d", i)].tried, s.putsTo(slotOf(t, g.device))
+	}
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Fatal("setup: the owner's copy didn't land")
+	}
+	for i, g := range guests {
+		if got := s.d.pilot.box.paced[fmt.Sprintf("coach nG%d", i)].tried; got != tried[i] || s.putsTo(slotOf(t, g.device)) != puts[i] {
+			t.Errorf("%s's copy, whose round ended before its first write, took turn %d over %d, with %d manifests", g.name, got, tried[i], s.putsTo(slotOf(t, g.device))-puts[i])
+		}
+	}
+}
+
 // A slot the relay holds no copy of is ordered by the copy last tried for its phone: a
 // guest's first copy whose manifest the relay refused over_quota (charged, so the try is
 // stamped) sorts behind a guest whose last confirmed copy came before it.
@@ -10391,8 +10684,10 @@ func TestMailboxBudgetFloorGoesRoundTheGuestsWhenTheClockIsSetBack(t *testing.T)
 }
 
 // A guest's copy the relay lost, held because its seq can't be saved, keeps its place on a
-// short day: once saving works, it goes before the guests served since. So does one the
-// relay answers stale whose overtaking seq can't be saved (the redesign doc's step 4).
+// short day: once saving works, it goes before the guests served since. One the relay
+// answers stale whose overtaking seq can't be saved (the redesign doc's step 4) took its
+// device's turn as its write left (see store), so it goes behind the guests that haven't
+// tried since.
 func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
 	names, slots := map[string]string{}, map[string]string{}
@@ -10463,8 +10758,12 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 		s.relay.mu.Unlock()
 	})
 	back()
-	if went := pace(true); len(went) != 1 || went[0] != order[1] {
-		t.Errorf("the pace after %s's copy failed stale for its seq: the guests' floor went to %v, want %s alone", order[1], went, order[1])
+	var went []string
+	for range 3 {
+		went = append(went, pace(true)...)
+	}
+	if want := []string{order[2], order[0], order[1]}; !slices.Equal(went, want) {
+		t.Errorf("the three paces after %s's copy failed stale for its seq: the guests' floor went to %v, want %v", order[1], went, want)
 	}
 }
 
@@ -11930,7 +12229,7 @@ func TestMailboxBudgetWriteAfterItsRoundEndedTakesNoFloor(t *testing.T) {
 			cancel()
 			puts := s.relay.putsOf(push.BoxBody)
 			r := &boxRound{d: s.d, proof: proof, settles: true}
-			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class); err == nil || s.relay.putsOf(push.BoxBody) != puts {
+			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class, nil); err == nil || s.relay.putsOf(push.BoxBody) != puts {
 				t.Fatalf("setup: a write after its round ended answered %v, with %d PUTs", err, s.relay.putsOf(push.BoxBody)-puts)
 			}
 			if now := s.d.pilot.relayTime(s.clock.now()); !s.d.pilot.box.floor(now, false) || !s.d.pilot.box.floor(now, true) {

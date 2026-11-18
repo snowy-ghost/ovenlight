@@ -174,10 +174,11 @@ type pace struct {
 	at     time.Duration // on the boot clock
 	gen    uint64        // as a stamp's
 	copied time.Duration // on the boot clock, 0 for none
-	tried  int64         // the turn the copy took (see take), which the send order ranks against a slot's Turn
+	tried  int64         // the turn the last copy took as its first write left, and again as it landed or was refused (see take, store and pace)
 	early  bool
 	until  mailbox.RelayTime // in the relay's time, or zero
 	next   bool              // held for the round that held it only, so no clock reads it
+	turn   bool              // it holds only the turn a try took, with no build or copy since the start (see store)
 }
 
 // within is whether boot, on the boot clock, is within a pace of the last copy.
@@ -356,7 +357,7 @@ func (b *mailboxState) waiting(key, kind, app string, boot time.Duration) bool {
 // sleep.
 func (b *mailboxState) mayCopy(key, app string, relayNow mailbox.RelayTime, boot time.Duration) bool {
 	p, ok := b.paced[key]
-	if !ok {
+	if !ok || p.turn {
 		return true
 	}
 	b.mu.Lock()
@@ -391,6 +392,7 @@ type boxTarget struct {
 	added   []string           // the bodies writeAhead added to its slot
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
+	tried   bool               // whether one of its writes left the computer, which took its device's turn (see store)
 	landed  bool
 }
 
@@ -1813,14 +1815,18 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// The owner's go first, so a short budget reaches them, then guests' phones', then
 	// starters, so a guest's phone never waits behind an invite's: a starter takes the
 	// guests' floor only when no guest's copy due in its round can go. Each by its last
-	// copy, the longest waiting first, so a short budget goes round them: a slot's last
-	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
-	// copy last tried for its phone (see pace and charge), none since the start the longest
-	// wait: both by turn (see take), whatever the clocks did. A slot none of whose copies
-	// was confirmed ranks by its first write-ahead's. Of two with the same last copy, one
-	// the relay holds no copy of goes first. Then what uploads the fewest bytes: with the box
-	// full, a smaller body may still fit where a larger one didn't, and what uploads none
-	// surely does.
+	// copy, the longest waiting first, so a short budget goes round them. A slot the relay
+	// holds a copy at goes by the later of its last confirmed one and the copy last tried
+	// for its phone, which takes a turn as its first write leaves (see store), so a copy
+	// that keeps failing goes behind its class's others and never holds their floor. A slot
+	// none of whose copies was confirmed has its first write-ahead's in place of a confirmed
+	// one. A slot the relay holds no copy of as far as the round knows goes by the copy last
+	// tried alone, none since the start the longest wait, so a new phone goes first, where
+	// its write-ahead's would send it last. All are turns (see take), whatever the clocks
+	// did. Tries are unique and live in memory alone (see pace), so ties come mostly after
+	// a restart: of two with the same last copy, one the relay holds no copy of goes first,
+	// then what uploads the fewest bytes: with the box full, a smaller body may still fit
+	// where a larger one didn't, and what uploads none surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1848,10 +1854,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return 0
 	}
 	last := func(t *boxTarget) int64 {
+		tried := p.box.paced[t.job.paced(t.key)].tried
 		if fresh(t) == 1 {
-			return p.box.paced[t.job.paced(t.key)].tried
+			return tried
 		}
-		return r.rec.Slots[t.key].Turn
+		return max(r.rec.Slots[t.key].Turn, tried)
 	}
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
 		return cmp.Or(cmp.Compare(guest(x), guest(y)), cmp.Compare(starter(x), starter(y)), cmp.Compare(last(x), last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
@@ -2003,9 +2010,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			tried, ok := uploaded[h]
 			if !ok {
-				// A body two copies share goes with the first's class: the owner's, as theirs
-				// go first.
-				tried = r.putBody(ctx, conn, h, chunk, class)
+				// A body two copies share goes with the first's class and turn: the owner's, as
+				// theirs go first.
+				tried = r.putBody(ctx, conn, h, chunk, t)
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
@@ -2202,7 +2209,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true
-	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, r.classOf(t)); err != nil {
+	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, r.classOf(t), t); err != nil {
 		var e *push.Error
 		if !(errors.As(err, &e) && e.Code == push.CodeStale && t.reused && e.Seq == seq) {
 			if errors.As(err, &e) && e.WroteNothing() {
@@ -2270,11 +2277,11 @@ func (r *boxRound) charge(t *boxTarget) {
 		r.pace(t, false)
 		return
 	}
-	last.copied, last.tried, last.early = now, box.take(), false
+	last.copied, last.tried, last.early, last.turn = now, box.take(), false, false
 	box.paced[paced] = last
 }
 
-func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk, class copyClass) error {
+func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk, t *boxTarget) error {
 	src, ok := r.sources[hash]
 	path, found := "", false
 	if ok {
@@ -2295,7 +2302,7 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 	if err != nil {
 		return err
 	}
-	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, mailbox.RelayTime{}, class)
+	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, mailbox.RelayTime{}, r.classOf(t), t)
 }
 
 // hold leaves a copy or starter the pace's budget has no room for until until, in the
@@ -2337,12 +2344,21 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // manifest. Before the relay's first answer since the start only the probe goes, and its
 // own answer dates its pace. A write whose round ended before its request, by the round's
 // deadline or a shutdown, never left and takes none.
-func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass) error {
+func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass, t *boxTarget) error {
 	p := r.d.pilot
 	copying, leaves := class != notACopy, ctx.Err() == nil
 	before, stamped := p.relayReading(p.now())
 	if copying && leaves {
 		p.box.went(before, stamped, class == guestsCopy)
+	}
+	if copying && leaves && !t.tried {
+		// The copy's first write to leave takes its device's next turn, dated or not, so one
+		// that keeps failing ranks behind its class's others (see send).
+		t.tried = true
+		paced := t.job.paced(t.key)
+		last, ok := p.box.paced[paced]
+		last.tried, last.turn = p.box.take(), !ok || last.turn
+		p.box.paced[paced] = last
 	}
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
 	// Only on a reading an answer dated are the pace and the day's writes the relay's: one
@@ -3053,7 +3069,7 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	}
 	if err == nil {
 		_, name, _ := strings.Cut(key, "/")
-		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, notACopy)
+		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, notACopy, nil)
 	}
 	if saved := box.ledger.Edit(func(f *mailbox.Record) {
 		slot, ok := f.Slots[key]
