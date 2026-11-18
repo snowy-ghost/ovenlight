@@ -671,10 +671,9 @@ class MailboxRefresh(
      * returns would lose the record this phone holds. Whatever cuts the wake short, [rest] has a
      * job finish what didn't fit.
      *
-     * The iPhone's wake ends its wait for a copy still opening at its limit. Here nothing cuts
-     * that wait ([KeepWarmSession.untilClosed]): it has an end (the open's own join, its copy
-     * read, AppPage.CLEARING_WAIT and [KeepWarm.drain]), and [KeepWarmSession.revoking] keeps any
-     * new open out meanwhile.
+     * Nothing cuts the taking's wait for a copy still opening ([KeepWarmSession.untilClosed]): it
+     * has an end (the open's own join, its copy read, AppPage.CLEARING_WAIT and [KeepWarm.drain]),
+     * and [KeepWarmSession.revoking] keeps any new open out meanwhile.
      */
     suspend fun wake(record: ByteArray?, rest: () -> Unit) {
         var done = false
