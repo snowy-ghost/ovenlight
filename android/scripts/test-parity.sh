@@ -173,6 +173,7 @@ testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up n
 testANewWindowDuringATapLeavesItsOtherNodeCounted # iPhone only: WebKit's response callback carries no request, so the node the load named is kept from its action, while Android reads each answer's own request (testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing)
 testAWakesLimitPassingDuringTheJoinStillTakesTheRecord # iPhone only: the wake's limit doesn't cut its wait for the fetch it ended, while Android cuts the wake and still has a job finish its work (testACutWakeCallsRestWhenCancelledDuringTheJoin)
 testASecondRemovalWaitsForTheFetchTheFirstEnded # iPhone only: nothing holds an iPhone commit, so the fetch runs on through its cancellation and the test waits on removing itself. Android holds the commit and pins the same wait through two revocations (testASecondRevocationWaitsForTheFetchTheFirstEnded)
+testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send comes back with no answer, while Android's post rethrows the cancellation (fetchOrNull), so no send cut short reaches the look
 EOF
 }
 
