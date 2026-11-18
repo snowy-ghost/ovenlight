@@ -53,7 +53,10 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    `ovenlight status --json`, `ovenlight doctor --json`, `ovenlight check <slug> --json`,
    `ovenlight logs <slug>`, `ovenlight restart <slug>` and
    `ovenlight feedback --app <slug> --json`, with the connector's full path from step 3
-   when `ovenlight` isn't on the PATH.
+   when `ovenlight` isn't on the PATH. When your shell runs commands in a sandbox, as
+   Codex does unless the person changes it, run the `ovenlight` commands outside it, with
+   the person's approval: inside it they can't reach the connector, and `status` says it
+   isn't running when it is.
 5. **You can't share an app.** When the person wants to share, tell them the steps from
    the guide and let them do it.
 6. **The connector updates itself.** When `status` shows a failed update, tell the
