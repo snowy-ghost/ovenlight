@@ -25,6 +25,7 @@ import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -231,19 +232,20 @@ class KeepWarmTests {
     }
 
     /**
-     * An open counts its fetch before it reads the copy, so an expired copy goes even then: the
-     * copy and its `made` go, and the bodies stay for the fetch that may be about to save a copy of them.
+     * An open counts its fetch before it reads the copy, so an expired copy read then never shows,
+     * and stays whole, its `made` and bodies too, known as aged until the last fetch ends.
      */
     @Test
-    fun testAnExpiredCopyGoesWhileAFetchIsCounted() {
+    fun testAnExpiredCopyStaysWholeWhileAFetchIsCounted() {
         val store = temporaryStore()
         val id = UUID.randomUUID()
         saveCopy(recipeBox, store, id, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofDays(1))
         store.fetching(id, true)
         assertNull(store.copy(id))
-        assertFalse("the expired copy stayed", File(store.directory(id), "copy.json").exists())
-        assertNull(store.made(id))
         assertNull(store.stamp(id))
+        assertTrue("known as aged", store.hasAged(id))
+        assertTrue("half deleted under the fetch", File(store.directory(id), "copy.json").exists())
+        assertNotNull(store.made(id))
         assertTrue("the fetch's bodies went", store.hasBody(sha(recipeBox[0].body), id))
         store.fetching(id, false)
     }
@@ -1010,6 +1012,72 @@ class KeepWarmTests {
             assertTrue("the last fetch's bodies stay for its retry", store.hasBody(sha(tries.last()[0].body), id))
             if (committed) assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
         }
+    }
+
+    /**
+     * A copy past its age that a fetch keeps goes whole once the fetch fails, with no warm after:
+     * a run of background fetches that fail never waits for Ovenlight to come to the front.
+     */
+    @Test
+    fun testAnAgedCopyGoesWhenAFailedFetchEnds() {
+        val (store, id, changed) = agedCopyAndNewer()
+        val stub = Stub().apply { serve(changed) }
+        stub.answers.remove("/__ovenlight/copy/" + sha(changed[3].body))
+        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+        assertFalse("kept past its age", store.directory(id).exists())
+    }
+
+    /** The same for a fetch cut short, as when a background run's time is up. */
+    @Test
+    fun testAnAgedCopyGoesWhenACancelledFetchEnds() = runTest {
+        val (store, id, changed) = agedCopyAndNewer()
+        val stub = Stub().apply { serve(changed) }
+        val hanging = "/__ovenlight/copy/" + sha(changed[3].body)
+        var cutShort = false
+        val send: Send = { request ->
+            if (request.url.encodedPath == hanging) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cutShort = true
+                }
+            } else {
+                stub.send(request)
+            }
+        }
+        withTimeoutOrNull(1.seconds) { CopyFetcher.refresh(appHost, "/", id, send, store) }
+        assertTrue("never cut short", cutShort)
+        assertFalse("kept past its age", store.directory(id).exists())
+    }
+
+    /** A copy here past its age, in a store not read yet as at a background launch, and a newer copy to fetch. */
+    private fun agedCopyAndNewer(): Triple<CopyStore, UUID, List<Answer>> {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = saveCopy(recipeBox, store, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofMinutes(1))
+        return Triple(CopyStore(store.root, seal), id, recipeBox.map { Answer(it.path, it.status, it.headers, it.body + " (new)") })
+    }
+
+    /**
+     * A mailbox copy counts from when it was made, not from when its files were written. One read
+     * aged while a fetch keeps it is known as aged, and goes when that fetch ends.
+     */
+    @Test
+    fun testAnAgedCopyReadDuringAFetchGoesAfterIt() = runBlocking {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        val now = Instant.ofEpochSecond(Instant.now().epochSecond)
+        val made = now - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofDays(1)
+        for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        store.commit(manifest(recipeBox, made = CopyManifest.formatDate(made)), made, id, direct = false, now = now)
+        val later = CopyStore(store.root, seal)
+        later.fetching(id) {
+            assertNull("too old to show", later.readStamp(id, now))
+            assertTrue("known as aged", later.hasAged(id, now))
+        }
+        assertFalse("kept by its file times", later.exists(id))
+        assertFalse("and its bodies", later.directory(id).exists())
     }
 
     // What a copy answers

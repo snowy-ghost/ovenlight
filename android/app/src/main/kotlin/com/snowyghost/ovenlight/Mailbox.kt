@@ -314,7 +314,7 @@ class Mailbox(
                 }
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
-                val committed = store.fetching(target.storeID) {
+                val committed = store.fetching(target.storeID, now) {
                     bring(copy, manifest.sealedBodies, target.storeID, fetch, now) && currentCoroutineContext().isActive &&
                         runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false, now = now) }.isSuccess
                 }
@@ -355,7 +355,7 @@ class Mailbox(
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
-        val committed = store.fetching(storeID) {
+        val committed = store.fetching(storeID, now) {
             bring(copy, manifest.sealedBodies, storeID, ::fetchBody, now) && runCatching { store.commit(plain, fetched, storeID, names = false, now = now) }.isSuccess
         }
         if (!committed) {

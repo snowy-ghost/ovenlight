@@ -54,7 +54,7 @@ object CopyFetcher {
             store.remove(storeID)
             return Outcome.Removed
         }
-        return store.fetching(storeID) {
+        return store.fetching(storeID, now) {
             store.collect(storeID, manifest, now)
             // Each body once, read up to the size its manifest gives it.
             val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }

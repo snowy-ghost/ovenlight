@@ -317,14 +317,20 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     /**
      * Runs [work], a fetch that may write to the store, with no age expiry taking the store
-     * meanwhile: it would take the bodies brought so far, or the copy just committed.
+     * meanwhile: it would take the bodies brought so far, or the copy just committed. Once the
+     * last one ends, failed or cancelled too, a copy aged at [now] goes whole, as [warm] would
+     * take it, read from disk first when not known yet. One that can't be read, as while the phone
+     * is locked, goes at the first fetch end or [warm] after it opens. Nothing there suspends, so
+     * a cancelled fetch gets there too.
      */
-    suspend fun <T> fetching(storeID: UUID, work: suspend () -> T): T {
+    suspend fun <T> fetching(storeID: UUID, now: Instant = Instant.now(), work: suspend () -> T): T {
         fetching(storeID, true)
         try {
             return work()
         } finally {
             fetching(storeID, false)
+            readStamp(storeID, now)
+            expireIfAged(storeID, now)
         }
     }
 
@@ -338,10 +344,10 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     }
 
     /**
-     * Deletes a copy too old to show, as [discard] does. A fetch under way keeps the store's bodies,
-     * which it may be about to save a copy of, but not the old copy: it counted before it read it.
+     * Deletes a copy too old to show, as [discard] does, unless a fetch may be writing to the
+     * store: it then stays whole until the last fetch ends ([fetching]).
      */
-    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { discard(storeID, sealed, bodiesToo = fetches[storeID] == null) }
+    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { if (fetches[storeID] == null) discard(storeID, sealed) }
 
     /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
@@ -409,16 +415,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         }
     }
 
-    /** Deletes the store's copy, and with [bodiesToo] its bodies, if [sealed] is still its copy file, not one a commit put in place since. */
-    private fun discard(storeID: UUID, sealed: ByteArray, bodiesToo: Boolean = true) = locked(storeID) {
-        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) != true) return@locked
-        if (bodiesToo) {
-            remove(storeID)
-        } else {
-            copyFile(storeID).delete()
-            File(directory(storeID), MADE_FILE).delete()
-            know(storeID, Known.None)
-        }
+    /** Deletes the store's copy and its bodies, if [sealed] is still its copy file, not one a commit put in place since. */
+    private fun discard(storeID: UUID, sealed: ByteArray) = locked(storeID) {
+        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) == true) remove(storeID)
     }
 
     /**
@@ -432,12 +431,13 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val fetched = file.date("fetched") ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw) ?: return null
+        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better. An aged
+        // one too, so one a fetch keeps goes when it ends.
+        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (!young(fetched, now)) {
             expire(storeID, opened.sealed)
             return null
         }
-        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
-        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), ::unsealed)
     }
@@ -502,7 +502,11 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         mutableStamped.update { it + 1 }
     }
 
-    /** The store's stamp as its copy file says, or null while the file can't be opened yet, as while the phone is locked. */
+    /**
+     * The store's stamp as its copy file says, or null while the file can't be opened yet, as while
+     * the phone is locked. An aged copy goes now ([expire]), or stays known by its stamp, so one a
+     * fetch keeps goes by the same age when it ends.
+     */
     private fun read(storeID: UUID, now: Instant): Known? {
         val opened = opened(storeID) ?: return if (exists(storeID)) null else Known.None
         // What `copy.json`, which [commit] checked whole, says of the dates and the person, read as
@@ -512,10 +516,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val made = manifest?.date("made")
         val fetched = file?.date("fetched")
         if (made == null || fetched == null) return Known.None
-        if (!young(fetched, now)) {
-            expire(storeID, opened.sealed)
-            return Known.None
-        }
+        if (!young(fetched, now)) expire(storeID, opened.sealed)
         return Known.Copy(Stamp(made, fetched, CopyManifest.person(manifest["whoami"])))
     }
 
