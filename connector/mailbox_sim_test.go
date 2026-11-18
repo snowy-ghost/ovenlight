@@ -5948,11 +5948,11 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	}
 }
 
-// A copy after a start from a ledger the simulator's own failed save left overstated may
-// finish past the 0 an answer in it read (the redesign doc's residual for a crash before a
-// settle). With one write left, its body's answer reads 0 and ends the overstated count,
-// and its manifest goes after, refused for the day's cap. With two or three left, it fits.
-func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) {
+// A copy after a start from a ledger the simulator's own failed save left overstated stops
+// at the answer that finds the rest of it past the writes left (the redesign doc's Pacing).
+// With one write left, its body's answer reads 0 and ends the overstated count, and its
+// manifest doesn't go. With two or three left, it fits.
+func TestMailboxSimulatorOverstatedCopyStopsAtAnAnsweredZero(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			m := newSim(t, 1)
@@ -5985,10 +5985,15 @@ func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) 
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			puts := m.puts[from:]
-			if n == 1 && !slices.ContainsFunc(puts, func(w simPut) bool {
-				return w.kind == mailbox.KindCopy && w.left == 0 && slices.ContainsFunc(puts, func(b simPut) bool { return b.copy == w.copy && b.kind == "body" && b.left == 1 })
-			}) {
-				t.Fatalf("setup: no copy's manifest went after its body's answer read 0: %v", m.did)
+			zero := slices.IndexFunc(puts, func(b simPut) bool { return b.kind == "body" && !b.refused && b.left == 1 })
+			if n == 1 && zero < 0 {
+				t.Fatalf("setup: no copy's body went with one write left: %v", m.did)
+			}
+			if n == 1 && slices.ContainsFunc(puts[zero:], func(w simPut) bool { return w.kind == mailbox.KindCopy && w.copy == puts[zero].copy }) {
+				t.Errorf("a copy's manifest went after its body's answer read 0: %v", m.did)
+			}
+			if n > 1 && !slices.ContainsFunc(puts, func(w simPut) bool { return w.kind == mailbox.KindCopy && !w.refused }) {
+				t.Errorf("no copy went with %d writes left: %v", n, m.did)
 			}
 		})
 	}

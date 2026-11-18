@@ -11642,28 +11642,22 @@ func TestMailboxBudgetSpentBeforeTheFirstWordStillFindsAnOff(t *testing.T) {
 }
 
 // The relay's word that none of its day's writes are left is saved as it comes, as the
-// day's first word is, though the pace's floor was saved already: a restart before the
-// round's settle would otherwise send one more copy past the day's cap.
+// day's first word is: a restart before the round's settle would otherwise send one more
+// copy past the day's cap. No copy goes after such an answer in its round (see
+// TestMailboxBudgetStopsACopyTheWritesLeftNoLongerCover), so of two offs, the first's
+// answer reads none left, and the ledger on disk reads 0 as the second goes.
 func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
-	s, _, _, _ := shortDay(t, 2000)
-	s.addApp("zeta")
-	s.phone("zeta", ownerID, "Alex", "a2", true)
-	s.live(mailboxPace)
-	now := s.clock.now()
-	s.clock.add(relayPace(now).Add(mailboxPace + time.Second).Sub(now))
-	s.write("coach") // the owner's copy that takes the pace's floor
-	s.live(3 * time.Minute)
+	s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
-	var zero, saved bool
+	manifests := 0
 	var disk mailbox.Writes
 	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 1 // another computer spent all but one
 	s.relay.putHook = func(name, _ string, _ []byte) {
-		switch {
-		case !zero && strings.HasPrefix(name, push.BoxBody+"/"):
-			s.relay.mu.Lock()
-			s.relay.writes, zero = s.relay.wrote[day]+1, true // another computer spent the rest
-			s.relay.mu.Unlock()
-		case zero && !saved && strings.HasPrefix(name, push.BoxManifest+"/"):
+		if !strings.HasPrefix(name, push.BoxManifest+"/") {
+			return
+		}
+		if manifests++; manifests == 2 {
 			raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
 			var rec mailbox.Record
 			if err == nil {
@@ -11672,17 +11666,108 @@ func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			disk, saved = rec.Writes, true
+			disk = rec.Writes
 		}
 	}
 	s.relay.mu.Unlock()
-	s.write("zeta")
+	s.keepWarm("coach", keepWarmOwner)
 	s.live(3 * time.Minute)
-	if !saved {
-		t.Fatal("no manifest went after the body that spent the day")
+	if manifests < 2 {
+		t.Fatalf("%d manifest PUTs", manifests)
 	}
 	if disk.Left != 0 || disk.Day != day.Unix()/86_400 {
 		t.Errorf("the ledger on disk once the relay said none are left: %d left on day %d", disk.Left, disk.Day)
+	}
+}
+
+// stopScene is a short day whose owner's copy carries the app's data beside its start
+// page, a new pace in, with the copy's next write and visit made: its next copy needs
+// three writes, the start page, the data and the manifest, in that order.
+func stopScene(t *testing.T) (s *scene, owner *phone) {
+	s, owner, _, _ = shortDay(t, 60)
+	s.send("coach", ownerID, http.MethodGet, "/data.json", "")
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Fatal("setup: the copy with the data didn't go")
+	}
+	now := s.clock.now()
+	s.clock.add(relayPace(now).Add(mailboxPace + time.Second).Sub(now))
+	s.write("coach")
+	s.apps["coach"].visits.Add(1)
+	return s, owner
+}
+
+// A copy whose first body's answer leaves fewer of the day's writes than the rest of it
+// needs stops there, held for the budget to the next pace, and nothing more of it goes: the
+// writes the ledger read covered it, but another computer spent the rest. What landed isn't
+// wasted. The start page stays named, so the relay keeps it through the rounds after, and
+// the copy, built again at the next pace and gone on the relay's next day, never sends it
+// again.
+func TestMailboxBudgetStopsACopyTheWritesLeftNoLongerCover(t *testing.T) {
+	s, owner := stopScene(t)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 2 // the start page's answer reads 1 left
+	s.relay.mu.Unlock()
+	from, bodies := s.requests(), s.relay.putsOf(push.BoxBody)
+	s.round(mailboxAfterWrite)
+	sum := sha256.Sum256([]byte(s.greeting("coach", "Alex")))
+	start := push.BoxBody + "/" + s.d.pilot.box.ledger.Read().Bodies[hex.EncodeToString(sum[:])].Name
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 || s.relay.object(start) == nil {
+		t.Fatalf("%d bodies went, the start page held %v: want the start page alone", got, s.relay.object(start) != nil)
+	}
+	if slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)) {
+		t.Error("the copy's manifest went after its start page's answer read 1 left")
+	}
+	if p := s.d.pilot.box.paced["coach "+ownerID.DeviceID]; !p.until.Equal(mailbox.RelayDate(relayPace(s.clock.now()).Add(mailboxPace))) || p.next {
+		t.Errorf("the copy stopped for the budget is held %+v, want to the next pace", p)
+	}
+	if got := s.d.pilotView().Copies; got != copiesThinned {
+		t.Errorf("copies %q after a copy stopped for the budget", got)
+	}
+	a := s.apps["coach"]
+	builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
+	built := builds()
+	s.live(mailboxPace + time.Minute) // the next pace's build, which the writes left still hold
+	if builds() == built || s.current(owner) {
+		t.Fatalf("setup: at the next pace the copy was built %v, went %v", builds() != built, s.current(owner))
+	}
+	next := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(next.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Fatal("the copy didn't go on the relay's next day")
+	}
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 2 || s.putsTo(start) != 1 {
+		t.Errorf("%d bodies went for the stopped copy and its next, the start page %d times: want the data once more, the start page never", got, s.putsTo(start))
+	}
+}
+
+// A day's probe whose own first answer leaves fewer writes than the rest of it needs stops
+// there as any copy does: the answer came, so it's held for the budget to the relay's next
+// pace, not to the next round as a probe with no answer is, and the copies show as
+// thinned.
+func TestMailboxBudgetStopsAProbeItsOwnFirstAnswerFindsShort(t *testing.T) {
+	s, owner := stopScene(t)
+	next := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(next.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.writes = 2 // a day's: the start page's answer reads 1 left
+	s.relay.mu.Unlock()
+	from, bodies := s.requests(), s.relay.putsOf(push.BoxBody)
+	s.round(0)
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 {
+		t.Fatalf("%d of the probe's bodies went, want its start page alone", got)
+	}
+	if slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)) {
+		t.Error("the probe's manifest went after its start page's answer read 1 left")
+	}
+	if p := s.d.pilot.box.paced["coach "+ownerID.DeviceID]; !p.until.Equal(mailbox.RelayDate(relayPace(s.clock.now()).Add(mailboxPace))) || p.next {
+		t.Errorf("the probe stopped by its own answer is held %+v, want to the next pace", p)
+	}
+	if got := s.d.pilotView().Copies; got != copiesThinned {
+		t.Errorf("copies %q after the day's probe stopped for the budget", got)
 	}
 }
 
