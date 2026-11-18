@@ -238,7 +238,7 @@ func validGuestName(name string) (string, error) {
 		return "", errors.New(`say who the invite is for: --to "Name"`)
 	}
 	if len([]rune(name)) > 64 {
-		return "", errors.New("the name is too long: the limit is 64 characters, and an emoji can count as several")
+		return "", errors.New("the name is too long (64 characters at most, and an emoji can count as several)")
 	}
 	if strings.HasPrefix(name, "-") {
 		return "", errors.New(`the name can't start with "-", which commands would read as an option`)

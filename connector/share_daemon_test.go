@@ -4388,8 +4388,8 @@ func TestValidGuestName(t *testing.T) {
 		}
 	}
 	// The limit counts code points, so 13 family emoji of five each are over it.
-	const long = "the name is too long: the limit is 64 characters, and an emoji can count as several"
-	if _, err := validGuestName(strings.Repeat("👩‍👩‍👧", 13)); err == nil || err.Error() != long {
+	const long = "the name is too long (64 characters at most, and an emoji can count as several)"
+	if _, err := validGuestName(strings.Repeat("👩\u200d👩\u200d👧", 13)); err == nil || err.Error() != long {
 		t.Errorf("13 family emoji: %v, want %q", err, long)
 	}
 }
