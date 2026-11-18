@@ -1936,7 +1936,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
 			// after it take up. Before the relay's first answer since the start there's no
 			// word (see knowsLocked): the copy goes as the probe. Only a dated reading asks
-			// the budget, so an answer that lands after knows was read moves no pace on an
+			// the budget, so an answer that lands after covers read the word moves no pace on an
 			// undated reading.
 			var budget int
 			var floors bool
