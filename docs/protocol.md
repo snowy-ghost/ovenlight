@@ -423,19 +423,19 @@ Each guest phone keeps, for each app, the person ID its computer last took it fo
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
 changes it, except that with none yet the first copy taken that names a person sets it.
 Only that person's copies come in or open. Each `off` names, as a copy's `whoami` does,
-the person the computer takes the phone for. One naming anyone else, or anyone at all
-while the phone has no person yet, wipes the copy held whatever its `made`, without
-setting a person. One naming the phone's person is refused if it was made before that
-copy. A `whoami` naming someone else closes any page showing the copy held, deletes it
-and fetches the new person's at once. A mailbox copy for anyone else is refused and
-deletes the copy held, since without the computer's clock a copy made before a move can't
-be told from one made after a move back. Its `seq` isn't spent, so it comes in if the
-phone's person later agrees. Within one person, a copy fetched directly replaces the one
-held, and a mailbox copy replaces it only under a higher `seq` and when it wasn't made
-before it. The person ID is kept outside the copies, so a relaunch, a 404 or an `off`
-leaves it, and it goes only with the app. If writing a new person ID fails, a relaunch
-brings back the old one until the phone next reaches the computer, so until then a
-mailbox copy for the old person can come in.
+the person the computer takes the phone for, and wipes the copy held whomever it names,
+without setting a person. The phone takes an `off`, as it does a `removed`, by its `seq`
+alone and never by its `made`, so one it hadn't taken can wipe a copy it fetched directly
+since, once ([security.md](security.md#in-the-mailbox)). A `whoami` naming someone else
+closes any page showing the copy held, deletes it and fetches the new person's at once. A
+mailbox copy for anyone else is refused and deletes the copy held, since without the
+computer's clock a copy made before a move can't be told from one made after a move back.
+Its `seq` isn't spent, so it comes in if the phone's person later agrees. Within one
+person, a copy fetched directly replaces the one held, and a mailbox copy replaces it
+only under a higher `seq` and when it wasn't made before it. The person ID is kept
+outside the copies, so a relaunch, a 404 or an `off` leaves it, and it goes only with the
+app. If writing a new person ID fails, a relaunch brings back the old one until the phone
+next reaches the computer, so until then a mailbox copy for the old person can come in.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
@@ -737,14 +737,14 @@ one someone shared, when its host is a `ts.net` name:
   registrations once it has one. The tries wait while the relay refuses the stored
   purchase, and go at once when a phone hands one on. `at`, `until` and `quietUntil` go
   by the relay's time, as its answers' `Date` header puts it, at most a day ahead of the
-  computer's clock (the computer's own clock until the first answer since the connector
-  started), and each `at` comes after the last one the connector kept, unless that one is
-  more than 5 minutes ahead (a day, before the relay's first answer). So once the
-  computer's clock is more than a day behind the relay's, an alert can arrive older than
-  53 minutes, and the phones show it quietly, which `doctor` warns of. Past a day and 53
-  minutes behind, every one does. The all-clear takes the `at` of the alert its check-in
-  carried, or one of its own after an empty check-in or a stop, so it outranks every
-  alert the relay sent before, and a tie goes to the alert.
+  computer's clock (the computer's own clock until the first answer with one since the
+  connector started), and each `at` comes after the last one the connector kept, unless
+  that one is more than 5 minutes ahead (a day, before the relay's first dated answer).
+  So once the computer's clock is more than a day behind the relay's, an alert can arrive
+  older than 53 minutes, and the phones show it quietly, which `doctor` warns of. Past a
+  day and 53 minutes behind, every one does. The all-clear takes the `at` of the alert
+  its check-in carried, or one of its own after an empty check-in or a stop, so it
+  outranks every alert the relay sent before, and a tie goes to the alert.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one
   an active computer holds, whatever store sold it. It checks after a purchase or a

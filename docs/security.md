@@ -542,22 +542,21 @@ kept as carefully as the app's own:
   the moment it counts from and 30 days after, so each time someone sets the clock back,
   the copy stays that much longer. One whose page is open as its 30 days end stays until
   that page closes or comes on screen again, or Ovenlight next comes to the front, so
-  nothing is taken away mid-read. It still holds only what the app's computer already
-  sent that phone. On iPhone it's readable only while the phone is unlocked. A plain note
-  beside it says when it was made, which the phone can read from the first unlock after a
-  restart. On Android, the copy and each of its bodies are sealed (AES-GCM, each under
-  its own name) with a key in Android Keystore, and a plain note beside them says when it
-  was made, which the phone can read from the first unlock after a restart. From Android
-  15 that key works only while the phone is unlocked. Android advises against such a key
-  on earlier versions, so on Android 10 to 14 a copy is protected like its app's data:
-  encrypted, and readable from the first unlock after a restart. After an update to
-  Android 15, Ovenlight's first launch deletes the copies made before it and makes the
-  new key. If that key stops working, the next fetch deletes every copy and makes a new
-  key. Until a copy from the mailbox is kept, whether it's waiting on the relay or staged
-  while the phone is locked, it opens with the phone's push key for the app, which works
-  from the first unlock after a restart, on both phones. A guest keeps their copy until
-  Ovenlight on their phone next goes online and learns of it, 30 days at most by its
-  clock.
+  nothing is taken away mid-read. One whose 30 days end while the phone is locked can
+  wait for it to be unlocked, then goes when a fetch ends or Ovenlight comes to the
+  front. It still holds only what the app's computer already sent that phone. On iPhone
+  it's readable only while the phone is unlocked. On Android, the copy and each of its
+  bodies are sealed (AES-GCM, each under its own name) with a key in Android Keystore.
+  From Android 15 that key works only while the phone is unlocked. Android advises
+  against such a key on earlier versions, so on Android 10 to 14 a copy is protected like
+  its app's data: encrypted, and readable from the first unlock after a restart. After an
+  update to Android 15, Ovenlight's first launch deletes the copies made before it and
+  makes the new key. If that key stops working, the next fetch deletes every copy and
+  makes a new key. Until a copy from the mailbox is kept, whether it's waiting on the
+  relay or staged while the phone is locked, it opens with the phone's push key for the
+  app, which works from the first unlock after a restart, on both phones. A guest keeps
+  their copy until Ovenlight on their phone next goes online and learns of it, 30 days at
+  most by its clock.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -796,27 +795,25 @@ somewhere that isn't the owner's, so it is sealed like a message.
   carries the record itself, so the phone can act on it with no network. A wake that
   carries a record differs from one that announces a copy, so the relay can tell that a
   computer revoked something on that phone, and Apple or Google that the phone had
-  something revoked, though not what or for which app. A phone takes a `removed` by its
-  sequence number alone, and an `off` naming anyone but its own person however it's
-  dated, so a computer clock set back can't keep either out. An `off` for the phone's own
-  person (copies turned off, or the app keeping that person none) is refused if it was
-  made before the copy held, so only with this computer's clock set back past that copy,
-  and the relay's time not correcting it, can that person's own copy stay until the phone
-  next reaches this computer, 30 days at most by the phone's clock. A relay that holds
-  back an `off` and everything after it for that phone, then serves the `off` later, can
-  have it wipe a copy the phone fetched directly since. One naming anyone but the phone's
-  own person always can, and one naming that person can if the relay dated its answers
-  ahead while the `off` was made. That happens once for each `off` held back, and the
-  copy comes back at the phone's next fetch from this computer. A removed guest keeps
-  what their phone already had, at most 30 days by its clock, and can't open answers made
-  later. Answers that are equal share a chunk name across people, so a removed guest can
-  still ask the relay whether an answer their phone once held is still in someone's copy,
-  and learn when a shared page changes, though nothing new about it. A relay that refuses
-  or withholds the record can keep a removed guest's copy for those 30 days. While the
-  purchase doesn't count, the relay takes no record or index, so a removal made then
-  reaches it only if the purchase counts again. Otherwise the copy goes with the rest at
-  Retention's 30 days, and the phone drops its own within 30 days by its clock
-  ([Keep Warm](#keep-warm)).
+  something revoked, though not what or for which app. A phone takes a `removed` or an
+  `off` by its sequence number alone, however it's dated, so a computer clock set back
+  can't keep either out. So an `off` the phone hadn't taken when it fetched a copy
+  directly from this computer deletes that copy once, if the phone reads it before the
+  mailbox's next copy for that phone takes its place on the relay. A mailbox copy that
+  lacks the phone's start page, which the phone hadn't taken, deletes a copy fetched
+  directly the same way, once. The copy comes back at the phone's next fetch from this
+  computer or with the mailbox's next copy, so while the computer is asleep it stays gone
+  until the computer wakes. A relay that holds back an `off` and everything after it for
+  that phone, then serves the `off` later, can do the same, once for each `off` held
+  back. A removed guest keeps what their phone already had, at most 30 days by its clock,
+  and can't open answers made later. Answers that are equal share a chunk name across
+  people, so a removed guest can still ask the relay whether an answer their phone once
+  held is still in someone's copy, and learn when a shared page changes, though nothing
+  new about it. A relay that refuses or withholds the record can keep a removed guest's
+  copy for those 30 days. While the purchase doesn't count, the relay takes no record or
+  index, so a removal made then reaches it only if the purchase counts again. Otherwise
+  the copy goes with the rest at Retention's 30 days, and the phone drops its own within
+  30 days by its clock ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
