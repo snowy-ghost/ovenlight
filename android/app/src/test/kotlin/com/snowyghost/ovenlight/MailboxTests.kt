@@ -1404,6 +1404,25 @@ class MailboxTests {
         assertEquals("the expiry took the store from under the fetch", true, kept)
     }
 
+    /**
+     * A refresh ages the copy here by the clock it's given, as a replay's is: one young by that
+     * clock stays through a fetch that fails, though the phone's own clock has it past its age,
+     * and the bodies neither copy names still go.
+     */
+    @Test
+    fun testARefreshAgesTheCopyHereByItsOwnClock() = runTest {
+        val fetched = now.minus(java.time.Duration.ofDays(10))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-14T08:00:00Z", into = storeID, at = fetched))
+        assertTrue("past its age by the phone's clock", java.time.Duration.between(fetched, Instant.now()).toMillis() >= CopyStore.maxAge.inWholeMilliseconds)
+        val stray = File(store.directory(storeID), "f".repeat(64)).apply { writeBytes(ByteArray(1)) }
+        // The mailbox's copy brings its body, which the relay doesn't have.
+        assertTrue(File(store.directory(storeID), MailboxVectors.bodySHA256).delete())
+        relayStub.answers.remove("/v1/box/c/${MailboxVectors.CHUNK}")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("the copy here", AdminAPI.parseDate("2026-10-14T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        assertFalse("collected", stray.exists())
+    }
+
     /** Android only: the same for a fetch from the computer, as CopyFetcher brings a body the copy here lacks. */
     @Test
     fun testAnExpiryWaitsForTheDirectFetch() = runTest {

@@ -423,7 +423,7 @@ class KeepWarmTests {
             val file = """{"fetched":"${CopyManifest.formatDate(Instant.now())}","manifest":$raw}"""
             File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
             assertNull(number, store.copy(id))
-            store.collect(id, CopyManifest(CopyManifest.VERSION, Instant.now(), emptyList()))
+            store.collect(id, CopyManifest(CopyManifest.VERSION, Instant.now(), emptyList()), Instant.now())
             assertTrue(number, store.hasBody(sha(body), id))
         }
     }

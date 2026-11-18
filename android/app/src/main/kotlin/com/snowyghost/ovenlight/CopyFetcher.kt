@@ -55,7 +55,7 @@ object CopyFetcher {
             return Outcome.Removed
         }
         return store.fetching(storeID) {
-            store.collect(storeID, manifest)
+            store.collect(storeID, manifest, now)
             // Each body once, read up to the size its manifest gives it.
             val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
                 .filterKeys { !store.hasBody(it, storeID) }
@@ -63,7 +63,7 @@ object CopyFetcher {
             // Cancelled: the store is going, and nothing may bring its copy back.
             if (!complete || !currentCoroutineContext().isActive) {
                 Outcome.Failed
-            } else if (runCatching { store.commit(answer.body, now, storeID) }.isSuccess) {
+            } else if (runCatching { store.commit(answer.body, now, storeID, now = now) }.isSuccess) {
                 Outcome.Updated
             } else {
                 Outcome.Failed

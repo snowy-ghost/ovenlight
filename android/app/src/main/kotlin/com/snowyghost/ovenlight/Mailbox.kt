@@ -315,7 +315,7 @@ class Mailbox(
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
                 val committed = store.fetching(target.storeID) {
-                    bring(copy, manifest.sealedBodies, target.storeID, fetch) && currentCoroutineContext().isActive &&
+                    bring(copy, manifest.sealedBodies, target.storeID, fetch, now) && currentCoroutineContext().isActive &&
                         runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false, now = now) }.isSuccess
                 }
                 if (!committed) return Outcome.Failed
@@ -356,7 +356,7 @@ class Mailbox(
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
         val committed = store.fetching(storeID) {
-            bring(copy, manifest.sealedBodies, storeID, ::fetchBody) && runCatching { store.commit(plain, fetched, storeID, names = false) }.isSuccess
+            bring(copy, manifest.sealedBodies, storeID, ::fetchBody, now) && runCatching { store.commit(plain, fetched, storeID, names = false, now = now) }.isSuccess
         }
         if (!committed) {
             store.remove(storeID)
@@ -366,10 +366,10 @@ class Mailbox(
     }
 
     /** Writes each body the copy lacks into the store, opened and checked. */
-    private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
+    private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch, now: Instant): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
-        store.collect(storeID, copy)
+        store.collect(storeID, copy, now)
         return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }, store) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 
