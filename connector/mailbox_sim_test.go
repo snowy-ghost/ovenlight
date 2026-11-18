@@ -4057,9 +4057,11 @@ func lands(w simPut) bool {
 // builtInPace is whether who's next copy after its device's last build ended at last went
 // from a round that began before end, by the device's reach (see reach): the device's pace
 // ends inside the pace, and its body goes as it ends, so the copy may land in the next.
-// The round's start bounds it, not the copy's first PUT, since the slots ahead of it in the
-// round take what their bodies take. The round's first PUT stands for its start: its builds
-// and index take no time here but where a case sets building, which only makes this stricter.
+// The round's start bounds it, not the copy's first PUT: the slots ahead of it in the round
+// can push its landing past the pace's end, never its turn, since a turn that comes in the
+// next pace goes in the next round (mailbox.go:1945-1953, see nextRound). The round's first
+// PUT stands for its start: its builds and index take no time here but where a case sets
+// building, which only makes this stricter.
 func (m *sim) builtInPace(who string, last, end time.Time) bool {
 	i := slices.IndexFunc(m.puts, func(w simPut) bool {
 		return w.kind == mailbox.KindCopy && w.who == who && w.at.After(last) && w.counts && !w.refused && !w.busy && !w.stale
@@ -7372,10 +7374,10 @@ func TestMailboxSimulatorKeptRoomOutcome(t *testing.T) {
 	}
 }
 
-// A device whose pace ends late in a pace takes the next round, and its copy may go last
-// in that round, behind another slot's slow bodies, and land in the next pace: invariant 1
-// excuses it by the round's start (builtInPace). A round that began past the device's pace
-// and a tick, or a copy that never landed, still holds it.
+// A device whose pace ends late in a pace takes the next round, and its copy's turn comes
+// in the pace, behind another slot's copy, but its own slow bodies take its copy into the
+// next pace: invariant 1 excuses it by the round's start (builtInPace). A round that began
+// past the device's pace and a tick, or a copy that never landed, still holds it.
 func TestMailboxSimulatorDevicePaceReachesTheNextPace(t *testing.T) {
 	last := time.Date(2026, 9, 28, 19, 28, 52, 0, time.UTC)
 	end := last.Truncate(mailboxPace).Add(2 * mailboxPace) // the next pace's start, where the check judges the pace its pace ends in
@@ -7383,9 +7385,9 @@ func TestMailboxSimulatorDevicePaceReachesTheNextPace(t *testing.T) {
 		at := func(bodies int) time.Time { return began.Add(time.Duration(bodies) * 119 * time.Second) }
 		return []simPut{
 			{at: last, kind: mailbox.KindCopy, who: "phone", counts: true, round: 4},
-			{at: at(0), kind: "body", who: "a body", counts: true, round: 5, copy: 7},
-			{at: at(1), kind: "body", who: "a body", counts: true, round: 5, copy: 7},
-			{at: at(2), kind: mailbox.KindCopy, who: "other", counts: true, round: 5, copy: 7},
+			{at: at(0), kind: mailbox.KindCopy, who: "other", counts: true, round: 5, copy: 7},
+			{at: at(0), kind: "body", who: "a body", counts: true, round: 5, copy: 8},
+			{at: at(1), kind: "body", who: "a body", counts: true, round: 5, copy: 8},
 			{at: at(2), kind: "body", who: "a body", counts: true, round: 5, copy: 8},
 			{at: at(3), kind: mailbox.KindCopy, who: "phone", counts: true, refused: refused, round: 5, copy: 8},
 		}
