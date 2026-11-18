@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
@@ -30,6 +32,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tka"
 	"tailscale.com/tsnet"
+	"tailscale.com/wgengine/netstack"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
@@ -322,6 +325,7 @@ func (n *appNode) start() error {
 		n.logs.Close()
 		return err
 	}
+	setTimeWait(n.srv, n.logf)
 	lc, err := n.srv.LocalClient()
 	if err != nil {
 		n.close()
@@ -337,6 +341,25 @@ func (n *appNode) start() error {
 	})
 	go n.refreshMeta()
 	return nil
+}
+
+// timeWait is how long an app's node holds a connection it closed. tsnet takes connections
+// through gVisor's forwarder with no listening endpoint, so a new SYN on a four-tuple the
+// node still holds in TIME_WAIT is dropped until it ends (60 s by default), and a phone that
+// picks that port again waits for it.
+const timeWait = time.Second
+
+func setTimeWait(srv *tsnet.Server, logf func(string, ...any)) {
+	ns, _ := srv.Sys().Netstack.GetOK()
+	impl, ok := ns.(*netstack.Impl)
+	if !ok {
+		logf("can't shorten TIME_WAIT: no netstack (%T)", ns)
+		return
+	}
+	opt := tcpip.TCPTimeWaitTimeoutOption(timeWait)
+	if err := impl.SetTransportProtocolOption(tcp.ProtocolNumber, &opt); err != nil {
+		logf("can't shorten TIME_WAIT: %v", err)
+	}
 }
 
 func (n *appNode) close() {

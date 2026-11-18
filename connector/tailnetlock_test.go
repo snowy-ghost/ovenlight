@@ -44,22 +44,12 @@ func noPortMapping() { envknob.Setenv("TS_DISABLE_PORTMAPPER", "true") }
 // that signs it. Once signed, it serves, and a phone that joins unsigned is named as kept
 // from the app until it is signed too.
 func TestTailnetLockedOut(t *testing.T) {
-	netns.SetEnabled(false) // as tsnet's own tests run, on loopback
-	t.Cleanup(func() { netns.SetEnabled(true) })
-	control := &testcontrol.Server{
-		DERPMap:                 testDERP(t),
-		DNSConfig:               &tailcfg.DNSConfig{Proxied: true},
-		MagicDNSDomain:          "tail1.ts.net",
-		DefaultNodeCapabilities: &tailcfg.NodeCapMap{tailcfg.CapabilityTailnetLock: nil},
-	}
-	control.HTTPTestServer = httptest.NewServer(control)
-	t.Cleanup(control.HTTPTestServer.Close)
+	control := testTailnet(t, &tailcfg.NodeCapMap{tailcfg.CapabilityTailnetLock: nil})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	// The owner's signing computer turns Tailnet Lock on, trusting its own key.
-	signer := &tsnet.Server{Dir: t.TempDir(), ControlURL: control.HTTPTestServer.URL, Hostname: "signer", Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard}
-	t.Cleanup(func() { signer.Close() })
+	signer := testDevice(t, control, "signer")
 	up, err := signer.Up(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +74,95 @@ func TestTailnetLockedOut(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// A certificate of its own, so the node never asks Let's Encrypt for one, and a port
-	// nothing listens on, so it reads no app of this computer's.
+	n := testAppNode(t, control)
+	st := awaitNode(ctx, t, n, "the locked-out state", func(st NodeStatus) bool { return st.State == "locked-out" })
+	own, err := n.lc.TailnetLockStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := "tailscale lock sign " + own.NodeKey.String() + " " + own.PublicKey.CLIString()
+	if !strings.HasPrefix(sign, "tailscale lock sign nodekey:") || !strings.Contains(sign, " tlpub:") || st.LockSign != sign {
+		t.Errorf("sign command %q, want %q", st.LockSign, sign)
+	}
+	c := nodeChecks(n.App(), &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)[0]
+	if c.Status != statusFail || c.Actor != actorPerson || c.URL != consoleMachines || !strings.Contains(c.Fix, "`"+sign+"`") ||
+		strings.Contains(strings.ToLower(c.Message+c.Fix), "approv") {
+		t.Errorf("doctor: %+v", c)
+	}
+	if p := lockedOutCheck(st); p == nil || p.Status != statusWarn || p.Fix != c.Fix {
+		t.Errorf("publish: %+v", p)
+	}
+
+	// Signed as the command signs it, the node serves.
+	if err := slc.TailnetLockSign(ctx, *own.NodeKey, []byte(own.PublicKey.Verifier())); err != nil {
+		t.Fatal(err)
+	}
+	st = awaitNode(ctx, t, n, "the signed node serving", func(st NodeStatus) bool { return st.State == "serving" })
+	if st.LockSign != "" || lockedOutCheck(st) != nil || !st.Lock || st.LockedOut != nil {
+		t.Errorf("once signed: %+v", st)
+	}
+	if c := tailnetLockCheck(&controlReply{Apps: []NodeStatus{st}}); c == nil || c.Status != statusOK || !strings.Contains(c.Message, "each new phone has to be signed") {
+		t.Errorf("doctor's Tailnet Lock row: %+v", c)
+	}
+
+	// A phone that joins unsigned is kept from the app, and status and doctor name it.
+	phone := testDevice(t, control, "phone")
+	if _, err := phone.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st = awaitNode(ctx, t, n, "the phone locked out", func(st NodeStatus) bool { return len(st.LockedOut) > 0 })
+	if st.State != "serving" || !slices.Equal(st.LockedOut, []string{"phone"}) {
+		t.Errorf("with an unsigned phone: %+v", st)
+	}
+	if c := lockedOutDevicesCheck(st, plain); c == nil || c.Status != statusWarn || c.Actor != actorPerson || c.URL != consoleMachines || !strings.HasSuffix(c.Message, ": phone") {
+		t.Errorf("doctor: %+v", c)
+	}
+
+	// Signed, it isn't.
+	plc, err := phone.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := plc.TailnetLockStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slc.TailnetLockSign(ctx, *pl.NodeKey, []byte(pl.PublicKey.Verifier())); err != nil {
+		t.Fatal(err)
+	}
+	if st = awaitNode(ctx, t, n, "the signed phone let in", func(st NodeStatus) bool { return len(st.LockedOut) == 0 }); lockedOutDevicesCheck(st, plain) != nil {
+		t.Errorf("once the phone is signed: %+v", st)
+	}
+}
+
+// testTailnet runs Tailscale's test control server, with nodeCaps for every node, and turns
+// netns off until the test ends, as tsnet's own tests run, on loopback.
+func testTailnet(t *testing.T, nodeCaps *tailcfg.NodeCapMap) *testcontrol.Server {
+	netns.SetEnabled(false)
+	t.Cleanup(func() { netns.SetEnabled(true) })
+	control := &testcontrol.Server{
+		DERPMap:                 testDERP(t),
+		DNSConfig:               &tailcfg.DNSConfig{Proxied: true},
+		MagicDNSDomain:          "tail1.ts.net",
+		DefaultNodeCapabilities: nodeCaps,
+	}
+	control.HTTPTestServer = httptest.NewServer(control)
+	t.Cleanup(control.HTTPTestServer.Close)
+	return control
+}
+
+// testDevice is one of the owner's devices on control, a phone or a computer, which joins
+// when the test calls Up.
+func testDevice(t *testing.T, control *testcontrol.Server, name string) *tsnet.Server {
+	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: control.HTTPTestServer.URL, Hostname: name, Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// testAppNode starts an app's node on control with a certificate of its own, so it never
+// asks Let's Encrypt for one, for an app on a port nothing listens on, so it reads no app
+// of this computer's.
+func testAppNode(t *testing.T, control *testcontrol.Server) *appNode {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -107,76 +184,21 @@ func TestTailnetLockedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(n.close)
-	await := func(what string, done func(NodeStatus) bool) NodeStatus {
-		t.Helper()
-		for {
-			n.refreshStatus()
-			if st := n.status(); done(st) {
-				return st
-			} else if ctx.Err() != nil {
-				t.Fatalf("%s never came: %+v", what, st)
-			}
-			time.Sleep(100 * time.Millisecond)
+	return n
+}
+
+// awaitNode refreshes the node's status until done holds, and fails the test with what
+// once ctx ends first.
+func awaitNode(ctx context.Context, t *testing.T, n *appNode, what string, done func(NodeStatus) bool) NodeStatus {
+	t.Helper()
+	for {
+		n.refreshStatus()
+		if st := n.status(); done(st) {
+			return st
+		} else if ctx.Err() != nil {
+			t.Fatalf("%s never came: %+v", what, st)
 		}
-	}
-	st := await("the locked-out state", func(st NodeStatus) bool { return st.State == "locked-out" })
-	own, err := n.lc.TailnetLockStatus(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sign := "tailscale lock sign " + own.NodeKey.String() + " " + own.PublicKey.CLIString()
-	if !strings.HasPrefix(sign, "tailscale lock sign nodekey:") || !strings.Contains(sign, " tlpub:") || st.LockSign != sign {
-		t.Errorf("sign command %q, want %q", st.LockSign, sign)
-	}
-	c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)[0]
-	if c.Status != statusFail || c.Actor != actorPerson || c.URL != consoleMachines || !strings.Contains(c.Fix, "`"+sign+"`") ||
-		strings.Contains(strings.ToLower(c.Message+c.Fix), "approv") {
-		t.Errorf("doctor: %+v", c)
-	}
-	if p := lockedOutCheck(st); p == nil || p.Status != statusWarn || p.Fix != c.Fix {
-		t.Errorf("publish: %+v", p)
-	}
-
-	// Signed as the command signs it, the node serves.
-	if err := slc.TailnetLockSign(ctx, *own.NodeKey, []byte(own.PublicKey.Verifier())); err != nil {
-		t.Fatal(err)
-	}
-	st = await("the signed node serving", func(st NodeStatus) bool { return st.State == "serving" })
-	if st.LockSign != "" || lockedOutCheck(st) != nil || !st.Lock || st.LockedOut != nil {
-		t.Errorf("once signed: %+v", st)
-	}
-	if c := tailnetLockCheck(&controlReply{Apps: []NodeStatus{st}}); c == nil || c.Status != statusOK || !strings.Contains(c.Message, "each new phone has to be signed") {
-		t.Errorf("doctor's Tailnet Lock row: %+v", c)
-	}
-
-	// A phone that joins unsigned is kept from the app, and status and doctor name it.
-	phone := &tsnet.Server{Dir: t.TempDir(), ControlURL: control.HTTPTestServer.URL, Hostname: "phone", Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard}
-	t.Cleanup(func() { phone.Close() })
-	if _, err := phone.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	st = await("the phone locked out", func(st NodeStatus) bool { return len(st.LockedOut) > 0 })
-	if st.State != "serving" || !slices.Equal(st.LockedOut, []string{"phone"}) {
-		t.Errorf("with an unsigned phone: %+v", st)
-	}
-	if c := lockedOutDevicesCheck(st, plain); c == nil || c.Status != statusWarn || c.Actor != actorPerson || c.URL != consoleMachines || !strings.HasSuffix(c.Message, ": phone") {
-		t.Errorf("doctor: %+v", c)
-	}
-
-	// Signed, it isn't.
-	plc, err := phone.LocalClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pl, err := plc.TailnetLockStatus(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := slc.TailnetLockSign(ctx, *pl.NodeKey, []byte(pl.PublicKey.Verifier())); err != nil {
-		t.Fatal(err)
-	}
-	if st = await("the signed phone let in", func(st NodeStatus) bool { return len(st.LockedOut) == 0 }); lockedOutDevicesCheck(st, plain) != nil {
-		t.Errorf("once the phone is signed: %+v", st)
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
