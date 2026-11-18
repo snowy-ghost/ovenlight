@@ -581,9 +581,14 @@ final class MailboxFetchTests: XCTestCase {
         Thread.detachNewThread {
             CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
         }
-        holding.wait()
+        guard holding.wait(timeout: .now() + 10) == .success else { return XCTFail("the fetch count was never held") }
         let opening = Task { await first.open(appName: app.name) }
-        while KeepWarmSession.showing[id] == nil { await Task.yield() }
+        let showingBy = Date.now + 10
+        while KeepWarmSession.showing[id] == nil, Date.now < showingBy { await Task.yield() }
+        guard KeepWarmSession.showing[id] != nil else {
+            release.signal()
+            return XCTFail("the first open never showed")
+        }
         let record = try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey, person: vectors.person())
         let mailbox: Mailbox = self.mailbox, closedFirst = FirstResult<Void>()
         let wake = Task {
@@ -591,7 +596,12 @@ final class MailboxFetchTests: XCTestCase {
                 await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close(); closedFirst.offer(()) }
             }
         }
-        await closedFirst.value
+        let closed = await FirstResult<Bool>.ended(Task { await closedFirst.value }) { try? await Task.sleep(for: .seconds(10)) }
+        guard closed else {
+            closedFirst.offer(())
+            release.signal()
+            return XCTFail("the revocation never closed the copy")
+        }
         let reopening = Task { await second.open(appName: app.name) }
         // An open let through would wait at the fetch count with the first.
         let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
@@ -599,8 +609,10 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertTrue(refused, "a copy opened while its revocation was under way")
         let ended = await FirstResult<Bool>.ended(Task { _ = await wake.value }) { try? await Task.sleep(for: .seconds(10)) }
         XCTAssertTrue(ended, "the wake waited on the copy past its limit")
-        let woke = await wake.value
-        XCTAssertEqual(woke, .newData, "the revocation was applied")
+        if ended {
+            let woke = await wake.value
+            XCTAssertEqual(woke, .newData, "the revocation was applied")
+        }
         let made = await opening.value, shown = await reopening.value
         XCTAssertNil(made, "the open the revocation closed came to nothing")
         XCTAssertNil(shown, "the open begun during the revocation came to nothing")
