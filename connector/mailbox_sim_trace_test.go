@@ -20,9 +20,10 @@ import (
 )
 
 // traceSeeds are the runs testdata/mailbox/traces.json is drawn from: the simulator's 12
-// defaults, then named seeds that take branches the defaults miss: another person's copy, an
-// off kept by the made rule, opens dropping the copy, and a wake's revocation for a seq taken.
-var traceSeeds = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 992624, 913223, 2000069, 914329}
+// defaults, then named seeds that take branches the defaults miss: another person's copy, a
+// copy whose body the relay lacks, opens dropping the copy, a wake's revocation for a seq
+// taken, and an off kept by the made rule, read and woken.
+var traceSeeds = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 992624, 913223, 2000069, 914329, 972104}
 
 // TestMailboxSimulatorTraces records what the model of the phones (simHeld) takes at each
 // slot read, wake and opens in the runs of traceSeeds, and checks testdata/mailbox/traces.json
