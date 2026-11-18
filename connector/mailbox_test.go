@@ -11846,6 +11846,25 @@ func TestMailboxUndatedAnswersMoveNoWritesAndCopiesWaitForADate(t *testing.T) {
 	}
 }
 
+// On a relay whose answers carry no Date, a 429 whose Retry-After ends the day by the clock
+// standing in, here a day ahead of the relay's, notes nothing of the day's writes: which day
+// the relay's cap ends is its own clock's word.
+func TestMailboxUndatedCapRefusalSpendsNoDay(t *testing.T) {
+	s, _, relay := undatedAcrossDays(t, 24*time.Hour)
+	s.refusePut(func(string, []byte) *push.Error {
+		return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: relayDayEnd(relay()).Sub(relay())}
+	})
+	before, puts := paceOfBox(s), s.relay.puts()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if s.relay.puts() == puts {
+		t.Fatal("setup: the start's probe didn't go")
+	}
+	if after := paceOfBox(s); after != before {
+		t.Errorf("the 429 on an undated reading moved the writes from %+v to %+v", before, after)
+	}
+}
+
 // A refusal the relay counted, which charges the last of the day's writes, is saved as an
 // answer of none left is: of three offs, the first lands with one write left, the second
 // is refused over quota, and the ledger on disk reads 0 left as the third goes.
