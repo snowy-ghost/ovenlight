@@ -791,6 +791,13 @@ found, or neither finds the problem, look here.
   the same as in [Start and stop](#start-and-stop). If it starts and then stops again,
   the end of its log says why, or after a crash the stderr log beside it (the user
   journal on Linux). [What it installs](#what-it-installs) says where each is.
+- **A command isn't allowed to reach the connector.** The system kept it from the
+  connector, as a coding agent's sandbox does, so the command changed nothing. The
+  connector may well be running, so there's nothing to start: let the agent run the
+  command outside its sandbox, or run it in your own terminal. Ovenlight's MCP server
+  says the same when the agent started it in a sandbox. Have the agent start it outside
+  (in VS Code, turn off `chat.agent.sandbox.mcpServers`), or run `ovenlight` in your own
+  terminal.
 - **Your coding agent doesn't have Ovenlight's tools.** If your laptop sends apps to a
   Linux server of your own, that's expected: the agent runs the connector over `ssh`
   ([Let your agent send your apps](always-on.md#let-your-agent-send-your-apps)), so

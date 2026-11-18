@@ -34,8 +34,10 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    app) and the Ovenlight app on their phone. The people they share with only install
    Ovenlight on their phone. With their OK, set it up by following
    https://ovenlight.app/docs/agent-setup.md, which says what you run and which steps are
-   only theirs. If it is installed but not running, the person starts it
-   with the command `ovenlight status` gives. Don't run `ovenlight run` yourself.
+   only theirs. If it is installed but not running, the person starts it with the command
+   `ovenlight status` gives. A command that says it isn't allowed to reach the connector
+   met your sandbox, not a stopped connector: run it outside the sandbox, as in step 4.
+   Don't run `ovenlight run` yourself.
 4. **Use the tools for the loop**: publish, restart the app after changing the server,
    check it, read its logs, and read the feedback the person sends from their phone. The
    command that keeps the app running is set only in a terminal: with a shell, publish
