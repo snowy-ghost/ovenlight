@@ -1007,13 +1007,14 @@ final class MailboxFetchTests: XCTestCase {
         let chunk = try XCTUnwrap(entry["chunk"] as? String)
         plain["made"] = "2026-10-23T19:30:00Z"
         plain["seq"] = 1761247800000
-        // Each version's first body comes, and its second never does.
+        // Each version's start page has a body of its own, which comes, and its second body never does.
         func serveVersion(_ first: String, _ second: String, etag: String) throws {
-            let added: [[String: Any]] = [first, second].map { letter in
+            var entries: [[String: Any]] = [first, second].map { letter in
                 entry.merging(["path": "/\(letter)", "body": String(repeating: letter, count: 64), "size": 4,
                                "chunk": String(repeating: letter.uppercased(), count: 22)]) { $1 }
             }
-            plain["entries"] = [entry] + added
+            entries[0]["path"] = "/"
+            plain["entries"] = entries
             StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag],
                                                                         try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
             StubProtocol.answers["/v1/box/c/\(String(repeating: first.uppercased(), count: 22))"] = (200, [:], Data(count: 4))
@@ -1033,7 +1034,9 @@ final class MailboxFetchTests: XCTestCase {
         StubProtocol.answers = [:]
         let unlocked = await mailbox.finishStaged(target, now: now)
         XCTAssertEqual(unlocked, .updated)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        let kept = store.copy(for: storeID, now: now)
+        XCTAssertEqual(kept?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        XCTAssertEqual(kept?.manifest.entries.map(\.path), ["/"], "whole")
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
