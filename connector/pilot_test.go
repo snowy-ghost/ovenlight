@@ -142,6 +142,7 @@ type fakeRelay struct {
 	boot        func() time.Duration
 	dated, last time.Time
 	lastBoot    time.Duration
+	high        time.Time // the latest Date any answer carried
 	pacing      bool
 	day         int64
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
@@ -477,6 +478,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		if !dated.IsZero() {
 			f.last, f.lastBoot = dated, booted
+		}
+		if dated.After(f.high) {
+			f.high = dated
 		}
 		f.mu.Unlock()
 	}))
