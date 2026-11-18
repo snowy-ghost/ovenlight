@@ -11815,6 +11815,28 @@ func TestMailboxBudgetStopsAProbeItsOwnFirstAnswerFindsShort(t *testing.T) {
 	}
 }
 
+// An invite's starter whose first body's answer leaves none of the day's writes stops there
+// as a copy does: the writes the ledger read covered it, but another computer spent the
+// rest, so neither its other bodies nor its manifest go for the relay to refuse.
+func TestMailboxBudgetStopsAStarterTheWritesLeftNoLongerCover(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	now := s.clock.now()
+	s.clock.add(relayPace(now).Add(mailboxPace + time.Second).Sub(now))
+	lee := s.invite("coach", "Lee")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 1 // the starter's first body's answer reads 0 left
+	s.relay.mu.Unlock()
+	starters, bodies := s.putsTo(lee.object), s.relay.putsOf(push.BoxBody)
+	s.round(mailboxAfterWrite)
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 {
+		t.Errorf("%d of Lee's starter's bodies went, want its first alone", got)
+	}
+	if got := s.putsTo(lee.object) - starters; got != 0 {
+		t.Errorf("Lee's starter's manifest went after its first body's answer read 0 left (%d PUTs)", got)
+	}
+}
+
 // undatedAcrossDays is a lost ledger rebuilding behind a relay whose answers carry no Date,
 // the relay's clock at 23:05 UTC and the computer's ahead of it by skew.
 func undatedAcrossDays(t *testing.T, skew time.Duration) (s *scene, owner *phone, relay func() time.Time) {
@@ -13994,6 +14016,50 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	s.round(mailboxPace)
 	if !s.current(owner) {
 		t.Errorf("the owner's copy after a stale index: %q", s.start(owner))
+	}
+}
+
+// A ledger lost while the relay holds an index days past the seqs the connector now takes
+// rebuilds, and once its copies land, its index goes, refused stale, a day further ahead
+// each round (the redesign doc's step 5). One d days ahead lands in the d-th round after the
+// rebuild's copies, and ends the rebuild. The simulator's settle waits that climb
+// out with no bound tighter than a day, so this holds its rate.
+func TestMailboxAnIndexDaysAheadLandsADayARound(t *testing.T) {
+	for _, days := range []int{2, 5} {
+		t.Run(fmt.Sprintf("%d days", days), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.live(time.Hour)
+			s.loseLedger()
+			conn := s.d.pilot.connectorID()
+			ahead := s.clock.now().Add(time.Duration(days) * 24 * time.Hour).UnixMilli()
+			s.relay.mu.Lock()
+			s.relay.indexed[conn] = ahead
+			s.relay.mu.Unlock()
+			indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+			s.clock.add(time.Second) // a restart takes at least that
+			s.write("coach")
+			rounds := 0 // the rounds that sent the index
+			for minutes := 0; s.d.pilot.box.ledger.Read().Rebuilding != nil; minutes++ {
+				if minutes > 2*24*60 {
+					t.Fatalf("%d rounds sent the index in %d minutes, and the relay still holds the one %d days ahead", rounds, minutes, days)
+				}
+				before := indexes()
+				s.tick(time.Minute)
+				if indexes() > before {
+					rounds++
+				}
+			}
+			if rounds > days {
+				t.Errorf("%d rounds sent the index before the one %d days ahead landed", rounds, days)
+			}
+			s.relay.mu.Lock()
+			applied := s.relay.indexed[conn]
+			s.relay.mu.Unlock()
+			if applied <= ahead || !s.current(owner) {
+				t.Errorf("after the rebuild: the relay's index at %d, %d past the one ahead, the owner's copy %q", applied, applied-ahead, s.start(owner))
+			}
+		})
 	}
 }
 
