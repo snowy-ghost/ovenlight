@@ -446,6 +446,9 @@ type simRestart struct {
 	at      time.Time
 	puts    int
 	resends map[string]string
+	// from is a whole-folder restore's start's: the puts before its backup was taken, so
+	// those in [from, puts) landed after the ledger it put back was saved, or -1.
+	from int
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -1543,6 +1546,7 @@ func (m *sim) remove() {
 type simBackup struct {
 	dir, person string
 	names       map[string]string // each phone's name by device as the backup was taken
+	puts        int               // len(m.puts) as it was taken, or -1 when its ledger may be older (see oldSave)
 }
 
 func (m *sim) backUp(person string) {
@@ -1556,7 +1560,11 @@ func (m *sim) backUp(person string) {
 	for _, p := range m.phones {
 		names[p.dev.DeviceID] = p.name
 	}
-	m.backup = &simBackup{dir, person, names}
+	puts := len(m.puts)
+	if m.oldSave || m.unsaved {
+		puts = -1
+	}
+	m.backup = &simBackup{dir, person, names, puts}
 }
 
 // simRestored is a whole-folder restore's guest brought back (see restoreFolder).
@@ -1712,6 +1720,7 @@ func (m *sim) restoreFolder() {
 	}
 	m.pages.Unlock()
 	m.restart(false, true)
+	m.restarts[len(m.restarts)-1].from = b.puts // the restart oldSave brings
 	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
 	m.loseRegs()
 	m.restored.last = m.restored.from
@@ -2194,7 +2203,7 @@ func (m *sim) restart(lost, crash bool) {
 		} else {
 			m.note("restart from a mailbox.json saved before what landed since")
 		}
-		m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
+		m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts), from: -1})
 		m.unsaved = true
 		// Its slots go with it: the relay keeps what a slot held until the index drops it, and
 		// a phone owes its removed record only once a copy lands in its slot again. A ledger
@@ -2402,7 +2411,7 @@ func (m *sim) cut() {
 	m.oldSave, m.cutting = false, true
 	m.restart(false, true)
 	m.cutting = false
-	m.reading, m.restarts = reading, append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
+	m.reading, m.restarts = reading, append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts), from: -1})
 }
 
 // live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
@@ -4111,9 +4120,14 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 	}
 	// Each removal that lands drops the calls from before its round, a later one's too, and
 	// a resend answered stale at its own seq lands as the original did (see simPut.equal).
+	// An off or a copy that landed after the backup a whole-folder restore put back is one
+	// the restored ledger never saw, so it reads the slot removed as the backup did.
 	var begun uint64
-	for _, w := range slices.Backward(m.puts) {
+	for i, w := range slices.Backward(m.puts) {
 		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !(w.equal && w.kind == mailbox.KindRemoved) {
+			continue
+		}
+		if w.kind != mailbox.KindRemoved && m.restoredOver(i) {
 			continue
 		}
 		if w.kind != mailbox.KindRemoved {
@@ -4124,6 +4138,12 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 		}
 	}
 	return false
+}
+
+// restoredOver is whether the i-th put landed between the backup a whole-folder restore put
+// back and the start that read it (see simRestart.from).
+func (m *sim) restoredOver(i int) bool {
+	return slices.ContainsFunc(m.restarts, func(r simRestart) bool { return r.from >= 0 && r.from <= i && i < r.puts })
 }
 
 // current is whether the phone's slot holds its person's copy as the app answers now, or,
@@ -6337,7 +6357,7 @@ func TestMailboxSimulatorCostCountsFromAChangesFirstLandings(t *testing.T) {
 	puts, restarts := len(m.puts), len(m.restarts)
 	for _, start := range []bool{false, true} {
 		if start {
-			m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts)})
+			m.restarts = append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts), from: -1})
 		}
 		for _, w := range landed {
 			w.clock = m.clock.now()
