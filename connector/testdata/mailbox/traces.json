@@ -2795,10 +2795,10 @@
   "host": "coach-2.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926164,\"made\":\"2026-09-28T20:31:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926164,\"made\":\"2026-09-28T20:36:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926172,\"made\":\"2026-09-29T01:37:54Z\",\"whoami\":null,\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926172,\"made\":\"2026-09-29T01:34:55Z\",\"whoami\":null,\"entries\":[]}"
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926169,\"made\":\"2026-09-28T20:34:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926169,\"made\":\"2026-09-28T20:39:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926177,\"made\":\"2026-09-29T01:40:54Z\",\"whoami\":null,\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926177,\"made\":\"2026-09-29T01:37:55Z\",\"whoami\":null,\"entries\":[]}"
   ],
   "steps": [
    {
@@ -2813,7 +2813,7 @@
     }
    },
    {
-    "now": "2026-09-28T20:30:50.123456789Z",
+    "now": "2026-09-28T20:33:50.123456789Z",
     "kind": "read",
     "branch": "empty slot",
     "held": {
@@ -2823,79 +2823,79 @@
     }
    },
    {
-    "now": "2026-09-28T20:31:50.123456789Z",
+    "now": "2026-09-28T20:34:50.123456789Z",
     "kind": "read",
     "manifest": 0,
     "branch": "off wipes",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926164,
+     "seq": 1790968926169,
      "stored": false
     }
    },
    {
-    "now": "2026-09-28T20:36:50.123456789Z",
+    "now": "2026-09-28T20:39:50.123456789Z",
     "kind": "wake",
     "manifest": 1,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926164,
+     "seq": 1790968926169,
      "stored": false
     }
    },
    {
-    "now": "2026-09-28T20:52:52.123456789Z",
+    "now": "2026-09-28T20:55:52.123456789Z",
     "kind": "read",
     "manifest": 0,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926164,
+     "seq": 1790968926169,
      "stored": false
     }
    },
    {
-    "now": "2026-09-28T20:52:52.123456789Z",
+    "now": "2026-09-28T20:55:52.123456789Z",
     "kind": "read",
     "manifest": 0,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926164,
+     "seq": 1790968926169,
      "stored": false
     }
    },
    {
-    "now": "2026-09-28T21:09:53.123456789Z",
+    "now": "2026-09-28T21:12:53.123456789Z",
     "kind": "read",
     "manifest": 0,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926164,
+     "seq": 1790968926169,
      "stored": false
     }
    },
    {
-    "now": "2026-09-29T01:38:54.123456789Z",
+    "now": "2026-09-29T01:41:54.123456789Z",
     "kind": "read",
     "manifest": 2,
     "branch": "removed wipes",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
    {
-    "now": "2026-09-29T01:39:55.123456789Z",
+    "now": "2026-09-29T01:42:55.123456789Z",
     "kind": "wake",
     "manifest": 3,
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2906,7 +2906,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2917,7 +2917,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2928,7 +2928,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2939,7 +2939,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2950,7 +2950,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2961,7 +2961,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    },
@@ -2972,7 +2972,7 @@
     "branch": "removed kept for a seq taken",
     "held": {
      "whoami": "alex@example.com",
-     "seq": 1790968926172,
+     "seq": 1790968926177,
      "stored": false
     }
    }
