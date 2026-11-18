@@ -62,7 +62,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
+		holds: map[string]mailbox.RelayTime{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -360,6 +360,8 @@ type sim struct {
 	prevGuest    *simLast                     // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time                    // its since then
 	firstLast    time.Time                    // and its device's last build's end (see builtInPace)
+	ends         map[int]time.Time            // by round (see simPut.round), the relay's clock at the watch after it: as it ended
+	next         *simNext                     // a first slot whose copy went to the round after the pace's end (see nextRound)
 
 	// page is the start page the app refuses m.refused at, "/" or homePage, and how how
 	// (see refuseAs). soft is whether that / is one the copies store never counted them
@@ -383,6 +385,17 @@ type sim struct {
 	// traces records each phone's slot reads, wakes and opens as the model takes them, nil
 	// unless a test asks (see TestMailboxSimulatorTraces).
 	traces *simTraces
+}
+
+// simNext is a first slot whose device's pace ended in the pace, while a round ran past
+// the pace's end, which sent its copy to the round after it (see nextRound): it goes in
+// that one.
+type simNext struct {
+	s        *simSlot
+	since    time.Time // its since as the pace ended
+	round    int       // the round that ran past the pace's end
+	restarts int       // len(sim.restarts) then
+	pace     time.Time // the pace it was stale in
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -3675,6 +3688,11 @@ func (m *sim) personOf(p *simPhone) string {
 // again at the relay's next 00:00. A sleep starts every wait again.
 func (m *sim) watch() {
 	now := m.relayNow()
+	for _, w := range m.puts[m.watched:] {
+		if w.round >= 0 {
+			m.ends[w.round] = now
+		}
+	}
 	if m.probing && !m.heard && !m.probeGuessed {
 		m.unanswered[m.probeDay]++
 	}
@@ -3734,8 +3752,12 @@ func (m *sim) watch() {
 		// landed in it, though the loop below reads them after this.
 		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(pace) && lands(w) })
 		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, pace) {
-			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
-				paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
+			if r, ok := m.nextRound(m.firstLast, pace); ok {
+				m.next = &simNext{s: s, since: s.since, round: r, restarts: len(m.restarts), pace: m.paceAt}
+			} else {
+				m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
+					paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
+			}
 		}
 		// The connector stays in the pace it had reached (nowLocked), so the one the clock
 		// drifts back into, and that one again as the clock comes to it, isn't judged.
@@ -3874,6 +3896,18 @@ func (m *sim) watch() {
 		}
 		return
 	}
+	// A first slot nextRound sent to the round after the pace's end took its copy in that
+	// round, unless it stopped being stale and free to take one, or the connector started
+	// again, which forgets the plan (invariant 1).
+	if n := m.next; n != nil && m.indexes() > n.round {
+		m.next = nil
+		if n.restarts == len(m.restarts) && n.s.since.Equal(n.since) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+			return w.round > n.round && w.kind == mailbox.KindCopy && w.who == n.s.who && w.counts && !w.refused && !w.busy && !w.stale
+		}) {
+			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, its device's pace ending in the pace, and no copy landed in the pace or in the round after the one that ran past its end (invariant 1)",
+				paceName(n.pace), n.s.who, n.since.UTC().Format("15:04:05"))
+		}
+	}
 	for _, s := range stale {
 		if s.since.IsZero() {
 			s.since, s.sinceN, s.behind = now, len(m.puts), 0
@@ -3942,11 +3976,8 @@ func lands(w simPut) bool {
 }
 
 // builtInPace is whether who's next copy after its device's last build ended at last went
-// from a round that began before end, within that build's pace and a tick: the device's pace
-// ends inside the pace, and its body goes as it ends, so the copy may land in the next. The
-// device builds once its last build is mailboxPace old (mayCopy, mailbox.go:370, the redesign
-// doc's "A device builds when its last build is a pace (15 minutes) old"), an early last copy
-// or not, since the early mark only closes the quiet minute's sooner build (mailbox.go:374).
+// from a round that began before end, by the device's reach (see reach): the device's pace
+// ends inside the pace, and its body goes as it ends, so the copy may land in the next.
 // The round's start bounds it, not the copy's first PUT, since the slots ahead of it in the
 // round take what their bodies take. The round's first PUT stands for its start: its builds
 // and index take no time here but where a case sets building, which only makes this stricter.
@@ -3958,7 +3989,38 @@ func (m *sim) builtInPace(who string, last, end time.Time) bool {
 		return false
 	}
 	began := m.puts[slices.IndexFunc(m.puts, func(w simPut) bool { return w.round == m.puts[i].round })].at
-	return began.Before(end) && !began.After(last.Add(mailboxPace+simTick))
+	return began.Before(end) && !began.After(m.reach(last))
+}
+
+// reach is the latest a device's next round begins after its last build ended at last. The
+// device builds once its last build is mailboxPace old (mayCopy, mailbox.go:370, the redesign
+// doc's "A device builds when its last build is a pace (15 minutes) old"), an early last copy
+// or not, since the early mark only closes the quiet minute's sooner build (mailbox.go:374).
+// A round running then ends first, as mailboxLoop runs rounds one after another
+// (mailbox.go:282-303), and the next comes within a tick.
+func (m *sim) reach(last time.Time) time.Time {
+	due := last.Add(mailboxPace)
+	for _, w := range m.puts {
+		if w.round >= 0 && !w.at.After(due) && m.ends[w.round].After(due) {
+			due = m.ends[w.round]
+		}
+	}
+	return due.Add(simTick)
+}
+
+// nextRound is the round that ran past end, when it began before end and by the reach of
+// a device whose last build ended at last (see reach), and whether there was one. A copy
+// whose turn in it came past end goes in the next round, planned in the next pace
+// (mailbox.go:1945-1953, the redesign doc's Pacing: "it goes in the next round, planned in
+// that pace"), which watch then judges (see simNext).
+func (m *sim) nextRound(last, end time.Time) (int, bool) {
+	i := slices.IndexFunc(m.puts, func(w simPut) bool { return w.round >= 0 && w.at.After(last) && !w.at.Before(end) })
+	if i < 0 {
+		return 0, false
+	}
+	r := m.puts[i].round
+	began := m.puts[slices.IndexFunc(m.puts, func(w simPut) bool { return w.round == r })].at
+	return r, began.Before(end) && !began.After(m.reach(last))
 }
 
 // indexAhead is whether the relay holds an index more than a day past the connector's seqs,
