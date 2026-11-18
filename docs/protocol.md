@@ -737,14 +737,14 @@ one someone shared, when its host is a `ts.net` name:
   registrations once it has one. The tries wait while the relay refuses the stored
   purchase, and go at once when a phone hands one on. `at`, `until` and `quietUntil` go
   by the relay's time, as its answers' `Date` header puts it, at most a day ahead of the
-  computer's clock (the computer's own clock until the first answer since the connector
-  started), and each `at` comes after the last one the connector kept, unless that one is
-  more than 5 minutes ahead (a day, before the relay's first answer). So once the
-  computer's clock is more than a day behind the relay's, an alert can arrive older than
-  53 minutes, and the phones show it quietly, which `doctor` warns of. Past a day and 53
-  minutes behind, every one does. The all-clear takes the `at` of the alert its check-in
-  carried, or one of its own after an empty check-in or a stop, so it outranks every
-  alert the relay sent before, and a tie goes to the alert.
+  computer's clock (the computer's own clock until the first answer with one since the
+  connector started), and each `at` comes after the last one the connector kept, unless
+  that one is more than 5 minutes ahead (a day, before the relay's first dated answer).
+  So once the computer's clock is more than a day behind the relay's, an alert can arrive
+  older than 53 minutes, and the phones show it quietly, which `doctor` warns of. Past a
+  day and 53 minutes behind, every one does. The all-clear takes the `at` of the alert
+  its check-in carried, or one of its own after an empty check-in or a stop, so it
+  outranks every alert the relay sent before, and a tie goes to the alert.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one
   an active computer holds, whatever store sold it. It checks after a purchase or a
