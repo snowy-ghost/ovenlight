@@ -98,11 +98,14 @@ final class PushRegistration: NSObject, ObservableObject {
     private let defaults: UserDefaults
     /// Where the pins are saved: the app group, for the extension (`PushRendering.pinnedNode`).
     private let pinStore: UserDefaults
-    /// What each connector took since Ovenlight last came to the front. Each return sends
-    /// every registration once more, so a connector that lost them, or was updated to take
-    /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
-    /// connector doesn't rewrite one that hasn't changed.
+    /// What each connector took since Ovenlight last came to the front, through this iPhone's
+    /// node as it is now (`followNodes`). Each return sends every registration once more, so a
+    /// connector that lost them, or was updated to take them, gets them, and its answer says
+    /// whether Pilot Light started or lapsed there; a connector doesn't rewrite one that hasn't
+    /// changed.
     private var sent: [String: Data] = [:]
+    /// The StableID this iPhone's node had at the last read of each slot's node (`followNodes`).
+    private var selves: [String: String] = [:]
     /// The registration whose answer last changed a computer's `notifies`: an answer to another
     /// one can't change it back until one agrees with it or Ovenlight comes to the front again,
     /// so a computer that answers the registration with the address one way and the one without
@@ -286,6 +289,20 @@ final class PushRegistration: NSObject, ObservableObject {
     func followNodes(_ status: TailnetStatus, apps: [WebApp], now: Date = .now,
                      wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void,
                      close: (_ hosts: Set<String>) -> Void = { _ in }) async -> Set<String> {
+        // What was sent stands for the node it went through, by whose StableID the connector
+        // keys this iPhone's registration: one back under a new ID registers again now, as a
+        // node that stays ready may have no look due. Not at the first read after a launch.
+        if let id = status.selfNode?.id, !id.isEmpty {
+            var moved = false
+            for app in apps {
+                let host = PushKeys.normalized(app.host)
+                guard let was = selves.updateValue(id, forKey: Self.slot(host, through: app.membershipID)), was != id else { continue }
+                sent[host] = nil
+                changedBy[host] = nil
+                moved = true
+            }
+            if moved { NodeManager.shared.registerForNotifications() }
+        }
         guard let keys = PushKeys.all().map({ Set($0.map(\.account)) }) else { return [] }
         let hosts = Set(apps.map { PushKeys.normalized($0.host) }).subtracting(following)
         let saved = pins
@@ -569,6 +586,7 @@ final class PushRegistration: NSObject, ObservableObject {
             session.finishTasksAndInvalidate()
             sending[slot] = nil
             removing.remove(slot)
+            lookSoon(after: outcome, at: Self.host(ofSlot: slot), through: node)
             removalAnswered(outcome, at: slot)
         }
         sending[slot] = task
@@ -576,15 +594,14 @@ final class PushRegistration: NSObject, ObservableObject {
         return task
     }
 
-    /// Takes a removal's answer: any but the connector's own failure (5xx) or its not knowing
-    /// this iPhone's node yet (`unknown_caller`) is the last. Through
+    /// Takes a removal's answer: any but one worth another try (`mayGoAgain`) is the last. Through
     /// the owner's node an answer without Pilot Light from a computer that took this iPhone's
     /// registration isn't either: it may have been rolled back to a connector without Pilot
     /// Light, which its next update brings back with the registration. A guest's node, which
     /// stays while one is owed, isn't kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
-        case nil, .refused(500..., _), .refused(_, .unknownCaller):
+        case _ where Self.mayGoAgain(outcome):
             break
         case .unsupported where pending[slot].map { $0.membershipID == nil && $0.registered } == true:
             break
@@ -625,6 +642,7 @@ final class PushRegistration: NSObject, ObservableObject {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
+            lookSoon(after: outcome, at: host, through: node)
             // A removal owed since outranks it: the app went, or this iPhone is signing out.
             guard pending[slot] == nil else { return }
             answered(outcome, for: host, body: body, misses: misses)
@@ -658,9 +676,30 @@ final class PushRegistration: NSObject, ObservableObject {
         case .refused(let status, _):
             log.info("notifications: \(host, privacy: .private(mask: .hash)) refused the registration with \(status)")
         case nil:
-            // Not reached: asked again at the next look.
+            // Not reached: asked again at the next look, which comes a minute on when the host
+            // answered the node's last (`lookSoon`).
             break
         }
+    }
+
+    /// Whether a send's answer is worth another try: none at all, the connector's own failure
+    /// (5xx), or its not knowing this iPhone's node yet (`unknown_caller`), as just after a join
+    /// or a sign-in.
+    nonisolated static func mayGoAgain(_ outcome: Outcome?) -> Bool {
+        switch outcome {
+        case nil, .refused(500..., _), .refused(_, .unknownCaller): true
+        default: false
+        }
+    }
+
+    /// A send through `node` whose answer may go again brings the node's next look, which sends
+    /// it again, when `host` answered the node's last. A computer that didn't is looked at on its
+    /// own schedule, and a send cut short says nothing. It has no cap: a computer that keeps
+    /// failing is looked at no more often than one that misses a look, a minute on
+    /// (`Discovery.lookAgain`).
+    private func lookSoon(after outcome: Outcome?, at host: String, through node: MembershipNode) {
+        guard Self.mayGoAgain(outcome), !Task.isCancelled, node.answers?[host] == true else { return }
+        node.lookSoon()
     }
 
     /// `hosts` is what's saved, as just read, with a change.

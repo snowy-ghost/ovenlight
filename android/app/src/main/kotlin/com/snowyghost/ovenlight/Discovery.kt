@@ -137,8 +137,8 @@ object Discovery {
     /**
      * Whether a ready node looks at its hosts again: when a computer comes online or goes away
      * (the owner's new apps, and tiles), and a minute after a look that missed a host, as a newly
-     * published app's first answer can. Not otherwise: each look wakes every app node's
-     * connection, and keeps it out of idle.
+     * published app's first answer can, or after a send that may go again (MembershipNode.lookSoon).
+     * Not otherwise: each look wakes every app node's connection, and keeps it out of idle.
      */
     fun lookAgain(hostsChanged: Boolean, lastLookMillis: Long?, missed: Boolean, nowMillis: Long): Boolean =
         hostsChanged || missed && lastLookMillis?.let { nowMillis - it > 60_000 } == true
