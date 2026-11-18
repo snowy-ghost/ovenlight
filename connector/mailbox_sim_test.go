@@ -3049,6 +3049,8 @@ type simHeld struct {
 	// stored is whether the ledger names the copy store for seq (its record's store): a copy
 	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
 	stored bool
+	// bodies is the copy's bodies by hash, which the store holds while it holds the copy.
+	bodies []string
 	// trail is how far the latest off it refused for its made trailed the copy, and lag how
 	// far the relay's clock has trailed real time at most since the copy came.
 	trail, lag time.Duration
@@ -3112,8 +3114,9 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 // unchanged; one without the start page the phone opens the app at is never shown, and
 // wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
 // another person than the computer last took the phone for is refused and takes the copy
-// held with it, and one no newer than the same person's held is kept as unchanged. It says
-// which of these it took, for the phones' replay (see simTraceStep.Branch).
+// held with it, one no newer than the same person's held is kept as unchanged, and one naming
+// a body the store lacks and the relay doesn't hold as the phone reads changes nothing (see
+// brings). It says which of these it took, for the phones' replay (see simTraceStep.Branch).
 func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why string) {
 	now := m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
@@ -3169,12 +3172,18 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 		case h.person == person && h.fetched.After(man.Made):
 			h.seq, h.stored = man.Seq, true
 			return "copy no newer than the one held"
+		case !m.brings(h, man):
+			return "copy whose body the relay lacks"
 		default:
 			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
 			if now.Before(fetched) {
 				fetched = now
 			}
 			h.person, h.made, h.fetched, h.seq, h.stored, h.trail, h.lag = person, man.Made, fetched, man.Seq, true, 0, max(-m.skew, 0)
+			h.bodies = make([]string, len(man.Entries))
+			for i, e := range man.Entries {
+				h.bodies[i] = e.Body
+			}
 			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
 			// The first copy that came names the person before any whoami does (CopyStore.commit).
 			if h.whoami == "" {
@@ -3184,6 +3193,19 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 		}
 	}
 	return "unknown kind"
+}
+
+// brings is Mailbox.swift's bring (Mailbox.kt's twin) as the relay answers it: the copy
+// comes in only when the relay holds each body the store lacks as the phone reads, or a
+// failed fetch fails the take, with no seq or ledger write. A body of the copy held needs
+// no fetch.
+func (m *sim) brings(h *simHeld, man mailbox.Manifest) bool {
+	for _, e := range man.Entries {
+		if (h.person == "" || !slices.Contains(h.bodies, e.Body)) && m.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // untakenWhy names why untaken kept the copy: its made rule, or a seq taken already.
