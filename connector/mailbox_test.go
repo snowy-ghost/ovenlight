@@ -12787,6 +12787,8 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 			refused := mode == "off refused, phone registered"
 			restore, restoreLedger := func() {}, func() {}
 			if mode != "member saved" {
+				// Round 0's last build may still be saving Sam's file: this save waits it out.
+				s.d.nodes["coach"].copies.Flush()
 				restore = s.unsavable(filepath.Join("copies", "coach", "members", hex.EncodeToString(sum[:])+".json"))
 			}
 			if mode == "double failure" {
@@ -12833,9 +12835,11 @@ func TestMailboxACrashBeforeTheCopiesStoreSavesKeepsTheOff(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// The crash comes before the files can be saved again: a save the last build left
+			// under way would otherwise land once they can, as if the member were saved.
+			s.restartCopies("coach", true)
 			restore()
 			restoreLedger()
-			s.restartCopies("coach", true)
 			if mode != "off refused, phone registered" {
 				if err := s.d.pilot.reg.Keep(func(r push.Registration) bool { return r.Key != tablet.device.key }); err != nil {
 					t.Fatal(err)
