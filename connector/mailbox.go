@@ -112,15 +112,16 @@ type mailboxState struct {
 	// reserveStarter): an index names the slot or was applied before its PUT.
 	naming sync.Mutex
 	// The loop's own.
-	built   map[string]stamp // when each slot was last built for, by its key
-	waits   map[string]wait  // each job's wait after a failure, by its key, and each revocation's, by slot
-	paced   map[string]pace  // each device's pace (see pace), by app and device, and each starter's, by slot
-	undone  stamp            // the last round that left something undone: the next waits mailboxRetry
-	seq     int64            // the highest seq written ahead or sent (see nextSeq)
-	turn    int64            // the last turn taken (see take)
-	last    time.Duration    // when an index last answered: 0 until one has since the start (see mailboxRound)
-	began   time.Time        // when the first round since the start was planned (see aged)
-	indexed []string         // the names it last indexed: a round is due when they change
+	built   map[string]stamp  // when each slot was last built for, by its key
+	waits   map[string]wait   // each job's wait after a failure, by its key, and each revocation's, by slot
+	paced   map[string]pace   // each device's pace (see pace), by app and device, and each starter's, by slot
+	undone  stamp             // the last round that left something undone: the next waits mailboxRetry
+	owing   map[string]string // the revocations that round held, their sums by slot (see due)
+	seq     int64             // the highest seq written ahead or sent (see nextSeq)
+	turn    int64             // the last turn taken (see take)
+	last    time.Duration     // when an index last answered: 0 until one has since the start (see mailboxRound)
+	began   time.Time         // when the first round since the start was planned (see aged)
+	indexed []string          // the names it last indexed: a round is due when they change
 
 	// mu is taken under the ledger's lock, by a save of the writes, and never held while
 	// reaching the ledger.
@@ -207,8 +208,8 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 // pokeMailbox asks for a round now: something a copy or a revocation depends on changed,
 // at a person's pace (an owner's change, a claim, a removal, a node's first name, a
 // purchase handed on). It brings a round even within the wait after one that left
-// something undone, so a removal goes as soon as the relay answers again, and every job
-// builds again.
+// something undone, so every job builds again. A revocation owed since that round brings
+// one by itself (see due).
 func (p *pilot) pokeMailbox() {
 	p.box.mu.Lock()
 	p.box.gen++
@@ -1173,8 +1174,12 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 // relay (the redesign doc's step 9: "a slot should go", see leaves), a recipient to save, a
 // job to build, names to take off the relay, a wake owed that the hour allows, or the
 // backstop. Slots leaving, names and the backstop, which need an index, wait out a rate
-// limit's pause. After a round that left something undone, only a poke brings one before
-// mailboxRetry.
+// limit's pause. After a round that left something undone, only a poke or a revocation
+// that round didn't hold brings one before mailboxRetry, however the revocation came to be
+// owed: one it held and failed waits, so a relay that's down sees a round every
+// mailboxRetry. The plan's revocations are its targets', which are what the round sends:
+// revoke leaves out one the slot holds already and one waiting out its own failure (see
+// waiting), and no step of the round drops one.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -1187,7 +1192,8 @@ func (r *boxRound) due() bool {
 	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || r.rebuilding || indexed) {
 		return false
 	}
-	return box.undone.at == 0 || r.boot-box.undone.at >= mailboxRetry || box.poked > box.undone.gen
+	return box.undone.at == 0 || r.boot-box.undone.at >= mailboxRetry || box.poked > box.undone.gen ||
+		slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.revocation() && box.owing[t.key] != t.sum() })
 }
 
 // stamp is the round's, for what it notes.
@@ -1199,11 +1205,12 @@ func (r *boxRound) asked(at []time.Duration) int {
 }
 
 // finish notes what the round leaves for the next: each job's outcome, and whether it
-// left something undone. A job tried is stamped, a nanosecond apart in the order tried,
-// so one slow to build sinks behind the rest. One that didn't finish goes again after its
-// wait (see consider). One that ended counts against its devices' pace even if it sent
-// nothing, so writes that change nothing, or end a wait for a person with no copy, don't
-// bring a build every round, while the device keeps its early copy for the next edit.
+// left something undone, with the revocations it held. A job tried is stamped, a
+// nanosecond apart in the order tried, so one slow to build sinks behind the rest. One
+// that didn't finish goes again after its wait (see consider). One that ended counts
+// against its devices' pace even if it sent nothing, so writes that change nothing, or
+// end a wait for a person with no copy, don't bring a build every round, while the
+// device keeps its early copy for the next edit.
 func (r *boxRound) finish() {
 	box := r.d.pilot.box
 	for _, jobs := range r.jobs {
@@ -1255,7 +1262,12 @@ func (r *boxRound) finish() {
 		}
 	}
 	if r.undone {
-		box.undone = r.stamp()
+		box.undone, box.owing = r.stamp(), map[string]string{}
+		for _, t := range r.targets {
+			if t.revocation() {
+				box.owing[t.key] = t.sum()
+			}
+		}
 	}
 	box.mu.Lock()
 	box.tooLarge = r.tooLarge
