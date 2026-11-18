@@ -299,6 +299,16 @@ struct CopyStore: Sendable {
         fetches.withLock { $0[storeID] = underWay ? ($0[storeID] ?? 0) + 1 : $0[storeID].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
+    /// Marks a fetch as over, as its `defer` does whether it failed or was cancelled. Once the
+    /// last one ends, a copy aged at `now` goes whole, as `warm` would take it, read from disk
+    /// first when not known yet. One that can't be read, as while the iPhone is locked, goes at
+    /// the first fetch end or `warm` after it opens.
+    func fetched(_ storeID: UUID, now: Date) {
+        fetching(storeID, false)
+        _ = readStamp(for: storeID, now: now)
+        if hasAged(storeID, now: now) { expire(storeID, now: now) }
+    }
+
     #if DEBUG
     /// Tests: runs `body` holding the lock the fetches are counted under, as a delete does.
     func holdingFetchCount(_ body: () -> Void) { fetches.withLock { _ in body() } }

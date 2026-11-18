@@ -395,7 +395,7 @@ struct Mailbox: Sendable {
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
             // An age expiry meanwhile leaves the store to this, as it does a direct fetch.
             store.fetching(target.storeID, true)
-            defer { store.fetching(target.storeID, false) }
+            defer { store.fetched(target.storeID, now: now) }
             // Only the copies of the person the computer last took this iPhone for come in, and
             // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
@@ -517,7 +517,7 @@ struct Mailbox: Sendable {
               now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
         let storeID = UUID()
         store.fetching(storeID, true)
-        defer { store.fetching(storeID, false) }
+        defer { store.fetched(storeID, now: now) }
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.

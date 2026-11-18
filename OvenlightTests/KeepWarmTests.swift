@@ -316,8 +316,7 @@ final class CopyStoreTests: XCTestCase {
     }
 
     /// A mailbox copy counts from when it was made, not from when its files were written. One
-    /// read aged while a fetch keeps it goes at the next warming, as a background launch's
-    /// failed fetch leaves it.
+    /// read aged while a fetch keeps it is known as aged, and goes when that fetch ends.
     func testAnAgedCopyReadDuringAFetchGoesAfterIt() throws {
         let store = temporaryStore(self)
         let id = UUID()
@@ -332,8 +331,7 @@ final class CopyStoreTests: XCTestCase {
         later.fetching(id, true)
         XCTAssertNil(later.readStamp(for: id, now: now), "too old to show")
         XCTAssertTrue(later.hasAged(id, now: now), "known as aged")
-        later.fetching(id, false)
-        later.warm(now: now)
+        later.fetched(id, now: now)
         XCTAssertFalse(later.exists(id), "kept by its file times")
         XCTAssertFalse(FileManager.default.fileExists(atPath: later.directory(for: id).path), "and its bodies")
     }
@@ -673,6 +671,48 @@ final class CopyFetcherTests: XCTestCase {
         let none = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
         XCTAssertEqual(none, .removed)
         XCTAssertNil(store.copy(for: id))
+    }
+
+    /// A copy past its age that a fetch keeps goes whole once the fetch fails, with no warming
+    /// after: a run of background fetches that fail never waits for Ovenlight to come to the front.
+    func testAnAgedCopyGoesWhenAFailedFetchEnds() async throws {
+        let (store, id, newer) = try agedCopyAndNewer()
+        try serve(newer)
+        StubProtocol.answers.removeValue(forKey: "/__ovenlight/copy/" + sha(Data(newer[3].body.utf8)))
+        let failed = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path), "kept past its age")
+    }
+
+    /// The same for a fetch cut short, as when a background run's time is up. Every body
+    /// comes, so only the cancel fails it.
+    func testAnAgedCopyGoesWhenACancelledFetchEnds() async throws {
+        let (store, id, newer) = try agedCopyAndNewer()
+        try serve(newer)
+        let held = "/__ovenlight/copy/" + sha(Data(newer[3].body.utf8))
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path == held { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
+        defer { StubProtocol.onRequest = nil }
+        let fetch = Task { await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store) }
+        var waited = 0
+        while asked.wait(timeout: .now()) == .timedOut, waited < 50 {
+            waited += 1
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertLessThan(waited, 50, "the last body never asked for")
+        fetch.cancel()
+        release.signal()
+        let cut = await fetch.value
+        XCTAssertEqual(cut, .failed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path), "kept past its age")
+    }
+
+    /// A copy here past its age, in a store not read yet as at a background launch, and a newer
+    /// copy to fetch.
+    private func agedCopyAndNewer() throws -> (CopyStore, UUID, [Answer]) {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: -CopyStore.maxAge - 60))
+        return (CopyStore(root: store.root), id, recipeBox.map { var a = $0; a.body += " (new)"; return a })
     }
 }
 
