@@ -30,8 +30,8 @@
 # names its own.
 #
 # It builds with the Go version on connector/go.mod's go line, as CI does, and only a
-# clean HEAD on origin/master, checking that each binary carries that commit (go1.26
-# stamps none in a git worktree, so run it in a clone). --unsigned skips all signing and
+# clean HEAD on origin/master, checking that each binary carries that commit, which Go
+# stamps in a clone and a git worktree alike. --unsigned skips all signing and
 # notarization, and those checks, to test everything else, and writes no index. Only a dry
 # run's build (OVENLIGHT_RELEASE_DRY, in connector-release-lib.sh), which is unsigned and
 # has stand-ins for the binaries, has one. It refuses the test release key in every mode,
@@ -241,8 +241,7 @@ checkstamp() {
   if ! grep -qF "vcs.revision=$head" <<< "$info" || ! grep -qF vcs.modified=false <<< "$info"; then
     cat >&2 <<EOF
 go version -m doesn't show this build as $head with no changes.
-Release from a clone, not a git worktree (go1.26 stamps no commit there), and leave the
-tree alone while it builds.
+Release from a clean HEAD, and leave the tree alone while it builds.
 EOF
     exit 1
   fi
