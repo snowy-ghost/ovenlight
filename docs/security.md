@@ -542,22 +542,23 @@ kept as carefully as the app's own:
   the moment it counts from and 30 days after, so each time someone sets the clock back,
   the copy stays that much longer. One whose page is open as its 30 days end stays until
   that page closes or comes on screen again, or Ovenlight next comes to the front, so
-  nothing is taken away mid-read. It still holds only what the app's computer already
-  sent that phone. On iPhone it's readable only while the phone is unlocked. A plain note
-  beside it says when it was made, which the phone can read from the first unlock after a
-  restart. On Android, the copy and each of its bodies are sealed (AES-GCM, each under
-  its own name) with a key in Android Keystore, and a plain note beside them says when it
-  was made, which the phone can read from the first unlock after a restart. From Android
-  15 that key works only while the phone is unlocked. Android advises against such a key
-  on earlier versions, so on Android 10 to 14 a copy is protected like its app's data:
-  encrypted, and readable from the first unlock after a restart. After an update to
-  Android 15, Ovenlight's first launch deletes the copies made before it and makes the
-  new key. If that key stops working, the next fetch deletes every copy and makes a new
-  key. Until a copy from the mailbox is kept, whether it's waiting on the relay or staged
-  while the phone is locked, it opens with the phone's push key for the app, which works
-  from the first unlock after a restart, on both phones. A guest keeps their copy until
-  Ovenlight on their phone next goes online and learns of it, 30 days at most by its
-  clock.
+  nothing is taken away mid-read. One whose 30 days end while the phone is locked can
+  wait for it to be unlocked, then goes when a fetch ends or Ovenlight comes to the
+  front. It still holds only what the app's computer already sent that phone. On iPhone
+  it's readable only while the phone is unlocked. A plain note beside it says when it was
+  made, which the phone can read from the first unlock after a restart. On Android, the
+  copy and each of its bodies are sealed (AES-GCM, each under its own name) with a key in
+  Android Keystore, and a plain note beside them says when it was made, which the phone
+  can read from the first unlock after a restart. From Android 15 that key works only
+  while the phone is unlocked. Android advises against such a key on earlier versions, so
+  on Android 10 to 14 a copy is protected like its app's data: encrypted, and readable
+  from the first unlock after a restart. After an update to Android 15, Ovenlight's first
+  launch deletes the copies made before it and makes the new key. If that key stops
+  working, the next fetch deletes every copy and makes a new key. Until a copy from the
+  mailbox is kept, whether it's waiting on the relay or staged while the phone is locked,
+  it opens with the phone's push key for the app, which works from the first unlock after
+  a restart, on both phones. A guest keeps their copy until Ovenlight on their phone next
+  goes online and learns of it, 30 days at most by its clock.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
