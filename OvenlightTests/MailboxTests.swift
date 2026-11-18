@@ -995,6 +995,51 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "nothing left staged")
     }
 
+    /// CG-10: a stage of one version that fails after another's failed leaves none of the
+    /// first's bodies that no copy names, and the copy staged before both keeps its own: the
+    /// unlock commits it whole.
+    func testAReplacementsStageKeepsOnlyWhatItsCopiesName() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        let entry = try XCTUnwrap((plain["entries"] as? [[String: Any]])?.first)
+        let chunk = try XCTUnwrap(entry["chunk"] as? String)
+        plain["made"] = "2026-10-23T19:30:00Z"
+        plain["seq"] = 1761247800000
+        // Each version's start page has a body of its own, which comes, and its second body never does.
+        func serveVersion(_ first: String, _ second: String, etag: String) throws {
+            var entries: [[String: Any]] = [first, second].map { letter in
+                entry.merging(["path": "/\(letter)", "body": String(repeating: letter, count: 64), "size": 4,
+                               "chunk": String(repeating: letter.uppercased(), count: 22)]) { $1 }
+            }
+            entries[0]["path"] = "/"
+            plain["entries"] = entries
+            StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag],
+                                                                        try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+            StubProtocol.answers["/v1/box/c/\(String(repeating: first.uppercased(), count: 22))"] = (200, [:], Data(count: 4))
+        }
+        let folder = mailbox.staging.appendingPathComponent(storeID.uuidString)
+        func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        try serveVersion("a", "b", etag: "\"2\"")
+        let first = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(first, .failed)
+        XCTAssertTrue(has("AAAAAAAAAAAAAAAAAAAAAA"), "version A's first body came")
+        try serveVersion("c", "d", etag: "\"3\"")
+        let second = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(second, .failed)
+        XCTAssertFalse(has("AAAAAAAAAAAAAAAAAAAAAA"), "none of version A's bodies stays")
+        XCTAssertTrue(has("CCCCCCCCCCCCCCCCCCCCCC"), "version B's first body stays for its next try")
+        XCTAssertTrue(has(chunk), "the copy staged before keeps its body")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        let kept = store.copy(for: storeID, now: now)
+        XCTAssertEqual(kept?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        XCTAssertEqual(kept?.manifest.entries.map(\.path), ["/"], "whole")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+    }
+
     /// A revocation takes what was staged before it writes anything of its own, so one whose
     /// ledger write fails leaves no copy for the unlock to commit.
     func testARevocationWhoseWriteFailsLeavesNothingStaged() async throws {

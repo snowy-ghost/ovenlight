@@ -445,14 +445,16 @@ struct Mailbox: Sendable {
     /// Keeps a manifest and the bodies the store lacks, still sealed, until the iPhone is
     /// unlocked, when `finishStaged` checks it again and commits it. Bodies an earlier try
     /// staged stay, so a wake cut short doesn't fetch them again, and a copy staged before stays
-    /// whole until the new manifest replaces its own. A revocation never comes here: `apply`
-    /// deletes what was staged before it writes anything.
+    /// whole until the new manifest replaces its own. Bodies neither names go first
+    /// (`dropAbandonedBodies`). A revocation never comes here: `apply` deletes what was staged
+    /// before it writes anything.
     private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
                        for target: Target) async -> Bool {
         let folder = stagingFolder(target.storeID)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         let missing = copy.entries.filter { !store.hasBody($0.body, in: target.storeID) }
         guard missing.allSatisfy({ sealedBodies[$0.body] != nil }) else { return false }
+        dropAbandonedBodies(in: folder, for: target, incoming: sealedBodies)
         // Each body once, at its largest, as `bring` counts them, and none an earlier try staged.
         let unstaged = Dictionary(missing.map { ($0.body, $0.size) }, uniquingKeysWith: max).filter { hash, _ in
             sealedBodies[hash].map { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.chunk).path) } ?? false
@@ -483,6 +485,19 @@ struct Mailbox: Sendable {
             return false
         }
         return true
+    }
+
+    /// Deletes the staged bodies that neither the complete copy staged here (its manifest, if
+    /// there is one) nor `incoming` names: those of a stage that failed for a version since
+    /// replaced, which no unlock would collect.
+    private func dropAbandonedBodies(in folder: URL, for target: Target, incoming: [String: MailboxManifest.Entry]) {
+        let staged = (try? Data(contentsOf: folder.appendingPathComponent("manifest")))
+            .flatMap { try? MailboxSeal.openManifest($0, with: target.key) }.flatMap(MailboxManifest.decode)?.sealedBodies ?? [:]
+        let named = Set(staged.values.map(\.chunk) + incoming.values.map(\.chunk))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where !named.contains(name) && name != "manifest" && name != "etag" {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// A body object, read up to its body's size plus its nonce and tag.
