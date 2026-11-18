@@ -371,7 +371,7 @@ class MembershipNode(
     private var probedHosts: List<String>? = null
     private var lastProbe: Long? = null
 
-    /** The last look had a host that didn't answer. */
+    /** The next look comes a minute after the last: that one had a host that didn't answer, or something since asked for it ([lookSoon]). */
     private var lastProbeMissed = false
 
     /** Every host this node has looked at. */
@@ -826,8 +826,17 @@ class MembershipNode(
         }
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
-        if (reach == Reach.Unreachable) lastProbeMissed = true
+        if (reach == Reach.Unreachable) lookSoon()
         return reach
+    }
+
+    /**
+     * Brings the next look a minute after the last, as after a look that missed a host. A check
+     * ([canReach]) whose host didn't answer calls it, and so does a send through the node whose answer
+     * is worth another try (PushRegistration.mayGoAgain), which the look sends again.
+     */
+    fun lookSoon() {
+        lastProbeMissed = true
     }
 
     /** Each time Ovenlight comes back to the front (see [StaleNode]). */

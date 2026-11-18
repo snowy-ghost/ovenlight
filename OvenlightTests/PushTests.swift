@@ -1534,6 +1534,193 @@ final class PushRegistrationTests: XCTestCase {
             XCTAssertNil(Router.page(path, of: app), path ?? "nil")
         }
     }
+
+    /// A registration that got no answer, through a node whose last look its computer answered,
+    /// brings the node's next look a minute on, and the look's answer sends it again: just after a
+    /// join or a sign-in the computer's node may not know this iPhone's yet, with no look due.
+    func testARegistrationLeftUnansweredBringsTheNextLook() async throws {
+        try await registering(answering: nil) { node, posts in
+            XCTAssertTrue(node.lastProbeMissed, "no look comes")
+            // As the look's answers do (`onAnswers`).
+            NodeManager.shared.registerForNotifications()
+            try await until { posts() == 2 }
+            XCTAssertEqual(posts(), 2, "the look sent nothing")
+        }
+    }
+
+    /// A registration its connector took brings no look, and the next one, left unanswered, does.
+    func testAnAnsweredRegistrationBringsNoLook() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, _ in
+            XCTAssertFalse(node.lastProbeMissed, "a look for a registration taken")
+        }
+        try await registering(answering: nil) { node, _ in XCTAssertTrue(node.lastProbeMissed, "no look for one unanswered") }
+    }
+
+    /// A registration refused with the connector's own failure (5xx), or with its not knowing
+    /// this iPhone's node yet (`unknown_caller`), brings the next look. One refused for good, as by
+    /// a connector without Pilot Light, for a bad request or for a caller not invited (a 403 with
+    /// `not_invited`), brings none.
+    func testOnlyARefusalWorthAnotherTryBringsTheNextLook() async throws {
+        let unknown = try JSONSerialization.data(withJSONObject: ["error": "unknown caller", "code": "unknown_caller"])
+        let notInvited = try JSONSerialization.data(withJSONObject: ["error": "not invited", "code": "not_invited"])
+        let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
+        for (status, body, looks) in [(503, Data(), true), (403, unknown, true), (403, notInvited, false), (404, notFound, false), (400, Data(), false)] {
+            try await registering(answering: (status, body)) { node, _ in
+                XCTAssertEqual(node.lastProbeMissed, looks, "answered \(status)")
+            }
+        }
+    }
+
+    /// A removal owed to a computer the node's last look didn't reach (asleep, say, for days)
+    /// brings no look, or Ovenlight would look every minute until the removal is given up on. One
+    /// owed to a computer that answered does.
+    func testARemovalOwedToAComputerThatMissedTheLastLookBringsNoLook() async throws {
+        let registration = PushRegistration.shared, nodes = NodeManager.shared
+        try await withPushState {
+            nodes.owner.pretend(sessionsThrough: [RefusedProtocol.self])
+            defer { nodes.owner.pretend(sessionsThrough: nil) }
+            nodes.owner.pretend(readyWith: StubProtocol.session(), answering: [Self.recipes: true])
+            for (host, looks) in [(Self.coach, false), (Self.recipes, true)] {
+                let app = WebApp(name: host, startURL: URL(string: "https://\(host)/")!, discovered: true)
+                _ = PushKeys.key(for: host, owner: true, create: true)
+                registration.forget(app, now: false)
+                for send in registration.retryPending() { await send.value }
+                XCTAssertEqual(nodes.owner.lastProbeMissed, looks, host)
+            }
+        }
+    }
+
+    /// A registration cut short, as by Sign Out once its wait is up, brings no look: its want of an
+    /// answer says nothing of the computer. The same left unanswered does.
+    func testACancelledRegistrationBringsNoLook() async throws {
+        let registration = PushRegistration.shared, nodes = NodeManager.shared
+        try await withPushState {
+            nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
+            defer { nodes.owner.pretend(sessionsThrough: nil) }
+            nodes.owner.pretend(readyWith: StubProtocol.session(), answering: [Self.coach: true])
+            // Coach's answer waits for a request that never comes.
+            StubProtocol.held = [Self.coach: "nowhere.invalid"]
+            defer { StubProtocol.held = [:] }
+            let wait = registration.removalsWait
+            registration.removalsWait = .milliseconds(300)
+            defer { registration.removalsWait = wait }
+            let app = WebApp(name: "Coach", startURL: URL(string: "https://\(Self.coach)/")!, discovered: true)
+            registration.cameToFront()
+            registration.registerIfDue(app, node: nodes.owner)
+            try await until { StubProtocol.seen.contains { $0.url?.host == Self.coach } }
+            // Its removal waits out the registration on its way, which the wait's end cuts short.
+            registration.forget(app, now: false)
+            await registration.forgetOwnersApps(in: [])
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertFalse(nodes.owner.lastProbeMissed, "a look for a registration cut short")
+        }
+        try await registering(answering: nil) { node, _ in XCTAssertTrue(node.lastProbeMissed, "no look for one unanswered") }
+    }
+
+    /// What was sent stands for the node it went through: this iPhone's node back under a new
+    /// StableID while Ovenlight stays open (a sign-in in the in-app browser, say) registers again
+    /// at that read, with no look or return to the front. The same ID under a new node key, as
+    /// after a key expiry's re-auth, keeps what the connector holds, and so does a first read.
+    func testANodeBackUnderANewStableIDRegistersAgain() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, posts in
+            func read(_ id: String, key: String) async throws {
+                await node.onStatus(try XCTUnwrap(TailnetStatus.decode(Data(#"""
+                    {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
+                     "Self":{"ID":"\#(id)","PublicKey":"nodekey:\#(key)","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},
+                     "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
+                    """#.utf8))))
+            }
+            let first = UUID().uuidString
+            for (key, what) in [("k1", "a first read"), ("k2", "a new node key")] {
+                try await read(first, key: key)
+                try await until(within: .milliseconds(300)) { posts() > 1 }
+                XCTAssertEqual(posts(), 1, "\(what) sent it again")
+            }
+            try await read(UUID().uuidString, key: "k2")
+            try await until { posts() == 2 }
+            XCTAssertEqual(posts(), 2, "a new StableID sent nothing")
+        }
+    }
+
+    /// Registers Coach through the owner's node, whose last look its computer answered, with its
+    /// connector answering `answer` (nil: nothing answers), and hands `then` the node, once the
+    /// answer is in, and a count of the registrations posted.
+    private func registering(answering answer: (status: Int, body: Data)?,
+                             then: @MainActor (_ node: MembershipNode, _ posts: () -> Int) async throws -> Void) async throws {
+        let registration = PushRegistration.shared, nodes = NodeManager.shared
+        let standard = UserDefaults.standard, suffix = standard.object(forKey: MembershipNode.ownerSuffixKey)
+        let (apps, status) = (nodes.appsForCopies, nodes.owner.status)
+        defer {
+            nodes.appsForCopies = apps
+            nodes.owner.pretend(status: status)
+            standard.set(suffix, forKey: MembershipNode.ownerSuffixKey)
+        }
+        try await withPushState {
+            standard.set("tailabc123.ts.net", forKey: MembershipNode.ownerSuffixKey)
+            nodes.owner.pretend(status: nil)
+            let json = ["Content-Type": "application/json"]
+            if let answer { StubProtocol.answers = ["/__ovenlight/push": (answer.status, json, answer.body)] }
+            nodes.owner.pretend(sessionsThrough: [answer == nil ? RefusedProtocol.self : StubProtocol.self])
+            defer { nodes.owner.pretend(sessionsThrough: nil) }
+            nodes.owner.pretend(readyWith: StubProtocol.session(), answering: [Self.coach: true])
+            let app = WebApp(name: "Coach", startURL: URL(string: "https://\(Self.coach)/")!, discovered: true)
+            nodes.appsForCopies = { [app] }
+            XCTAssertTrue(nodes.node(for: app) === nodes.owner)
+            let posts = { RefusedProtocol.posts + StubProtocol.seen.filter { $0.url?.path == "/__ovenlight/push" }.count }
+            registration.cameToFront()
+            registration.registerIfDue(app, node: nodes.owner)
+            // In once the registration was taken, or once another is due.
+            try await until { standard.stringArray(forKey: PushRegistration.registeredKey) == [Self.coach] || registration.due(app) != nil }
+            XCTAssertEqual(posts(), 1, "the registration didn't go")
+            try await then(nodes.owner, posts)
+        }
+    }
+
+    /// Runs `body` with nothing owed, kept or taken, and the requests seen from it on, putting
+    /// back what was there.
+    private func withPushState(_ body: @MainActor () async throws -> Void) async throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = UserDefaults.standard
+        let keys = [PushRegistration.pendingKey, PushRegistration.notifiesKey, PushRegistration.registeredKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+            PushRegistration.shared.cameToFront()
+        }
+        keys.forEach(defaults.removeObject)
+        StubProtocol.seen = []
+        RefusedProtocol.posts = 0
+        defer {
+            StubProtocol.answers = [:]
+            StubProtocol.seen = []
+        }
+        try await body()
+    }
+
+    /// Waits up to `within` for `condition`.
+    private func until(within: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + within
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// Fails every request at once, as a node does when the computer can't be reached.
+    private final class RefusedProtocol: URLProtocol {
+        private static let lock = NSLock()
+        private static var _posts = 0
+        /// The registrations and removals it failed.
+        static var posts: Int {
+            get { lock.withLock { _posts } }
+            set { lock.withLock { _posts = newValue } }
+        }
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            if request.url?.path == "/__ovenlight/push" { Self.posts += 1 }
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+        }
+        override func stopLoading() {}
+    }
 }
 
 /// The relay's /v1/phone routes, through StubProtocol: what each request carried, in order,

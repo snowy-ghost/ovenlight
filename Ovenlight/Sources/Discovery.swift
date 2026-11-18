@@ -139,8 +139,9 @@ enum Discovery {
 
     /// Whether a ready node looks at its hosts again: when a machine comes online or goes
     /// away (the owner's new apps, and tiles), and a minute after a look that missed a host,
-    /// as a newly published app's first answer can. Not otherwise: each look wakes every app
-    /// node's connection, and keeps it out of idle.
+    /// as a newly published app's first answer can, or after a send that may go again
+    /// (`MembershipNode.lookSoon`). Not otherwise: each look wakes every app node's
+    /// connection, and keeps it out of idle.
     static func lookAgain(hostsChanged: Bool, lastLook: Date?, missed: Bool, now: Date) -> Bool {
         hostsChanged || missed && lastLook.map { now.timeIntervalSince($0) > 60 } == true
     }

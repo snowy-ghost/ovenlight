@@ -172,6 +172,7 @@ testATextFileTooLongToReadWholeIsTooLongToSend  # iPhone only: Android reads no 
 testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so PushSeen's record in the app's preferences never leaves the phone
 testANewWindowDuringATapLeavesItsOtherNodeCounted # iPhone only: WebKit's response callback carries no request, so the node the load named is kept from its action, while Android reads each answer's own request (testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing)
 testASecondRemovalWaitsForTheFetchTheFirstEnded # iPhone only: nothing holds an iPhone commit, so the fetch runs on through its cancellation and the test waits on removing itself. Android holds the commit and pins the same wait through two revocations (testASecondRevocationWaitsForTheFetchTheFirstEnded)
+testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send comes back with no answer, while Android's post rethrows the cancellation (fetchOrNull), so no send cut short reaches the look
 EOF
 }
 

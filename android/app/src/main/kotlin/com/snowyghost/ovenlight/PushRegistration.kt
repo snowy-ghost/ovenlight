@@ -75,12 +75,16 @@ class PushRegistration(
     private val closePages: (hosts: Set<String>) -> Unit = {},
 ) {
     /**
-     * What each connector took since Ovenlight last came to the front. Each launch and return
-     * sends every registration once more, so a connector that lost them, or was updated to take
-     * them, gets them, and its answer says what changed there since (Pilot Light bought on
-     * another phone, say); a connector doesn't rewrite one that hasn't changed.
+     * What each connector took since Ovenlight last came to the front, through this phone's node as
+     * it is now ([followNodes]). Each launch and return sends every registration once more, so a
+     * connector that lost them, or was updated to take them, gets them, and its answer says what
+     * changed there since (Pilot Light bought on another phone, say); a connector doesn't rewrite
+     * one that hasn't changed.
      */
     private val sent = ConcurrentHashMap<String, String>()
+
+    /** The StableID this phone's node had at the last read of each [slot]'s node ([followNodes]). */
+    private val selves = ConcurrentHashMap<String, String>()
 
     /**
      * The registration whose reply last changed a computer's `push`: a reply to one that differs from it only by the address
@@ -253,11 +257,17 @@ class PushRegistration(
      */
     fun registerIfDue(app: WebApp, node: MembershipNode) {
         if (node === nodes.owner && !nodes.ownerEnabled.value) return
-        registerIfDue(app) { node.makeSession(TIMEOUT) }
+        registerIfDue(app, node) { node.makeSession(TIMEOUT) }
     }
 
-    /** [session]: a session through the app's node, null while it can't make one. */
-    internal fun registerIfDue(app: WebApp, session: () -> Send?) {
+    /**
+     * The tests' road: with no node, an answer here never brings a look ([lookSoon]). [session]: a
+     * session through the app's node, null while it can't make one.
+     */
+    internal fun registerIfDue(app: WebApp, session: () -> Send?) = registerIfDue(app, null, session)
+
+    /** Through [node], when known, which an answer worth another try brings a look soon ([lookSoon]). */
+    private fun registerIfDue(app: WebApp, node: MembershipNode?, session: () -> Send?) {
         // Every registration goes through here, so none goes through the owner's node once a Sign Out is marked.
         if (app.membershipID == null && nodes.ownerSignOutPending) return
         val host = Discovery.normalizedHost(app.host)
@@ -273,7 +283,9 @@ class PushRegistration(
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
                 val (body, missed) = withContext(io) { due(app) } ?: return@launch
-                when (val outcome = post(missed?.let { body(body, it) } ?: body, host, send)) {
+                val outcome = post(missed?.let { body(body, it) } ?: body, host, send)
+                lookSoon(outcome, host, node)
+                when (outcome) {
                     // Not taken once its removal is owed (a Sign Out came meanwhile): its host stays out of what's wanted.
                     is Outcome.Registered -> if (slot !in pending) {
                         sent[host] = body
@@ -288,7 +300,7 @@ class PushRegistration(
                         misses.forget { it == host }
                         if (host in notifying) notifying = notifying - host
                     }
-                    // Not reached: asked again at the next look.
+                    // Not reached: asked again at the next look, which comes a minute on when the host answered the node's last ([lookSoon]).
                     null -> {}
                 }
             } finally {
@@ -297,7 +309,7 @@ class PushRegistration(
             // What it said changed on its way: the registration as it is now goes after it.
             if (stale.remove(slot)) {
                 sent.remove(host)
-                registerIfDue(app, session)
+                registerIfDue(app, node, session)
             }
         }
         sending[slot] = registration
@@ -784,6 +796,20 @@ class PushRegistration(
      * of.
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
+        // What was sent stands for the node it went through, by whose StableID the connector keys this phone's
+        // registration: one back under a new ID registers again now, as a node that stays ready may have no look
+        // due. Not at the first read after a launch.
+        val self = status.selfNode?.id.orEmpty()
+        if (self.isNotEmpty()) {
+            val moved = apps.filter { app -> selves.put(slot(Discovery.normalizedHost(app.host), app.membershipID), self).let { it != null && it != self } }
+                .map { Discovery.normalizedHost(it.host) }
+            for (host in moved) {
+                sent.remove(host)
+                changedBy.remove(host)
+                outOfDate(host)
+            }
+            if (moved.isNotEmpty()) registerAll()
+        }
         val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
         val keyed = withContext(io) { hosts.filter(keys::has).toSet() }
         val saved = nodePins
@@ -1003,6 +1029,7 @@ class PushRegistration(
                 sending.remove(slot)
                 removing.remove(slot)
             }
+            lookSoon(outcome, hostOf(slot), node)
             if (removalAnswered(outcome, owed)) settle(slot)
         }
         sending[slot] = removal
@@ -1012,18 +1039,27 @@ class PushRegistration(
     }
 
     /**
-     * Whether a removal's answer is the last: any but the connector's own failure (5xx) or its
-     * not knowing this phone's node yet (`unknown_caller`), each worth another try. Through
+     * Whether a removal's answer is the last: any but one worth another try ([mayGoAgain]). Through
      * the owner's node an answer without Pilot Light from a computer that took this phone's
      * registration isn't either: it may have been rolled back to a connector without Pilot Light,
      * which its next update brings back with the registration. A guest's node, which stays while
      * one is owed, isn't kept for that.
      */
-    private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
-        null -> false
-        is Outcome.Refused -> outcome.status < 500 && outcome.error != ConnectorError.UnknownCaller
-        Outcome.Unsupported -> owed.membershipID != null || !owed.registered
-        is Outcome.Registered -> true
+    private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when {
+        mayGoAgain(outcome) -> false
+        outcome == Outcome.Unsupported -> owed.membershipID != null || !owed.registered
+        else -> true
+    }
+
+    /**
+     * A send through [node] whose answer may go again ([mayGoAgain]) brings the node's next look,
+     * which sends it again, when [host] answered the node's last. A computer that didn't is looked at
+     * on its own schedule. A send cut short never gets here: [post] rethrows its cancellation. It has
+     * no cap: a computer that keeps failing is looked at no more often than one that misses a look,
+     * a minute on ([Discovery.lookAgain]).
+     */
+    private fun lookSoon(outcome: Outcome?, host: String, node: MembershipNode?) {
+        if (node != null && mayGoAgain(outcome) && node.answers.value?.get(host) == true) node.lookSoon()
     }
 
     /**
@@ -1166,6 +1202,14 @@ class PushRegistration(
         /** A PUT's body: the address, how it proves itself ([proof]: a challenge and a new secret, or the secret), the seq and the grant hashes. */
         private fun put(address: String, seq: Long, grants: List<Pair<String, String>>, vararg proof: Pair<String, JsonElement>): JsonObject =
             JsonObject(mapOf("to" to to(address), "seq" to JsonPrimitive(seq), "grants" to JsonArray(grants.map { JsonPrimitive(it.second) })) + proof)
+
+        /**
+         * Whether a send's answer is worth another try: none at all, the connector's own failure
+         * (5xx), or its not knowing this phone's node yet (`unknown_caller`), as just after a join or
+         * a sign-in.
+         */
+        fun mayGoAgain(outcome: Outcome?): Boolean =
+            outcome == null || outcome is Outcome.Refused && (outcome.status >= 500 || outcome.error == ConnectorError.UnknownCaller)
 
         /** Posts a registration. Null when the connector couldn't be reached. */
         suspend fun post(body: String, host: String, send: Send): Outcome? {

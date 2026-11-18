@@ -64,6 +64,12 @@ import org.robolectric.annotation.Config
 
 private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
+private const val COACH = "coach.tailabc123.ts.net"
+private const val NOTES = "notes.tailabc123.ts.net"
+
+/** This phone as the owner's node lists it, with [fields] ahead of the rest. */
+private fun self(fields: String = "") = """"Self":{$fields"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},"""
+
 /** Android's notifications as a test sets them: allowed, with every channel open but those [blocked]. */
 internal class FakeNotices : Notices {
     override var enabled = true
@@ -3527,6 +3533,161 @@ class PushTests {
         assertNotNull("the claim's challenge hasn't come", push.due(chores))
         runCurrent()
         assertEquals("a claim at every look", 1, relay.calls.size)
+    }
+
+    /**
+     * A registration that got no answer, through a node whose last look its computer answered,
+     * brings the node's next look a minute on, and the look's answer sends it again: just after a
+     * join or a sign-in the computer's node may not know this phone's yet, with no look due.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationLeftUnansweredBringsTheNextLook() = runTest {
+        val rig = lookRig(COACH) { null }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        val looks = rig.looks(COACH)
+        advanceTimeBy(75_000)
+        until("the next look sent it again") { rig.posts(COACH) == 2 }
+        assertEquals(looks + 1, rig.looks(COACH))
+    }
+
+    /** A registration its connector took brings no look, and the next one, left unanswered, does. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnAnsweredRegistrationBringsNoLook() = runTest {
+        var answer: FetchResponse? = FetchResponse(200, "{}".toByteArray())
+        val rig = lookRig(COACH) { answer }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        val looks = rig.looks(COACH)
+        advanceTimeBy(75_000)
+        assertEquals("a look for a registration taken", looks, rig.looks(COACH))
+        answer = null
+        rig.push.cameToFront()
+        rig.push.registerAll()
+        until("the registration went again") { rig.posts(COACH) == 2 }
+        advanceTimeBy(11_000)
+        until("a look for one unanswered") { rig.looks(COACH) == looks + 1 }
+    }
+
+    /**
+     * A registration refused with the connector's own failure (5xx), or with its not knowing this
+     * phone's node yet (`unknown_caller`), brings the next look. One refused for good, as by a
+     * connector without Pilot Light, for a bad request or for a caller not invited (a 403 with
+     * `not_invited`), brings none.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testOnlyARefusalWorthAnotherTryBringsTheNextLook() = runTest {
+        val unknown = """{"error":"unknown caller","code":"unknown_caller"}"""
+        val notInvited = """{"error":"not invited","code":"not_invited"}"""
+        val notFound = """{"error":"404 page not found","code":"not_found"}"""
+        for ((status, body, looks) in listOf(Triple(503, "", true), Triple(403, unknown, true), Triple(403, notInvited, false), Triple(404, notFound, false), Triple(400, "", false))) {
+            val rig = lookRig(COACH) { FetchResponse(status, body.toByteArray(), mapOf("Content-Type" to "application/json")) }
+            until("the registration went") { rig.posts(COACH) == 1 }
+            val before = rig.looks(COACH)
+            advanceTimeBy(75_000)
+            runCurrent()
+            assertEquals("answered $status", looks, rig.looks(COACH) > before)
+        }
+    }
+
+    /**
+     * A removal owed to a computer the node's last look didn't reach (asleep, say, for days) brings
+     * no look, or Ovenlight would look every minute until the removal is given up on. One owed to a
+     * computer that answered does.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalOwedToAComputerThatMissedTheLastLookBringsNoLook() = runTest {
+        // Coach's computer is listed offline, so no look asks it.
+        var notes: FetchResponse? = FetchResponse(200, "{}".toByteArray())
+        val rig = lookRig(COACH, NOTES, online = setOf(NOTES)) { if (it == NOTES) notes else null }
+        until("registered at Notes") { rig.posts(NOTES) == 1 }
+        val looks = rig.looks(NOTES)
+        val (coachApp, notesApp) = rig.apps
+        rig.push.forget(coachApp, listOf(notesApp)).joinAll()
+        assertEquals("the removal didn't go", 1, rig.posts(COACH))
+        advanceTimeBy(75_000)
+        runCurrent()
+        assertEquals("a look for a removal owed to a computer that missed the last", looks, rig.looks(NOTES))
+        notes = null
+        rig.push.forget(notesApp, emptyList()).joinAll()
+        advanceTimeBy(11_000)
+        until("a look for one owed to a computer that answered") { rig.looks(NOTES) == looks + 1 }
+    }
+
+    /**
+     * What was sent stands for the node it went through: this phone's node back under a new
+     * StableID while Ovenlight stays open (a sign-in in the in-app browser, say) registers again at
+     * that read, with no look or return to the front. The same ID under a new node key, as after a
+     * key expiry's re-auth, keeps what the connector holds, and so does a first read.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testANodeBackUnderANewStableIDRegistersAgain() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onStatus = { node, status -> rig.push.followNodes(status, rig.apps.filter { rig.nodes.node(it) === node }) { _, rekey -> rekey() } }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        val looks = rig.looks(COACH)
+        for ((id, key, what) in listOf(Triple("s1", "k1", "a first read"), Triple("s1", "k2", "a new node key"))) {
+            rig.read(id, key)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals("$what sent it again", 1, rig.posts(COACH))
+        }
+        rig.read("s2", "k2")
+        advanceTimeBy(10_000)
+        until("a new StableID sent nothing") { rig.posts(COACH) == 2 }
+        assertEquals("a look came", looks, rig.looks(COACH))
+    }
+
+    private class LookRig(val clients: FakeClients, val nodes: NodeManager, val push: PushRegistration, val apps: List<WebApp>, val peers: String) {
+        /** The looks that asked [host]: each asks for its manifest. */
+        fun looks(host: String) = clients.requests.count { it.url.host == host && it.url.encodedPath == OvenlightManifest.path }
+
+        /** The registrations and removals posted to [host]. */
+        fun posts(host: String) = clients.requests.count { it.url.host == host && it.url.encodedPath == "/__ovenlight/push" }
+
+        /** The node's next status read lists this phone under StableID [id] and node key [key]. */
+        fun read(id: String, key: String) {
+            clients.status[Membership.ownerID] = status("Running", peers = peers, self = self(""""ID":"$id","PublicKey":"nodekey:$key","""))
+        }
+    }
+
+    /**
+     * The owner's node up through its poll, with an app found at each of [hosts], each with a key
+     * and those [online] listed online, their computers answering each look and [answer] answering
+     * each registration and removal at a host (null: nothing answers), and each look's answers
+     * registering, as the app model wires them.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.lookRig(vararg hosts: String, online: Set<String> = hosts.toSet(), answer: (host: String) -> FetchResponse?): LookRig {
+        val clients = FakeClients()
+        val dir = File(temp.root, UUID.randomUUID().toString())
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(dir, "Ovenlight").apply { mkdirs() }), File(dir, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val apps = hosts.map { WebApp(it.substringBefore('.'), URI("https://$it/"), discovered = true) }
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { apps }, io = StandardTestDispatcher(testScheduler))
+        apps.forEach { keys.key(it.host, owner = true, create = true)!! }
+        nodes.onAnswered = { push.registerAll() }
+        clients.respond = { request ->
+            when (request.url.encodedPath) {
+                OvenlightManifest.path -> FetchResponse(200, """{"name":"${request.url.host}","version":1}""".toByteArray())
+                "/__ovenlight/push" -> answer(request.url.host)
+                else -> null
+            }
+        }
+        val peers = hosts.mapIndexed { i, host ->
+            val name = host.substringBefore('.')
+            """"$name":{"ID":"n$i","HostName":"$name","DNSName":"$host.","OS":"linux","Online":${host in online},"Tags":["tag:ovenlight-app-$name"]}"""
+        }.joinToString(",")
+        clients.status[Membership.ownerID] = status("Running", peers = peers, self = self())
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        return LookRig(clients, nodes, push, apps, peers)
     }
 }
 
