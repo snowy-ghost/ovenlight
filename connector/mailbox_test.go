@@ -11865,6 +11865,75 @@ func TestMailboxUndatedCapRefusalSpendsNoDay(t *testing.T) {
 	}
 }
 
+// A daily-cap 429 read on the clock standing in notes no day, even when an answer dates the
+// relay's clock before spend takes it: the day is the reading's, and that reading was a
+// guess. A reading taken once the clock is dated spends its day.
+func TestMailboxSpendTakesTheReadingsOwnDate(t *testing.T) {
+	s, _, relay := undatedAcrossDays(t, 24*time.Hour)
+	p, box := s.d.pilot, s.d.pilot.box
+	proof, _ := p.current()
+	if proof == "" {
+		t.Fatal("setup: no proof")
+	}
+	disk := func() mailbox.Writes {
+		t.Helper()
+		var rec mailbox.Record
+		raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+		if err == nil {
+			err = json.Unmarshal(raw, &rec)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return rec.Writes
+	}
+	held := func() mailbox.Writes {
+		box.mu.Lock()
+		defer box.mu.Unlock()
+		return box.writes
+	}
+	type day struct {
+		day  int64
+		sum  string
+		left int
+	}
+	of := func(w mailbox.Writes) day { return day{w.Day, w.For, w.Left} }
+
+	undated, dated := p.relayReading(p.now())
+	if dated {
+		t.Fatal("setup: an answer dated the relay's clock before the reading")
+	}
+	p.dated(relay())
+	beforeHeld, beforeDisk := of(held()), of(disk())
+	if box.spend(undated, dated, proof, dayEnd(undated).Sub(undated)) {
+		t.Error("spend took a day from a reading on the clock standing in once an answer dated the clock")
+	}
+	if got := of(held()); got != beforeHeld {
+		t.Errorf("the undated reading's 429 moved the held writes from %+v to %+v", beforeHeld, got)
+	}
+	if got := of(disk()); got != beforeDisk {
+		t.Errorf("the undated reading's 429 saved the writes %+v over %+v", got, beforeDisk)
+	}
+
+	now, dated := p.relayReading(p.now())
+	if !dated {
+		t.Fatal("setup: the reading after the answer isn't dated")
+	}
+	want := day{now.Day(), proofSum(proof), 0}
+	if want.day == undated.Day() {
+		t.Fatalf("setup: the relay's day %d is the clock standing in's", want.day)
+	}
+	if !box.spend(now, dated, proof, dayEnd(now).Sub(now)) {
+		t.Fatal("spend took no day from a dated reading whose Retry-After ends the relay's day")
+	}
+	if got := of(held()); got != want {
+		t.Errorf("the dated reading's 429 held the writes %+v, want %+v", got, want)
+	}
+	if got := of(disk()); got != want {
+		t.Errorf("the dated reading's 429 saved the writes %+v, want %+v", got, want)
+	}
+}
+
 // A refusal the relay counted, which charges the last of the day's writes, is saved as an
 // answer of none left is: of three offs, the first lands with one write left, the second
 // is refused over quota, and the ledger on disk reads 0 left as the third goes.
