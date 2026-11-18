@@ -786,6 +786,75 @@ class MailboxTests {
         assertEquals(MailboxVectors.bodyPlain, bodyText())
     }
 
+    /**
+     * A newer copy's stage cut short by the wake's time leaves the copy staged before it whole:
+     * the phone unlocks to that copy, and nothing of the newer one comes in with it.
+     */
+    @Test
+    fun testAStageCutShortKeepsTheCopyStagedBefore() = runTest {
+        val hanging = "/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB"
+        val wake = Mailbox(relay, { if (it.url.encodedPath == hanging) awaitCancellation() else relayStub.send(it) }, store, MailboxLedger(File(root, "wake.json")), File(root, "staged"), sealing)
+        assertEquals(Mailbox.Outcome.Staged, wake.refresh(target, unlocked = false, now))
+        val plain = Json.parseToJsonElement(remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000).decodeToString()).jsonObject
+        val entry = plain.getValue("entries").jsonArray[0].jsonObject
+        fun added(letter: Char) = JsonObject(
+            entry + mapOf(
+                "path" to JsonPrimitive("/$letter"), "body" to JsonPrimitive("$letter".repeat(64)), "size" to JsonPrimitive(4),
+                "chunk" to JsonPrimitive("$letter".uppercase().repeat(22)),
+            ),
+        )
+        val newer = JsonObject(plain + ("entries" to JsonArray(listOf(entry, added('a'), added('b')))))
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(newer.toString().toByteArray(), key), mapOf("ETag" to "\"2\""))
+        relayStub.answers["/v1/box/c/AAAAAAAAAAAAAAAAAAAAAA"] = FetchResponse(200, ByteArray(4))
+        assertNull("cut short", withTimeoutOrNull(1.seconds) { wake.refresh(target, unlocked = false, now) })
+        val folder = File(root, "staged/${storeID.toString().uppercase()}")
+        assertTrue("the newer copy's first body came", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, wake.finishStaged(target, now))
+        val copy = store.copy(storeID, now)
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), copy?.manifest?.made)
+        assertEquals("whole", listOf("/"), copy?.manifest?.entries?.map { it.path })
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertFalse("no body of the newer copy", store.hasBody("a".repeat(64), storeID))
+        assertFalse("nothing left staged", folder.exists())
+    }
+
+    /**
+     * A revocation takes what was staged before it writes anything of its own, so one whose ledger
+     * write fails leaves no copy for the unlock to commit.
+     */
+    @Test
+    fun testARevocationWhoseWriteFailsLeavesNothingStaged() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        // No file can replace a folder that isn't empty.
+        val ledger = File(root, "mailbox.json")
+        assertTrue(File(ledger, "held").mkdirs())
+        serve("off", etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = false, now))
+        assertTrue("its write failed", ledger.isDirectory)
+        relayStub.answers.clear()
+        assertNull("nothing staged", mailbox.finishStaged(target, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * A stage that can't take away the staged ETag stops before it writes the newer manifest, so
+     * the ETag left never names a manifest it didn't come with, and the copy staged before stays.
+     */
+    @Test
+    fun testAStageThatCantClearTheETagKeepsTheManifestItHad() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        // No delete takes a folder that isn't empty.
+        val etag = File(root, "staged/${storeID.toString().uppercase()}/etag")
+        assertTrue(etag.delete() && File(etag, "held").mkdirs())
+        val newer = remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000)
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(newer, key), mapOf("ETag" to "\"2\""))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
     /** The copy kept is whichever of the direct and mailbox copies was made later. */
     @Test
     fun testAnOlderCopyDoesntReplaceANewerOne() = runTest {

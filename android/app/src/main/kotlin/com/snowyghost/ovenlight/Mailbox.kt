@@ -383,7 +383,9 @@ class Mailbox(
     /**
      * Keeps a manifest and the bodies the store lacks, still sealed, until the phone is unlocked,
      * when [finishStaged] checks it again and commits it. Bodies an earlier try staged stay, so a
-     * wake cut short doesn't fetch them again.
+     * wake cut short doesn't fetch them again, and a copy staged before stays whole until the new
+     * manifest replaces its own. A revocation never comes here: [apply] deletes what was staged
+     * before it writes anything.
      */
     private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, storeID: UUID): Boolean {
         val folder = stagingFolder(storeID)
@@ -395,10 +397,8 @@ class Mailbox(
         if (unstaged.isNotEmpty() && !store.leavesRoom(unstaged.values.sum())) return false
         val wanted = missing.mapNotNull { sealedBodies[it.body]?.chunk }.toSet()
         return try {
-            // First, since it marks the staging complete.
-            File(folder, MANIFEST).delete()
+            // Every body first, deleting nothing, so a fetch that fails leaves what was staged as it was.
             folder.mkdirs()
-            folder.listFiles()?.filter { it.name !in wanted }?.forEach { it.delete() }
             for (entry in missing) {
                 val chunk = sealedBodies.getValue(entry.body).chunk
                 val file = File(folder, chunk)
@@ -407,8 +407,11 @@ class Mailbox(
                 if (body == null || !currentCoroutineContext().isActive) return false
                 CopyStore.write(file, body)
             }
-            CopyStore.write(File(folder, ETAG), (etag ?: "").toByteArray())
+            val etagFile = File(folder, ETAG)
+            if (!etagFile.delete() && etagFile.exists()) return false
             CopyStore.write(File(folder, MANIFEST), sealed)
+            folder.listFiles()?.filter { it.name !in wanted && it.name != MANIFEST && it.name != ETAG }?.forEach { it.delete() }
+            CopyStore.write(etagFile, (etag ?: "").toByteArray())
             true
         } catch (_: IOException) {
             false
@@ -435,6 +438,8 @@ class Mailbox(
         /** A body object's nonce and tag, around its ciphertext. */
         const val OVERHEAD = 12 + 16
 
+        // A staging's files. The manifest marks it complete, and an etag on disk always describes
+        // the manifest on disk: [stage] takes the old etag away before it writes a new manifest.
         private const val MANIFEST = "manifest"
         private const val ETAG = "etag"
 
