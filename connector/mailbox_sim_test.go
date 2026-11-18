@@ -50,12 +50,7 @@ func TestMailboxSimulator(t *testing.T) {
 	}
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			m := newSim(t, seed)
-			for range 40 {
-				m.step()
-			}
-			m.settle()
-			m.paced()
+			newSim(t, seed).run()
 		})
 	}
 }
@@ -380,6 +375,9 @@ type sim struct {
 	// theirs reaches the app while Keep Warm keeps them copies (see serve): someone new
 	// after a move, and anyone whose openings a crash lost (see restart).
 	unseen map[string]bool
+	// traces records each phone's slot reads, wakes and opens as the model takes them, nil
+	// unless a test asks (see TestMailboxSimulatorTraces).
+	traces *simTraces
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -402,7 +400,11 @@ type simPut struct {
 	copy                  int  // the copy it is a write of (see copyID)
 	round                 int  // the indexes put before it: a round's index goes first, so its puts share one (-1 while the ledger rebuilds, when none does)
 	// unheld is whether a removal went while the connector held no registration with its
-	// slot's key, as desire's rule for an owner's phone sends one (see removedBack).
+	// slot's key, or held an owner's with no call from the phone since the connector's last
+	// start while its ledger already read the slot removed, as desire's rule for an owner's
+	// phone sends one (see removedBack). The ledger's Kind at the PUT is the one the round
+	// planned from, since the edits before a PUT change Revoked, Sum, RevSeq and RevSum,
+	// never Kind (see boxRound.send).
 	unheld bool
 	// calls is sim.calls as it went. No call reaches the connector during a round, and a
 	// round's puts follow its plan, so it is the count as the round began (see removedBack).
@@ -1680,20 +1682,36 @@ func (m *sim) restoreFolder() {
 	// too, and the copy it ruled ended is kept until then. The store's file is read, not the
 	// app's clock as the backup was taken, since the store saves a change up to a minute after
 	// it (see live).
+	type restoredMember struct {
+		RefusedSince time.Time `json:"refusedSince"`
+		LastOpened   time.Time `json:"lastOpened"`
+	}
+	member := func(id string) (mb restoredMember) {
+		sum := sha256.Sum256([]byte(id))
+		data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
+		json.Unmarshal(data, &mb)
+		return mb
+	}
 	a := m.apps["coach"]
 	a.mu.Lock()
 	for id := range a.refusedAt {
-		var member struct {
-			RefusedSince time.Time `json:"refusedSince"`
-		}
-		sum := sha256.Sum256([]byte(id))
-		data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
-		if json.Unmarshal(data, &member); member.RefusedSince.IsZero() {
+		if member(id).RefusedSince.IsZero() {
 			delete(a.refusedAt, id)
 			a.noCopy[id] = false
 		}
 	}
 	a.mu.Unlock()
+	// A person a crash's empty copies store left unseen is seen again once the restored store
+	// holds an opening of theirs within the store's requestTTL as of now, the window its
+	// Keeps reads (member.openedLately in internal/copies), so the copy it keeps them is owed.
+	const requestTTL = 30 * 24 * time.Hour
+	m.pages.Lock()
+	for id := range m.unseen {
+		if m.clock.now().Sub(member(id).LastOpened) <= requestTTL {
+			delete(m.unseen, id)
+		}
+	}
+	m.pages.Unlock()
 	m.restart(false, true)
 	m.restored = &simRestored{phones: phones, puts: len(m.puts), from: m.requests()}
 	m.loseRegs()
@@ -2631,7 +2649,9 @@ func (m *sim) put(name, proof string, object []byte) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p.key)
+				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), p.key) ||
+					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == p.key }) &&
+						m.called[p.key] <= m.startCall && m.d.pilot.box.ledger.Read().Slots[name].Kind == mailbox.KindRemoved)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -2644,7 +2664,9 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
 				job = job || man.Kind == mailbox.KindCopy
-				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), dv.key)
+				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), dv.key) ||
+					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == dv.key }) &&
+						m.called[dv.key] <= m.startCall && m.d.pilot.box.ledger.Read().Slots[name].Kind == mailbox.KindRemoved)
 				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 				// Its copies count toward the three a pace by its slot, the only name it has.
 				if man.Kind == mailbox.KindCopy && !w.stale {
@@ -3027,6 +3049,8 @@ type simHeld struct {
 	// stored is whether the ledger names the copy store for seq (its record's store): a copy
 	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
 	stored bool
+	// bodies is the copy's bodies by hash, which the store holds while it holds the copy.
+	bodies []string
 	// trail is how far the latest off it refused for its made trailed the copy, and lag how
 	// far the relay's clock has trailed real time at most since the copy came.
 	trail, lag time.Duration
@@ -3052,10 +3076,12 @@ func (m *sim) opens(p *simPhone) {
 	m.send("coach", p.dev, http.MethodGet, p.start, "")
 	if p.gone < 0 {
 		h, person := m.heldOf(p), m.personOf(p)
+		before := *h
 		if h.whoami != "" && h.whoami != person && h.person != person {
 			h.person = ""
 		}
 		h.whoami = person
+		m.traces.opened(m, p, person, before, h)
 	}
 }
 
@@ -3073,7 +3099,12 @@ func (m *sim) woken(token, record string) {
 }
 
 // take applies a manifest of p's slot as the phone does to what it holds.
-func (m *sim) take(p *simPhone, sealed []byte, fetch bool) { m.takeInto(m.heldOf(p), p, sealed, fetch) }
+func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
+	h := m.heldOf(p)
+	before := *h
+	why := m.takeInto(h, p, sealed, fetch)
+	m.traces.took(m, p, sealed, fetch, why, before, h)
+}
 
 // takeInto is Mailbox.swift's apply (Mailbox.kt's twin) on what h holds, step for step,
 // once a copy 30 days old has aged out (CopyStore.copy(for:)). A manifest under a host
@@ -3083,59 +3114,106 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) { m.takeInto(m.heldOf
 // unchanged; one without the start page the phone opens the app at is never shown, and
 // wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
 // another person than the computer last took the phone for is refused and takes the copy
-// held with it, and one no newer than the same person's held is kept as unchanged.
-func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) {
+// held with it, one no newer than the same person's held is kept as unchanged, and one naming
+// a body the store lacks and the relay doesn't hold as the phone reads changes nothing (see
+// brings). It says which of these it took, for the phones' replay (see simTraceStep.Branch).
+func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why string) {
 	now := m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
 		h.person = ""
 	}
 	if sealed == nil {
-		return
+		return "empty slot"
 	}
 	man, ok := m.openAs(p, sealed)
-	if !ok || man.Host != p.host || man.Seq < h.seq {
-		return
+	switch {
+	case !ok:
+		return "doesn't open"
+	case man.Host != p.host:
+		return "another host"
+	case man.Seq < h.seq:
+		return "seq below"
 	}
 	person := m.userID(man)
 	switch man.Kind {
 	case mailbox.KindOff, mailbox.KindRemoved:
 		if man.Kind == mailbox.KindOff && person == "" {
-			return
+			return "off naming no one"
 		}
 		if kept, made := m.untaken(h, man); kept {
 			if made && man.Kind == mailbox.KindOff {
 				h.trail = max(h.trail, h.fetched.Sub(man.Made))
 			}
-			return
+			return man.Kind + " " + untakenWhy(made)
 		}
 		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
+		return man.Kind + " wipes"
 	case mailbox.KindCopy:
 		switch {
 		case !fetch:
+			return "copy by a wake"
 		case man.Seq == h.seq && h.stored && h.person != "":
+			return "copy unchanged"
 		case !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start }):
-			if kept, _ := m.untaken(h, man); !kept {
+			kept, made := m.untaken(h, man)
+			if !kept {
 				h.person = ""
 			}
 			h.seq, h.stored = man.Seq, false
+			if kept {
+				return "copy without the start page " + untakenWhy(made)
+			}
+			return "copy without the start page wipes"
 		case now.Sub(man.Made) >= copyMaxAge:
+			return "copy 30 days old"
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
+			return "another person's copy"
 		case h.person == person && h.fetched.After(man.Made):
 			h.seq, h.stored = man.Seq, true
+			return "copy no newer than the one held"
+		case !m.brings(h, man):
+			return "copy whose body the relay lacks"
 		default:
 			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
 			if now.Before(fetched) {
 				fetched = now
 			}
 			h.person, h.made, h.fetched, h.seq, h.stored, h.trail, h.lag = person, man.Made, fetched, man.Seq, true, 0, max(-m.skew, 0)
+			h.bodies = make([]string, len(man.Entries))
+			for i, e := range man.Entries {
+				h.bodies[i] = e.Body
+			}
 			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
 			// The first copy that came names the person before any whoami does (CopyStore.commit).
 			if h.whoami == "" {
 				h.whoami = person
 			}
+			return "copy taken"
 		}
 	}
+	return "unknown kind"
+}
+
+// brings is Mailbox.swift's bring (Mailbox.kt's twin) as the relay answers it: the copy
+// comes in only when the relay holds each body the store lacks as the phone reads, or a
+// failed fetch fails the take, with no seq or ledger write. A body of the copy held needs
+// no fetch.
+func (m *sim) brings(h *simHeld, man mailbox.Manifest) bool {
+	for _, e := range man.Entries {
+		if (h.person == "" || !slices.Contains(h.bodies, e.Body)) && m.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// untakenWhy names why untaken kept the copy: its made rule, or a seq taken already.
+func untakenWhy(made bool) string {
+	if made {
+		return "kept by the made rule"
+	}
+	return "kept for a seq taken"
 }
 
 // untaken is Mailbox.swift's untaken(_:record:for:): whether a removed or off, or a copy
@@ -4016,12 +4094,14 @@ func (m *sim) bodilessAt(slot string) bool {
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residuals: the slot holds a removal that went while the connector held no
-// registration with its key, and the phone has made no registration call (register, not
-// remove) with its key since both that removal's round began and the connector's last
-// start. A crash that lost the push.json save which forgot the registration leads there,
-// and the phone's next call since the start lifts it. A removal sent while the connector
-// held its registration earns nothing. It reads the phone's calls, never the computer's
-// clock.
+// registration with its key, or held one with no call from the phone since its last start
+// while its ledger read the slot removed (desire's owner rule sends it again then, as after
+// a lifting off that landed unheard), and the phone has made no registration call
+// (register, not remove) with its key since both that removal's round began and the
+// connector's last start. A crash that lost the push.json save which forgot the
+// registration leads there, and the phone's next call since the start lifts it. A removal
+// sent while the connector held its registration and a call since the start earns
+// nothing. It reads the phone's calls, never the computer's clock.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
 }
