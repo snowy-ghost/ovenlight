@@ -29,10 +29,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -846,27 +848,43 @@ class MailboxTests {
         assertEquals("access ended ($state)", listOf(w.app), w.ended)
     }
 
-    /** CG-7, Android only: a wake cut short while it waits for the fetch under way to end still has a job finish its work. */
+    /**
+     * CG-9: a wake whose limit passes while it waits for the fetch it ended, one past its last
+     * check for cancellation, still takes its record once that fetch ends, and still has a job
+     * finish its work: the taking runs in the refresh's own scope, which the cut doesn't reach.
+     */
     @Test
-    fun testACutWakeCallsRestWhenCancelledDuringTheJoin() = bounded {
-        val w = Waking(this)
+    fun testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() = bounded {
+        val taking = Job(coroutineContext.job)
+        val w = Waking(CoroutineScope(coroutineContext + taking))
+        val committing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        seal.committing = {
+            seal.committing = null
+            committing.complete(Unit)
+            release.await(10, TimeUnit.SECONDS)
+        }
         w.serveCopy(10)
-        // The fetch under way ends only once released, canceled or not.
-        val (reached, release) = w.hold(cancellable = false)
         val older = async { w.refresh.fetch(w.app) }
-        reached.await()
         var rested = 0
-        val waking = launch { w.refresh.wake(w.record("off", 20)) { rested += 1 } }
         val joining = try {
+            committing.await()
+            val waking = launch { w.refresh.wake(w.record("off", 20)) { rested += 1 } }
             withTimeoutOrNull(5.seconds) { while (KeepWarmSession.fetches[storeID]?.isCancelled == false) delay(10) }.also {
                 waking.cancel()
                 waking.join()
             }
         } finally {
-            release.complete(Unit)
+            release.countDown()
         }
         older.await()
-        assertNotNull("the wake stopped the fetch under way and waited for it (rest called: $rested)", joining)
+        // The taking itself, which outlives the wake.
+        taking.complete()
+        taking.join()
+        val state = w.state(null)
+        assertNotNull("the wake stopped the fetch under way and waited for it ($state)", joining)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the record's seq is in the ledger ($state)", 20L, w.seq)
         assertEquals("rest was called once", 1, rested)
     }
 
