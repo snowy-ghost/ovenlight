@@ -405,7 +405,8 @@ type simPut struct {
 	// slot's key, or held an owner's with no call from the phone since the connector's last
 	// start while its ledger already read the slot removed, as desire's rule for an owner's
 	// phone sends one (see removedBack). The ledger's Kind at the PUT is the one the round
-	// planned from, since the mark before a PUT changes only Revoked and Sum (see send).
+	// planned from, since the edits before a PUT change Revoked, Sum, RevSeq and RevSum,
+	// never Kind (see boxRound.send).
 	unheld bool
 	// calls is sim.calls as it went. No call reaches the connector during a round, and a
 	// round's puts follow its plan, so it is the count as the round began (see removedBack).
@@ -4041,13 +4042,12 @@ func (m *sim) bodilessAt(slot string) bool {
 // doc's residuals: the slot holds a removal that went while the connector held no
 // registration with its key, or held one with no call from the phone since its last start
 // while its ledger read the slot removed (desire's owner rule sends it again then, as after
-// a lifting off that landed unheard),
-// and the phone has made no registration call (register, not remove) with its key since
-// both that removal's round began and the connector's last start. A crash that lost the
-// push.json save which forgot the registration leads there, and the phone's next call
-// since the start lifts it. A removal sent while the connector held its registration and
-// a call since the start earns nothing. It reads the phone's calls, never the computer's
-// clock.
+// a lifting off that landed unheard), and the phone has made no registration call
+// (register, not remove) with its key since both that removal's round began and the
+// connector's last start. A crash that lost the push.json save which forgot the
+// registration leads there, and the phone's next call since the start lifts it. A removal
+// sent while the connector held its registration and a call since the start earns
+// nothing. It reads the phone's calls, never the computer's clock.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
 }
