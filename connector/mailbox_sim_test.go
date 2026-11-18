@@ -2722,9 +2722,10 @@ func (m *sim) put(name, proof string, object []byte) {
 			m.tried[w.who] = w.clock.Add(w.back)
 		}
 	}
-	if w.kind == "body" && (w.refused || m.mode == "busy") {
-		// A copy the cap cut short, or whose body came back busy, which the connector gives up
-		// on (boxRound.send), spent the bodies it sent: the next bodies are another copy's.
+	if w.kind == "body" && (w.refused || m.mode == "busy" || m.mode == "lose") {
+		// A copy the cap cut short, or whose body came back busy or lost, which the connector
+		// gives up on (boxRound.send), spent the bodies it sent: the next bodies are another
+		// copy's.
 		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1
 	}
 	// The relay turns a write past the day's cap away on its headers, before the body comes
