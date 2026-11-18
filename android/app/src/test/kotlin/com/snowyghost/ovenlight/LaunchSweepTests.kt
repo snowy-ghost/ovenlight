@@ -201,12 +201,12 @@ class LaunchSweepTests {
     }
 
     /**
-     * Copies whose dates, made file or person record are hostile open as a copy or none, warm
+     * Copies whose dates or person record are hostile open as a copy or none, warm
      * runs over them, the copy beside stays, and an expired one still goes.
      */
     @Test
     fun testCopiesLoadOverHostileFiles() {
-        listOf("copy.json", "made").forEach { swept("file no_backup/Ovenlight/copies/*/$it") }
+        swept("file no_backup/Ovenlight/copies/*/copy.json")
         swept("file no_backup/Ovenlight/people/*")
         val root = File(temp.root, "Ovenlight/copies")
         val store = CopyStore(root, seal)
@@ -221,7 +221,6 @@ class LaunchSweepTests {
             UUID.randomUUID().also { id ->
                 val folder = store.directory(id).apply { mkdirs() }
                 File(folder, "copy.json").writeBytes(seal.seal(plain, "${folder.name}/copy.json"))
-                File(folder, "made").writeText(dates[i % dates.size].trim('"'))
                 File(root.parentFile, "people").resolve(folder.name).writeBytes(DAMAGED[i % DAMAGED.size])
             }
         }
@@ -232,7 +231,6 @@ class LaunchSweepTests {
             case("hostile copy $i") {
                 store.copy(id, now)
                 store.readStamp(id, now)
-                store.made(id)
             }
         }
         assertFalse("an expired copy goes", store.exists(expired))

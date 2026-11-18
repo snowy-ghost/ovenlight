@@ -1,12 +1,14 @@
 package jsonfile
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/cryptotest"
 )
 
 func TestSaveIsPrivate(t *testing.T) {
@@ -25,6 +27,23 @@ func TestSaveIsPrivate(t *testing.T) {
 	shareWithEveryone(t, path)
 	if err := CheckPrivate(path); err == nil {
 		t.Error("a file everyone can read passed")
+	}
+}
+
+// A save draws nothing from crypto/rand on any system, so a test that seeds it, as the
+// mailbox simulator does, draws the same stream everywhere.
+func TestSaveDrawsNoCryptoRandom(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "state.json")
+	cryptotest.SetGlobalRandom(t, 1)
+	var want, got [8]byte
+	rand.Read(want[:])
+	cryptotest.SetGlobalRandom(t, 1)
+	if err := Save(path, map[string]string{"k": "v"}); err != nil {
+		t.Fatal(err)
+	}
+	rand.Read(got[:])
+	if got != want {
+		t.Error("a save drew from crypto/rand")
 	}
 }
 

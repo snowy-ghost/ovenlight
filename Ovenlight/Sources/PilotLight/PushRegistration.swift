@@ -1238,7 +1238,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// The relay's wake: a background push, sent when a manifest in the mailbox changed. A
     /// revocation's carries its sealed record (`r`), taken first, with no network. Ovenlight
-    /// then checks its manifests, all in the 30 seconds iOS gives it (`MailboxRefresh.wake`).
+    /// then checks its manifests. The wake answers within the 30 seconds iOS gives it, and a
+    /// record's taking may run on past it (`MailboxRefresh.wake`).
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
         // The relay's challenge to a claim is a background push too, but no wake.

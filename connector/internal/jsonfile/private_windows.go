@@ -1,13 +1,13 @@
 package jsonfile
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -379,9 +379,10 @@ func grantee(path string, sd *windows.SECURITY_DESCRIPTOR, me *windows.SID, righ
 	return "", nil
 }
 
-// createTemp makes a new file in dir, named by pattern as os.CreateTemp does, with a
-// protected access list granting the current user alone from the moment it exists, not the
-// one it would inherit from dir: a handle opened in the gap would keep its access.
+// createTemp makes a new file in dir, named by pattern from the runtime's random source as
+// os.CreateTemp does, with a protected access list granting the current user alone from the
+// moment it exists, not the one it would inherit from dir: a handle opened in the gap would
+// keep its access.
 func createTemp(dir, pattern string) (*os.File, error) {
 	me, err := currentUser()
 	if err != nil {
@@ -393,11 +394,7 @@ func createTemp(dir, pattern string) (*os.File, error) {
 	}
 	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
 	for range 10 {
-		var rnd [8]byte
-		if _, err := rand.Read(rnd[:]); err != nil {
-			return nil, err
-		}
-		name := filepath.Join(dir, strings.Replace(pattern, "*", hex.EncodeToString(rnd[:]), 1))
+		name := filepath.Join(dir, strings.Replace(pattern, "*", strconv.FormatUint(rand.Uint64(), 16), 1))
 		name16, err := windows.UTF16PtrFromString(name)
 		if err != nil {
 			return nil, err

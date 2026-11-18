@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,14 +41,14 @@ type copyApp struct {
 	oversized string        // the user whose / has a Content-Security-Policy too large for any copy
 	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
 	// copies end, as the store rules: / refused them refusalGrace apart, or led them to a
-	// no-store page. refusedAt is when / first refused them of late. unopened are the users
-	// whose copies went and who haven't opened / since, as the store records it answered, so
-	// their copy's / goes like any path, and a refusal neither ends it nor counts toward the
-	// grace.
+	// no-store page. refusedAt is when / first refused them of late. opened is whether the
+	// store counts an opening of / by the user, read at each request for / as the store's
+	// build reads it: until it does, their copy's / goes like any path, so a refusal neither
+	// ends it nor counts toward the grace (rule 8).
 	now       func() time.Time
 	noCopy    map[string]bool
 	refusedAt map[string]time.Time
-	unopened  map[string]bool
+	opened    func(id string) bool
 	fails     string            // the user every path answers 500
 	startFail string            // the user whose start page answers 500
 	notesCSP  string            // when set, the Content-Security-Policy of every /notes/ page
@@ -74,17 +75,16 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	refuses, fails, hang, after, csp, private, oversized, startFail := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private, a.oversized, a.startFail
 	if id, user := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"); a.now != nil && r.URL.Path == "/" && user != "" {
-		now, at := a.now(), a.refusedAt[id]
+		now, at, unopened := a.now(), a.refusedAt[id], !a.opened(id)
 		switch {
 		case r.Header.Get(copyHeader) == "":
-			if a.unopened[id] && user != refuses && user != private {
-				delete(a.unopened, id)
+			if unopened && user != refuses && user != private {
 				a.noCopy[id] = false
 			}
 		case user != refuses:
 			a.noCopy[id] = user == private
 			delete(a.refusedAt, id)
-		case a.unopened[id]:
+		case unopened:
 			a.noCopy[id] = false
 		case at.IsZero() || at.After(now): // a clock set back ages the refusal from now
 			a.refusedAt[id] = now
@@ -374,6 +374,31 @@ func TestWhatCountsAsOpeningTheApp(t *testing.T) {
 	}
 	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
 		t.Errorf("after a month of the phone's own requests: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An opening of / the copies store saved still counts after a restart, and one a crash took
+// inside its save delay doesn't. The mailbox simulator reads the store's own record of
+// openings (copyApp.opened), so this is what holds a store that forgets saved ones.
+func TestAnOpeningOfTheStartPageOutlastsARestartOnceSaved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	sam := "guest:" + s.guest("coach", "Sam", samDev)
+	opened := func(id string) bool {
+		rs, _ := s.d.nodes["coach"].copies.Requests(id)
+		return slices.ContainsFunc(rs, func(r copies.Request) bool { return r.Path == "/" && r.Opened })
+	}
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	s.restartCopies("coach", false)
+	getAs(s.d.nodes["coach"], samDev, "/")
+	if !opened(sam) {
+		t.Fatal("setup: Sam's opening of / wasn't recorded")
+	}
+	s.restartCopies("coach", true)
+	if !opened(ownerID.Login) {
+		t.Error("the owner's opening of /, saved before a restart, doesn't count after a crash")
+	}
+	if opened(sam) {
+		t.Error("Sam's opening of /, which a crash took before the store saved it, still counts")
 	}
 }
 

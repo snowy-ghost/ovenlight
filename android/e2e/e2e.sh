@@ -160,6 +160,8 @@ cleanup() {
   for g in $groups; do kill -- -"$g" 2>/dev/null || true; wait "$g" 2>/dev/null || true; done
   cp $D/*.jsonl $D/st/mailbox.json $D/st/push.json $OUT/ 2>/dev/null || true
   cp $D/*.log $OUT/ 2>/dev/null || true
+  # Each node's tsnet log, the only trace of a stall below HTTP (a WireGuard session the peer reset).
+  for f in $D/st/nodes/*/backend.log; do [[ ! -f $f ]] || cp $f $OUT/backend-$(basename "$(dirname $f)").log 2>/dev/null || true; done
   if [[ -n $emulator_port ]]; then
     a logcat -d > $OUT/logcat.log 2>/dev/null || true
     # Chrome without the flags chrome_without_first_run gave it, so the AVD is as it was.
@@ -311,7 +313,9 @@ if [[ $SCENARIO == pilotlight ]]; then
   mkdir -p $D/relay
   git -C $RELAY_REPO archive "$RELAY_REF" | tar -x -C $D/relay
   cp -cR $RELAY_REPO/node_modules $D/relay/
-  APNSPORT=$(port) FCMPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port)
+  APNSPORT=$(port) FCMPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port) WRANGLERPORT=$(port)
+  # RELAYPORT is dated.mjs in front of wrangler dev, which dates no answer: the deployed relay's
+  # edge dates every one, and the connector counts nothing from an undated answer.
   RELAYURL=http://127.0.0.1:$RELAYPORT/
   # The connector's own address for it, and the phone's, through adb reverse.
   # Check-ins every minute, so the sleep alert comes 3 minutes after the last, and 30 s awake
@@ -329,12 +333,16 @@ if [[ $SCENARIO == pilotlight ]]; then
   pids="$pids $!"
   ( cd $D/relay && exec node scripts/fake-fcm.mjs $FCMPORT > $D/fcm.jsonl 2> $D/fcm.log ) &
   pids="$pids $!"
+  ( exec node $HERE/dated.mjs $RELAYPORT $WRANGLERPORT 2> $D/dated.log ) &
+  pids="$pids $!"
   # In a process group of its own, which cleanup stops whole: wrangler doesn't pass a signal on
   # to the workerd it starts.
   ( cd $D/relay && exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
-      env WRANGLER_SEND_METRICS=false node node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port $RELAYPORT --inspector-port $INSPECTPORT > $D/relay.log 2>&1 ) &
+      env WRANGLER_SEND_METRICS=false node node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port $WRANGLERPORT --inspector-port $INSPECTPORT > $D/relay.log 2>&1 ) &
   groups="$groups $!"
-  until_ok 90 sh -c "curl -s ${RELAYURL}nowhere | grep not_found" || fail "the relay didn't start: $(tail -5 $D/relay.log)"
+  until_ok 90 sh -c "curl -s ${RELAYURL}nowhere | grep not_found" || fail "the relay didn't start: $(tail -5 $D/relay.log $D/dated.log)"
+  curl -s -D - -o /dev/null ${RELAYURL}nowhere | grep -i '^date:' >/dev/null ||
+    fail "the relay's answers carry no Date, so the connector would hold every copy: $(cat $D/dated.log)"
 fi
 
 say "the connector, built from the tree, with its own HOME, config and state"

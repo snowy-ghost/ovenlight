@@ -16,6 +16,8 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -27,11 +29,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -177,8 +185,18 @@ class MailboxTests {
     /** The phone's seal, which can refuse as a locked phone's or a missing key does. */
     private class Switch(key: SecretKey) : KeySeal(key) {
         var refusing = false
+        var locked = false
 
-        override fun seal(plain: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.seal(plain, name)
+        override val isLocked: Boolean get() = locked
+
+        /** Runs as a commit seals the copy's own file, past its fetch's last check for cancellation. */
+        @Volatile var committing: (() -> Unit)? = null
+
+        override fun seal(plain: ByteArray, name: String): ByteArray {
+            if (refusing) throw GeneralSecurityException()
+            if (name.endsWith("/copy.json")) committing?.invoke()
+            return super.seal(plain, name)
+        }
 
         override fun open(sealed: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.open(sealed, name)
     }
@@ -382,9 +400,9 @@ class MailboxTests {
 
     /**
      * A wake's record opens with the key of the app it's for: `removed` ends a guest's access, as
-     * a fetched one does, `off` takes only the copy, and one sealed to a key this phone doesn't
-     * hold, or an `off` made before the copy here, does nothing. The registry's removal takes the app's key
-     * with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
+     * a fetched one does, `off` takes only the copy, by its `seq` whenever it was made, and one
+     * sealed to a key this phone doesn't hold does nothing. The registry's removal takes the app's
+     * key with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
      */
     @Test
     fun testAWakesRecordFindsItsApp() = runTest {
@@ -407,8 +425,9 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 1)))
         assertEquals("off takes only the copy", emptyList<WebApp>(), ended)
         commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
-        assertEquals(Mailbox.Outcome.Refused, refresh.revoke(record("off", 2, made = "2026-10-23T18:35:00Z")))
-        assertNotNull(store.copy(app.dataStoreID, now))
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 2, made = "2026-10-23T18:35:00Z")))
+        assertNull("an off made before the copy", store.copy(app.dataStoreID, now))
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
         assertEquals(Mailbox.Outcome.Removed, refresh.revoke(record("removed", 3, made = "2026-10-23T18:45:00Z")))
         assertEquals("access ended", listOf(app), ended)
         assertNull(store.copy(app.dataStoreID, now))
@@ -471,8 +490,8 @@ class MailboxTests {
     /**
      * A wake's record is taken while the copy is on screen: its pages close first, as when access
      * ends, rather than the record waiting for a fetch that may never come while the phone is offline.
-     * A late one, older than the copy this phone took since, leaves it open, and so does an `off`
-     * made before a copy brought direct.
+     * A late one, older than the copy this phone took since, leaves it open, and one made before a
+     * copy brought direct closes it, as its `seq` alone orders it.
      */
     @Test
     fun testAWakesRevocationClosesTheOpenCopy() = runTest {
@@ -506,10 +525,8 @@ class MailboxTests {
         ledger.set(MailboxLedger.Record(2, null, app.dataStoreID.toString()), refresh.target(app)!!.slot)
         assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 1, made = "2026-10-23T18:45:00Z")))
         assertEquals("a late wake leaves the copy open", emptyList<String>(), closed)
-        assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:35:00Z")))
-        assertEquals("an off made before the direct copy leaves it open", emptyList<String>(), closed)
-        assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:45:00Z")))
-        assertEquals(listOf("Chores"), closed)
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:35:00Z")))
+        assertEquals("an off made before the direct copy", listOf("Chores"), closed)
         assertNull("the copy is gone", store.copy(app.dataStoreID))
     }
 
@@ -559,6 +576,364 @@ class MailboxTests {
         } finally {
             second.close()
         }
+    }
+
+    /** A test that fails after 30 seconds rather than wait for good on a gate never reached or released. */
+    private fun bounded(test: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(30.seconds) { test() } }
+
+    /**
+     * A wake's fixture for CG-7: [refresh] over a mailbox whose next body request, once [hold]
+     * arms it, waits until released. [mailboxSealing] opens manifests for the mailbox only.
+     */
+    private inner class Waking(scope: CoroutineScope, mailboxSealing: Sealing = sealing) {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val pushKey = keys.key(host, owner = false, create = true)!!
+        val ledgerFile = File(root, "cg7.json")
+        val stagingFolder = File(root, "cg7-staged/${storeID.toString().uppercase()}")
+        private var gate: (suspend () -> Unit)? = null
+        val mailbox = Mailbox(
+            relay,
+            { request ->
+                if (request.url.encodedPath.startsWith("/v1/box/c/")) gate?.also { gate = null }?.invoke()
+                relayStub.send(request)
+            },
+            store, MailboxLedger(ledgerFile), File(root, "cg7-staged"), mailboxSealing,
+        )
+        val ended = mutableListOf<WebApp>()
+        /** What closing the app's pages does. */
+        var closing: (WebApp) -> Unit = {}
+        val refresh = MailboxRefresh(
+            mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, scope, hasPilotLight = { true },
+            closePages = { closing(it) },
+        )
+        val slot = refresh.target(app)!!.slot
+        var rested = 0
+        private val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore()), { true }) { r -> refresh.wake(r) { rested += 1 } }
+
+        val seq get() = MailboxLedger(ledgerFile).read()?.get(slot)?.seq
+        val copyMade get() = store.copy(storeID)?.manifest?.made
+
+        /** The relay's manifest becomes a copy with [seq], made [ago] seconds back. */
+        fun serveCopy(seq: Long, ago: Long = 3600) {
+            relayStub.answers["/v1/box/m/$slot"] = FetchResponse(200, sealing.seal(remade("copy", agoText(ago), seq = seq), pushKey), mapOf("ETag" to "\"c$seq\""))
+        }
+
+        fun record(kind: String, seq: Long): ByteArray = sealing.seal(remade(kind, agoText(60), seq = seq), pushKey)
+
+        /** A wake carrying [record], through the delivery a push takes. */
+        suspend fun wake(record: ByteArray) = delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)))
+
+        /** The next body request waits for the returned release, completing the first once it's waiting; past cancellation too if not [cancellable]. */
+        fun hold(cancellable: Boolean = true): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
+            val reached = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            gate = {
+                reached.complete(Unit)
+                if (cancellable) release.await() else withContext(NonCancellable) { release.await() }
+            }
+            return reached to release
+        }
+
+        fun state(older: Any?) = "older fetch: $older, copy here made: $copyMade, ledger seq: $seq, staged: ${stagingFolder.exists()}, " +
+            "rest called: $rested, access ended: ${ended.map { it.name }}"
+
+        private fun agoText(seconds: Long) = Instant.now().minusSeconds(seconds).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+    }
+
+    /**
+     * CG-7: a wake's `off` that comes while an older mailbox fetch holds the store, its manifest
+     * read and its body on the way, ends that fetch and is taken: the copy is gone and the ledger
+     * holds the off's `seq`.
+     */
+    @Test
+    fun testAWakesOffIsTakenThoughAnOlderFetchHoldsTheStore() = bounded { wakeDuringAnOlderFetch("off") }
+
+    /** CG-7: the same for a `removed`, which also ends access. */
+    @Test
+    fun testAWakesRemovedIsTakenThoughAnOlderFetchHoldsTheStore() = bounded { wakeDuringAnOlderFetch("removed") }
+
+    private suspend fun CoroutineScope.wakeDuringAnOlderFetch(kind: String) {
+        val w = Waking(this)
+        w.serveCopy(10)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(w.record(kind, 20))
+        val restedAtWakeEnd = w.rested
+        release.complete(Unit)
+        val state = w.state(older.await()) + ", rest at wake end: $restedAtWakeEnd"
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+        if (kind == "removed") assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /** CG-7: a wake's `off` during a fetch staging a copy while the phone is locked takes what was staged, and its `seq` stays. */
+    @Test
+    fun testAWakesRevocationEndsALockedStagingFetch() = bounded {
+        val w = Waking(this)
+        seal.locked = true
+        w.serveCopy(10)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(w.record("off", 20))
+        release.complete(Unit)
+        val state = w.state(older.await())
+        assertFalse("nothing staged is left ($state)", w.mailbox.hasStaged(storeID) || w.stagingFolder.exists())
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's `off` while a copy staged when locked is committed at unlock ends the commit, and the copy goes. */
+    @Test
+    fun testAWakesRevocationEndsFinishStagedAtUnlock() = bounded {
+        val w = Waking(this)
+        seal.locked = true
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Staged, w.refresh.fetch(w.app))
+        // Its body comes from the relay, so the commit waits on the way.
+        assertTrue(File(w.stagingFolder, MailboxVectors.CHUNK).delete())
+        seal.locked = false
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.finishStaged() }
+        reached.await()
+        w.wake(w.record("off", 20))
+        release.complete(Unit)
+        older.await()
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertFalse("nothing staged is left ($state)", w.mailbox.hasStaged(storeID) || w.stagingFolder.exists())
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's `off` during a direct fetch's wait to settle ends that fetch, and the mailbox's copy goes. */
+    @Test
+    fun testAWakesRevocationEndsADirectFetchsSettleWait() = bounded {
+        val w = Waking(this)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        CopyStore.shared = store
+        // An hour on, when a new copy is due.
+        KeepWarmSession.refreshIfDue(w.app, { null }, this, now = Instant.now().plusSeconds(3600))
+        assertNotNull("the direct fetch waits to settle", KeepWarmSession.fetches[storeID])
+        w.wake(w.record("off", 20))
+        val state = w.state(KeepWarmSession.fetches[storeID])
+        assertNull("the direct fetch ended ($state)", KeepWarmSession.fetches[storeID])
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's record older than one taken cancels no fetch under way, which brings a newer copy. */
+    @Test
+    fun testAStaleRecordCancelsNoFetchInFlight() = bounded {
+        val w = Waking(this)
+        // Taken with no copy here, so the fetch below asks for its body.
+        assertEquals(Mailbox.Outcome.Off, w.refresh.revoke(w.record("off", 30)))
+        stillFetchedThroughAWake(w, w.record("off", 20))
+    }
+
+    /** CG-7: a wake's record already taken, carried again, cancels no fetch under way. */
+    @Test
+    fun testAReplayedRecordCancelsNoFetchInFlight() = bounded {
+        val w = Waking(this)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        val off = w.record("off", 20)
+        assertEquals(Mailbox.Outcome.Off, w.refresh.revoke(off))
+        stillFetchedThroughAWake(w, off)
+    }
+
+    /** A fetch of a copy with `seq` 40 under way, and a wake with [record] during it, after which that copy is here. */
+    private suspend fun CoroutineScope.stillFetchedThroughAWake(w: Waking, record: ByteArray) {
+        w.serveCopy(40, ago = 1800)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(record)
+        release.complete(Unit)
+        val state = w.state(older.await())
+        assertEquals("the fetch under way ran on ($state)", Mailbox.Outcome.Updated, older.await())
+        assertNotNull("its copy is here ($state)", w.copyMade)
+        assertEquals("its seq is in the ledger ($state)", 40L, w.seq)
+    }
+
+    /** CG-7: two revocations of one store at once, each reading the ledger before the other writes, leave the later `seq` whichever came first. */
+    @Test
+    fun testTwoRevocationsAtOnceKeepTheLaterSeq() = bounded { twoRevocationsAtOnce(higherFirst = false) }
+
+    /** CG-7: the same, the later one arriving first. */
+    @Test
+    fun testTwoRevocationsAtOnceInTheOtherOrderKeepTheLaterSeq() = bounded { twoRevocationsAtOnce(higherFirst = true) }
+
+    /**
+     * An `off` with `seq` 20 and a `removed` with 25 for one store at once. Each waits as its
+     * manifest is opened to be applied, having read the ledger, until both have: the 25 then
+     * writes first.
+     */
+    private suspend fun CoroutineScope.twoRevocationsAtOnce(higherFirst: Boolean) {
+        val held = ConcurrentHashMap<Long, Pair<CompletableDeferred<Unit>, CountDownLatch>>()
+        val opened = ConcurrentHashMap<Long, Int>()
+        val holding = object : Sealing by sealing {
+            override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray {
+                val plain = sealing.openManifest(privateKey, sealed)
+                val seq = MailboxManifest.decode(plain)?.seq
+                // The first opening is the check before closing a page (Mailbox.ends), the second the apply.
+                val hold = seq?.let(held::get)
+                if (hold != null && opened.merge(seq, 1, Int::plus) == 2) {
+                    hold.first.complete(Unit)
+                    hold.second.await(10, TimeUnit.SECONDS)
+                }
+                return plain
+            }
+        }
+        val w = Waking(this, holding)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        for (seq in listOf(20L, 25L)) held[seq] = CompletableDeferred<Unit>() to CountDownLatch(1)
+        val off = w.record("off", 20)
+        val removed = w.record("removed", 25)
+        try {
+            val first = async { w.refresh.revoke(if (higherFirst) removed else off) }
+            val second = async { w.refresh.revoke(if (higherFirst) off else removed) }
+            val (lower, higher) = if (higherFirst) second to first else first to second
+            val both = withTimeoutOrNull(5.seconds) { held.values.forEach { it.first.await() } }
+            assertNotNull("both revocations read the ledger before either wrote (${w.state(null)}, opened: $opened)", both)
+            held.getValue(25).second.countDown()
+            assertEquals(Mailbox.Outcome.Removed, higher.await())
+            held.getValue(20).second.countDown()
+            assertEquals(Mailbox.Outcome.Off, lower.await())
+        } finally {
+            held.values.forEach { it.second.countDown() }
+        }
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the later seq is in the ledger ($state)", 25L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /** CG-7: a second revocation while the fetch the first ended still commits waits for it as the first does, and the later `seq` stays. */
+    @Test
+    fun testASecondRevocationWaitsForTheFetchTheFirstEnded() = bounded { secondRevocationDuringACommit(higherFirst = false) }
+
+    /** CG-7: the same, the later one arriving first. */
+    @Test
+    fun testASecondRevocationInTheOtherOrderWaitsForTheFetchTheFirstEnded() = bounded { secondRevocationDuringACommit(higherFirst = true) }
+
+    /** An `off` with `seq` 20 and a `removed` with 25 while a fetch commits a copy with 22, past its last check for cancellation. */
+    private suspend fun CoroutineScope.secondRevocationDuringACommit(higherFirst: Boolean) {
+        val w = Waking(this)
+        val committing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        seal.committing = {
+            seal.committing = null
+            committing.complete(Unit)
+            release.await(10, TimeUnit.SECONDS)
+        }
+        w.serveCopy(22, ago = 1800)
+        val older = async { w.refresh.fetch(w.app) }
+        val off = w.record("off", 20)
+        val removed = w.record("removed", 25)
+        val (first, second) = try {
+            committing.await()
+            val first = async { w.refresh.revoke(if (higherFirst) removed else off) }
+            // Once the first has ended the fetch, and waits for it.
+            withTimeoutOrNull(5.seconds) { while (KeepWarmSession.fetches[storeID]?.isCancelled == false) delay(10) }
+            val second = async { w.refresh.revoke(if (higherFirst) off else removed) }
+            assertNull("the second waits for the fetch to end (${w.state(null)})", withTimeoutOrNull(1.seconds) { second.await() })
+            first to second
+        } finally {
+            release.countDown()
+        }
+        older.await()
+        first.await()
+        second.await()
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the later seq is in the ledger ($state)", 25L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /**
+     * CG-9: a wake whose limit passes while it waits for the fetch it ended, one past its last
+     * check for cancellation, still takes its record once that fetch ends, and still has a job
+     * finish its work: the taking runs in the refresh's own scope, which the cut doesn't reach.
+     */
+    @Test
+    fun testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() = bounded {
+        val taking = Job(coroutineContext.job)
+        val w = Waking(CoroutineScope(coroutineContext + taking))
+        val committing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        seal.committing = {
+            seal.committing = null
+            committing.complete(Unit)
+            release.await(10, TimeUnit.SECONDS)
+        }
+        w.serveCopy(10)
+        val older = async { w.refresh.fetch(w.app) }
+        var rested = 0
+        val joining = try {
+            committing.await()
+            val waking = launch { w.refresh.wake(w.record("off", 20)) { rested += 1 } }
+            withTimeoutOrNull(5.seconds) { while (KeepWarmSession.fetches[storeID]?.isCancelled == false) delay(10) }.also {
+                waking.cancel()
+                waking.join()
+            }
+        } finally {
+            release.countDown()
+        }
+        older.await()
+        // The taking itself, which outlives the wake.
+        taking.complete()
+        taking.join()
+        val state = w.state(null)
+        assertNotNull("the wake stopped the fetch under way and waited for it ($state)", joining)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the record's seq is in the ledger ($state)", 20L, w.seq)
+        assertEquals("rest was called once", 1, rested)
+    }
+
+    /**
+     * A wake whose limit passes while a copy it closed is still opening returns, and its record
+     * is taken once that open ends, with no other open let in meanwhile: the copy is gone, the
+     * ledger holds the record's `seq`, and a `removed` ends access.
+     */
+    @Test
+    fun testAWakesLimitPassingWhileACopyOpensStillTakesTheRecord() = bounded {
+        val taking = Job(coroutineContext.job)
+        val w = Waking(CoroutineScope(coroutineContext + taking))
+        CopyStore.shared = store
+        commitDirect(made = "2026-10-23T18:40:00Z", into = storeID, at = Instant.now())
+        val first = KeepWarmSession(w.app, { null }, this)
+        val second = KeepWarmSession(w.app, { null }, this)
+        // The first open waits as its page makes way, past the wake's limit.
+        val clearing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val opening = async { first.open(w.app.name, clear = { clearing.complete(Unit); release.await(); true }) }
+        clearing.await()
+        val closed = CompletableDeferred<Unit>()
+        w.closing = { first.drop(); closed.complete(Unit) }
+        var rested = 0
+        val waking = launch { w.refresh.wake(w.record("removed", 20)) { rested += 1 } }
+        val shown = try {
+            closed.await()
+            waking.cancel()
+            assertNotNull("the wake waited past its limit for the copy to close", withTimeoutOrNull(1.seconds) { waking.join() })
+            second.open(w.app.name).also { assertNull("the record was taken before the open it waits on ended", w.seq) }
+        } finally {
+            release.complete(Unit)
+        }
+        assertNull("a copy opened while its record was being taken", shown)
+        assertNull("the open the record closed came to nothing", opening.await())
+        taking.complete()
+        taking.join()
+        second.close()
+        val state = w.state(null)
+        assertFalse("the copy still counts as showing ($state)", KeepWarmSession.isShowing(storeID))
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the record's seq is in the ledger ($state)", 20L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
+        assertEquals("rest was called once", 1, rested)
     }
 
     /**
@@ -786,6 +1161,115 @@ class MailboxTests {
         assertEquals(MailboxVectors.bodyPlain, bodyText())
     }
 
+    /**
+     * A newer copy's stage cut short by the wake's time leaves the copy staged before it whole:
+     * the phone unlocks to that copy, and nothing of the newer one comes in with it.
+     */
+    @Test
+    fun testAStageCutShortKeepsTheCopyStagedBefore() = runTest {
+        val hanging = "/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB"
+        val wake = Mailbox(relay, { if (it.url.encodedPath == hanging) awaitCancellation() else relayStub.send(it) }, store, MailboxLedger(File(root, "wake.json")), File(root, "staged"), sealing)
+        assertEquals(Mailbox.Outcome.Staged, wake.refresh(target, unlocked = false, now))
+        val plain = Json.parseToJsonElement(remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000).decodeToString()).jsonObject
+        val entry = plain.getValue("entries").jsonArray[0].jsonObject
+        fun added(letter: Char) = JsonObject(
+            entry + mapOf(
+                "path" to JsonPrimitive("/$letter"), "body" to JsonPrimitive("$letter".repeat(64)), "size" to JsonPrimitive(4),
+                "chunk" to JsonPrimitive("$letter".uppercase().repeat(22)),
+            ),
+        )
+        val newer = JsonObject(plain + ("entries" to JsonArray(listOf(entry, added('a'), added('b')))))
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(newer.toString().toByteArray(), key), mapOf("ETag" to "\"2\""))
+        relayStub.answers["/v1/box/c/AAAAAAAAAAAAAAAAAAAAAA"] = FetchResponse(200, ByteArray(4))
+        assertNull("cut short", withTimeoutOrNull(1.seconds) { wake.refresh(target, unlocked = false, now) })
+        val folder = File(root, "staged/${storeID.toString().uppercase()}")
+        assertTrue("the newer copy's first body came", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, wake.finishStaged(target, now))
+        val copy = store.copy(storeID, now)
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), copy?.manifest?.made)
+        assertEquals("whole", listOf("/"), copy?.manifest?.entries?.map { it.path })
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertFalse("no body of the newer copy", store.hasBody("a".repeat(64), storeID))
+        assertFalse("nothing left staged", folder.exists())
+    }
+
+    /**
+     * CG-10: a stage of one version that fails after another's failed leaves none of the first's
+     * bodies that no copy names, and the copy staged before both keeps its own: the unlock commits
+     * it whole.
+     */
+    @Test
+    fun testAReplacementsStageKeepsOnlyWhatItsCopiesName() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        val plain = Json.parseToJsonElement(remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000).decodeToString()).jsonObject
+        val entry = plain.getValue("entries").jsonArray[0].jsonObject
+        fun added(letter: Char) = JsonObject(
+            entry + mapOf(
+                "path" to JsonPrimitive("/$letter"), "body" to JsonPrimitive("$letter".repeat(64)), "size" to JsonPrimitive(4),
+                "chunk" to JsonPrimitive("$letter".uppercase().repeat(22)),
+            ),
+        )
+        // Each version's start page has a body of its own, which comes, and its second body never does.
+        fun serveVersion(first: Char, second: Char, etag: String) {
+            val start = JsonObject(added(first) + ("path" to JsonPrimitive("/")))
+            val version = JsonObject(plain + ("entries" to JsonArray(listOf(start, added(second)))))
+            relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(version.toString().toByteArray(), key), mapOf("ETag" to etag))
+            relayStub.answers["/v1/box/c/${"$first".uppercase().repeat(22)}"] = FetchResponse(200, ByteArray(4))
+        }
+        val folder = File(root, "staged/${storeID.toString().uppercase()}")
+        serveVersion('a', 'b', "\"2\"")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        assertTrue("version A's first body came", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        serveVersion('c', 'd', "\"3\"")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        assertFalse("none of version A's bodies stays", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        assertTrue("version B's first body stays for its next try", File(folder, "CCCCCCCCCCCCCCCCCCCCCC").exists())
+        assertTrue("the copy staged before keeps its body", File(folder, MailboxVectors.CHUNK).exists())
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        val kept = store.copy(storeID, now)
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), kept?.manifest?.made)
+        assertEquals("whole", listOf("/"), kept?.manifest?.entries?.map { it.path })
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /**
+     * A revocation takes what was staged before it writes anything of its own, so one whose ledger
+     * write fails leaves no copy for the unlock to commit.
+     */
+    @Test
+    fun testARevocationWhoseWriteFailsLeavesNothingStaged() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        // No file can replace a folder that isn't empty.
+        val ledger = File(root, "mailbox.json")
+        assertTrue(File(ledger, "held").mkdirs())
+        serve("off", etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = false, now))
+        assertTrue("its write failed", ledger.isDirectory)
+        relayStub.answers.clear()
+        assertNull("nothing staged", mailbox.finishStaged(target, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * A stage that can't take away the staged ETag stops before it writes the newer manifest, so
+     * the ETag left never names a manifest it didn't come with, and the copy staged before stays.
+     */
+    @Test
+    fun testAStageThatCantClearTheETagKeepsTheManifestItHad() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        // No delete takes a folder that isn't empty.
+        val etag = File(root, "staged/${storeID.toString().uppercase()}/etag")
+        assertTrue(etag.delete() && File(etag, "held").mkdirs())
+        val newer = remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000)
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(newer, key), mapOf("ETag" to "\"2\""))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
     /** The copy kept is whichever of the direct and mailbox copies was made later. */
     @Test
     fun testAnOlderCopyDoesntReplaceANewerOne() = runTest {
@@ -882,31 +1366,30 @@ class MailboxTests {
         assertNull(store.copy(storeID, now))
     }
 
-    /** A copy without the start page older than the copy here, by its `seq` or by when it was made as an `off` is judged, changes nothing. */
+    /** A copy without the start page older than the copy here by its `seq` changes nothing. */
     @Test
     fun testAnOlderCopyWithoutTheStartPageChangesNothing() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         serveCopy(made = "2026-10-23T18:00:00Z", seq = 1761244199999, etag = "\"0\"", path = "/other")
         assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
-
-        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
-        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
-        mailbox.refresh(target, unlocked = true, now)
-        assertEquals("made before the copy here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
     /**
      * A copy without the start page for the person this phone is, made before their copy came
-     * direct, deletes nothing, as such an `off` doesn't.
+     * direct, takes it as such an `off` does, by its `seq`. That spends the `seq`, so served
+     * again it takes no copy that came direct since.
      */
     @Test
-    fun testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesNothing() = runTest {
+    fun testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesTheCopyHere() = runTest {
         look("guest:p-annie")
         assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
         serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", person = "guest:p-annie", path = "/other")
-        mailbox.refresh(target, unlocked = true, now)
-        assertEquals("an older copy took the one here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("taken twice", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
     /**
@@ -963,15 +1446,41 @@ class MailboxTests {
     }
 
     /**
-     * An `off` for the person this phone is, made before the copy here, as a move's before the new
-     * person's copy came direct at the look, is refused by fetch and by wake.
+     * An `off` for the person this phone is, made before the copy here, as by a computer whose
+     * clock was set back since, still wipes it, by fetch and by a wake, which says first that it
+     * would: its `seq` alone orders it.
      */
     @Test
-    fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
+    fun testAnOffMadeBeforeTheCopyHereStillWipesIt() = runTest {
         commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
         serve("off")
-        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, now))
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+
+        tearDown()
+        setUp()
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        val record = sealing.seal(MailboxVectors.plain("off"), key)
+        assertTrue("a wake's closes the copy on screen first", mailbox.ends(record, target))
+        assertEquals(Mailbox.Outcome.Off, mailbox.revoke(record, target, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * An `off` already taken, read again or replayed by a wake, leaves a copy that came direct
+     * since: its `seq` is spent.
+     */
+    @Test
+    fun testAnOffTakenAgainLeavesANewerDirectCopy() = runTest {
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals("a fetch's read again", Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        val record = offRecord(MailboxVectors.person)
+        assertFalse("a wake's leaves the copy on screen", mailbox.ends(record, target))
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.revoke(record, target, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
     }
 
@@ -1096,21 +1605,37 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
-    /** A revocation made after a copy from ahead of the phone's clock came is taken, and an `off` made before it came still isn't. */
+    /** A revocation after a copy from ahead of the phone's clock came is taken by its `seq`, made before the copy came or after. */
     @Test
     fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {
         commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
         val later = now.plusSeconds(3600)
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, later))
-        assertEquals(MailboxVectors.bodyPlain, bodyText())
-        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z"), key), target, later))
+        assertEquals(Mailbox.Outcome.Off, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, later))
+        assertNull(store.copy(storeID, later))
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID, at = later)
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z", seq = 1761244320001), key), target, later))
         assertNull(store.copy(storeID, later))
     }
 
     /**
+     * A copy made while its computer's clock ran ahead, staged while the phone was locked and taken
+     * at the unlock, goes with a newer `off` for the phone's own person made before that unlock,
+     * though the copy was made after it: its `seq` alone orders it.
+     */
+    @Test
+    fun testANewerOffWipesACopyFromAheadTakenAtTheUnlock() = runTest {
+        serveCopy(made = "2026-10-24T10:00:00Z", seq = 1761244200001, etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        val unlock = now.plusSeconds(3600)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, unlock))
+        serveOff("2026-10-24T08:30:00Z", 1761244200002, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, unlock))
+        assertNull(store.copy(storeID, unlock))
+    }
+
+    /**
      * Android only: a revocation needs no Keystore key, as a locked phone's copies refuse it from
-     * Android 15: the copy's `made`, the ledger and what was staged are plain files, and wiping
-     * only deletes.
+     * Android 15: the ledger and what was staged are plain files, and wiping only deletes.
      */
     @Test
     fun testARevocationNeedsNoKeystoreKey() = runTest {
@@ -1335,6 +1860,25 @@ class MailboxTests {
         assertEquals("the expiry took the store from under the fetch", true, kept)
     }
 
+    /**
+     * A refresh ages the copy here by the clock it's given, as a replay's is: one young by that
+     * clock stays through a fetch that fails, though the phone's own clock has it past its age,
+     * and the bodies neither copy names still go.
+     */
+    @Test
+    fun testARefreshAgesTheCopyHereByItsOwnClock() = runTest {
+        val fetched = now.minus(java.time.Duration.ofDays(10))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-14T08:00:00Z", into = storeID, at = fetched))
+        assertTrue("past its age by the phone's clock", java.time.Duration.between(fetched, Instant.now()).toMillis() >= CopyStore.maxAge.inWholeMilliseconds)
+        val stray = File(store.directory(storeID), "f".repeat(64)).apply { writeBytes(ByteArray(1)) }
+        // The mailbox's copy brings its body, which the relay doesn't have.
+        assertTrue(File(store.directory(storeID), MailboxVectors.bodySHA256).delete())
+        relayStub.answers.remove("/v1/box/c/${MailboxVectors.CHUNK}")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("the copy here", AdminAPI.parseDate("2026-10-14T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        assertFalse("collected", stray.exists())
+    }
+
     /** Android only: the same for a fetch from the computer, as CopyFetcher brings a body the copy here lacks. */
     @Test
     fun testAnExpiryWaitsForTheDirectFetch() = runTest {
@@ -1359,6 +1903,61 @@ class MailboxTests {
         return CopyFetcher.refresh(host, "/", into, relayStub.send, store, at)
     }
 
+    /**
+     * The mailbox simulator's traces (connector/testdata/mailbox/traces.json, which its
+     * TestMailboxSimulatorTraces keeps current, and which says what they cover): each phone's
+     * slot reads, wakes and opens, replayed through the real Mailbox and CopyStore on the trace's
+     * clock, leave after every step what the simulator's model of the phones holds.
+     */
+    @Test
+    fun testReplaysTheSimulatorsTraces() = runTest {
+        fun seconds(at: Instant?) = at?.epochSecond?.toString() ?: "none"
+        fun state(person: String?, made: Instant?, fetched: Instant?, whoami: String?, seq: Long, stored: Boolean) =
+            "copy ${person ?: "none"} made ${seconds(made)} fetched ${seconds(fetched)}, taken for ${whoami ?: "no one"}, seq $seq ${if (stored) "stored" else "unstored"}"
+        val traces = Json.parseToJsonElement(File(System.getProperty("ovenlight.mailboxTraces")!!).readText()).jsonArray.map { it.jsonObject }
+        assertTrue(traces.isNotEmpty())
+        // Every step that differs, as XCTAssertEqual goes on past one.
+        val differ = mutableListOf<String>()
+        for ((n, trace) in traces.withIndex()) {
+            val dir = File(root, "replay-$n")
+            val store = CopyStore(File(dir, "copies"), seal)
+            val ledger = MailboxLedger(File(dir, "mailbox.json"))
+            val mailbox = Mailbox(relay, relayStub.send, store, ledger, File(dir, "staged"), sealing)
+            val key = sealing.newPushKey()
+            val target = Mailbox.Target(trace.string("host")!!, UUID.randomUUID(), trace.string("start")!!, key, sealing.slotName(sealing.publicKey(key)))
+            val manifests = trace.getValue("manifests").jsonArray.map { it.jsonPrimitive.content.toByteArray() }
+            relayStub.answers.clear()
+            (trace["bodies"] as? JsonObject)?.forEach { (chunk, body) ->
+                relayStub.answers["/v1/box/c/$chunk"] = FetchResponse(200, Base64.getDecoder().decode(body.jsonPrimitive.content))
+            }
+            for ((index, step) in trace.getValue("steps").jsonArray.map { it.jsonObject }.withIndex()) {
+                val now = step.date("now")!!
+                val sealed = step.int("manifest")?.let { sealing.seal(manifests[it.toInt()], key) }
+                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                store.copy(target.storeID, now)
+                when (step.string("kind")) {
+                    // onPersonID's see, then KeepWarmSession.dropCopy's rule when it says the person changed.
+                    "opens" -> if (store.see(step.string("person")!!, target.storeID) && store.stamp(target.storeID, now)?.person != store.person(target.storeID)) {
+                        store.remove(target.storeID)
+                    }
+                    "read" -> {
+                        relayStub.answers["/v1/box/m/${target.slot}"] = sealed?.let { FetchResponse(200, it) } ?: FetchResponse(404)
+                        mailbox.refresh(target, unlocked = true, now)
+                    }
+                    else -> mailbox.revoke(sealed!!, target, now)
+                }
+                val stamp = store.stamp(target.storeID, now)
+                val record = ledger.read()?.get(target.slot)
+                val held = step.getValue("held").jsonObject
+                val phone = state(stamp?.person, stamp?.made, stamp?.fetched, store.person(target.storeID), record?.seq ?: 0, record?.store != null)
+                val model = state(held.string("person"), held.date("made"), held.date("fetched"), held.string("whoami"), held.int("seq")!!, held.boolean("stored")!!)
+                if (phone != model) {
+                    differ += "seed ${trace.int("seed")}, phone ${trace.string("phone")}, step $index (${step.string("kind")}: ${step.string("branch")}): model $model, phone $phone"
+                }
+            }
+        }
+        assertEquals("", differ.joinToString("\n"))
+    }
 }
 
 /**

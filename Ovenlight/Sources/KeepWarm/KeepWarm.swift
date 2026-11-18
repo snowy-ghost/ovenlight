@@ -220,20 +220,13 @@ final class KeepWarmSession {
     /// each by its own key.
     private static var closed: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
-    /// Returns once no session shows or opens the store's copy, or once the caller is
-    /// canceled, as a wake is when its time runs out: another open can keep the count up for
-    /// as long as its page shows. A close during an open only marks it, and the open counts
-    /// until it ends, so a fetch that follows a close waits here.
+    /// Returns once no session shows or opens the store's copy. A close during an open only
+    /// marks it, and the open counts until it ends, so a fetch that follows a close waits here
+    /// for that open's own `start`. Another open could keep the count up for as long as its
+    /// page shows, but none begins while the store's revocation runs (`revoking`).
     static func untilClosed(_ id: UUID) async {
         guard showing[id] != nil else { return }
-        let waiter = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled { continuation.resume() } else { closed[id, default: [:]][waiter] = continuation }
-            }
-        } onCancel: {
-            Task { @MainActor in KeepWarmSession.closed[id]?.removeValue(forKey: waiter)?.resume() }
-        }
+        await withCheckedContinuation { closed[id, default: [:]][UUID()] = $0 }
     }
 
     /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this
@@ -308,7 +301,7 @@ final class KeepWarmSession {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
-            // One cancelled was replaced or stopped, which took it out of both already.
+            // One cancelled was replaced, which took it out of both, or stopped, whose stopper does.
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 fetches.removeValue(forKey: id)
@@ -384,8 +377,8 @@ final class KeepWarmSession {
 
     /// Runs `revocation` with no page opening the store's copy meanwhile: an open then comes to
     /// nothing, so the live app or Can't Reach shows. One begun during a revocation's wait for
-    /// the copy to close would keep it showing, and its fetch from running, until the wake's
-    /// limit ended it, leaving the revoked copy to open again.
+    /// the copy to close would keep it showing, and the record waiting, for as long as its page
+    /// showed.
     static func revoking<T>(_ id: UUID, _ revocation: () async -> T) async -> T {
         let inserted = revocations.insert(id).inserted
         defer { if inserted { revocations.remove(id) } }
@@ -416,12 +409,15 @@ final class KeepWarmSession {
     }
 
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
-    /// no copy comes back after the store's is deleted.
+    /// no copy comes back after the store's is deleted. It stays under way until it has ended,
+    /// so a second removal meanwhile waits for it too: one past its last check for
+    /// cancellation still commits.
     static func stopFetching(_ storeID: UUID) async {
         waits.removeValue(forKey: storeID)
-        guard let fetch = fetches.removeValue(forKey: storeID) else { return }
+        guard let fetch = fetches[storeID] else { return }
         fetch.cancel()
         await fetch.value
+        if fetches[storeID] == fetch { fetches[storeID] = nil }
     }
 
     /// Ovenlight went to the background (true) or is coming back (false). Going ends every

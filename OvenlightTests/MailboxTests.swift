@@ -358,8 +358,8 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A wake's record opens with the key of the app it's for: `removed` ends a guest's
-    /// access, as a fetched one does, `off` takes only the copy, and one sealed to a key this
-    /// iPhone doesn't hold, or an `off` made before the copy here, does nothing.
+    /// access, as a fetched one does, `off` takes only the copy, by its `seq` whenever it was
+    /// made, and one sealed to a key this iPhone doesn't hold does nothing.
     @MainActor
     func testAWakesRecordFindsItsApp() async throws {
         let guests = GuestManager.shared
@@ -387,8 +387,9 @@ final class MailboxFetchTests: XCTestCase {
         try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
         let stale = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey, person: vectors.person()),
                                                 mailbox: mailbox)
-        XCTAssertEqual(stale, .refused)
-        XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now))
+        XCTAssertEqual(stale, .off)
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "an off made before the copy")
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
         let removed = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
                                                   mailbox: mailbox)
         XCTAssertEqual(removed, .removed)
@@ -466,8 +467,8 @@ final class MailboxFetchTests: XCTestCase {
 
     /// A wake's revocation is taken while the copy is open: its pages close first, as when
     /// access ends, rather than the record waiting for a fetch that may never come. A late
-    /// one, older than the copy this iPhone took since, leaves it open, and so does an `off`
-    /// made before a copy brought direct.
+    /// one, older than the copy this iPhone took since, leaves it open, and one made before a
+    /// copy brought direct closes it, as its `seq` alone orders it.
     @MainActor
     func testAWakesRevocationClosesTheOpenCopy() async throws {
         // Its own, so no other test's ending access deletes its key meanwhile.
@@ -500,15 +501,11 @@ final class MailboxFetchTests: XCTestCase {
                                                mailbox: mailbox) { closed.append($0.name); page.close() }
         XCTAssertNotEqual(late, .off)
         XCTAssertEqual(closed, [], "a late wake leaves the copy open")
-        let before = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:35:00Z", to: key.publicKey, person: vectors.person()),
-                                                 mailbox: mailbox) { closed.append($0.name); page.close() }
-        XCTAssertNotEqual(before, .off)
-        XCTAssertEqual(closed, [], "an off made before the direct copy leaves it open")
-        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey, person: vectors.person()),
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:35:00Z", to: key.publicKey, person: vectors.person()),
                                               mailbox: mailbox) { closed.append($0.name); page.close() }
         XCTAssertEqual(off, .off)
-        XCTAssertEqual(closed, ["Chores"])
-        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+        XCTAssertEqual(closed, ["Chores"], "an off made before the direct copy")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone")
     }
 
     /// A wake's revocation closes the copy and fetches at once, though a close during an open
@@ -584,9 +581,14 @@ final class MailboxFetchTests: XCTestCase {
         Thread.detachNewThread {
             CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
         }
-        holding.wait()
+        guard holding.wait(timeout: .now() + 10) == .success else { return XCTFail("the fetch count was never held") }
         let opening = Task { await first.open(appName: app.name) }
-        while KeepWarmSession.showing[id] == nil { await Task.yield() }
+        let showingBy = Date.now + 10
+        while KeepWarmSession.showing[id] == nil, Date.now < showingBy { await Task.yield() }
+        guard KeepWarmSession.showing[id] != nil else {
+            release.signal()
+            return XCTFail("the first open never showed")
+        }
         let record = try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey, person: vectors.person())
         let mailbox: Mailbox = self.mailbox, closedFirst = FirstResult<Void>()
         let wake = Task {
@@ -594,7 +596,12 @@ final class MailboxFetchTests: XCTestCase {
                 await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close(); closedFirst.offer(()) }
             }
         }
-        await closedFirst.value
+        let closed = await FirstResult<Bool>.ended(Task { await closedFirst.value }) { try? await Task.sleep(for: .seconds(10)) }
+        guard closed else {
+            closedFirst.offer(())
+            release.signal()
+            return XCTFail("the revocation never closed the copy")
+        }
         let reopening = Task { await second.open(appName: app.name) }
         // An open let through would wait at the fetch count with the first.
         let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
@@ -602,14 +609,278 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertTrue(refused, "a copy opened while its revocation was under way")
         let ended = await FirstResult<Bool>.ended(Task { _ = await wake.value }) { try? await Task.sleep(for: .seconds(10)) }
         XCTAssertTrue(ended, "the wake waited on the copy past its limit")
-        let woke = await wake.value
-        XCTAssertEqual(woke, .newData, "the revocation was applied")
+        if ended {
+            let woke = await wake.value
+            XCTAssertEqual(woke, .newData, "the revocation was applied")
+        }
         let made = await opening.value, shown = await reopening.value
         XCTAssertNil(made, "the open the revocation closed came to nothing")
         XCTAssertNil(shown, "the open begun during the revocation came to nothing")
         second.close()
         XCTAssertNil(KeepWarmSession.showing[id])
         XCTAssertNil(store.copy(for: id, now: now), "the revoked copy is still there to open")
+    }
+
+    /// CG-7: a wake's `off` that comes while an older mailbox fetch holds the store, its
+    /// manifest read and its body on the way, ends that fetch and is taken: the copy is gone
+    /// and the ledger holds the off's `seq`.
+    @MainActor
+    func testAWakesOffIsTakenThoughAnOlderFetchHoldsTheStore() async throws { try await wakeDuringAnOlderFetch("off") }
+
+    /// CG-7: the same for a `removed`, which also ends access.
+    @MainActor
+    func testAWakesRemovedIsTakenThoughAnOlderFetchHoldsTheStore() async throws { try await wakeDuringAnOlderFetch("removed") }
+
+    @MainActor
+    private func wakeDuringAnOlderFetch(_ kind: String) async throws {
+        let (app, key) = try await wakingApp(registered: kind == "removed")
+        let fetch = try heldFetch(of: app, unlocked: true)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the older fetch asked for its body")
+        let (woke, revoked) = try await wake(revocation(kind, to: key), releasing: fetch.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older fetch: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertEqual(revoked, kind == "removed" ? .removed : .off, state)
+        XCTAssertEqual(woke, .newData, state)
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+        guard kind == "removed", let registry = GuestManager.shared.registry else { return }
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended (\(state))")
+    }
+
+    /// CG-7: a wake's `off` during a fetch staging a copy while the iPhone is locked takes what
+    /// was staged, and its `seq` stays.
+    @MainActor
+    func testAWakesRevocationEndsALockedStagingFetch() async throws {
+        let (app, key) = try await wakingApp()
+        let fetch = try heldFetch(of: app, unlocked: false)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the staging fetch asked for its body")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: fetch.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older fetch: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertFalse(mailbox.hasStaged(target), "nothing staged is left (\(state))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mailbox.staging.appendingPathComponent(app.dataStoreID.uuidString).path),
+                       "the staging folder is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's `off` while a copy staged when locked is committed at the unlock ends the
+    /// commit, and the copy goes.
+    @MainActor
+    func testAWakesRevocationEndsFinishStagedAtUnlock() async throws {
+        let (app, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // Its body comes from the relay, so the commit waits on the way.
+        try FileManager.default.removeItem(at: mailbox.staging.appendingPathComponent(app.dataStoreID.uuidString)
+            .appendingPathComponent("AAECAwQFBgcICQoLDA0ODw"))
+        let held = heldBodies()
+        let mailbox: Mailbox = mailbox, target: Mailbox.Target = target, now = now
+        // As `MailboxRefresh.finishStaged` runs it at the unlock.
+        let older = Task { await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.finishStaged(target, now: now) } }
+        try await waitFor(held.asked, "the commit asked for its body")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: held.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older commit: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertFalse(mailbox.hasStaged(target), "nothing staged is left (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's `off` during a direct fetch's wait to settle ends that fetch, and the
+    /// mailbox's copy goes.
+    @MainActor
+    func testAWakesRevocationEndsADirectFetchsSettleWait() async throws {
+        let (app, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil })
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the direct fetch waits to settle")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: nil, for: app)
+        let state = "revocation: \(String(describing: revoked))"
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the direct fetch ended (\(state))")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's record older than one taken cancels no fetch under way, which brings a
+    /// newer copy.
+    @MainActor
+    func testAStaleRecordCancelsNoFetchInFlight() async throws {
+        let (app, key) = try await wakingApp()
+        // Taken with no copy here, so the fetch below asks for its body.
+        let taken = await MailboxRefresh.revoke(try revocation("off", seq: 1761244380000, to: key), mailbox: mailbox)
+        XCTAssertEqual(taken, .off)
+        try await stillFetchedThroughAWake(of: app, with: revocation("off", to: key))
+    }
+
+    /// CG-7: a wake's record already taken, carried again, cancels no fetch under way.
+    @MainActor
+    func testAReplayedRecordCancelsNoFetchInFlight() async throws {
+        let (app, key) = try await wakingApp()
+        let off = try revocation("off", to: key)
+        let taken = await MailboxRefresh.revoke(off, mailbox: mailbox)
+        XCTAssertEqual(taken, .off)
+        try await stillFetchedThroughAWake(of: app, with: off)
+    }
+
+    /// A fetch of a copy with a later `seq` under way, and a wake with `record` during it,
+    /// after which that copy is here.
+    @MainActor
+    private func stillFetchedThroughAWake(of app: WebApp, with record: Data) async throws {
+        let fetch = try heldFetch(of: app, unlocked: true, made: "2026-10-23T18:50:00Z", seq: 1761244440000)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the fetch under way asked for its body")
+        let (_, revoked) = try await wake(record, releasing: fetch.release, for: app)
+        let outcome = try await value(of: older, "the fetch under way")
+        let state = "revocation: \(String(describing: revoked))"
+        XCTAssertEqual(outcome, .updated, "the fetch under way ran on (\(state))")
+        XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now), "its copy is here (\(state))")
+        XCTAssertEqual(ledgerSeq(), 1761244440000, "its seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: two revocations of one store at once leave the later `seq`, whichever came first.
+    @MainActor
+    func testTwoRevocationsAtOnceKeepTheLaterSeq() async throws { try await twoRevocationsAtOnce(higherFirst: false) }
+
+    /// CG-7: the same, the later one arriving first.
+    @MainActor
+    func testTwoRevocationsAtOnceInTheOtherOrderKeepTheLaterSeq() async throws { try await twoRevocationsAtOnce(higherFirst: true) }
+
+    /// An `off` and a later `removed` for one store at once, each from a task of its own, as
+    /// `PushRegistration` starts one for each wake. Nothing here can hold one between its read
+    /// of the ledger and its write, so the step the order hangs on, a revocation's write that
+    /// meets a later `seq` already there, is then taken on its own (`MailboxLedger.raise`).
+    @MainActor
+    private func twoRevocationsAtOnce(higherFirst: Bool) async throws {
+        let (_, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        let off = try revocation("off", to: key), removed = try revocation("removed", seq: 1761244380000, to: key)
+        let mailbox: Mailbox = mailbox
+        let first = Task { await MailboxRefresh.revoke(higherFirst ? removed : off, mailbox: mailbox) }
+        let second = Task { await MailboxRefresh.revoke(higherFirst ? off : removed, mailbox: mailbox) }
+        let (firstOutcome, secondOutcome) = try await (value(of: first, "the first revocation"), value(of: second, "the second revocation"))
+        XCTAssertEqual(higherFirst ? firstOutcome : secondOutcome, .removed)
+        XCTAssertNil(store.copy(for: target.storeID, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), 1761244380000, "the later seq is in the ledger")
+        // The order that loses it: the earlier one's write after the later one's.
+        mailbox.ledger.raise(.init(seq: revocationSeq, etag: nil, store: nil), for: target.slot)
+        XCTAssertEqual(ledgerSeq(), 1761244380000, "a revocation's write went under a later one's")
+    }
+
+    /// CG-7: a second removal while the fetch the first ended is still under way waits for it,
+    /// as the first does: one past its last check for cancellation still commits. Nothing holds
+    /// a commit on the iPhone, so the fetch here runs on through its cancellation instead.
+    @MainActor
+    func testASecondRemovalWaitsForTheFetchTheFirstEnded() async throws {
+        let id = UUID(), release = DispatchSemaphore(value: 0), ended = OSAllocatedUnfairLock(initialState: false)
+        let fetch = Task { await KeepWarmSession.fetch(for: id) { _ = release.wait(timeout: .now() + 10); ended.withLock { $0 = true } } }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let first = Task { await KeepWarmSession.removing([id]) { ended.withLock { $0 } } }
+        for _ in 0..<50 where KeepWarmSession.fetches[id]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        let second = Task { await KeepWarmSession.removing([id]) { ended.withLock { $0 } } }
+        // Time for a second removal that doesn't wait to run.
+        try await Task.sleep(for: .milliseconds(300))
+        release.signal()
+        let (firstRan, secondRan) = try await (value(of: first, "the first removal"), value(of: second, "the second removal"))
+        _ = try await value(of: fetch, "the fetch")
+        XCTAssertTrue(firstRan, "the first removal ran before the fetch ended")
+        XCTAssertTrue(secondRan, "the second removal ran before the fetch ended")
+        XCTAssertNil(KeepWarmSession.fetches[id])
+    }
+
+    /// CG-7: a wake whose limit passes while it waits for the fetch it ended still takes its
+    /// record once that fetch ends: the taking isn't cut, so the fetch can't commit after it.
+    @MainActor
+    func testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() async throws {
+        let (app, key) = try await wakingApp()
+        let fetch = try heldFetch(of: app, unlocked: true)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the older fetch asked for its body")
+        let mailbox: Mailbox = mailbox, record = try revocation("off", to: key), revoked = FirstResult<Mailbox.Outcome?>()
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: .milliseconds(300)) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox)
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
+        for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        // Past the wake's limit, the fetch still held.
+        try await Task.sleep(for: .milliseconds(600))
+        fetch.release.signal()
+        _ = try await value(of: waking, "the wake")
+        let taken = try await value(of: Task { await revoked.value }, "the record's taking")
+        _ = try await value(of: older, "the older fetch")
+        XCTAssertEqual(taken, .off, "the record was taken")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger")
+    }
+
+    /// A wake whose limit passes while a copy it closed is still opening returns within its
+    /// limit, and its record is taken once that open ends, with no other open let in meanwhile:
+    /// the copy is gone, the ledger holds the record's `seq`, and a `removed` ends access.
+    @MainActor
+    func testAWakesLimitPassingWhileACopyOpensStillTakesTheRecord() async throws {
+        let (app, key) = try await wakingApp(registered: true)
+        let id = app.dataStoreID
+        addTeardownBlock { CopyStore.shared.remove(id) }
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-limit-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let first = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let second = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // The first open waits at the store's fetch count past the wake's limit.
+        let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
+        }
+        guard holding.wait(timeout: .now() + 10) == .success else { return XCTFail("the fetch count was never held") }
+        let opening = Task { await first.open(appName: app.name) }
+        for _ in 0..<50 where KeepWarmSession.showing[id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        guard KeepWarmSession.showing[id] != nil else {
+            release.signal()
+            return XCTFail("the first open never showed")
+        }
+        let mailbox: Mailbox = mailbox, record = try revocation("removed", to: key), revoked = FirstResult<Mailbox.Outcome?>()
+        let limit: Duration = .milliseconds(300)
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: limit) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close() }
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
+        let ended = await FirstResult<Bool>.ended(Task { _ = await waking.value }) { try? await Task.sleep(for: limit + .seconds(1)) }
+        XCTAssertTrue(ended, "the wake waited past its limit for the copy to close")
+        let reopening = Task { await second.open(appName: app.name) }
+        // An open let in would wait at the fetch count with the first.
+        let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
+        XCTAssertTrue(refused, "a copy opened while its record was being taken")
+        XCTAssertFalse(revoked.isSettled, "the record was taken before the open it waits on ended")
+        release.signal()
+        let taken = try await value(of: Task { await revoked.value }, "the record's taking")
+        _ = try await value(of: waking, "the wake")
+        XCTAssertEqual(taken, .removed, "the record was taken")
+        XCTAssertNil(store.copy(for: id, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger")
+        let made = await opening.value, shown = await reopening.value
+        XCTAssertNil(made, "the open the record closed came to nothing")
+        XCTAssertNil(shown, "the open begun during the taking came to nothing")
+        second.close()
+        XCTAssertNil(KeepWarmSession.showing[id])
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended")
     }
 
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
@@ -630,6 +901,26 @@ final class MailboxFetchTests: XCTestCase {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
         XCTAssertEqual(kept.withLock { $0 }, true, "the expiry took the store from under the fetch")
+    }
+
+    /// A refresh ages the copy here by the clock it's given, as a replay's is: one young by that
+    /// clock stays through a fetch that fails, though the iPhone's own clock has it past its
+    /// age, and the bodies neither copy names still go.
+    func testARefreshAgesTheCopyHereByItsOwnClock() async throws {
+        let fetched = now - 10 * 24 * 60 * 60
+        let direct = try await commitDirect(made: "2026-10-14T08:00:00Z", into: storeID, fetched: fetched)
+        XCTAssertEqual(direct, .updated)
+        XCTAssertGreaterThanOrEqual(Date.now.timeIntervalSince(fetched), CopyStore.maxAge, "past its age by the iPhone's clock")
+        let folder = store.directory(for: storeID)
+        let stray = folder.appendingPathComponent(String(repeating: "f", count: 64))
+        try Data([0]).write(to: stray)
+        // The mailbox's copy brings its body, which the relay doesn't have.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(vectors.body.sha256))
+        StubProtocol.answers["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"] = nil
+        let failed = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-14T08:00:00Z"), "the copy here")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stray.path), "collected")
     }
 
     /// A ledger that can't be decoded starts over rather than stop the mailbox for good: only
@@ -727,6 +1018,132 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
+    /// A newer copy's stage cut short by the wake's time leaves the copy staged before it whole:
+    /// the iPhone unlocks to that copy, and nothing of the newer one comes in with it.
+    func testAStageCutShortKeepsTheCopyStagedBefore() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        let entry = try XCTUnwrap((plain["entries"] as? [[String: Any]])?.first)
+        plain["made"] = "2026-10-23T19:30:00Z"
+        plain["seq"] = 1761247800000
+        let added: [[String: Any]] = ["a", "b"].map { letter in
+            entry.merging(["path": "/\(letter)", "body": String(repeating: letter, count: 64), "size": 4,
+                           "chunk": String(repeating: letter.uppercased(), count: 22)]) { $1 }
+        }
+        plain["entries"] = [entry] + added
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"2\""],
+                                                                    try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+        StubProtocol.answers["/v1/box/c/AAAAAAAAAAAAAAAAAAAAAA"] = (200, [:], Data(count: 4))
+        // Answered once released, so only the cancel can fail the stage.
+        StubProtocol.answers["/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB"] = (200, [:], Data(count: 4))
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path == "/v1/box/c/BBBBBBBBBBBBBBBBBBBBBB" { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
+        addTeardownBlock { StubProtocol.onRequest = nil }
+        let mailbox: Mailbox = mailbox, target: Mailbox.Target = target, now = now
+        let wake = Task { await mailbox.refresh(target, unlocked: false, now: now) }
+        try await waitFor(asked, "the newer copy's last body asked for")
+        // The wake's time runs out.
+        wake.cancel()
+        release.signal()
+        let cut = await wake.value
+        XCTAssertEqual(cut, .failed)
+        let folder = mailbox.staging.appendingPathComponent(storeID.uuidString)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("AAAAAAAAAAAAAAAAAAAAAA").path), "the newer copy's first body came")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        let kept = store.copy(for: storeID, now: now)
+        XCTAssertEqual(kept?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        XCTAssertEqual(kept?.manifest.entries.map(\.path), ["/"], "whole")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+        XCTAssertFalse(store.hasBody(String(repeating: "a", count: 64), in: storeID), "no body of the newer copy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "nothing left staged")
+    }
+
+    /// CG-10: a stage of one version that fails after another's failed leaves none of the
+    /// first's bodies that no copy names, and the copy staged before both keeps its own: the
+    /// unlock commits it whole.
+    func testAReplacementsStageKeepsOnlyWhatItsCopiesName() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        let entry = try XCTUnwrap((plain["entries"] as? [[String: Any]])?.first)
+        let chunk = try XCTUnwrap(entry["chunk"] as? String)
+        plain["made"] = "2026-10-23T19:30:00Z"
+        plain["seq"] = 1761247800000
+        // Each version's start page has a body of its own, which comes, and its second body never does.
+        func serveVersion(_ first: String, _ second: String, etag: String) throws {
+            var entries: [[String: Any]] = [first, second].map { letter in
+                entry.merging(["path": "/\(letter)", "body": String(repeating: letter, count: 64), "size": 4,
+                               "chunk": String(repeating: letter.uppercased(), count: 22)]) { $1 }
+            }
+            entries[0]["path"] = "/"
+            plain["entries"] = entries
+            StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag],
+                                                                        try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+            StubProtocol.answers["/v1/box/c/\(String(repeating: first.uppercased(), count: 22))"] = (200, [:], Data(count: 4))
+        }
+        let folder = mailbox.staging.appendingPathComponent(storeID.uuidString)
+        func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        try serveVersion("a", "b", etag: "\"2\"")
+        let first = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(first, .failed)
+        XCTAssertTrue(has("AAAAAAAAAAAAAAAAAAAAAA"), "version A's first body came")
+        try serveVersion("c", "d", etag: "\"3\"")
+        let second = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(second, .failed)
+        XCTAssertFalse(has("AAAAAAAAAAAAAAAAAAAAAA"), "none of version A's bodies stays")
+        XCTAssertTrue(has("CCCCCCCCCCCCCCCCCCCCCC"), "version B's first body stays for its next try")
+        XCTAssertTrue(has(chunk), "the copy staged before keeps its body")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        let kept = store.copy(for: storeID, now: now)
+        XCTAssertEqual(kept?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+        XCTAssertEqual(kept?.manifest.entries.map(\.path), ["/"], "whole")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+    }
+
+    /// A revocation takes what was staged before it writes anything of its own, so one whose
+    /// ledger write fails leaves no copy for the unlock to commit.
+    func testARevocationWhoseWriteFailsLeavesNothingStaged() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // No file can replace a folder that isn't empty.
+        let ledger = mailbox.staging.deletingLastPathComponent().appendingPathComponent("mailbox.json")
+        try FileManager.default.createDirectory(at: ledger.appendingPathComponent("held"), withIntermediateDirectories: true)
+        try serve("off", etag: "\"2\"")
+        let off = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(off, .off)
+        var isFolder: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ledger.path, isDirectory: &isFolder) && isFolder.boolValue, "its write failed")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertNil(unlocked, "nothing staged")
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// A stage that can't take away the staged ETag stops before it writes the newer manifest, so
+    /// the ETag left never names a manifest it didn't come with, and the copy staged before stays.
+    func testAStageThatCantClearTheETagKeepsTheManifestItHad() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // No delete takes a file marked immutable.
+        let etag = mailbox.staging.appendingPathComponent(storeID.uuidString).appendingPathComponent("etag")
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: etag.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: etag.path) }
+        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761247800000, etag: "\"2\"")
+        let failed = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(failed, .failed)
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "the copy staged before")
+    }
+
     /// A locked wake counts a body two entries share once against the free space a download
     /// must leave.
     func testStagingCountsASharedBodyOnce() async throws {
@@ -798,15 +1215,40 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
-    /// An `off` for the person this iPhone is, made before the copy here, as a move's before the
-    /// new person's copy came direct at the look, is refused by fetch and by wake.
-    func testARevocationOlderThanTheCopyHereIsRefused() async throws {
+    /// An `off` for the person this iPhone is, made before the copy here, as by a computer whose
+    /// clock was set back since, still wipes it, by fetch and by a wake, which says first that it
+    /// would: its `seq` alone orders it.
+    func testAnOffMadeBeforeTheCopyHereStillWipesIt() async throws {
         try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         try serve("off")
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .refused)
-        let woken = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
-        XCTAssertEqual(woken, .refused)
+        XCTAssertEqual(fetched, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+
+        try setUpWithError()
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        let record = try vectors.sealed("off")
+        XCTAssertTrue(mailbox.ends(record, for: target), "a wake's closes the copy on screen first")
+        let woken = await mailbox.revoke(record, for: target, now: now)
+        XCTAssertEqual(woken, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// An `off` already taken, read again or replayed by a wake, leaves a copy that came direct
+    /// since: its `seq` is spent.
+    func testAnOffTakenAgainLeavesANewerDirectCopy() async throws {
+        try serveOff(made: "2026-10-23T18:32:00Z", seq: 1761244320000, person: try vectors.person())
+        let taken = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(taken, .off)
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try serveOff(made: "2026-10-23T18:32:00Z", seq: 1761244320000, person: try vectors.person())
+        let again = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(again, .unchanged, "a fetch's read again")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+        let record = try offRecord(for: try vectors.person())
+        XCTAssertFalse(mailbox.ends(record, for: target), "a wake's leaves the copy on screen")
+        let woken = await mailbox.revoke(record, for: target, now: now)
+        XCTAssertEqual(woken, .unchanged)
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
@@ -905,8 +1347,7 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
-    /// A copy without the start page older than the copy here, by its `seq` or by when it was
-    /// made as an `off` is judged, changes nothing.
+    /// A copy without the start page older than the copy here by its `seq` changes nothing.
     func testAnOlderCopyWithoutTheStartPageChangesNothing() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
@@ -914,22 +1355,24 @@ final class MailboxFetchTests: XCTestCase {
         let rolledBack = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(rolledBack, .refused)
         XCTAssertEqual(bodyText(), vectors.body.plain)
-
-        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
-        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", path: "/other")
-        _ = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"), "made before the copy here")
     }
 
     /// A copy without the start page for the person this iPhone is, made before their copy came
-    /// direct, deletes nothing, as such an `off` doesn't.
-    func testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesNothing() async throws {
+    /// direct, takes it as such an `off` does, by its `seq`. That spends the `seq`, so served
+    /// again it takes no copy that came direct since.
+    func testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesTheCopyHere() async throws {
         look("guest:p-annie")
         let annie = try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
         XCTAssertEqual(annie, .updated)
         try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", person: "guest:p-annie", path: "/other")
-        _ = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"), "an older copy took the one here")
+        let taken = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(taken, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+        let again = try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
+        XCTAssertEqual(again, .updated)
+        let twice = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(twice, .failed)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"), "taken twice")
     }
 
     /// A copy without the start page for the person this iPhone was before a move, made before
@@ -985,8 +1428,8 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"))
     }
 
-    /// A revocation made after a copy from ahead of the phone's clock came applies, by fetch
-    /// and by wake, and an `off` made before it came is still refused.
+    /// A revocation after a copy from ahead of the phone's clock came is taken by its `seq`, by
+    /// fetch and by wake, made before the copy came or after.
     func testARevocationAfterACopyFromAheadOfThePhonesClockApplies() async throws {
         let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
@@ -1002,9 +1445,25 @@ final class MailboxFetchTests: XCTestCase {
 
         try setUpWithError()
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came + 3600)
-        let stale = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
-        XCTAssertEqual(stale, .refused, "made before the copy came")
-        XCTAssertEqual(bodyText(), vectors.body.plain)
+        let before = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
+        XCTAssertEqual(before, .off, "made before the copy came")
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// A copy made while its computer's clock ran ahead, staged while the iPhone was locked and
+    /// taken at the unlock, goes with a newer `off` for the iPhone's own person made before that
+    /// unlock, though the copy was made after it: its `seq` alone orders it.
+    func testANewerOffWipesACopyFromAheadTakenAtTheUnlock() async throws {
+        try serveCopy(made: "2026-10-24T10:00:00Z", seq: 1761244200001, etag: "\"2\"")
+        let locked = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(locked, .staged)
+        let unlock = now.addingTimeInterval(3600)
+        let staged = await mailbox.finishStaged(target, now: unlock)
+        XCTAssertEqual(staged, .updated)
+        try serveOff(made: "2026-10-24T08:30:00Z", seq: 1761244200002, person: try vectors.person())
+        let off = await mailbox.refresh(target, unlocked: true, now: unlock)
+        XCTAssertEqual(off, .off)
+        XCTAssertNil(store.copy(for: storeID, now: unlock))
     }
 
     /// A claim of an app already here makes its push key anew, which its next registration
@@ -1519,20 +1978,105 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.pendingClaims, [], "the claim is still waiting")
     }
 
-    /// Mailbox fetches of `app`'s copy, sealed to its key as it is now, as `MailboxRefresh.fetch`
-    /// runs one, each started by `start` and held at its body until `release`: `asked` says
-    /// when one is asked for.
+    /// The `seq` these tests' revocations carry unless given: after the copy's.
+    private let revocationSeq: Int64 = 1761244320000
+
+    /// A guest's app at a host of its own, the launcher's only one for the test, with its push
+    /// key, whose public half is returned. `target` then names it, so the copies served are its.
+    /// A `registered` one is in the launcher's list under a membership of its own with no claim
+    /// waiting, as `testAWakesRecordFindsItsApp` sets one up, so a `removed` ends access to it.
     @MainActor
-    private func heldFetch(of app: WebApp, unlocked: Bool) throws
-        -> (start: () -> Task<Mailbox.Outcome?, Never>, asked: DispatchSemaphore, release: DispatchSemaphore) {
-        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
-        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key.publicKey)
-        let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+    private func wakingApp(registered: Bool = false) async throws -> (WebApp, Curve25519.KeyAgreement.PublicKey) {
+        let host = "wake-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var shared = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        shared.membershipID = "m1"
+        if registered {
+            let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+            NetworkPath.shared.pretend(satisfied: false)
+            let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                    invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+            await guests.accept(invite)
+            let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
+            addTeardownBlock { @MainActor in
+                guests.notice = nil
+                await NodeManager.shared.removeGuest(membershipID)
+                NetworkPath.shared.pretend(satisfied: true)
+            }
+            shared = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
+            await guests.cancel(invite)
+        }
+        let app = shared, id = app.dataStoreID
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        addTeardownBlock { @MainActor in
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            await KeepWarmSession.stopFetching(id)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        target = try XCTUnwrap(MailboxRefresh.target(for: app))
+        return (app, key.publicKey)
+    }
+
+    /// A wake's `kind` record for the app `target` names, under `seq`, sealed to `key`.
+    private func revocation(_ kind: String, seq: Int64? = nil, to key: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+        try sealedRecord(kind, host: target.host, seq: Int(seq ?? revocationSeq), made: "2026-10-23T18:45:00Z", to: key,
+                         person: kind == "off" ? vectors.person() : nil)
+    }
+
+    /// The `seq` the ledger holds for `target`.
+    private func ledgerSeq() -> Int64? { mailbox.ledger.read()?[target.slot]?.seq }
+
+    /// The relay's wake with `record` (`MailboxRefresh.wake`), into this test's mailbox: once the
+    /// wake has ended `app`'s fetch under way, or after a second, `release` lets that fetch go,
+    /// canceled or not. Says how the wake went, and its revocation.
+    @MainActor
+    private func wake(_ record: Data, releasing release: DispatchSemaphore?, for app: WebApp) async throws
+        -> (UIBackgroundFetchResult, Mailbox.Outcome?) {
+        let mailbox: Mailbox = mailbox, revoked = FirstResult<Mailbox.Outcome?>()
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: .seconds(10)) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox)
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
+        for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        release?.signal()
+        let woke = try await value(of: waking, "the wake")
+        let outcome = try await value(of: Task { await revoked.value }, "the revocation")
+        return (woke, outcome)
+    }
+
+    /// Holds each body request until `release`: `asked` says when one waits.
+    private func heldBodies() -> (asked: DispatchSemaphore, release: DispatchSemaphore) {
         let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
         StubProtocol.onRequest = { if $0.url?.path.hasPrefix("/v1/box/c/") == true { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
         addTeardownBlock { StubProtocol.onRequest = nil }
+        return (asked, release)
+    }
+
+    /// Mailbox fetches of `app`'s copy made at `made` under `seq`, sealed to its key as it is
+    /// now, as `MailboxRefresh.fetch` runs one, each started by `start` and held at its body
+    /// until `release`: `asked` says when one is asked for.
+    @MainActor
+    private func heldFetch(of app: WebApp, unlocked: Bool, made: String = "2026-10-23T18:30:00Z", seq: Int = 1761244200000) throws
+        -> (start: () -> Task<Mailbox.Outcome?, Never>, asked: DispatchSemaphore, release: DispatchSemaphore) {
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try serveCopy(made: made, seq: seq, etag: "\"1\"", to: key.publicKey)
+        let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+        let (asked, release) = heldBodies()
         let mailbox: Mailbox = mailbox, now = now
         return ({ Task { await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked, now: now) } } }, asked, release)
+    }
+
+    /// `task`'s value, failing the test once 30 seconds pass without it.
+    private func value<T: Sendable>(of task: Task<T, Never>, _ what: String) async throws -> T {
+        guard await FirstResult<Bool>.ended(Task { _ = await task.value }, orAfter: { try? await Task.sleep(for: .seconds(30)) }) else {
+            XCTFail("\(what) didn't end within 30 seconds")
+            throw XCTestError(.timeoutWhileWaiting)
+        }
+        return await task.value
     }
 
     /// Waits up to five seconds for `semaphore`.
@@ -1661,6 +2205,81 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNotNil(store.copy(for: fresh.storeID, now: now))
         let stamp = try XCTUnwrap(store.stamp(for: fresh.storeID, now: now))
         XCTAssertGreaterThanOrEqual(now.timeIntervalSince(stamp.fetched), KeepWarm.refreshInterval, "due at once")
+    }
+
+    /// The mailbox simulator's traces (connector/testdata/mailbox/traces.json, which its
+    /// TestMailboxSimulatorTraces keeps current, and which says what they cover): each phone's
+    /// slot reads, wakes and opens, replayed through the real Mailbox and CopyStore on the
+    /// trace's clock, leave after every step what the simulator's model of the phones holds.
+    func testReplaysTheSimulatorsTraces() async throws {
+        struct Trace: Decodable {
+            struct Step: Decodable {
+                struct Held: Decodable {
+                    var person: String?
+                    var made: Date?
+                    var fetched: Date?
+                    var whoami: String?
+                    var seq: Int64
+                    var stored: Bool
+                }
+                var now: Date
+                var kind: String
+                var manifest: Int?
+                var person: String?
+                var branch: String
+                var held: Held
+            }
+            var seed: Int64
+            var phone: String
+            var host: String
+            var start: String
+            var manifests: [String]
+            var bodies: [String: Data]?
+            var steps: [Step]
+        }
+        func seconds(_ date: Date?) -> String { date.map { String(Int64(floor($0.timeIntervalSince1970))) } ?? "none" }
+        func state(person: String?, made: Date?, fetched: Date?, whoami: String?, seq: Int64, stored: Bool) -> String {
+            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)), taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("connector/testdata/mailbox/traces.json")
+        let traces = try AdminAPI.decoder.decode([Trace].self, from: Data(contentsOf: file))
+        XCTAssertFalse(traces.isEmpty)
+        for trace in traces {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("replay-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = CopyStore(root: root.appendingPathComponent("copies"))
+            let ledger = MailboxLedger(file: root.appendingPathComponent("mailbox.json"))
+            let mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store, ledger: ledger,
+                                  staging: root.appendingPathComponent("staged"))
+            let key = Curve25519.KeyAgreement.PrivateKey()
+            let target = Mailbox.Target(host: trace.host, storeID: UUID(), start: trace.start, key: key)
+            StubProtocol.answers = Dictionary(uniqueKeysWithValues: (trace.bodies ?? [:]).map { ("/v1/box/c/\($0.key)", (200, [:], $0.value)) })
+            for (index, step) in trace.steps.enumerated() {
+                let sealed = try step.manifest.map { try seal(Data(trace.manifests[$0].utf8), to: key.publicKey) }
+                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                _ = store.copy(for: target.storeID, now: step.now)
+                switch step.kind {
+                case "opens":
+                    // onPersonID's `see`, then KeepWarmSession.dropCopy's rule when it says the person changed.
+                    if store.see(try XCTUnwrap(step.person), for: target.storeID),
+                       store.stamp(for: target.storeID, now: step.now)?.person != store.person(of: target.storeID) {
+                        store.remove(target.storeID)
+                    }
+                case "read":
+                    StubProtocol.answers["/v1/box/m/\(target.slot)"] = sealed.map { (200, [:], $0) } ?? (404, [:], Data())
+                    _ = await mailbox.refresh(target, unlocked: true, now: step.now)
+                default:
+                    _ = await mailbox.revoke(try XCTUnwrap(sealed), for: target, now: step.now)
+                }
+                let stamp = store.stamp(for: target.storeID, now: step.now), record = ledger.read()?[target.slot]
+                let held = step.held
+                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, whoami: store.person(of: target.storeID),
+                                     seq: record?.seq ?? 0, stored: record?.store != nil),
+                               state(person: held.person, made: held.made, fetched: held.fetched, whoami: held.whoami, seq: held.seq, stored: held.stored),
+                               "seed \(trace.seed), phone \(trace.phone), step \(index) (\(step.kind): \(step.branch))")
+            }
+        }
     }
 }
 

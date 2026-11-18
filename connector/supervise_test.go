@@ -37,11 +37,47 @@ import (
 // before it goes.
 func testSupervisors(t *testing.T, timings superviseTimings) (s *supervisors, dir string) {
 	t.Helper()
+	captureLog(t)
 	s, dir = newSupervisors(t.TempDir()), t.TempDir()
 	s.timings = timings
 	s.findEnv = func() ([]string, error) { return os.Environ(), nil }
+	// Stamps in the log around a start's steps: probe's return to the command's start is
+	// the held check, and the start's return to running is the process's record.
+	probe, startCmd := s.probe, s.startCmd
+	s.probe = func(dir string) {
+		probe(dir)
+		log.Printf("probe returned for %s", dir)
+	}
+	s.startCmd = func(cmd *exec.Cmd) error {
+		log.Printf("startCmd began in %s", cmd.Dir)
+		err := startCmd(cmd)
+		log.Printf("startCmd returned %v", err)
+		return err
+	}
 	t.Cleanup(s.close)
+	t.Cleanup(func() { log.Print("the test ended") })
 	return s, dir
+}
+
+// captureLog sends the connector's log, with microsecond times, to a buffer it prints when
+// the test fails, so a wait that timed out shows what the supervisor did. Called again in
+// the same test, it returns the same buffer.
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	if logs, ok := log.Writer().(*lockedBuffer); ok {
+		return logs
+	}
+	logs, flags := &lockedBuffer{}, log.Flags()
+	log.SetOutput(logs)
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	t.Cleanup(func() {
+		log.SetOutput(os.Stderr)
+		log.SetFlags(flags)
+		if t.Failed() {
+			t.Logf("the connector's log:\n%s", logs.String())
+		}
+	})
+	return logs
 }
 
 var quick = superviseTimings{minBackoff: 20 * time.Millisecond, maxBackoff: 80 * time.Millisecond, stableAfter: time.Hour, dialEvery: 10 * time.Millisecond, grace: 2 * time.Second}
@@ -1181,9 +1217,7 @@ func TestLinksPlantedAsTheLogAndRecord(t *testing.T) {
 // emptied, at the start or at a move to .1 that can't rename it: the supervisor says it
 // can't keep the output, and the app runs.
 func TestHardLinkPlantedAsTheLog(t *testing.T) {
-	var logs lockedBuffer
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logs := captureLog(t)
 	s, dir := testSupervisors(t, quick)
 	kept := filepath.Join(t.TempDir(), "kept")
 	writeFile(t, kept, "the owner's")
@@ -1217,9 +1251,7 @@ func TestHardLinkPlantedAsTheLog(t *testing.T) {
 func TestPlantedLogOfAnotherKindIsRefusedUnopened(t *testing.T) {
 	for _, kind := range []string{"fifo", "link"} {
 		t.Run(kind, func(t *testing.T) {
-			var logs lockedBuffer
-			log.SetOutput(&logs)
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			logs := captureLog(t)
 			s, dir := testSupervisors(t, quick)
 			if err := os.MkdirAll(s.logDir, 0o700); err != nil {
 				t.Fatal(err)

@@ -11,8 +11,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -100,6 +102,20 @@ class MailboxLedger(private val file: File) {
         val all = (read() ?: return) + (slot to record)
         records = all
         runCatching { CopyStore.write(file, json.encodeToString(all).toByteArray()) }
+    }
+
+    /**
+     * As [set], for a revocation: kept only if no higher `seq` is in the ledger by now, checked
+     * under its lock. Two revocations of one store may run at once (KeepWarmSession.removing
+     * counts them, it doesn't take turns), each having read the ledger before the other wrote,
+     * and the later `seq` must stay, or the relay could serve a copy older than it again. Other
+     * writers stay plain: a fetch that committed below a revocation leaves its lower `seq`, so the
+     * next ask takes the revocation again and the copy goes.
+     */
+    @Synchronized
+    fun raise(record: Record, slot: String) {
+        val held = (read() ?: return)[slot]?.seq ?: 0
+        if (held <= record.seq) set(record, slot)
     }
 
     /** Drops the records of push keys that are gone ([PushKeys.slots]): a new key makes a new slot, so theirs never come back. */
@@ -192,7 +208,7 @@ class Mailbox(
     /**
      * A `removed` or `off` record a wake carried, the same bytes as its manifest object: checked
      * and taken as a fetched one, with no network. Wiping a copy only deletes files, which needs
-     * no Keystore key, and the ledger, each copy's `made` and its person ([CopyStore.person]) are plain files.
+     * no Keystore key, and the ledger is a plain file.
      */
     suspend fun revoke(record: ByteArray, target: Target, now: Instant = Instant.now()): Outcome {
         val records = ledger.read() ?: return Outcome.Failed
@@ -207,24 +223,21 @@ class Mailbox(
         val manifest = runCatching { sealing.openManifest(target.key, record) }.getOrNull()?.let(MailboxManifest::decode) ?: return false
         if (Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(target.host) || manifest.kind != "removed" && manifest.kind != "off") return false
         val records = ledger.read() ?: return false
-        return untaken(manifest, records[target.slot], target) == null
+        return untaken(manifest, records[target.slot]) == null
     }
 
-    /** What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't taken, or null when it wipes the copy. */
-    private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?, target: Target): Outcome? {
+    /**
+     * What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't
+     * taken, or null when it wipes the copy. Its `seq` alone orders it, whatever the clocks, so a
+     * computer's clock set back can't keep one out, and once taken it spends that `seq`: a copy
+     * that came direct since stays.
+     */
+    private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?): Outcome? {
         val last = record?.seq ?: 0
         if (manifest.seq < last) return Outcome.Refused
         // A `removed` already taken answers again while the app is still shared here, as when
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
-        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` for someone this phone isn't (CopyStore.person), or for anyone while it is no one
-        // yet, means it was moved, so the copy here is another person's: it goes, whatever the
-        // clocks. One for its own person made before the copy, as a move's before that person's
-        // direct one, would wipe a copy that is theirs, and so would such a copy. A copy naming no
-        // one, once this phone is someone, isn't its person's, so it goes too. While the phone is
-        // no one, the made rule decides.
-        if (manifest.kind != "removed" && store.person(target.storeID) == manifest.person && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
         return null
     }
 
@@ -276,10 +289,10 @@ class Mailbox(
         val storeID = target.storeID.toString()
         when (manifest.kind) {
             "removed", "off" -> {
-                untaken(manifest, record, target)?.let { return it }
+                untaken(manifest, record)?.let { return it }
                 deleteCopy(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
-                ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
+                ledger.raise(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
                 return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
             }
             "copy" -> {
@@ -292,7 +305,7 @@ class Mailbox(
                 if (copy?.entry(target.start) == null) {
                     // Never shown, and not asked for again until it changes. One without the start page
                     // takes the copy here as an `off` would: the phone holds the newest its slot says, or nothing.
-                    val ends = copy != null && untaken(manifest, record, target) == null
+                    val ends = copy != null && untaken(manifest, record) == null
                     if (ends) deleteCopy(target.storeID)
                     ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
                     return if (ends) Outcome.Off else Outcome.Failed
@@ -306,7 +319,7 @@ class Mailbox(
                     deleteCopy(target.storeID)
                     return Outcome.Refused
                 }
-                if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
+                if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target)) Outcome.Staged else Outcome.Failed
                 // The later of this copy and the same person's here, direct or not, stays.
                 if (store.holdsNewer(copy, target.storeID, now)) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
@@ -314,8 +327,8 @@ class Mailbox(
                 }
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
-                val committed = store.fetching(target.storeID) {
-                    bring(copy, manifest.sealedBodies, target.storeID, fetch) && currentCoroutineContext().isActive &&
+                val committed = store.fetching(target.storeID, now) {
+                    bring(copy, manifest.sealedBodies, target.storeID, fetch, now) && currentCoroutineContext().isActive &&
                         runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false, now = now) }.isSuccess
                 }
                 if (!committed) return Outcome.Failed
@@ -355,8 +368,8 @@ class Mailbox(
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
-        val committed = store.fetching(storeID) {
-            bring(copy, manifest.sealedBodies, storeID, ::fetchBody) && runCatching { store.commit(plain, fetched, storeID, names = false) }.isSuccess
+        val committed = store.fetching(storeID, now) {
+            bring(copy, manifest.sealedBodies, storeID, ::fetchBody, now) && runCatching { store.commit(plain, fetched, storeID, names = false, now = now) }.isSuccess
         }
         if (!committed) {
             store.remove(storeID)
@@ -366,10 +379,10 @@ class Mailbox(
     }
 
     /** Writes each body the copy lacks into the store, opened and checked. */
-    private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
+    private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch, now: Instant): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
-        store.collect(storeID, copy)
+        store.collect(storeID, copy, now)
         return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }, store) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 
@@ -383,22 +396,24 @@ class Mailbox(
     /**
      * Keeps a manifest and the bodies the store lacks, still sealed, until the phone is unlocked,
      * when [finishStaged] checks it again and commits it. Bodies an earlier try staged stay, so a
-     * wake cut short doesn't fetch them again.
+     * wake cut short doesn't fetch them again, and a copy staged before stays whole until the new
+     * manifest replaces its own. Bodies neither names go first ([dropAbandonedBodies]). A
+     * revocation never comes here: [apply] deletes what was staged before it writes anything.
      */
-    private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, storeID: UUID): Boolean {
+    private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, target: Target): Boolean {
+        val storeID = target.storeID
         val folder = stagingFolder(storeID)
         val missing = copy.entries.filter { !store.hasBody(it.body, storeID) }
         if (!missing.all { it.body in sealedBodies }) return false
+        dropAbandonedBodies(folder, target, sealedBodies)
         // Each body once, at its largest, as bring counts them, and none an earlier try staged.
         val unstaged = missing.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
             .filterKeys { !File(folder, sealedBodies.getValue(it).chunk).exists() }
         if (unstaged.isNotEmpty() && !store.leavesRoom(unstaged.values.sum())) return false
         val wanted = missing.mapNotNull { sealedBodies[it.body]?.chunk }.toSet()
         return try {
-            // First, since it marks the staging complete.
-            File(folder, MANIFEST).delete()
+            // Every body first, deleting nothing, so a fetch that fails leaves what was staged as it was.
             folder.mkdirs()
-            folder.listFiles()?.filter { it.name !in wanted }?.forEach { it.delete() }
             for (entry in missing) {
                 val chunk = sealedBodies.getValue(entry.body).chunk
                 val file = File(folder, chunk)
@@ -407,12 +422,28 @@ class Mailbox(
                 if (body == null || !currentCoroutineContext().isActive) return false
                 CopyStore.write(file, body)
             }
-            CopyStore.write(File(folder, ETAG), (etag ?: "").toByteArray())
+            val etagFile = File(folder, ETAG)
+            if (!etagFile.delete() && etagFile.exists()) return false
             CopyStore.write(File(folder, MANIFEST), sealed)
+            folder.listFiles()?.filter { it.name !in wanted && it.name != MANIFEST && it.name != ETAG }?.forEach { it.delete() }
+            CopyStore.write(etagFile, (etag ?: "").toByteArray())
             true
         } catch (_: IOException) {
             false
         }
+    }
+
+    /**
+     * Deletes the staged bodies that neither the complete copy staged here (its manifest, if
+     * there is one) nor [incoming] names: those of a stage that failed for a version since
+     * replaced, which no unlock would collect.
+     */
+    private fun dropAbandonedBodies(folder: File, target: Target, incoming: Map<String, MailboxManifest.Entry>) {
+        val staged = runCatching { File(folder, MANIFEST).readBytes() }.getOrNull()
+            ?.let { runCatching { sealing.openManifest(target.key, it) }.getOrNull() }
+            ?.let { MailboxManifest.decode(it)?.sealedBodies }.orEmpty()
+        val named = (staged.values + incoming.values).map { it.chunk }.toSet()
+        folder.listFiles()?.filter { it.name !in named && it.name != MANIFEST && it.name != ETAG }?.forEach { it.delete() }
     }
 
     /** A body object, read up to its body's size plus its nonce and tag. */
@@ -435,6 +466,8 @@ class Mailbox(
         /** A body object's nonce and tag, around its ciphertext. */
         const val OVERHEAD = 12 + 16
 
+        // A staging's files. The manifest marks it complete, and an etag on disk always describes
+        // the manifest on disk: [stage] takes the old etag away before it writes a new manifest.
         private const val MANIFEST = "manifest"
         private const val ETAG = "etag"
 
@@ -601,38 +634,76 @@ class MailboxRefresh(
      * A wake's record, opened with the key of each app that keeps copies: nothing in the wake says
      * which app it's for. A copy on screen or kept by the pool closes first ([closePages]), as when
      * access ends, since the wake may be the only word of it while the phone is offline, unless
-     * the record is too old to apply ([Mailbox.ends]). Null when no key opens it, or while another
-     * fetch holds its store (KeepWarmSession.fetch): the record is already its manifest object,
-     * for that fetch.
+     * the record is too old to apply ([Mailbox.ends]). One that applies ends the fetch under way
+     * for its store and waits for it (KeepWarmSession.removing): left running, that fetch could
+     * hold the store past the wake, or commit an older copy after it. Null when no key opens it,
+     * or, for a record that wouldn't apply, while a page still shows the copy or another fetch
+     * holds its store (KeepWarmSession.fetch).
      */
     suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
         val apps = apps()
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
-        // No copy opens meanwhile: a second open would keep the copy showing, and the fetch from starting.
+        // No copy opens meanwhile: a second open would keep the copy showing, and the record from applying.
         return KeepWarmSession.revoking(app.dataStoreID) {
-            if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
+            val ends = withContext(Dispatchers.IO) { mailbox.ends(record, target) }
+            if (ends && KeepWarmSession.isShowing(app.dataStoreID)) {
                 closePages(app)
                 // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
                 KeepWarmSession.untilClosed(app.dataStoreID)
             }
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }?.also { handle(it, app, target) }
+            // No delete under a page still showing the copy: the fetch refuses one showing.
+            val outcome = if (ends && !KeepWarmSession.isShowing(app.dataStoreID)) {
+                KeepWarmSession.removing(app.dataStoreID) { withContext(Dispatchers.IO) { mailbox.revoke(record, target) } }
+            } else {
+                KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }
+            }
+            outcome?.also { handle(it, app, target) }
         }
     }
 
     /**
      * A wake's message: its record ([revoke]), then [backgroundWork] for most of the 10 seconds
-     * Firebase gives it (OvenlightMessagingService). Whatever cuts it short, its own limit or
-     * Firebase's, [rest] has a job finish what didn't fit.
+     * Firebase gives it (OvenlightMessagingService). The record is taken in [scope], which
+     * nothing cancels: a limit that passes meanwhile, the wake's own or Firebase's, ends only the
+     * wake's wait for it, and the taking runs on to its end, since a cut before [Mailbox.revoke]
+     * returns would lose the record this phone holds. A taking still running when the process
+     * dies is lost, and the next mailbox fetch that reaches the relay takes the record, which the
+     * relay keeps as the slot's manifest. Whatever cuts the wake short, [rest] has a job finish
+     * what didn't fit.
+     *
+     * Nothing cuts the taking's wait for a copy still opening ([KeepWarmSession.untilClosed]): it
+     * has an end (the open's own join, its copy read, AppPage.CLEARING_WAIT and [KeepWarm.drain]),
+     * and [KeepWarmSession.revoking] keeps any new open out meanwhile.
      */
     suspend fun wake(record: ByteArray?, rest: () -> Unit) {
         var done = false
         try {
-            record?.let { revoke(it) }
+            record?.let { take(it) }
             done = backgroundWork(6.seconds)
         } finally {
             if (!done) rest()
+        }
+    }
+
+    /** [revoke] in [scope], awaited until the wake is cut (see [wake]). */
+    private suspend fun take(record: ByteArray) {
+        var cut = false
+        val taking = scope.async {
+            try {
+                revoke(record)
+            } catch (e: Exception) {
+                // Nothing waits for it any more to see it.
+                if (cut && e !is CancellationException) log("mailbox: a wake's record failed after the wake ended: $e")
+                throw e
+            }
+        }
+        try {
+            taking.await()
+        } catch (e: CancellationException) {
+            cut = true
+            throw e
         }
     }
 
