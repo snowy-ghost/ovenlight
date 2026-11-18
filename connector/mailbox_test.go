@@ -11769,6 +11769,111 @@ func TestMailboxBudgetStopsAProbeItsOwnFirstAnswerFindsShort(t *testing.T) {
 	}
 }
 
+// A copy's write that gets no answer, or the relay's own failure, may have landed and says
+// nothing of the day: it counts in the pace once, as a busy refusal does, so the pace's
+// budget falls by it.
+func TestMailboxBudgetCountsACopysWriteTheRelayFailed(t *testing.T) {
+	for _, c := range []struct {
+		after   string
+		refusal *push.Error
+	}{
+		{"a body with no answer", errCut},
+		{"a body answered 502", &push.Error{Status: http.StatusBadGateway}},
+		{"a body answered busy", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}},
+	} {
+		t.Run(c.after, func(t *testing.T) {
+			s, _ := stopScene(t)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return c.refusal
+				}
+				return nil
+			})
+			bodies := s.relay.putsOf(push.BoxBody)
+			s.round(mailboxAfterWrite)
+			if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 {
+				t.Fatalf("setup: %d of the copy's bodies went, want its first alone", got)
+			}
+			box := s.d.pilot.box
+			box.mu.Lock()
+			at, refused := box.writes.PaceAt, box.writes.PaceRefused
+			box.mu.Unlock()
+			if !mailbox.Wire(at).Equal(relayPace(s.clock.now())) || refused != 1 {
+				t.Errorf("the pace from %v counts %d writes refused or failed after %s, want 1 in the pace from %v", mailbox.Wire(at), refused, c.after, relayPace(s.clock.now()))
+			}
+		})
+	}
+}
+
+// A revocation's write that gets no answer counts nowhere in the pace, as revocations
+// never wait on it: the copies' budget stays as it was.
+func TestMailboxBudgetCountsNoRevocationWithNoAnswer(t *testing.T) {
+	s, _, phones, people := shortDay(t, 60, "Sam")
+	box, now := s.d.pilot.box, s.d.pilot.relayTime(s.clock.now())
+	proof, _ := s.d.pilot.current()
+	budget, _, _, _ := box.budget(now, proof)
+	box.mu.Lock()
+	refused := box.writes.PaceRefused
+	box.mu.Unlock()
+	slot, bodies := slotOf(t, phones[0].device), s.relay.putsOf(push.BoxBody)
+	puts := s.putsTo(slot)
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.remove(people[0])
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if s.putsTo(slot) == puts || s.relay.putsOf(push.BoxBody) != bodies || s.manifest(phones[0]).Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: Sam's removal went %v, %d bodies with it, his slot %s", s.putsTo(slot) != puts, s.relay.putsOf(push.BoxBody)-bodies, s.manifest(phones[0]).Kind)
+	}
+	box.mu.Lock()
+	got := box.writes.PaceRefused
+	box.mu.Unlock()
+	if after, _, _, _ := box.budget(now, proof); got != refused || after != budget {
+		t.Errorf("after a removal with no answer the pace counts %d writes refused, the budget %d: want %d and %d, as before it", got, after, refused, budget)
+	}
+}
+
+// A copy's write the round's own end cuts off counts nowhere in the pace: no write of that
+// round follows it.
+func TestMailboxBudgetCountsNoWriteTheRoundsEndCut(t *testing.T) {
+	s, _ := stopScene(t)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	stalled := false
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			stall := !stalled
+			stalled = true
+			s.relay.mu.Unlock()
+			if stall {
+				time.Sleep(2 * time.Second)
+			}
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	s.relay.putHook = nil
+	reached := stalled
+	s.relay.mu.Unlock()
+	if !reached {
+		t.Fatal("setup: no body went before the round's end")
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at, refused := box.writes.PaceAt, box.writes.PaceRefused
+	box.mu.Unlock()
+	if !mailbox.Wire(at).Equal(relayPace(s.clock.now())) || refused != 0 {
+		t.Errorf("the pace from %v counts %d writes refused after the round's end cut a body off, want none in the pace from %v", mailbox.Wire(at), refused, relayPace(s.clock.now()))
+	}
+}
+
 // undatedAcrossDays is a lost ledger rebuilding behind a relay whose answers carry no Date,
 // the relay's clock at 23:05 UTC and the computer's ahead of it by skew.
 func undatedAcrossDays(t *testing.T, skew time.Duration) (s *scene, owner *phone, relay func() time.Time) {

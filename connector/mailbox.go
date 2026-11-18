@@ -2321,7 +2321,8 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // the writes left. The relay gives one back only when it refused it before any put, and
 // only while the day's refunds last. One past them stays charged, and so does a busy from
 // the put. No refusal says which, so the writes left read one high for such a write until
-// the next answer. The first answer for a day or proof is saved at once (see saveWrites),
+// the next answer. A copy's write with no answer, or the relay's own failure, counts in
+// the pace too. The first answer for a day or proof is saved at once (see saveWrites),
 // and so are the writes left once they fall to 0, by an answer or a refusal charged, which
 // holds copies for the rest of the day. Outside a round every answer and refusal is saved,
 // since no settle follows to save it, and a restart before the next round's would otherwise
@@ -2366,6 +2367,13 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		if zero {
 			p.box.saveWrites()
 		}
+	} else if e := (*push.Error)(nil); err != nil && copying && dated && ctx.Err() == nil && (!errors.As(err, &e) || e.Status >= 500) {
+		// A copy's write with no answer, or with the relay's own failure, may have landed and
+		// says nothing of the day: it counts in the pace as a refusal does (a busy, a 503, is
+		// one already). One the round's own end cut off doesn't, as no write of it follows.
+		p.box.mu.Lock()
+		p.box.writes.PaceRefused++
+		p.box.mu.Unlock()
 	}
 	if !r.settles && (left >= 0 || boxRefused(err)) {
 		p.box.saveWrites()
@@ -2378,9 +2386,9 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 // left of the day's writes as the pace began, less the room the purchase's other
 // computers' floors take until 00:00 UTC, over the paces until then, less what went
 // since, revocations' writes too, by the relay's word and the writes it refused busy or
-// stale since (see store). It returns the writes left as well, floors whether this
-// computer's floors still fit beside that room, and known false while the relay hasn't
-// said under proof for its day now.
+// stale since, and a copy's it never answered or failed (see store). It returns the
+// writes left as well, floors whether this computer's floors still fit beside that room,
+// and known false while the relay hasn't said under proof for its day now.
 func (b *mailboxState) budget(now mailbox.RelayTime, proof string) (budget, left int, floors, known bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
