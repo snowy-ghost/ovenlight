@@ -569,12 +569,17 @@ func (p *pilot) current() (proof string, held bool) {
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
 // bypasses it too (see askRenewal).
 func (p *pilot) hold(proof string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.heldLocked(proof) {
+	if p.held(proof) {
 		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed, Message: "Pilot Light's relay no longer takes this purchase"}
 	}
 	return nil
+}
+
+// held is whether hold keeps a request under proof back.
+func (p *pilot) held(proof string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.heldLocked(proof)
 }
 
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
