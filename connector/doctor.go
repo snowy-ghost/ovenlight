@@ -634,6 +634,11 @@ var (
 	doctorOutput = func(name string, arg ...string) ([]byte, error) { return exec.Command(name, arg...).Output() }
 )
 
+// unreachableChecks is check's and doctor's only finding for errDaemonUnreachable.
+func unreachableChecks() []Check {
+	return []Check{{ID: "daemon", Status: statusFail, Message: errDaemonUnreachable.Error(), Actor: actorAgent}}
+}
+
 // runDoctor combines the app checks with what the daemon knows about each node, and
 // checks sharing when any app is shareable. f fences each Tailscale login a node reports,
 // which whoever signed the node in chose, but the recorded owner's (see fenceStatus).
@@ -642,6 +647,9 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	var checks []Check
 	p := &paths{config: configPath, state: stateDir}
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
+	if errors.Is(err, errDaemonUnreachable) {
+		return unreachableChecks()
+	}
 	down := errors.Is(err, errDaemonDown)
 	if err != nil {
 		fix := startFix(p)
