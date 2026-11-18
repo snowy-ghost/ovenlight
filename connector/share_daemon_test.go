@@ -4387,6 +4387,11 @@ func TestValidGuestName(t *testing.T) {
 			t.Errorf("%q: %q, %v", name, got, err)
 		}
 	}
+	// The limit counts code points, so 13 family emoji of five each are over it.
+	const long = "the name is too long (64 characters at most, and an emoji can count as several)"
+	if _, err := validGuestName(strings.Repeat("👩\u200d👩\u200d👧", 13)); err == nil || err.Error() != long {
+		t.Errorf("13 family emoji: %v, want %q", err, long)
+	}
 }
 
 // An invite whose save failed is undone, so no one lists it as open or tags a device for
