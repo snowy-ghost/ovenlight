@@ -319,10 +319,10 @@ func (b *mailboxState) nextSeq(last int64, now time.Time) int64 {
 	return b.seq
 }
 
-// take is the next turn: a round takes one as it begins, which the slots that land in it
-// keep as their Turn, and each copy tried the next, which its pace keeps. Send orders slots
-// by them, so neither clock's jumps move one ahead of another. A start goes on from the
-// highest Turn saved, and seqs never move for one.
+// take is the next turn: a round takes one as it begins, which the slots its copies land
+// in keep as their Turn, and each copy tried the next, which its pace keeps. Send orders
+// slots by them, so neither clock's jumps move one ahead of another. A start goes on from
+// the highest Turn saved, and seqs never move for one.
 func (b *mailboxState) take() int64 {
 	b.turn++
 	return b.turn
@@ -2221,7 +2221,8 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	t.landed = true
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Turn: r.turn, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
-		now.Owed = r.now // its month starts again, whatever it owed before
+		now.Owed = r.now     // its month starts again, whatever it owed before
+		now.Turn = slot.Turn // a revocation is no copy: the slot keeps its Turn
 	}
 	if w := wakeOf(t.to); t.revocation() && w != nil && (slot.Sum != t.sum() || slot.Wake != nil) {
 		now.Wake = &push.Device{To: *w, Grant: t.to.Grant, Record: base64.StdEncoding.EncodeToString(object)}
