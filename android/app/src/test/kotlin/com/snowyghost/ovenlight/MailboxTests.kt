@@ -601,7 +601,12 @@ class MailboxTests {
             store, MailboxLedger(ledgerFile), File(root, "cg7-staged"), mailboxSealing,
         )
         val ended = mutableListOf<WebApp>()
-        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, scope, hasPilotLight = { true })
+        /** What closing the app's pages does. */
+        var closing: (WebApp) -> Unit = {}
+        val refresh = MailboxRefresh(
+            mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, scope, hasPilotLight = { true },
+            closePages = { closing(it) },
+        )
         val slot = refresh.target(app)!!.slot
         var rested = 0
         private val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore()), { true }) { r -> refresh.wake(r) { rested += 1 } }
@@ -885,6 +890,49 @@ class MailboxTests {
         assertNotNull("the wake stopped the fetch under way and waited for it ($state)", joining)
         assertNull("the copy is gone ($state)", w.copyMade)
         assertEquals("the record's seq is in the ledger ($state)", 20L, w.seq)
+        assertEquals("rest was called once", 1, rested)
+    }
+
+    /**
+     * A wake whose limit passes while a copy it closed is still opening returns, and its record
+     * is taken once that open ends, with no other open let in meanwhile: the copy is gone, the
+     * ledger holds the record's `seq`, and a `removed` ends access.
+     */
+    @Test
+    fun testAWakesLimitPassingWhileACopyOpensStillTakesTheRecord() = bounded {
+        val taking = Job(coroutineContext.job)
+        val w = Waking(CoroutineScope(coroutineContext + taking))
+        CopyStore.shared = store
+        commitDirect(made = "2026-10-23T18:40:00Z", into = storeID, at = Instant.now())
+        val first = KeepWarmSession(w.app, { null }, this)
+        val second = KeepWarmSession(w.app, { null }, this)
+        // The first open waits as its page makes way, past the wake's limit.
+        val clearing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val opening = async { first.open(w.app.name, clear = { clearing.complete(Unit); release.await(); true }) }
+        clearing.await()
+        val closed = CompletableDeferred<Unit>()
+        w.closing = { first.drop(); closed.complete(Unit) }
+        var rested = 0
+        val waking = launch { w.refresh.wake(w.record("removed", 20)) { rested += 1 } }
+        val shown = try {
+            closed.await()
+            waking.cancel()
+            assertNotNull("the wake waited past its limit for the copy to close", withTimeoutOrNull(1.seconds) { waking.join() })
+            second.open(w.app.name).also { assertNull("the record was taken before the open it waits on ended", w.seq) }
+        } finally {
+            release.complete(Unit)
+        }
+        assertNull("a copy opened while its record was being taken", shown)
+        assertNull("the open the record closed came to nothing", opening.await())
+        taking.complete()
+        taking.join()
+        second.close()
+        val state = w.state(null)
+        assertFalse("the copy still counts as showing ($state)", KeepWarmSession.isShowing(storeID))
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the record's seq is in the ledger ($state)", 20L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
         assertEquals("rest was called once", 1, rested)
     }
 
