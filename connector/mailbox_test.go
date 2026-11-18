@@ -13975,8 +13975,8 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 
 // A ledger lost while the relay holds an index days past the seqs the connector now takes
 // rebuilds, and once its copies land, its index goes, refused stale, a day further ahead
-// each round (the redesign doc's step 5). One d days ahead lands within d rounds of the
-// rebuild's end, plus one, and ends the rebuild. The simulator's settle waits that climb
+// each round (the redesign doc's step 5). One d days ahead lands in the d-th round after the
+// rebuild's copies, and ends the rebuild. The simulator's settle waits that climb
 // out with no bound tighter than a day, so this holds its rate.
 func TestMailboxAnIndexDaysAheadLandsADayARound(t *testing.T) {
 	for _, days := range []int{2, 5} {
@@ -13995,7 +13995,7 @@ func TestMailboxAnIndexDaysAheadLandsADayARound(t *testing.T) {
 			s.write("coach")
 			rounds := 0 // the rounds that sent the index
 			for minutes := 0; s.d.pilot.box.ledger.Read().Rebuilding != nil; minutes++ {
-				if rounds > days+1 || minutes > 2*24*60 {
+				if minutes > 2*24*60 {
 					t.Fatalf("%d rounds sent the index in %d minutes, and the relay still holds the one %d days ahead", rounds, minutes, days)
 				}
 				before := indexes()
@@ -14003,6 +14003,9 @@ func TestMailboxAnIndexDaysAheadLandsADayARound(t *testing.T) {
 				if indexes() > before {
 					rounds++
 				}
+			}
+			if rounds > days {
+				t.Errorf("%d rounds sent the index before the one %d days ahead landed", rounds, days)
 			}
 			s.relay.mu.Lock()
 			applied := s.relay.indexed[conn]
