@@ -1,0 +1,3025 @@
+[
+ {
+  "seed": 1,
+  "phone": "nG1 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/home",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790795165128,\"made\":\"2026-09-28T19:18:05Z\",\"whoami\":{\"userId\":\"guest:fef55fe0e1\"},\"entries\":[]}"
+  ],
+  "steps": [
+   {
+    "now": "2026-09-28T19:05:05.123456789Z",
+    "kind": "opens",
+    "person": "guest:fef55fe0e1",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:05:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:05:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:17:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:18:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:18:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:33:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:54:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:55:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:56:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:56:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:57:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:57:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:58:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:58:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:59:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:59:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:59:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:59:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T03:59:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:34:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:38:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:04:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:09:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:19:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:24:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-30T00:03:00Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:fef55fe0e1",
+     "seq": 1790795165128,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 1,
+  "phone": "nG17 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1791090245134,\"made\":\"2026-09-29T23:49:00Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G17\",\"userId\":\"guest:a0ddfc5dc2\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"35c4e024fe26e8b5603e3973128b913a04868a0b8aadbc5d275704f61b5ce64c\",\"size\":850,\"chunk\":\"YWANCPigaIIi3eb4un4TkQ\",\"key\":\"n856Bqu7EEjqZWB0RxhKTHDtbmceVnRTU7qKfdhSPP4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+  ],
+  "bodies": {
+   "YWANCPigaIIi3eb4un4TkQ": "524sTFDwi2GVaWcYLtZ+4USKQcLAwbF2Cslpz1a7e1TH0onLOTqGgOZfVHDReHldcryHla+HN5U7Ez3S/0429zRm8LvssSUrqJmSuSC6t/2tQTZL1jyx3qL9AdfXV2SSxkae8rmtM6h3HvWmuDh/GmtJK7E/t/cW+sqp0JQquWKluRfFWJ97Wgqkdr82039I7zML1FuuHp8ZgdYazrvsiF8MZ3pFpZDI0V5DBH6/DFYUpkhwdRuIjzZfHG+e0iTqTKURfZkkEQ+0SyR7pgIOwfEETlKWnmjA+LhrIaGArWzTYDtgCpm+1876qlVDD80pvsmHp+w788So2PA0qumR+X1B9/Y6SHkEH41TiXV7HxF5dQj7n4owyZjRV+iYtB+hDUdyjAPJtB+sa6zv+n1BsV1D1RMY90m8Y8Oe8Z7tlQ/WiSpz986c4YXNwiZ2hzy2nm/StAB6/3R1gUWC8rNKPy4AgztPmQHidxVs+qQABX1ygZX4kuyT8exJjzwcfvZ10qCPW6oQmghEPq81IAaO23/yUA9YMRGtrRI4OLpliq80SSbvCzXZwFabZ0XsS90oY1aJuN832q0OP0x3ZCAejqzGUC4RAfMWb2YcgQlyCTrOmMFK1pAcshRuK/zJ0JyN+dkMyluJCRQncs1rK8kQaONHWY3BgiJSlOdIafrV6YWiJwUOFgwpu4zsGogsU/poqEfr8DLaVO/qcAMjUMZE3pw75fOeT/MzuuRLawBbhYPAMbjPrDaNSMXhJmJS3h7Un0nR0enZXYPoXg4YUmRopFcJnpGuqBh+Gr9lS9Hd9RkCbS5151uXu4zz9I+O0p71wwwiKxm2rgb2xA3eWkdCeix5ZUI2KQ750nC/pmAxCUobn3Pb4IPqEuE00Zob5xx/ufrnHIQUARPwIyKVr0ZctiSu2PLlCVyzwoPq409Wlc5zuFEZXDCsNH0h6MU+j4LTCfY39vjHpbivjL1TRK6UPqliCgseMA9gqpvRrDd3JSAwMoXGH3x7yi2atSC5//O8NyztoXHnY9JdSKNYvxZRELXwlwLKr0H0u4xGjD+uIOBjSTxC++KVjoB8B+eKNfikw7OqTVd9OfgJDoDUybp4Taxyu7iJNPfQVraG13BWXDvqSgv/2purF7nswOcWV9wrWYYootbxX2XKmpWuB9w="
+  },
+  "steps": [
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "opens",
+    "person": "guest:a0ddfc5dc2",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:00:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:31:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:09:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:14:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:19:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:24:05.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-30T00:03:00Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:a0ddfc5dc2",
+     "made": "2026-09-29T23:49:00Z",
+     "fetched": "2026-09-29T23:49:00Z",
+     "whoami": "guest:a0ddfc5dc2",
+     "seq": 1791090245134,
+     "stored": true
+    }
+   }
+  ]
+ },
+ {
+  "seed": 1,
+  "phone": "nG18 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790656445124,\"made\":\"2026-09-29T04:46:05Z\",\"whoami\":null,\"entries\":[]}"
+  ],
+  "steps": [
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "opens",
+    "person": "guest:3fb12333e6",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:34:05.123456789Z",
+    "kind": "wake",
+    "manifest": 0,
+    "branch": "removed wipes",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:38:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:04:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:09:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:14:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:19:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T23:49:00Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:3fb12333e6",
+     "seq": 1790656445124,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 1,
+  "phone": "nG19 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790656445125,\"made\":\"2026-09-29T04:46:05Z\",\"whoami\":null,\"entries\":[]}"
+  ],
+  "steps": [
+   {
+    "now": "2026-09-29T04:01:05.123456789Z",
+    "kind": "opens",
+    "person": "guest:c37dc8f9d9",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T04:38:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed wipes",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:04:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:14:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:19:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T23:49:00Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-30T00:03:00Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "guest:c37dc8f9d9",
+     "seq": 1790656445125,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 3,
+  "phone": "nG5 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790631546126,\"made\":\"2026-09-28T21:39:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"53874418c1bb69a23b5a9dec7bc97a3fbe431fd52ce2ba750b0fd051272f8d97\",\"size\":65,\"chunk\":\"fcm8CDFPnjo5hL5UgDuH_A\",\"key\":\"5mn9nK3jIrgpEMEm2J4wTL5UkfnoeRD12bAUGovFMPo=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632446126,\"made\":\"2026-09-28T21:54:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a3ea6cc632d3bdc6799e5ee1300b9799da6fe38eb247a5aa4d8cdf24704c6ca6\",\"size\":65,\"chunk\":\"Cis53LvRpuBYbGrvLtEsdg\",\"key\":\"Kyrbn5+cqlVoPIco+QqPHJrsTWwhcQoNcKUARe6zMgo=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632506126,\"made\":\"2026-09-28T21:55:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"6bf8437451ec15c08d21668aeb6831e837b2f7a99c8aea79d02006f99a5ac97b\",\"size\":65,\"chunk\":\"50yp8i3ZJVdAqTL-pXrSZA\",\"key\":\"I1h493W2nfGJlLqJizv7i2L9JH6HOPFNAtNMDOgAFO0=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633406126,\"made\":\"2026-09-28T22:10:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b5d96a9b630e5baa34c779f8d00bdf481945caaad3b8bab5f89f9f02a907f8a6\",\"size\":65,\"chunk\":\"XyHDyJLpvNmjnkX8YpH4BA\",\"key\":\"PJJEYxWllLLm97GWLn3A3LNCeUqEB9bgXz8F2xW58II=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633646126,\"made\":\"2026-09-28T22:14:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"7cbfc0dacaf3c9a921803ec3dbc25f54ed19ad099f1386608d7f3053ef5b5af1\",\"size\":65,\"chunk\":\"sMbOyIps-ymerPZvxF6K6A\",\"key\":\"MILyI4fKLSKclG6ifWuEKbdphx6JtVPByIcYmnhlJs0=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634546126,\"made\":\"2026-09-28T22:29:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"43be3a3508c3883d9e46bfbafad581740b0693d45208c6dc1cd0611478161dc4\",\"size\":65,\"chunk\":\"Yhngq8ZeSdw8HHmoZ8JrsA\",\"key\":\"K23atoXYXnS9PP9I6Vc8/PVTyoyrBuIJCyngLzVGeCg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634726126,\"made\":\"2026-09-28T22:32:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"ad097484692596f9ef5e2fca45b74a1231ab3e138e80d3c3803930a996041c9d\",\"size\":65,\"chunk\":\"wPiKDuffP-cCRG4-78bA9Q\",\"key\":\"VoEiYog2EQEmeKoqqB5biXacWs1UTzx/57P8kHcocUQ=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635626126,\"made\":\"2026-09-28T22:47:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b511ad139b3778f458810e90cec32286a5f07bfc091511dc877415244a703fbf\",\"size\":65,\"chunk\":\"pYuyApNz2sRhn8YF8agxGw\",\"key\":\"OoC911UzHSf3DnDSMQRmL2EVp0MM8GSYdOCmv+hbGio=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635686126,\"made\":\"2026-09-28T22:48:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"38955d9c61ae1d7eb13995d9b002170de673bc1de712f3669189507af92aa2be\",\"size\":65,\"chunk\":\"-6pMqs_dsv95U9j9ElPpqA\",\"key\":\"h7MD9JVQo1mwvrBc7spf51BxxTjg8SzxaCDO6+WmLUg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635986125,\"made\":\"2026-09-28T22:53:06Z\",\"whoami\":{\"userId\":\"guest:d6824ec138\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790670486126,\"made\":\"2026-09-29T02:09:07Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790747768125,\"made\":\"2026-09-29T05:56:08Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029128,\"made\":\"2026-09-29T09:37:09Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029130,\"made\":\"2026-09-29T14:21:15Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}"
+  ],
+  "bodies": {
+   "-6pMqs_dsv95U9j9ElPpqA": "4nM4tX83zmgf6qJtFSbpJL91fYgo5+Ti0mJJyBm/Txe4f+sdO50Gc+feAGQ/6ykOiZpCVLgJBHe2fssigIdu+FvpFo9XhWcXO8nccKQ5ksPhy7MlmXMACgQK6vap",
+   "50yp8i3ZJVdAqTL-pXrSZA": "G79HfadekfA/rp74Cmx/BCBrCEOv5IVp9aELxPmOwTKb4z/2jUHWGFIvQf9vsA7STS09Wfnz9WsGbDy4/HitdvrMwyPIF+EFxRHpTRh+0WH5kg9kIavmmsD+OuMp",
+   "Cis53LvRpuBYbGrvLtEsdg": "AWbCjzi3iC4BMVpDuUsgjUqMYztptCgKn2l0ArG4d01gdcGRyroVrbk9Y1PLnV9PIIuRau3eLG1YHM+6R9ckpnsdDXu7SLv9BdHXM1XxKHtAxD3HKHpxZa34QcL2",
+   "XyHDyJLpvNmjnkX8YpH4BA": "GFvsqjJT+DGgvbfaiki0i611qIJrmgYDQpcmM7XNjk8fVxyD1SU+VrMf04qqBiU0Vznm9JmCkAzE9Yy42VIMFUyVGa+aKom4KjvEDhTCHy4D/JkeaBdgvDfT2bXw",
+   "Yhngq8ZeSdw8HHmoZ8JrsA": "ir7R2p7YZBb6wwoBx2Zba0aJeuFyn/9X/XYEQQufaqLK28O0kT6Srg9DFxeuqZ6uNpa+PJH8IkhDqlenun6rM0aO/5K51gwIJKVlsweeHvwhVH5dvkBTMWrSh0FK",
+   "fcm8CDFPnjo5hL5UgDuH_A": "5P9PnKoIt71hANB+bfvDiahOmHHzY7DcdOozoG9jQxT7Kof8eG0gPyaFMar7cix5phnOS/C1JYfMMdVQuC4B3kUeS4sMkTjBqDg8XWzMZ2Hj3RLHv4JE9jkv1hq9",
+   "pYuyApNz2sRhn8YF8agxGw": "hA/GtKyWc5YiLcgiI8bqZXDTZj1psbzyO0hNnDAoCvOW05TTqOhUZUqqfplifsYA2JTcCOu6pDFiAi0aAuMnJWaJDobL6x4+W7XzRV4xBZ67bhs59HErCyJdCLoy",
+   "sMbOyIps-ymerPZvxF6K6A": "ZJoCARYZm01EakoCz0r3OSEsDMw3HMKF5aT3DUODgDQ1gw4Sp9amcA4qwyyICHkK8cUlSGV0f2WXfI2QTrXqOWkcO6Wuz2GgiU/th2/i221n46cEq9YABusnDzUY",
+   "wPiKDuffP-cCRG4-78bA9Q": "Yki38f20Pw2IytgzLv8EtmALuAg3KCqV+ret5YRF6xe7NIJiYt+uCudtTbWpFlTVmERgJ4VHcfNkG3tqF2GiJU8os1gkj7+Uqd5+aUcnr7Q7F+TN7ywlMwcYTYIE"
+  },
+  "steps": [
+   {
+    "now": "2026-09-28T21:36:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:d6824ec138",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:37:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:39:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T21:39:06Z",
+     "fetched": "2026-09-28T21:39:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790631546126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:40:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T21:39:06Z",
+     "fetched": "2026-09-28T21:39:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790631546126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:54:06.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T21:54:06Z",
+     "fetched": "2026-09-28T21:54:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790632446126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:56:06.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T21:55:06Z",
+     "fetched": "2026-09-28T21:55:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790632506126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:10:06.123456789Z",
+    "kind": "read",
+    "manifest": 3,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:10:06Z",
+     "fetched": "2026-09-28T22:10:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790633406126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:11:06.123456789Z",
+    "kind": "read",
+    "manifest": 3,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:10:06Z",
+     "fetched": "2026-09-28T22:10:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790633406126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:15:06.123456789Z",
+    "kind": "read",
+    "manifest": 4,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:14:06Z",
+     "fetched": "2026-09-28T22:14:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790633646126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:29:06.123456789Z",
+    "kind": "read",
+    "manifest": 5,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:29:06Z",
+     "fetched": "2026-09-28T22:29:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790634546126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:30:06.123456789Z",
+    "kind": "read",
+    "manifest": 5,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:29:06Z",
+     "fetched": "2026-09-28T22:29:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790634546126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:33:06.123456789Z",
+    "kind": "read",
+    "manifest": 6,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:32:06Z",
+     "fetched": "2026-09-28T22:32:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790634726126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:47:06.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:47:06Z",
+     "fetched": "2026-09-28T22:47:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635626126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:51:06.123456789Z",
+    "kind": "read",
+    "manifest": 8,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:48:06Z",
+     "fetched": "2026-09-28T22:48:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635686126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:51:06.123456789Z",
+    "kind": "read",
+    "manifest": 8,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:48:06Z",
+     "fetched": "2026-09-28T22:48:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635686126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:52:06.123456789Z",
+    "kind": "read",
+    "manifest": 8,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d6824ec138",
+     "made": "2026-09-28T22:48:06Z",
+     "fetched": "2026-09-28T22:48:06Z",
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635686126,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T22:53:06.123456789Z",
+    "kind": "wake",
+    "manifest": 9,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635986125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T22:53:06.123456789Z",
+    "kind": "read",
+    "manifest": 9,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635986125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:08:07.123456789Z",
+    "kind": "read",
+    "manifest": 9,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635986125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:08:07.123456789Z",
+    "kind": "read",
+    "manifest": 9,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635986125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:08:07.123456789Z",
+    "kind": "read",
+    "manifest": 9,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790635986125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:09:07.123456789Z",
+    "kind": "wake",
+    "manifest": 10,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790670486126,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:09:07.123456789Z",
+    "kind": "read",
+    "manifest": 10,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790670486126,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:55:08.123456789Z",
+    "kind": "read",
+    "manifest": 10,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790670486126,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:55:08.123456789Z",
+    "kind": "read",
+    "manifest": 10,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790670486126,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:56:08.123456789Z",
+    "kind": "wake",
+    "manifest": 11,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790747768125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:57:08.123456789Z",
+    "kind": "read",
+    "manifest": 11,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790747768125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T09:26:08.123456789Z",
+    "kind": "read",
+    "manifest": 11,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790747768125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T09:36:09.123456789Z",
+    "kind": "read",
+    "manifest": 11,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790747768125,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T09:37:09.123456789Z",
+    "kind": "wake",
+    "manifest": 12,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T09:42:09.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T09:47:09.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:15:10.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:15:10.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:15:13.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:15:13.123456789Z",
+    "kind": "read",
+    "manifest": 12,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029128,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:21:15.123456789Z",
+    "kind": "wake",
+    "manifest": 13,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:51:15.123456789Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T14:55:15.123456789Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T15:26:15.123456789Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T15:31:15.123456789Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-30T00:17:00Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-30T00:30:00Z",
+    "kind": "read",
+    "manifest": 13,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d6824ec138",
+     "seq": 1790761029130,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 4,
+  "phone": "nG20 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/",
+  "manifests": [],
+  "steps": [
+   {
+    "now": "2026-09-28T21:59:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:c2bf0b216e",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:c2bf0b216e",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:59:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:c2bf0b216e",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:59:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:c2bf0b216e",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:00:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:bd1215dd6d",
+    "branch": "opens moves a phone holding none",
+    "held": {
+     "whoami": "guest:bd1215dd6d",
+     "seq": 0,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 5,
+  "phone": "nG4 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/home",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666131,\"made\":\"2026-09-28T19:07:06Z\",\"whoami\":{\"userId\":\"guest:379011e402\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622966123,\"made\":\"2026-09-28T19:16:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:379011e402\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"8ff48fc907ceba6c39e0ab4c16e45fac76cfec16080d8d1d233237c3786d2feb\",\"size\":64,\"chunk\":\"XtOxJI7_39DlnGtHb5jVeg\",\"key\":\"kGyzoDlH8f2Yz/0WJvzR7JTCiNoB6zCymfjP0dW0V8A=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629508125,\"made\":\"2026-09-28T21:05:08Z\",\"whoami\":null,\"entries\":[]}"
+  ],
+  "bodies": {
+   "XtOxJI7_39DlnGtHb5jVeg": "gCKQJLCVhVu0DkRKACx/A39J8BfCDfz4n7QQOQqI7LH1ve4UyXXsA7f25QSKqjdT7CUTdFQhCkoKixOvDlSQKxvYR+0AnkIMF7GWT8c97VIvVu7jvCbgG7iWOO8="
+  },
+  "steps": [
+   {
+    "now": "2026-09-28T19:10:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:d943bd5317",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:10:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:10:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:13:06.123456789Z",
+    "kind": "wake",
+    "manifest": 0,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 1790622666131,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:13:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 1790622666131,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page wipes",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:d943bd5317",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:08.123456789Z",
+    "kind": "opens",
+    "person": "guest:379011e402",
+    "branch": "opens moves a phone holding none",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy without the start page kept for a seq taken",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790622966123,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:11:08.123456789Z",
+    "kind": "wake",
+    "manifest": 2,
+    "branch": "removed wipes",
+    "held": {
+     "whoami": "guest:379011e402",
+     "seq": 1790629508125,
+     "stored": false
+    }
+   }
+  ]
+ },
+ {
+  "seed": 5,
+  "phone": "nG5 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666124,\"made\":\"2026-09-28T19:11:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:14beebfd90\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a21b9935ab0683b161480baa3cf283b12cb50d03225df5fefc6892d5dd2075b8\",\"size\":64,\"chunk\":\"MvrzRWDHSEkf6yRadapxXQ\",\"key\":\"FISGxtW2tV3jwaheGKVV9TD2YOGEBXRgSNSdpjstkYs=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666125,\"made\":\"2026-09-28T19:08:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:14beebfd90\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3dfa06f7e02335fa340e803120e23c963117c190e6bb058e40c840ff1311efbe\",\"size\":64,\"chunk\":\"3R0t4meMtL1zpsqIA2UY4A\",\"key\":\"4WUGc0YM5gmbAsoNa+YW5add2BVLtzqP/hYpWIBRfo4=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+  ],
+  "bodies": {
+   "3R0t4meMtL1zpsqIA2UY4A": "hqMt++cghtF7x9P+OzgEA+Heh1J/XRQQToM3R5fVMFXBey7ctAUlRLqBNCrEjwJvz/TKcgN/+5G4qleeaw5eUhiusbYVFBWUtqti+0tf7O4mAA0/dpS8D5b7t+w=",
+   "MvrzRWDHSEkf6yRadapxXQ": "LhFSh2hiC+PeyG7FsJvFRusfeLayCtmmtn1GwfaejYTqPwcpxq6wHhGUb4q6P4JZMxp61J40l+R6dSvV2kTQaL0rMR4unBWS4OO/bHWnmPNEiQO137oeboQ0gkA="
+  },
+  "steps": [
+   {
+    "now": "2026-09-28T19:10:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:14beebfd90",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:14beebfd90",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:10:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:14beebfd90",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:12:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:13:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:13:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:13:06.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666124,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy no newer than the one held",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:22:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:29:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:10:08.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:14beebfd90",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:14beebfd90",
+     "seq": 1790622666125,
+     "stored": true
+    }
+   }
+  ]
+ },
+ {
+  "seed": 992624,
+  "phone": "nG23 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425190,\"made\":\"2026-09-29T00:13:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:428afc65e4\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"622f5cc9eb4d4919bd36c7575bac2f070dddef8772aed2212977957e5b1f28ca\",\"size\":66,\"chunk\":\"DtHC_h6qYT1Oj--nNIZ7NA\",\"key\":\"LdmrcX/25WRmsiFNhn3b9PnP1xNT6npyAGAjI8zK3kY=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425211,\"made\":\"2026-09-29T02:08:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:428afc65e4\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"bab7e8d5402b96bea45be482ddb4e94acd729855ab309b244a155c3684d14682\",\"size\":66,\"chunk\":\"O4bbG4uwQRIP4_EMXPIRog\",\"key\":\"eUQl2A03WpGS63bbgaCOgTC5dUQ5XL0TLNVw2mTEh1Q=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+  ],
+  "bodies": {
+   "DtHC_h6qYT1Oj--nNIZ7NA": "yjKBYPtLtwa17E9pdjZGyPuT7NhleGEH9o08xN2SuSvhO6OROdphBSXqgTP4zDJqgPs76rjH0V9EQDcLBEmGYVHHrNElTc3pbVeCp9thwUrzFnlj7EqVrjGprg+q0Q==",
+   "O4bbG4uwQRIP4_EMXPIRog": "pwNdkPp0dmixTqaOjo6e3WQI6yst/c39KdgRRYxRrYB+idjBk5zVcXK6ka84exy05TFx5MxTV4zW3ldJZlVE8xAsp7LaWO0DxJtd2ZoL1qYSv+ty16hKMqmCXXbhRg=="
+  },
+  "steps": [
+   {
+    "now": "2026-09-29T00:14:06.123456789Z",
+    "kind": "opens",
+    "person": "guest:b415cf38b3",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T00:15:06.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T00:15:07.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T00:15:07.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T01:26:07.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T01:27:07.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:b415cf38b3",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:02:07.123456789Z",
+    "kind": "opens",
+    "person": "guest:428afc65e4",
+    "branch": "opens moves a phone holding none",
+    "held": {
+     "whoami": "guest:428afc65e4",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:03:07.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:428afc65e4",
+     "made": "2026-09-29T00:13:07Z",
+     "fetched": "2026-09-29T00:13:07Z",
+     "whoami": "guest:428afc65e4",
+     "seq": 1790883425190,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T02:30:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:428afc65e4",
+     "made": "2026-09-29T02:08:07Z",
+     "fetched": "2026-09-29T02:08:07Z",
+     "whoami": "guest:428afc65e4",
+     "seq": 1790883425211,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T02:44:07.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:428afc65e4",
+     "made": "2026-09-29T02:08:07Z",
+     "fetched": "2026-09-29T02:08:07Z",
+     "whoami": "guest:428afc65e4",
+     "seq": 1790883425211,
+     "stored": true
+    }
+   }
+  ]
+ },
+ {
+  "seed": 913223,
+  "phone": "nG1 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622965125,\"made\":\"2026-09-28T19:16:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"698cf3c3ef12d08a96b514cbb57745f68fc0c2d5b99cfed514e25cde79d2be32\",\"size\":49,\"chunk\":\"faUttF1Y5LoQbKBzAjmiQg\",\"key\":\"mPu4L6Q/q+Q6fQbHnuuMq71rLoincSFIab45m+dcSZE=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790624765123,\"made\":\"2026-09-28T19:46:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a58cfb46089bc9e20b8f121c646509494e77ea124a20abb78063f6a4f17dd578\",\"size\":64,\"chunk\":\"HRbJkJCrZxU0ycWPtvfHgA\",\"key\":\"vyCBuTUwJ0+Ieaz+xMMqD7jMBynyBXmgyX1Z2IjbJZg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790624825142,\"made\":\"2026-09-28T19:44:06Z\",\"whoami\":{\"userId\":\"guest:d818d410ee\"},\"entries\":[]}"
+  ],
+  "bodies": {
+   "faUttF1Y5LoQbKBzAjmiQg": "bO/kGsy0qtXQ3uL8OvdLW3PZfKU2wB4TPWy38tHYQz7wXVPG5HGdwqiRfjM+CXoiqsrWf7ty4XeL4tIEpAfMT9dD4lJnSDpYVN/NrX8="
+  },
+  "steps": [
+   {
+    "now": "2026-09-28T19:04:05.123456789Z",
+    "kind": "opens",
+    "person": "guest:d818d410ee",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:d818d410ee",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T19:32:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:16:05Z",
+     "fetched": "2026-09-28T19:16:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790622965125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:33:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:16:05Z",
+     "fetched": "2026-09-28T19:16:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790622965125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:34:05.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:16:05Z",
+     "fetched": "2026-09-28T19:16:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790622965125,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:47:05.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:48:06.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:49:06.123456789Z",
+    "kind": "wake",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:49:06.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:50:08.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:51:08.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:51:08.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:52:08.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T19:55:15.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:04:15.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:05:15.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:06:15.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:06:15.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:07:16.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:08:16.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:08:16.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:09:16.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T20:09:16.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:24:17.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:24:17.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:24:17.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:40:17.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:55:18.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T21:56:18.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "off kept by the made rule",
+    "held": {
+     "person": "guest:d818d410ee",
+     "made": "2026-09-28T19:46:05Z",
+     "fetched": "2026-09-28T19:46:05Z",
+     "whoami": "guest:d818d410ee",
+     "seq": 1790624765123,
+     "stored": true
+    }
+   }
+  ]
+ },
+ {
+  "seed": 2000069,
+  "phone": "nG10 coach.tail1.ts.net",
+  "host": "coach.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589212,\"made\":\"2026-09-28T23:10:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"12857b83bcadc61e5f786316c3d5d3852a455520c8bdba2e5afe59a7681db4b3\",\"size\":66,\"chunk\":\"0lSEItpAQzfVUJLYDodILQ\",\"key\":\"kZXwoiUFVT5fecg5e9XJUOS7gb8+wDdYtzEYk5D2Kx4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589224,\"made\":\"2026-09-28T23:28:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a5cb32aefd97612fb935c0bf3e8f51af979d6f677071ec6788acb1cc9abeef75\",\"size\":66,\"chunk\":\"YamYEWlbY7axsUQqLqtjgg\",\"key\":\"oX5Jot+Jt3CS7bFxKoCKbH9TbGasBxvESb2T9OdeiF4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589230,\"made\":\"2026-09-28T23:30:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"54f49b2cff55a1c6cc17896a0350cfaebfcbcad4f80b0d9f329b24529d1c80ae\",\"size\":66,\"chunk\":\"mGQUrKEiq0gsGoB-IW6-Wg\",\"key\":\"WnKHZv8eClLqHeQho0X3o0jkzWk2MicGoz06wWmV61E=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589236,\"made\":\"2026-09-28T23:45:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b8908ec0e58ed774feb0c21e1e4b815df7404f51dcfa52573cddfc11ba4c1bc2\",\"size\":66,\"chunk\":\"uX-55Yznasg8ZU1lZyAAsA\",\"key\":\"B2aITZwj1FcfsLqMkCntoBQv7tRmu1UCFanI8BkusGY=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589241,\"made\":\"2026-09-28T23:46:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"1113cca2afd450bb02f09d8b4a161ecbd79fdb3e3172b130c8ac3ce3c113b138\",\"size\":66,\"chunk\":\"WXEuVScBzDiS_3DVJnl-WA\",\"key\":\"VdR/lrbeldqt4OVCjwhklbfYGcWwq4zcCG4wh247Cls=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589266,\"made\":\"2026-09-29T00:22:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"261be7ab7d12c6da8be45f397a4b0a726558658b4404f9bb17e8bcdc24255d0f\",\"size\":66,\"chunk\":\"aKSCmJSCXZiuL00hkGL_SQ\",\"key\":\"ZVrTr7Dxb/K7uVGdeIh1FWXY34iFst8yU3WF43A6Wls=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589291,\"made\":\"2026-09-29T00:07:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"abd0b28dc71f839afdb5ad7c3a6b8324c429ff15bac79475d84f326da033f859\",\"size\":66,\"chunk\":\"K1TNPzLDvcIje9nPmLOQRQ\",\"key\":\"n+OGtzXk/iqswPpvEs0LrhFPJWyJL65+XpL4lQ+JHAo=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589318,\"made\":\"2026-09-29T00:52:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"eab0b84b866c187191397bf812896f5262c38b5d76ed377c2ed68f95ba60fa44\",\"size\":67,\"chunk\":\"Q-4hYbEHwB-E4Kr31_3ZYQ\",\"key\":\"aq8fgy1hdvYPT5/b1vO0dpPrtw6UnCQGff6kNgpMS0g=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+  ],
+  "bodies": {
+   "0lSEItpAQzfVUJLYDodILQ": "bMwMMQClBQb8uLnnB+wYWJ17OVJfAyxLbhlK9LoH5XdzwL3NAeJo1f6SYt6ZxiZCnru8x7Y/18sG8HPHTao8lfEB/3eXteXZHx4WBjJKKufoZ9PxxwFecs2h86ZMHQ==",
+   "K1TNPzLDvcIje9nPmLOQRQ": "beAoj2awMFu8xiyDD5DnoW8a4rswt2R1wrAMGBqUnxUdcq4+HiIoPS8hj3yYQUqwznqBCY7PY8g52lvqLj2AFPXTWbIVdhZe6VmwW65HxKbmz5/OXJykGeaUEmEmuw==",
+   "Q-4hYbEHwB-E4Kr31_3ZYQ": "kerMJda2q62dMkrgS4jRBp+DJv267b+nq+cLCItCAJmOqOLE90cbVMrqwGr+/w3VuxYR7FWK4tfWdVNw7e+4pnBuEcWFAxqU6DZ/Zhfb0Q1Td4O+gIl+Z0fG7aWKqkU=",
+   "WXEuVScBzDiS_3DVJnl-WA": "wtdc8D9g5MOf2d9p3jC7DvnnMudUYfmtxitWx8XeXSVuIZToUpD22sytDQRz5EAOZitQW4THOBdj3p9IXvEMuDtR29LrxP4mkighwYYdS+rezUt0HlP/m7f2ab1KOQ==",
+   "YamYEWlbY7axsUQqLqtjgg": "eZkoKcpX/INlMwVckxQkH0dpkgDiWB2dgDCKjxBreTRiHWifudimb/RaeXGnf6azD1S9CYQE9SJaUTG9/PvB5MaAZ2S3qf+m18uPoq3VUfnqx/Mzd+NtX7M9Q1V3vA==",
+   "aKSCmJSCXZiuL00hkGL_SQ": "qaSZdrehBkbAwqoeqcb68gAtfXjM/qCITjGJPx5TEL03lR1YgVvNeHn0eqBgnm4SEXN6HDl80x6ynPgr8981TwrOCeh9AoT3JY6yLXBEz2sK9Mj69bIjCbbRrhpiTw==",
+   "mGQUrKEiq0gsGoB-IW6-Wg": "6W5YgEHEcKJdFlIL/cp2cs5ZegrzlmHqUk+M4NEO58BTPY/7wKMd8fzFpdi97gFA3bOCDsPH2PO9LCJCKkPctJRYBvi1sAh1ygQOTDfQ+ERPyU4XPDPyKkhXLjZBvA==",
+   "uX-55Yznasg8ZU1lZyAAsA": "cVUCud7lIqHuly9PEUUC9QJcdigSY0MPGhmCqMrD41dGHu9An9/d4JD7qBk8LLpF9vXCGmXkzbqfnhQnCbM+G9GJjHEIT5xOG8KgqChgXhTM4F48SvP2Id4GANPQJQ=="
+  },
+  "steps": [
+   {
+    "now": "2026-09-28T23:09:28.123456789Z",
+    "kind": "opens",
+    "person": "guest:5e8371a374",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "guest:5e8371a374",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T23:10:28.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:10:28Z",
+     "fetched": "2026-09-28T23:10:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589212,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T23:11:28.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:10:28Z",
+     "fetched": "2026-09-28T23:10:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589212,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T23:29:28.123456789Z",
+    "kind": "read",
+    "manifest": 1,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:28:28Z",
+     "fetched": "2026-09-28T23:28:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589224,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T23:30:28.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:30:28Z",
+     "fetched": "2026-09-28T23:30:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589230,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T23:45:28.123456789Z",
+    "kind": "read",
+    "manifest": 3,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:45:28Z",
+     "fetched": "2026-09-28T23:45:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589236,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-28T23:46:28.123456789Z",
+    "kind": "read",
+    "manifest": 4,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:46:28Z",
+     "fetched": "2026-09-28T23:46:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589241,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:02:28.123456789Z",
+    "kind": "read",
+    "manifest": 4,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:46:28Z",
+     "fetched": "2026-09-28T23:46:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589241,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:07:28.123456789Z",
+    "kind": "read",
+    "manifest": 4,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:46:28Z",
+     "fetched": "2026-09-28T23:46:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589241,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:10:28.123456789Z",
+    "kind": "read",
+    "manifest": 4,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-28T23:46:28Z",
+     "fetched": "2026-09-28T23:46:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589241,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:37:28.123456789Z",
+    "kind": "read",
+    "manifest": 5,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589266,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:39:28.123456789Z",
+    "kind": "read",
+    "manifest": 5,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589266,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T00:53:28.123456789Z",
+    "kind": "read",
+    "manifest": 5,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589266,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:08:28.123456789Z",
+    "kind": "read",
+    "manifest": 6,
+    "branch": "copy no newer than the one held",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589291,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:24:28.123456789Z",
+    "kind": "read",
+    "manifest": 6,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589291,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:38:28.123456789Z",
+    "kind": "read",
+    "manifest": 6,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:22:28Z",
+     "fetched": "2026-09-29T00:22:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589291,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:52:28.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy taken",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:52:29.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T01:52:29.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:38:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:31.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "copy unchanged",
+    "held": {
+     "person": "guest:5e8371a374",
+     "made": "2026-09-29T00:52:28Z",
+     "fetched": "2026-09-29T00:52:28Z",
+     "whoami": "guest:5e8371a374",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:37.123456789Z",
+    "kind": "opens",
+    "person": "guest:0f9047e5fe",
+    "branch": "opens drops the copy",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:37.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:40:37.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:42:38.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T03:44:38.123456789Z",
+    "kind": "read",
+    "manifest": 7,
+    "branch": "another person's copy",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T04:52:38.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   },
+   {
+    "now": "2026-09-29T05:07:38.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "guest:0f9047e5fe",
+     "seq": 1790972589318,
+     "stored": true
+    }
+   }
+  ]
+ },
+ {
+  "seed": 914329,
+  "phone": "nOwner5 coach-2.tail1.ts.net",
+  "host": "coach-2.tail1.ts.net",
+  "start": "/",
+  "manifests": [
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926164,\"made\":\"2026-09-28T20:31:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926164,\"made\":\"2026-09-28T20:36:50Z\",\"whoami\":{\"userId\":\"alex@example.com\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926172,\"made\":\"2026-09-29T01:37:54Z\",\"whoami\":null,\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790968926172,\"made\":\"2026-09-29T01:34:55Z\",\"whoami\":null,\"entries\":[]}"
+  ],
+  "steps": [
+   {
+    "now": "2026-09-28T19:21:06.123456789Z",
+    "kind": "opens",
+    "person": "alex@example.com",
+    "branch": "opens names the person",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T20:30:50.123456789Z",
+    "kind": "read",
+    "branch": "empty slot",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 0,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T20:31:50.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off wipes",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926164,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T20:36:50.123456789Z",
+    "kind": "wake",
+    "manifest": 1,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926164,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T20:52:52.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926164,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T20:52:52.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926164,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-28T21:09:53.123456789Z",
+    "kind": "read",
+    "manifest": 0,
+    "branch": "off kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926164,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T01:38:54.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed wipes",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T01:39:55.123456789Z",
+    "kind": "wake",
+    "manifest": 3,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T02:26:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:40:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T05:40:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T06:16:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T06:16:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T06:18:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   },
+   {
+    "now": "2026-09-29T07:18:55.123456789Z",
+    "kind": "read",
+    "manifest": 2,
+    "branch": "removed kept for a seq taken",
+    "held": {
+     "whoami": "alex@example.com",
+     "seq": 1790968926172,
+     "stored": false
+    }
+   }
+  ]
+ }
+]

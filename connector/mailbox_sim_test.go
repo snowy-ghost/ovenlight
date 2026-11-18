@@ -50,12 +50,7 @@ func TestMailboxSimulator(t *testing.T) {
 	}
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			m := newSim(t, seed)
-			for range 40 {
-				m.step()
-			}
-			m.settle()
-			m.paced()
+			newSim(t, seed).run()
 		})
 	}
 }
@@ -380,6 +375,9 @@ type sim struct {
 	// theirs reaches the app while Keep Warm keeps them copies (see serve): someone new
 	// after a move, and anyone whose openings a crash lost (see restart).
 	unseen map[string]bool
+	// traces records each phone's slot reads, wakes and opens as the model takes them, nil
+	// unless a test asks (see TestMailboxSimulatorTraces).
+	traces *simTraces
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -3076,10 +3074,12 @@ func (m *sim) opens(p *simPhone) {
 	m.send("coach", p.dev, http.MethodGet, p.start, "")
 	if p.gone < 0 {
 		h, person := m.heldOf(p), m.personOf(p)
+		before := *h
 		if h.whoami != "" && h.whoami != person && h.person != person {
 			h.person = ""
 		}
 		h.whoami = person
+		m.traces.opened(m, p, person, before, h)
 	}
 }
 
@@ -3097,7 +3097,12 @@ func (m *sim) woken(token, record string) {
 }
 
 // take applies a manifest of p's slot as the phone does to what it holds.
-func (m *sim) take(p *simPhone, sealed []byte, fetch bool) { m.takeInto(m.heldOf(p), p, sealed, fetch) }
+func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
+	h := m.heldOf(p)
+	before := *h
+	why := m.takeInto(h, p, sealed, fetch)
+	m.traces.took(m, p, sealed, fetch, why, before, h)
+}
 
 // takeInto is Mailbox.swift's apply (Mailbox.kt's twin) on what h holds, step for step,
 // once a copy 30 days old has aged out (CopyStore.copy(for:)). A manifest under a host
@@ -3107,46 +3112,63 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) { m.takeInto(m.heldOf
 // unchanged; one without the start page the phone opens the app at is never shown, and
 // wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
 // another person than the computer last took the phone for is refused and takes the copy
-// held with it, and one no newer than the same person's held is kept as unchanged.
-func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) {
+// held with it, and one no newer than the same person's held is kept as unchanged. It says
+// which of these it took, for the phones' replay (see simTraceStep.Branch).
+func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why string) {
 	now := m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
 		h.person = ""
 	}
 	if sealed == nil {
-		return
+		return "empty slot"
 	}
 	man, ok := m.openAs(p, sealed)
-	if !ok || man.Host != p.host || man.Seq < h.seq {
-		return
+	switch {
+	case !ok:
+		return "doesn't open"
+	case man.Host != p.host:
+		return "another host"
+	case man.Seq < h.seq:
+		return "seq below"
 	}
 	person := m.userID(man)
 	switch man.Kind {
 	case mailbox.KindOff, mailbox.KindRemoved:
 		if man.Kind == mailbox.KindOff && person == "" {
-			return
+			return "off naming no one"
 		}
 		if kept, made := m.untaken(h, man); kept {
 			if made && man.Kind == mailbox.KindOff {
 				h.trail = max(h.trail, h.fetched.Sub(man.Made))
 			}
-			return
+			return man.Kind + " " + untakenWhy(made)
 		}
 		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
+		return man.Kind + " wipes"
 	case mailbox.KindCopy:
 		switch {
 		case !fetch:
+			return "copy by a wake"
 		case man.Seq == h.seq && h.stored && h.person != "":
+			return "copy unchanged"
 		case !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start }):
-			if kept, _ := m.untaken(h, man); !kept {
+			kept, made := m.untaken(h, man)
+			if !kept {
 				h.person = ""
 			}
 			h.seq, h.stored = man.Seq, false
+			if kept {
+				return "copy without the start page " + untakenWhy(made)
+			}
+			return "copy without the start page wipes"
 		case now.Sub(man.Made) >= copyMaxAge:
+			return "copy 30 days old"
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
+			return "another person's copy"
 		case h.person == person && h.fetched.After(man.Made):
 			h.seq, h.stored = man.Seq, true
+			return "copy no newer than the one held"
 		default:
 			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
 			if now.Before(fetched) {
@@ -3158,8 +3180,18 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) {
 			if h.whoami == "" {
 				h.whoami = person
 			}
+			return "copy taken"
 		}
 	}
+	return "unknown kind"
+}
+
+// untakenWhy names why untaken kept the copy: its made rule, or a seq taken already.
+func untakenWhy(made bool) string {
+	if made {
+		return "kept by the made rule"
+	}
+	return "kept for a seq taken"
 }
 
 // untaken is Mailbox.swift's untaken(_:record:for:): whether a removed or off, or a copy
