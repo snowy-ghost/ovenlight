@@ -447,6 +447,27 @@ func (t *boxTarget) revocation() bool {
 // budget for copies and starters.
 func (t *boxTarget) placeholder() bool { return t.man.Kind == mailbox.KindStarter && t.job == nil }
 
+// copyClass is whose pace floor a write takes as it leaves (see store): the owner's copies',
+// guests' copies' and starters', or none, as a revocation's, an empty starter's or a
+// reserved name's takes.
+type copyClass uint8
+
+const (
+	notACopy copyClass = iota
+	ownersCopy
+	guestsCopy
+)
+
+func (r *boxRound) classOf(t *boxTarget) copyClass {
+	switch {
+	case t.revocation() || t.placeholder():
+		return notACopy
+	case r.owner.is(t.as):
+		return ownersCopy
+	}
+	return guestsCopy
+}
+
 func (t *boxTarget) bodies() []string {
 	var out []string
 	for _, e := range t.man.Entries {
@@ -1914,8 +1935,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
 	for i, t := range queue {
 		var now mailbox.RelayTime // a copy's turn by the relay's clock, which may come well into the round
-		asGuest := false
-		lane := t.revocation() || t.placeholder()
+		class := r.classOf(t)
+		lane := class == notACopy
 		if !lane {
 			// As the ledger reads it (see nowLocked), which a hold waits on too (see mayCopy).
 			relayNow, dated := p.relayReading(p.now())
@@ -1951,8 +1972,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 				continue
 			}
-			asGuest = guest(t) == 1
-			goes := fits && (budget > 0 || floors && p.box.floor(now, asGuest))
+			goes := fits && (budget > 0 || floors && p.box.floor(now, class == guestsCopy))
 			if !known && !probing {
 				goes, probing = true, true
 			}
@@ -1983,17 +2003,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			tried, ok := uploaded[h]
 			if !ok {
-				tried = r.putBody(ctx, conn, h, chunk)
+				// A body two copies share goes with the first's class: the owner's, as theirs
+				// go first.
+				tried = r.putBody(ctx, conn, h, chunk, class)
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
-				if !ok && (boxRefused(err) || errors.As(err, new(paceCounted))) {
-					// The relay counted it, or gives it back only while the day's refunds last,
-					// or its answer was lost or failed and it may have landed (see store), so
-					// it takes the floor as one that went, in the pace the reading dated.
-					relayNow, dated := p.relayReading(p.now())
-					p.box.went(relayNow, dated, asGuest)
-				}
 				// Another connector took its name, as someone who learned it from their own
 				// copy can once the relay purged a lapsed mailbox: it goes under a new one.
 				if e := new(push.Error); errors.As(err, &e) && e.Code == push.CodeNotYours {
@@ -2031,15 +2046,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			continue
 		}
 		if err == nil {
-			dated := true
-			if !lane {
-				// Only one that goes, or whose body the box refused (above), takes the floor, of
-				// the pace its manifest lands in. Before the relay's first answer since the start
-				// only the probe goes, and its manifest's own answer dates that pace (see floor).
-				var relayNow mailbox.RelayTime
-				relayNow, dated = p.relayReading(p.now())
-				p.box.went(relayNow, dated, asGuest)
-			}
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale {
 				// The relay holds a later seq than the connector noted, one a restart or an
@@ -2066,10 +2072,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 					// else it fails with its stale answer.
 					err = r.put(ctx, conn, t)
 				}
-			}
-			if !dated {
-				relayNow, dated := p.relayReading(p.now())
-				p.box.went(relayNow, dated, asGuest)
 			}
 		}
 		if err == nil {
@@ -2200,7 +2202,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true
-	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
+	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, r.classOf(t)); err != nil {
 		var e *push.Error
 		if !(errors.As(err, &e) && e.Code == push.CodeStale && t.reused && e.Seq == seq) {
 			if errors.As(err, &e) && e.WroteNothing() {
@@ -2272,7 +2274,7 @@ func (r *boxRound) charge(t *boxTarget) {
 	box.paced[paced] = last
 }
 
-func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk) error {
+func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk, class copyClass) error {
 	src, ok := r.sources[hash]
 	path, found := "", false
 	if ok {
@@ -2293,7 +2295,7 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 	if err != nil {
 		return err
 	}
-	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, mailbox.RelayTime{}, true)
+	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, mailbox.RelayTime{}, class)
 }
 
 // hold leaves a copy or starter the pace's budget has no room for until until, in the
@@ -2312,8 +2314,8 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new day starts the pace with what was left before this write (see budget),
-// and so does the first of a copy's or a starter copy's writes in a pace (copying true),
-// so one that goes as a pace ends is charged where its writes land. A new proof on the same
+// and so does the first of a copy's or a starter copy's writes in a pace (class not
+// notACopy), so one that goes as a pace ends is charged where its writes land. A new proof on the same
 // day doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
 // the next pace. An empty starter's write, a reserved name's too, begins a pace only as a
@@ -2327,12 +2329,27 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // holds copies for the rest of the day. Outside a round every answer and refusal is saved,
 // since no settle follows to save it, and a restart before the next round's would otherwise
 // read more writes left than the relay counts.
-func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
+//
+// A class's floor for a pace is taken by the first of its writes to leave in that pace,
+// whatever answer comes (see floor): it's stamped before the request on a reading an answer
+// dated, and else after the answer, on the reading that answer dates, never on the clock
+// standing in. So a body that landed takes it even when its copy stops short of its
+// manifest. Before the relay's first answer since the start only the probe goes, and its
+// own answer dates its pace.
+func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass) error {
 	p := r.d.pilot
+	copying := class != notACopy
+	before, stamped := p.relayReading(p.now())
+	if copying {
+		p.box.went(before, stamped, class == guestsCopy)
+	}
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
 	// Only on a reading an answer dated are the pace and the day's writes the relay's: one
 	// on the clock standing in moves neither (see knowsLocked).
 	now, dated := p.relayReading(p.now())
+	if copying && !stamped {
+		p.box.went(now, dated, class == guestsCopy)
+	}
 	if left >= 0 && dated {
 		p.box.mu.Lock()
 		now := p.box.nowLocked(now) // the refusal's knowsLocked below takes the reading as it is
@@ -2370,12 +2387,11 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	} else if e := (*push.Error)(nil); err != nil && copying && dated && ctx.Err() == nil && (!errors.As(err, &e) || e.Status >= 500) {
 		// A copy's write with no answer, or with the relay's own failure, may have landed and
 		// says nothing of the day: it counts in the pace as a refusal does (a busy, a 503, is
-		// one already), and says so (paceCounted). One the round's own end cut off doesn't, as
-		// no write of it follows, and neither does Hold's 402, which answers before any request.
+		// one already). One the round's own end cut off doesn't, as no write of it follows,
+		// and neither does Hold's 402, which answers before any request.
 		p.box.mu.Lock()
 		p.box.writes.PaceRefused++
 		p.box.mu.Unlock()
-		err = paceCounted{err}
 	}
 	if !r.settles && (left >= 0 || boxRefused(err)) {
 		p.box.saveWrites()
@@ -2471,8 +2487,8 @@ func proofSum(proof string) string {
 // orders those first. went stamps now's pace only when an answer dated now (dated, see
 // relayNowLocked), as the computer's clock standing in may be hours off the relay's: a
 // stamp in its pace would leave the relay's pace a second floor copy, or spend a later
-// one's early. send asks the budget, and so floor, only on a dated reading, and stamps the
-// probe's floor from its own answer. short notes a copy or starter held back for the
+// one's early. send asks the budget, and so floor, only on a dated reading, and store
+// stamps it. short notes a copy or starter held back for the
 // budget at now, and returns now as the ledger reads it (see nowLocked).
 func (b *mailboxState) floor(now mailbox.RelayTime, guest bool) bool {
 	b.mu.Lock()
@@ -3036,7 +3052,7 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	}
 	if err == nil {
 		_, name, _ := strings.Cut(key, "/")
-		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, false)
+		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, notACopy)
 	}
 	if saved := box.ledger.Edit(func(f *mailbox.Record) {
 		slot, ok := f.Slots[key]
@@ -3260,13 +3276,6 @@ func charged(err error) bool {
 func outOfTime(round context.Context, err error) bool {
 	return !errors.As(err, new(*push.Error)) && errors.Is(round.Err(), context.DeadlineExceeded)
 }
-
-// paceCounted is store's error for a copy's write it counted in the pace with no answer,
-// or with the relay's own failure: a body's takes the floor as a refused one does (see
-// send). It reads as the error it carries.
-type paceCounted struct{ error }
-
-func (e paceCounted) Unwrap() error { return e.error }
 
 // relayCode is the code of the relay's answer err, or "" for none.
 func relayCode(err error) string {

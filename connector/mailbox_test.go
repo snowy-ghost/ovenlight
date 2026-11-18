@@ -10019,17 +10019,15 @@ func TestMailboxBusyBodyIsRefunded(t *testing.T) {
 }
 
 // A body the relay refuses before it counts the write, too large or with a server error,
-// spent nothing (see boxRefused): it takes no write off what's left. One too large takes no
-// pace's floor either, while one with a server error might have landed, for all the
-// connector can tell, so it takes the floor of its owner's or guests' copy (see store).
+// spent nothing (see boxRefused): it takes no write off what's left. It left the computer
+// all the same, so it takes the floor of its owner's or guests' copy (see store).
 func TestMailboxAnUnchargedBodyRefusalTakesNoWrite(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		err   *push.Error
-		floor bool
+		name string
+		err  *push.Error
 	}{
-		{"too large", &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}, false},
-		{"a server error", &push.Error{Status: http.StatusInternalServerError}, true},
+		{"too large", &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}},
+		{"a server error", &push.Error{Status: http.StatusInternalServerError}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
@@ -10058,8 +10056,8 @@ func TestMailboxAnUnchargedBodyRefusalTakesNoWrite(t *testing.T) {
 			if bodies == 0 {
 				t.Fatal("setup: no body went")
 			}
-			if writes.OwnerAt.Equal(pace) != c.floor || writes.GuestAt.Equal(pace) != c.floor {
-				t.Errorf("after %d bodies refused %s, the pace's floors taken: the owner's %v, the guests' %v, want both %v", bodies, c.name, writes.OwnerAt.Equal(pace), writes.GuestAt.Equal(pace), c.floor)
+			if !writes.OwnerAt.Equal(pace) || !writes.GuestAt.Equal(pace) {
+				t.Errorf("after %d bodies refused %s, the pace's floors taken: the owner's %v, the guests' %v, want both", bodies, c.name, writes.OwnerAt.Equal(pace), writes.GuestAt.Equal(pace))
 			}
 			day := s.clock.now().UTC().Truncate(24 * time.Hour)
 			if want := s.relay.writes - s.relay.wrote[day]; writes.Left != want {
@@ -10470,9 +10468,10 @@ func TestMailboxBudgetFloorKeepsAHeldCopysPlace(t *testing.T) {
 	}
 }
 
-// A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
-// pace's guest floor to the next guest's.
-func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
+// A guest's copy that doesn't go, its person removed while its bodies upload, took the
+// pace's guest floor with its first body (see store): the next guest's copy waits for the
+// next pace.
+func TestMailboxBudgetCopyThatStopsReachingAfterABodyTakesItsFloor(t *testing.T) {
 	s, owner, guests, people := shortDay(t, 60, "Sam", "Kim")
 	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
 	rec := s.d.pilot.box.ledger.Read()
@@ -10502,8 +10501,8 @@ func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
 	if !slices.Contains(puts, ownerSlot) || slices.Contains(puts, slotOf(t, guests[first].device)) {
 		t.Fatalf("the round's manifests: %v", puts)
 	}
-	if !slices.Contains(puts, slotOf(t, guests[next].device)) {
-		t.Errorf("%s's copy waited a pace behind %s's that didn't go", guests[next].name, guests[first].name)
+	if slices.Contains(puts, slotOf(t, guests[next].device)) {
+		t.Errorf("%s's copy went on the guests' floor that %s's dropped copy took with its body", guests[next].name, guests[first].name)
 	}
 }
 
@@ -11883,16 +11882,35 @@ func cutFirstBody(t *testing.T, s *scene) {
 	}
 }
 
-// A copy's body the round's own end cut off takes no floor of the pace either.
-func TestMailboxBudgetBodyTheRoundsEndCutTakesNoFloor(t *testing.T) {
+// A copy's body the round's own end cut off left the computer, so it takes its owner's
+// floor of the pace, though it counts nowhere in the pace (see store).
+func TestMailboxBudgetBodyTheRoundsEndCutTakesItsFloor(t *testing.T) {
 	s, _ := stopScene(t)
 	cutFirstBody(t, s)
 	box, pace := s.d.pilot.box, mailbox.RelayDate(relayPace(s.clock.now()))
 	box.mu.Lock()
 	owner, guests := box.writes.OwnerAt.Equal(pace), box.writes.GuestAt.Equal(pace)
 	box.mu.Unlock()
-	if owner || guests {
-		t.Errorf("after the round's end cut a body off, the pace's floors are taken: the owner's %v, the guests' %v", owner, guests)
+	if !owner || guests {
+		t.Errorf("after the round's end cut the owner's body off, the pace's floors taken: the owner's %v, the guests' %v, want the owner's alone", owner, guests)
+	}
+}
+
+// A copy that covers stops after its first body landed took the owner's floor with that
+// body, though its manifest never went: the owner's next copy in the pace has no floor.
+func TestMailboxBudgetCopyStoppedAfterABodyTakesItsFloor(t *testing.T) {
+	s, owner := stopScene(t)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 2 // the start page's answer reads 1 left
+	s.relay.mu.Unlock()
+	from, bodies := s.requests(), s.relay.putsOf(push.BoxBody)
+	s.round(mailboxAfterWrite)
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 || slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)) {
+		t.Fatalf("setup: %d bodies went, the manifest %v: want one body and no manifest", got, slices.Contains(s.manifestPuts(from), slotOf(t, owner.device)))
+	}
+	if box := s.d.pilot.box; box.floor(s.d.pilot.relayTime(s.clock.now()), false) {
+		t.Error("after a copy stopped with its start page landed, the owner's floor of the pace is still free")
 	}
 }
 
@@ -11919,8 +11937,8 @@ func loseAnswers(s *scene, lose bool) {
 	s.relay.mu.Unlock()
 }
 
-// A copy's body whose answer is lost may have landed, so it takes the pace's floor as a
-// refused one does (see store): with the pace's budget spent, the owner's other copy waits
+// A copy's body whose answer is lost may have landed, and it takes the pace's floor as every
+// copy write that leaves does (see store): with the pace's budget spent, the owner's other copy waits
 // for the next pace, and no second body goes.
 func TestMailboxBudgetLostBodyTakesTheOwnersFloor(t *testing.T) {
 	s, _, _, _ := shortDay(t, 360)
