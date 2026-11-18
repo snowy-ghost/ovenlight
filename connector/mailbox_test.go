@@ -13973,6 +13973,47 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	}
 }
 
+// A ledger lost while the relay holds an index days past the seqs the connector now takes
+// rebuilds, and once its copies land, its index goes, refused stale, a day further ahead
+// each round (the redesign doc's step 5). One d days ahead lands within d rounds of the
+// rebuild's end, plus one, and ends the rebuild. The simulator's settle waits that climb
+// out with no bound tighter than a day, so this holds its rate.
+func TestMailboxAnIndexDaysAheadLandsADayARound(t *testing.T) {
+	for _, days := range []int{2, 5} {
+		t.Run(fmt.Sprintf("%d days", days), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.live(time.Hour)
+			s.loseLedger()
+			conn := s.d.pilot.connectorID()
+			ahead := s.clock.now().Add(time.Duration(days) * 24 * time.Hour).UnixMilli()
+			s.relay.mu.Lock()
+			s.relay.indexed[conn] = ahead
+			s.relay.mu.Unlock()
+			indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+			s.clock.add(time.Second) // a restart takes at least that
+			s.write("coach")
+			rounds := 0 // the rounds that sent the index
+			for minutes := 0; s.d.pilot.box.ledger.Read().Rebuilding != nil; minutes++ {
+				if rounds > days+1 || minutes > 2*24*60 {
+					t.Fatalf("%d rounds sent the index in %d minutes, and the relay still holds the one %d days ahead", rounds, minutes, days)
+				}
+				before := indexes()
+				s.tick(time.Minute)
+				if indexes() > before {
+					rounds++
+				}
+			}
+			s.relay.mu.Lock()
+			applied := s.relay.indexed[conn]
+			s.relay.mu.Unlock()
+			if applied <= ahead || !s.current(owner) {
+				t.Errorf("after the rebuild: the relay's index at %d, %d past the one ahead, the owner's copy %q", applied, applied-ahead, s.start(owner))
+			}
+		})
+	}
+}
+
 // An index refused stale even a day ahead, as after the clock went back further, holds back
 // no removal: it goes in the round that finds it, as it does past a rate limit.
 func TestMailboxIndexStaleTwiceStillSendsRemovals(t *testing.T) {

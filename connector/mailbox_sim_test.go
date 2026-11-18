@@ -3535,6 +3535,24 @@ func (m *sim) settle() {
 			break
 		}
 	}
+	// The loop has converged once its index has too: the ledger's rebuild is over, at its
+	// day's deadline at the latest, and the relay holds no index more than a day past the
+	// connector's seqs, which the index passes a day a round (the redesign doc's step 5,
+	// whose rate TestMailboxAnIndexDaysAheadLandsADayARound holds, since rounds before the
+	// quiet hour count against no bound).
+	for end := m.clock.now().Add(25 * time.Hour); m.d.pilot.box.ledger.Read().Rebuilding != nil || m.indexAhead(); m.live(mailboxRetry) {
+		if !m.clock.now().Before(end) {
+			var never []string
+			if m.d.pilot.box.ledger.Read().Rebuilding != nil {
+				never = append(never, "the lost ledger's rebuild never ended")
+			}
+			if m.indexAhead() {
+				never = append(never, "the relay still holds an index more than a day past the connector's seqs")
+			}
+			m.fail("25 hours after failures stopped, the loop never converged: %s", strings.Join(never, ", and "))
+			break
+		}
+	}
 	m.quietHour()
 	for _, p := range m.phones {
 		man, ok := m.open(p)
