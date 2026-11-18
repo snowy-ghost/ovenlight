@@ -15,5 +15,5 @@ func TestAppsTheConnectorRunsGetTheirNotifyToken(t *testing.T) {
 	s.appEnv = func(slug string) []string { return []string{"OVENLIGHT_NOTIFY_TOKEN=tok-" + slug} }
 	s.findEnv = func() ([]string, error) { return append(os.Environ(), "OVENLIGHT_NOTIFY_TOKEN=from-the-shell"), nil }
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `echo "token=$OVENLIGHT_NOTIFY_TOKEN"; exec sleep 30`, Dir: dir}})
-	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "token=tok-coach\n") }, "the app's notify token")
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "token=tok-coach\n") }, "the app's notify token")
 }

@@ -2149,7 +2149,13 @@ func needDirModes(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool, what string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	waitWithin(t, 5*time.Second, cond, what)
+}
+
+// waitWithin waits for cond, failing the test as hung once limit passes.
+func waitWithin(t *testing.T, limit time.Duration, cond func() bool, what string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	for !cond() {
 		select {
