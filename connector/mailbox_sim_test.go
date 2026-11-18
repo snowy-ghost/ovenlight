@@ -351,7 +351,7 @@ type sim struct {
 	reentered    bool                         // whether paceAt is one the relay's clock drifted back into
 	landed       bool                         // whether a copy or starter landed in it
 	first        *simSlot                     // a slot stale and free to take a copy as the pace began
-	lasts        map[string]simLast           // by slot, its last landing of any kind since the ledger started over
+	lasts        map[string]simLast           // by slot, its last copy's or starter's landing since the ledger started over
 	tried        map[string]time.Time         // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
 	prevGuest    *simLast                     // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time                    // its since then
@@ -471,6 +471,7 @@ type simLast struct {
 	at    time.Time
 	prev  *simLast // for prevGuest, its slot's landing before
 	who   string
+	lost  bool // whether it was answered lost, so the connector never learned it
 }
 
 // after is whether k's slot waited less than l's, so send orders it after: tries by when
@@ -4014,15 +4015,18 @@ func (m *sim) converge(ran time.Duration) {
 
 // ordered checks that guests' copies land in a round in send's order, the longest waiting
 // first (invariant 3 within a round). A slot the relay held anything at as its copy came
-// goes by its Turn, the round its last landing went in: rounds go by the indexes put before
-// each PUT, as each round's index goes before its copies, so that order is read by event
-// order and never by a clock, and weighs only an earlier landing the connector learned
-// since the ledger started over. One the relay held nothing at goes by its phone's last
-// copy tried since the connector started, in real time (see put), none the longest wait
-// (the redesign doc's rule 6). It weighs only guests' phones the simulator follows.
+// goes by its Turn, the round its last copy or starter landed in: rounds go by the indexes
+// put before each PUT, as each round's index goes before its copies, so that order is read
+// by event order and never by a clock, and weighs only an earlier landing the connector
+// learned since the ledger started over. One the relay held nothing at goes by its phone's
+// last copy tried since the connector started, in real time (see put), none the longest
+// wait (the redesign doc's rule 6). It weighs only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
-	m.lasts[w.slot] = simLast{round: w.round}
+	lost := last.lost
+	if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved {
+		m.lasts[w.slot] = simLast{round: w.round, lost: w.mode == "lose"} // a revocation's landing leaves the slot's Turn
+	}
 	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 {
 		return
 	}
@@ -4034,7 +4038,7 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	}
 	// A landing the connector never learned leaves its slot's Turn older than last says, so
 	// it may go ahead of the one after it: it is no one to compare the next with.
-	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
+	if !lost && !m.unsettled[w.slot] {
 		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
 	}
 }
@@ -7141,4 +7145,23 @@ func TestMailboxSimulatorHeldGuestOutrunPaceAfterPace(t *testing.T) {
 			t.Errorf("%s's copy, due since %s, landed at %s, past its 3 paces (invariant 2): %v", p.dev.DeviceID, first.Add(-75*time.Second).UTC().Format("15:04:05"), at.UTC().Format("15:04:05"), m.did)
 		}
 	}
+}
+
+// A guest's copy whose answer is lost leaves its slot's Turn at the copy before, and an
+// answered off after it leaves it too. So the slot's next copy may rightly go ahead of
+// another guest's whose last landed between the two, and invariant 3 takes it as no one to
+// compare that guest with: what ordered records carries the loss past the off.
+func TestMailboxSimulatorLostCopyStaysUnlearnedPastAnOff(t *testing.T) {
+	m := newSim(t, 1)
+	land := func(slot, kind, mode string, round int) {
+		// As watch does with each landing.
+		m.ordered(simPut{slot: slot, who: "n" + slot, kind: kind, mode: mode, guest: true, held: true, round: round}, m.clock.now())
+		m.unlearned[slot] = mode == "lose"
+	}
+	land("sam", mailbox.KindCopy, "", 1)
+	land("kim", mailbox.KindCopy, "", 2)
+	land("sam", mailbox.KindCopy, "lose", 3)
+	land("sam", mailbox.KindOff, "", 4)
+	land("sam", mailbox.KindCopy, "", 5)
+	land("kim", mailbox.KindCopy, "", 5)
 }

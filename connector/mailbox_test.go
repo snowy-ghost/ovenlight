@@ -10504,6 +10504,52 @@ func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
 	}
 }
 
+// An off's landing is no copy, so it leaves its slot's place in the copy order: a guest's
+// phone whose copy waits for the floor, then moves to someone else, still goes first at the
+// next pace.
+func TestMailboxBudgetFloorKeepsASlotsPlaceOverItsOff(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	puts := s.manifestPuts(from)
+	waiting := slices.IndexFunc(guests, func(g *phone) bool { return !slices.Contains(puts, slotOf(t, g.device)) })
+	served := 1 - waiting
+	if waiting < 0 || !slices.Contains(puts, slotOf(t, guests[served].device)) {
+		t.Fatalf("the pace's manifests: %v, want one guest's copy", puts)
+	}
+	// The waiting phone moves to Annie: its off lands at once.
+	annie := s.guest("coach", "Annie", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-iphone"})
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", waiting), DeviceName: fmt.Sprintf("guest-%d-iphone", waiting)}
+	if _, err := s.d.moveDevice(dev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	from = s.requests()
+	s.round(time.Minute)
+	if got := s.manifest(guests[waiting]); got.Kind != mailbox.KindOff || slices.Contains(s.manifestPuts(from), slotOf(t, guests[served].device)) {
+		t.Fatalf("after the move's round, the moved phone's slot holds %q and the manifests went to %v", got.Kind, s.manifestPuts(from))
+	}
+	// She opens the app on it, so it keeps her a copy, which waits for the next pace.
+	guests[waiting].name = "Annie"
+	s.send("coach", dev, http.MethodGet, "/", "")
+	s.clock.add(relayPace(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from = s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	var went []string
+	for _, name := range s.manifestPuts(from) {
+		for _, g := range guests {
+			if name == slotOf(t, g.device) {
+				went = append(went, g.name)
+			}
+		}
+	}
+	if len(went) == 0 || went[0] != "Annie" {
+		t.Errorf("the guests' copies at the next pace: %v, want Annie's first, whose slot's last copy is older than %s's", went, guests[served].name)
+	}
+}
+
 // Once the budget is spent, the owner's copies go round their devices too, the one whose
 // last copy is oldest first, so none waits past two paces while writes keep coming.
 func TestMailboxBudgetGoesRoundTheOwnersDevices(t *testing.T) {
