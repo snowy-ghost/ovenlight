@@ -319,7 +319,7 @@ class Mailbox(
                     deleteCopy(target.storeID)
                     return Outcome.Refused
                 }
-                if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
+                if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target)) Outcome.Staged else Outcome.Failed
                 // The later of this copy and the same person's here, direct or not, stays.
                 if (store.holdsNewer(copy, target.storeID, now)) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
@@ -397,13 +397,15 @@ class Mailbox(
      * Keeps a manifest and the bodies the store lacks, still sealed, until the phone is unlocked,
      * when [finishStaged] checks it again and commits it. Bodies an earlier try staged stay, so a
      * wake cut short doesn't fetch them again, and a copy staged before stays whole until the new
-     * manifest replaces its own. A revocation never comes here: [apply] deletes what was staged
-     * before it writes anything.
+     * manifest replaces its own. Bodies neither names go first ([dropAbandonedBodies]). A
+     * revocation never comes here: [apply] deletes what was staged before it writes anything.
      */
-    private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, storeID: UUID): Boolean {
+    private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, target: Target): Boolean {
+        val storeID = target.storeID
         val folder = stagingFolder(storeID)
         val missing = copy.entries.filter { !store.hasBody(it.body, storeID) }
         if (!missing.all { it.body in sealedBodies }) return false
+        dropAbandonedBodies(folder, target, sealedBodies)
         // Each body once, at its largest, as bring counts them, and none an earlier try staged.
         val unstaged = missing.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
             .filterKeys { !File(folder, sealedBodies.getValue(it).chunk).exists() }
@@ -429,6 +431,19 @@ class Mailbox(
         } catch (_: IOException) {
             false
         }
+    }
+
+    /**
+     * Deletes the staged bodies that neither the complete copy staged here (its manifest, if
+     * there is one) nor [incoming] names: those of a stage that failed for a version since
+     * replaced, which no unlock would collect.
+     */
+    private fun dropAbandonedBodies(folder: File, target: Target, incoming: Map<String, MailboxManifest.Entry>) {
+        val staged = runCatching { File(folder, MANIFEST).readBytes() }.getOrNull()
+            ?.let { runCatching { sealing.openManifest(target.key, it) }.getOrNull() }
+            ?.let { MailboxManifest.decode(it)?.sealedBodies }.orEmpty()
+        val named = (staged.values + incoming.values).map { it.chunk }.toSet()
+        folder.listFiles()?.filter { it.name !in named && it.name != MANIFEST && it.name != ETAG }?.forEach { it.delete() }
     }
 
     /** A body object, read up to its body's size plus its nonce and tag. */

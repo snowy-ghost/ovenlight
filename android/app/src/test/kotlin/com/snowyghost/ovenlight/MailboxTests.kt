@@ -1147,6 +1147,43 @@ class MailboxTests {
     }
 
     /**
+     * CG-10: a stage of one version that fails after another's failed leaves none of the first's
+     * bodies that no copy names, and the copy staged before both keeps its own: the unlock commits
+     * it whole.
+     */
+    @Test
+    fun testAReplacementsStageKeepsOnlyWhatItsCopiesName() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        val plain = Json.parseToJsonElement(remade("copy", made = "2026-10-23T19:30:00Z", seq = 1761247800000).decodeToString()).jsonObject
+        val entry = plain.getValue("entries").jsonArray[0].jsonObject
+        fun added(letter: Char) = JsonObject(
+            entry + mapOf(
+                "path" to JsonPrimitive("/$letter"), "body" to JsonPrimitive("$letter".repeat(64)), "size" to JsonPrimitive(4),
+                "chunk" to JsonPrimitive("$letter".uppercase().repeat(22)),
+            ),
+        )
+        // Each version's first body comes, and its second never does.
+        fun serveVersion(first: Char, second: Char, etag: String) {
+            val version = JsonObject(plain + ("entries" to JsonArray(listOf(entry, added(first), added(second)))))
+            relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(version.toString().toByteArray(), key), mapOf("ETag" to etag))
+            relayStub.answers["/v1/box/c/${"$first".uppercase().repeat(22)}"] = FetchResponse(200, ByteArray(4))
+        }
+        val folder = File(root, "staged/${storeID.toString().uppercase()}")
+        serveVersion('a', 'b', "\"2\"")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        assertTrue("version A's first body came", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        serveVersion('c', 'd', "\"3\"")
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = false, now))
+        assertFalse("none of version A's bodies stays", File(folder, "AAAAAAAAAAAAAAAAAAAAAA").exists())
+        assertTrue("version B's first body stays for its next try", File(folder, "CCCCCCCCCCCCCCCCCCCCCC").exists())
+        assertTrue("the copy staged before keeps its body", File(folder, MailboxVectors.CHUNK).exists())
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals("the copy staged before", AdminAPI.parseDate("2026-10-23T18:30:00Z"), store.copy(storeID, now)?.manifest?.made)
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /**
      * A revocation takes what was staged before it writes anything of its own, so one whose ledger
      * write fails leaves no copy for the unlock to commit.
      */
