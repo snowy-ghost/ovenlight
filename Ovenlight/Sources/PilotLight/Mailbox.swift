@@ -282,8 +282,7 @@ struct Mailbox: Sendable {
 
     /// A `removed` or `off` record a wake carried, the same bytes as its manifest object:
     /// checked and taken as a fetched one, with no network. Wiping a copy only deletes files,
-    /// which a locked iPhone can do, and the ledger and the person (`CopyStore.person(of:)`) are
-    /// readable after the first unlock.
+    /// which a locked iPhone can do, and the ledger is readable after the first unlock.
     func revoke(_ record: Data, for target: Target, now: Date = .now) async -> Outcome {
         guard let records = ledger.read() else { return .failed }
         return await apply(record, etag: nil, to: target, record: records[target.slot], unlocked: false, now: now, fetch: nil)
@@ -295,26 +294,19 @@ struct Mailbox: Sendable {
         guard let plain = try? MailboxSeal.openManifest(record, with: target.key), let manifest = MailboxManifest.decode(plain),
               PushKeys.normalized(manifest.host) == PushKeys.normalized(target.host),
               manifest.kind == "removed" || manifest.kind == "off", let records = ledger.read() else { return false }
-        return untaken(manifest, record: records[target.slot], for: target) == nil
+        return untaken(manifest, record: records[target.slot]) == nil
     }
 
     /// What a `removed` or `off`, or a copy without this iPhone's start page, comes to when it
-    /// isn't taken, or nil when it wipes the copy.
-    private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?, for target: Target) -> Outcome? {
+    /// isn't taken, or nil when it wipes the copy. Its `seq` alone orders it, whatever the clocks,
+    /// so a computer's clock set back can't keep one out, and once taken it spends that `seq`: a
+    /// copy that came direct since stays.
+    private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?) -> Outcome? {
         let last = record?.seq ?? 0
         guard manifest.seq >= last else { return .refused }
         // A `removed` already taken answers again while the app is still shared here, as when
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
-        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` for someone this iPhone isn't (`CopyStore.person(of:)`), or for anyone while it
-        // is no one yet, means it was moved, so the copy here is another person's: it goes, whatever
-        // the clocks. One for its own person made before the copy, as a move's before that
-        // person's direct one, would wipe a copy that is theirs, and so would such a copy. A copy
-        // naming no one, once this iPhone is someone, isn't its person's, so it goes too. While
-        // the iPhone is no one, the made rule decides.
-        if manifest.kind != "removed", store.person(of: target.storeID) == manifest.person,
-           let made = store.made(of: target.storeID), made > manifest.made { return .refused }
         return nil
     }
 
@@ -370,7 +362,7 @@ struct Mailbox: Sendable {
         let slot = target.slot
         switch manifest.kind {
         case "removed", "off":
-            if let outcome = untaken(manifest, record: record, for: target) { return outcome }
+            if let outcome = untaken(manifest, record: record) { return outcome }
             deleteCopy(target.storeID)
             // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
             ledger.set(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
@@ -385,7 +377,7 @@ struct Mailbox: Sendable {
             guard let copy = decoded, copy.entry(for: target.start) != nil else {
                 // Never shown, and not asked for again until it changes. One without the start page
                 // takes the copy here as an `off` would: the iPhone holds the newest its slot says, or nothing.
-                let ends = decoded != nil && untaken(manifest, record: record, for: target) == nil
+                let ends = decoded != nil && untaken(manifest, record: record) == nil
                 if ends { deleteCopy(target.storeID) }
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
                 return ends ? .off : .failed
