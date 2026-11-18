@@ -1628,12 +1628,12 @@ final class PushRegistrationTests: XCTestCase {
                      "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
                     """#.utf8))))
             }
-            let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
             let first = UUID().uuidString
-            try await read(first, key: "k1")
-            XCTAssertNil(PushRegistration.shared.due(app), "a first read sent it again")
-            try await read(first, key: "k2")
-            XCTAssertNil(PushRegistration.shared.due(app), "a new node key sent it again")
+            for (key, what) in [("k1", "a first read"), ("k2", "a new node key")] {
+                try await read(first, key: key)
+                try await until(within: .milliseconds(300)) { posts() > 1 }
+                XCTAssertEqual(posts(), 1, "\(what) sent it again")
+            }
             try await read(UUID().uuidString, key: "k2")
             try await until { posts() == 2 }
             XCTAssertEqual(posts(), 2, "a new StableID sent nothing")
@@ -1696,9 +1696,9 @@ final class PushRegistrationTests: XCTestCase {
         try await body()
     }
 
-    /// Waits up to ten seconds for `condition`.
-    private func until(_ condition: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+    /// Waits up to `within` for `condition`.
+    private func until(within: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
 
