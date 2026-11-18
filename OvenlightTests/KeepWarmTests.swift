@@ -336,6 +336,23 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: later.directory(for: id).path), "and its bodies")
     }
 
+    /// A fetch end judges by the clock its fetch took. A copy a later fetch committed meanwhile,
+    /// fetched after it, stays, as for a fetch suspended for days.
+    func testAFetchEndLeavesACopyALaterFetchCommitted() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        let now = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let later = now + 2 * 24 * 60 * 60
+        store.fetching(id, true)
+        store.fetching(id, true)
+        _ = try saveCopy(recipeBox, in: store, id: id, fetched: later)
+        store.fetched(id, now: later)
+        store.fetched(id, now: now)
+        XCTAssertNotNil(store.stamp(for: id, now: later), "taken by the earlier fetch's end")
+        let body = Data(recipeBox[0].body.utf8)
+        XCTAssertTrue(store.hasBody(sha(body), in: id), "and its bodies")
+    }
+
     /// The bodies of a fetch that never made a copy, as when the connection drops midway: no
     /// copy file dates them, so they go once each was written 30 days ago. Never while a fetch
     /// may still write there.

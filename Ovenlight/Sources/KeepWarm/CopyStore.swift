@@ -302,11 +302,16 @@ struct CopyStore: Sendable {
     /// Marks a fetch as over, as its `defer` does whether it failed or was cancelled. Once the
     /// last one ends, a copy aged at `now` goes whole, as `warm` would take it, read from disk
     /// first when not known yet. One that can't be read, as while the iPhone is locked, goes at
-    /// the first fetch end or `warm` after it opens.
+    /// the first fetch end or `warm` after it opens. One fetched after `now` is a later fetch's,
+    /// left for it or `warm`, which still takes one fetched while the clock ran ahead.
     func fetched(_ storeID: UUID, now: Date) {
         fetching(storeID, false)
         _ = readStamp(for: storeID, now: now)
-        if hasAged(storeID, now: now) { expire(storeID, now: now) }
+        // Under the count's lock, as in `expire`, so no fetch commits between the look and the removal.
+        fetches.withLock {
+            guard $0[storeID] == nil, case .copy(let stamp)? = stamps.withLock({ $0[storeID] }), stamp.fetched <= now, !Self.young(stamp.fetched, now: now) else { return }
+            remove(storeID)
+        }
     }
 
     #if DEBUG
