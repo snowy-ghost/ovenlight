@@ -662,9 +662,6 @@ func (m *sim) step() {
 		}
 		m.note("the relay's clock drifts %v", d)
 		m.drift(d)
-		for _, h := range m.holding {
-			h.lag = max(h.lag, -m.skew)
-		}
 		m.live(time.Minute)
 	case k == 18:
 		m.deploy()
@@ -3051,9 +3048,6 @@ type simHeld struct {
 	stored bool
 	// bodies is the copy's bodies by hash, which the store holds while it holds the copy.
 	bodies []string
-	// trail is how far the latest off it refused for its made trailed the copy, and lag how
-	// far the relay's clock has trailed real time at most since the copy came.
-	trail, lag time.Duration
 }
 
 func (m *sim) heldOf(p *simPhone) *simHeld {
@@ -3140,11 +3134,8 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 		if man.Kind == mailbox.KindOff && person == "" {
 			return "off naming no one"
 		}
-		if kept, made := m.untaken(h, man); kept {
-			if made && man.Kind == mailbox.KindOff {
-				h.trail = max(h.trail, h.fetched.Sub(man.Made))
-			}
-			return man.Kind + " " + untakenWhy(made)
+		if m.untaken(h, man) {
+			return man.Kind + " kept for a seq taken"
 		}
 		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
 		return man.Kind + " wipes"
@@ -3155,13 +3146,13 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 		case man.Seq == h.seq && h.stored && h.person != "":
 			return "copy unchanged"
 		case !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start }):
-			kept, made := m.untaken(h, man)
+			kept := m.untaken(h, man)
 			if !kept {
 				h.person = ""
 			}
 			h.seq, h.stored = man.Seq, false
 			if kept {
-				return "copy without the start page " + untakenWhy(made)
+				return "copy without the start page kept for a seq taken"
 			}
 			return "copy without the start page wipes"
 		case now.Sub(man.Made) >= copyMaxAge:
@@ -3179,7 +3170,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.made, h.fetched, h.seq, h.stored, h.trail, h.lag = person, man.Made, fetched, man.Seq, true, 0, max(-m.skew, 0)
+			h.person, h.made, h.fetched, h.seq, h.stored = person, man.Made, fetched, man.Seq, true
 			h.bodies = make([]string, len(man.Entries))
 			for i, e := range man.Entries {
 				h.bodies[i] = e.Body
@@ -3208,28 +3199,12 @@ func (m *sim) brings(h *simHeld, man mailbox.Manifest) bool {
 	return true
 }
 
-// untakenWhy names why untaken kept the copy: its made rule, or a seq taken already.
-func untakenWhy(made bool) string {
-	if made {
-		return "kept by the made rule"
-	}
-	return "kept for a seq taken"
-}
-
 // untaken is Mailbox.swift's untaken(_:record:for:): whether a removed or off, or a copy
-// without the phone's start page, leaves the copy held, and whether its made rule is why.
-// The same seq is taken already once the ledger names no copy store for it. Every kind but
-// removed made before the copy held (made(of:), which fetched is) is refused when it is for
-// the person the computer last took the phone for (person(of:), which whoami is), and wipes
-// it whatever the clocks when it is for anyone else.
-func (m *sim) untaken(h *simHeld, man mailbox.Manifest) (kept, made bool) {
-	switch {
-	case man.Seq < h.seq, man.Seq == h.seq && !h.stored:
-		return true, false
-	case man.Kind != mailbox.KindRemoved && h.whoami == m.userID(man) && h.person != "" && h.fetched.After(man.Made):
-		return true, true
-	}
-	return false, false
+// without the phone's start page, leaves the copy held, which it does only for a seq taken
+// already: one below the last taken, or the same seq once the ledger names no copy store
+// for it. Each is ordered by seq alone, whatever its made and the copy's.
+func (m *sim) untaken(h *simHeld, man mailbox.Manifest) bool {
+	return man.Seq < h.seq || man.Seq == h.seq && !h.stored
 }
 
 // lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
@@ -3267,18 +3242,14 @@ func (m *sim) checkHeld(from int) {
 			continue
 		}
 		switch {
-		// The off a phone that lost the app as unmap's device takes is an off, so a relay's
-		// clock behind can have it refused as P2's can (see below).
-		case p.gone >= 0 && h.person != "" && !m.offLate(p, from) && !(p.cut && h.trail > 0 && h.trail <= h.lag):
+		case p.gone >= 0 && h.person != "" && !m.offLate(p, from):
 			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
 		case p.gone >= 0 && h.took && !h.removed && !p.cut:
 			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
 		case p.gone >= 0 || h.person == "":
 		case h.person != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's (P1)", p.dev.DeviceID, h.person, m.personOf(p))
-		// An off made on a relay's clock that trails real time can trail the copy by as much,
-		// which the phone refuses (the redesign doc's residual for a relay's clock behind).
-		case m.keepsNone(p) && (h.trail == 0 || h.trail > h.lag):
+		case m.keepsNone(p):
 			m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but it holds one (P2)", p.dev.DeviceID, m.keep)
 		}
 	}
@@ -4569,8 +4540,8 @@ func TestMailboxSimulatorCopyAnswerLostWhileRebuilding(t *testing.T) {
 }
 
 // A guest's copy lands, the computer's clock goes back 10 minutes, and Keep Warm goes off.
-// The off made on the computer's clock now would be older than the copy the phone holds,
-// which both phones refuse, so the phone that reads its slot must still wipe the copy.
+// An off made on the computer's clock now is older than the copy the phone holds, and both
+// phones order a revocation by seq alone, so the phone that reads its slot wipes the copy.
 func TestMailboxSimulatorOffAfterClockSetBack(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -4601,8 +4572,8 @@ func TestMailboxSimulatorOffAfterClockSetBack(t *testing.T) {
 // computer's clock goes back 5, and the phone moves on while it's away: to someone new
 // after another phone joined its person (seed 992624), or to one guest's person and then
 // another's within the pace. Each off made since is older than the copy the phone holds,
-// and names someone other than the person it holds it as, so the phone that reads its
-// slot wipes it (P1).
+// and the phone that reads its slot wipes it all the same, since both phones order a
+// revocation by seq alone (P1).
 func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
 	for _, chain := range []bool{false, true} {
 		t.Run(map[bool]string{false: "joined, then to someone new", true: "to one guest, then another"}[chain], func(t *testing.T) {
@@ -4649,7 +4620,7 @@ func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
 			}
 			m.read(g)
 			if h := m.heldOf(g); h.person != "" && h.person != m.personOf(g) {
-				t.Errorf("the phone moved to %s holds %s's copy, having refused its slot's off by %v (P1): %v", m.personOf(g), h.person, h.trail, m.did)
+				t.Errorf("the phone moved to %s holds %s's copy, having refused its slot's off (P1): %v", m.personOf(g), h.person, m.did)
 			}
 		})
 	}
