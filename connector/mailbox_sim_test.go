@@ -4121,16 +4121,19 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 	// Each removal that lands drops the calls from before its round, a later one's too, and
 	// a resend answered stale at its own seq lands as the original did (see simPut.equal).
 	// An off or a copy that landed after the backup a whole-folder restore put back is one
-	// the restored ledger never saw, so it reads the slot removed as the backup did.
+	// the restored ledger never saw, so it reads the slot removed when the backup did: when
+	// the removal the walk reaches next went before that backup.
 	var begun uint64
+	skipped := -1 // the start of the earliest window an off or a copy was skipped in
 	for i, w := range slices.Backward(m.puts) {
 		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !(w.equal && w.kind == mailbox.KindRemoved) {
 			continue
 		}
-		if w.kind != mailbox.KindRemoved && m.restoredOver(i) {
+		if from := m.restoredFrom(i); w.kind != mailbox.KindRemoved && from >= 0 {
+			skipped = from
 			continue
 		}
-		if w.kind != mailbox.KindRemoved {
+		if w.kind != mailbox.KindRemoved || skipped >= 0 && i >= skipped {
 			return false
 		}
 		if begun = max(begun, w.calls); w.unheld && !w.stale {
@@ -4140,10 +4143,13 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 	return false
 }
 
-// restoredOver is whether the i-th put landed between the backup a whole-folder restore put
-// back and the start that read it (see simRestart.from).
-func (m *sim) restoredOver(i int) bool {
-	return slices.ContainsFunc(m.restarts, func(r simRestart) bool { return r.from >= 0 && r.from <= i && i < r.puts })
+// restoredFrom is where the window opens that the i-th put landed in, between the backup a
+// whole-folder restore put back and the start that read it (see simRestart.from), or -1.
+func (m *sim) restoredFrom(i int) int {
+	if j := slices.IndexFunc(m.restarts, func(r simRestart) bool { return r.from >= 0 && r.from <= i && i < r.puts }); j >= 0 {
+		return m.restarts[j].from
+	}
+	return -1
 }
 
 // current is whether the phone's slot holds its person's copy as the app answers now, or,
