@@ -938,10 +938,11 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	case !isLive && r.aged(key, slot, person, slot.Sent):
 		return wantGone, person
 	case !isLive:
-		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
-		// was lost): its copy's bodies go, but its manifest stays (see named), and the slot
-		// keeps its recipient while the phone may keep the copy, so a removal or move later
-		// still reaches it.
+		// A guest's phone with no registration (it left the app or removed it, took a new
+		// key across a rename of the app's host, or push.json was lost): its copy's bodies
+		// go, but its manifest stays (see named), and the slot keeps its recipient while the
+		// phone may keep the copy, so a removal or move later still reaches it. A new key at
+		// the same host goes as gone (above).
 		return wantUnnamed, person
 	case byConfig:
 		return "", person // nothing of the person's to hold, and nothing to take back
