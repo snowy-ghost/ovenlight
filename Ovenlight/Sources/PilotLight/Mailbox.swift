@@ -184,6 +184,20 @@ final class MailboxLedger: Sendable {
         }
     }
 
+    /// As `set`, for a revocation: kept only if no higher `seq` is in the ledger by now, checked
+    /// under its lock. Two revocations of one store may run at once (`KeepWarmSession.removing`
+    /// counts them, it doesn't take turns), each having read the ledger before the other wrote,
+    /// and the later `seq` must stay, or the relay could serve a copy older than it again. Other
+    /// writers stay plain: a fetch that committed below a revocation leaves its lower `seq`, so
+    /// the next ask takes the revocation again and the copy goes.
+    func raise(_ record: Record, for slot: String) {
+        records.withLock { records in
+            guard var all = records, all[slot].map({ $0.seq <= record.seq }) ?? true else { return }
+            all[slot] = record
+            save(all, in: &records)
+        }
+    }
+
     private func save(_ all: [String: Record], in records: inout [String: Record]?) {
         records = all
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -365,7 +379,7 @@ struct Mailbox: Sendable {
             if let outcome = untaken(manifest, record: record) { return outcome }
             deleteCopy(target.storeID)
             // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
-            ledger.set(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
+            ledger.raise(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
             guard let fetch else { return .refused }
@@ -645,21 +659,30 @@ enum MailboxRefresh {
     /// A wake's record, opened with the key of each app that keeps copies: nothing in the
     /// wake says which app it's for. A copy on screen or kept by the pool closes first
     /// (`close`), as when access ends, since the wake may be the only word of it while the
-    /// iPhone is offline, unless the record is too old to apply (`Mailbox.ends`). Nil when no key opens it, or while another fetch holds its store
-    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for that fetch.
+    /// iPhone is offline, unless the record is too old to apply (`Mailbox.ends`). One that
+    /// applies ends the fetch under way for its store and waits for it
+    /// (`KeepWarmSession.removing`): left running, that fetch could hold the store past the
+    /// wake, or commit an older copy after it. Nil when no key opens it, or while a page still
+    /// shows the copy, or, for a record that wouldn't apply, while another fetch holds its
+    /// store (`KeepWarmSession.fetch`).
     static func revoke(_ record: Data, mailbox: Mailbox = .shared,
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        // No copy opens until the record's fetch ends, which one showing would refuse.
+        // No copy opens until the record is applied: one showing would keep it from applying.
         let outcome: Mailbox.Outcome? = await KeepWarmSession.revoking(app.dataStoreID) {
-            if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+            let ends = mailbox.ends(record, for: target)
+            if ends, KeepWarmSession.showing[app.dataStoreID] != nil {
                 close(app)
                 // A copy still opening counts until its open ends, and the fetch below would find it
                 // showing. The wake's limit ends the wait (`wake`).
                 await KeepWarmSession.untilClosed(app.dataStoreID)
             }
-            return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
+            // No delete under a page still showing the copy: the fetch refuses one showing.
+            guard ends, KeepWarmSession.showing[app.dataStoreID] == nil else {
+                return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
+            }
+            return await KeepWarmSession.removing([app.dataStoreID]) { await mailbox.revoke(record, for: target) }
         }
         guard let outcome else { return nil }
         handle(outcome, for: app, opened: target)

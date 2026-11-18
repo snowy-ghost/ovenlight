@@ -621,6 +621,201 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: id, now: now), "the revoked copy is still there to open")
     }
 
+    /// CG-7: a wake's `off` that comes while an older mailbox fetch holds the store, its
+    /// manifest read and its body on the way, ends that fetch and is taken: the copy is gone
+    /// and the ledger holds the off's `seq`.
+    @MainActor
+    func testAWakesOffIsTakenThoughAnOlderFetchHoldsTheStore() async throws { try await wakeDuringAnOlderFetch("off") }
+
+    /// CG-7: the same for a `removed`, which also ends access.
+    @MainActor
+    func testAWakesRemovedIsTakenThoughAnOlderFetchHoldsTheStore() async throws { try await wakeDuringAnOlderFetch("removed") }
+
+    @MainActor
+    private func wakeDuringAnOlderFetch(_ kind: String) async throws {
+        let (app, key) = try await wakingApp(registered: kind == "removed")
+        let fetch = try heldFetch(of: app, unlocked: true)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the older fetch asked for its body")
+        let (woke, revoked) = try await wake(revocation(kind, to: key), releasing: fetch.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older fetch: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertEqual(revoked, kind == "removed" ? .removed : .off, state)
+        XCTAssertEqual(woke, .newData, state)
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+        guard kind == "removed", let registry = GuestManager.shared.registry else { return }
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended (\(state))")
+    }
+
+    /// CG-7: a wake's `off` during a fetch staging a copy while the iPhone is locked takes what
+    /// was staged, and its `seq` stays.
+    @MainActor
+    func testAWakesRevocationEndsALockedStagingFetch() async throws {
+        let (app, key) = try await wakingApp()
+        let fetch = try heldFetch(of: app, unlocked: false)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the staging fetch asked for its body")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: fetch.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older fetch: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertFalse(mailbox.hasStaged(target), "nothing staged is left (\(state))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mailbox.staging.appendingPathComponent(app.dataStoreID.uuidString).path),
+                       "the staging folder is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's `off` while a copy staged when locked is committed at the unlock ends the
+    /// commit, and the copy goes.
+    @MainActor
+    func testAWakesRevocationEndsFinishStagedAtUnlock() async throws {
+        let (app, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        // Its body comes from the relay, so the commit waits on the way.
+        try FileManager.default.removeItem(at: mailbox.staging.appendingPathComponent(app.dataStoreID.uuidString)
+            .appendingPathComponent("AAECAwQFBgcICQoLDA0ODw"))
+        let held = heldBodies()
+        let mailbox: Mailbox = mailbox, target: Mailbox.Target = target, now = now
+        // As `MailboxRefresh.finishStaged` runs it at the unlock.
+        let older = Task { await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.finishStaged(target, now: now) } }
+        try await waitFor(held.asked, "the commit asked for its body")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: held.release, for: app)
+        let olderOutcome = try await value(of: older, "the older fetch")
+        let state = "older commit: \(String(describing: olderOutcome)), revocation: \(String(describing: revoked))"
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertFalse(mailbox.hasStaged(target), "nothing staged is left (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's `off` during a direct fetch's wait to settle ends that fetch, and the
+    /// mailbox's copy goes.
+    @MainActor
+    func testAWakesRevocationEndsADirectFetchsSettleWait() async throws {
+        let (app, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil })
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the direct fetch waits to settle")
+        let (_, revoked) = try await wake(revocation("off", to: key), releasing: nil, for: app)
+        let state = "revocation: \(String(describing: revoked))"
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the direct fetch ended (\(state))")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone (\(state))")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: a wake's record older than one taken cancels no fetch under way, which brings a
+    /// newer copy.
+    @MainActor
+    func testAStaleRecordCancelsNoFetchInFlight() async throws {
+        let (app, key) = try await wakingApp()
+        // Taken with no copy here, so the fetch below asks for its body.
+        let taken = await MailboxRefresh.revoke(try revocation("off", seq: 1761244380000, to: key), mailbox: mailbox)
+        XCTAssertEqual(taken, .off)
+        try await stillFetchedThroughAWake(of: app, with: revocation("off", to: key))
+    }
+
+    /// CG-7: a wake's record already taken, carried again, cancels no fetch under way.
+    @MainActor
+    func testAReplayedRecordCancelsNoFetchInFlight() async throws {
+        let (app, key) = try await wakingApp()
+        let off = try revocation("off", to: key)
+        let taken = await MailboxRefresh.revoke(off, mailbox: mailbox)
+        XCTAssertEqual(taken, .off)
+        try await stillFetchedThroughAWake(of: app, with: off)
+    }
+
+    /// A fetch of a copy with a later `seq` under way, and a wake with `record` during it,
+    /// after which that copy is here.
+    @MainActor
+    private func stillFetchedThroughAWake(of app: WebApp, with record: Data) async throws {
+        let fetch = try heldFetch(of: app, unlocked: true, made: "2026-10-23T18:50:00Z", seq: 1761244440000)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the fetch under way asked for its body")
+        let (_, revoked) = try await wake(record, releasing: fetch.release, for: app)
+        let outcome = try await value(of: older, "the fetch under way")
+        let state = "revocation: \(String(describing: revoked))"
+        XCTAssertEqual(outcome, .updated, "the fetch under way ran on (\(state))")
+        XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now), "its copy is here (\(state))")
+        XCTAssertEqual(ledgerSeq(), 1761244440000, "its seq is in the ledger (\(state))")
+    }
+
+    /// CG-7: two revocations of one store at once leave the later `seq`, whichever came first.
+    @MainActor
+    func testTwoRevocationsAtOnceKeepTheLaterSeq() async throws { try await twoRevocationsAtOnce(higherFirst: false) }
+
+    /// CG-7: the same, the later one arriving first.
+    @MainActor
+    func testTwoRevocationsAtOnceInTheOtherOrderKeepTheLaterSeq() async throws { try await twoRevocationsAtOnce(higherFirst: true) }
+
+    /// An `off` and a later `removed` for one store at once, each from a task of its own, as
+    /// `PushRegistration` starts one for each wake. Nothing here can hold one between its read
+    /// of the ledger and its write, so the step the order hangs on, a revocation's write that
+    /// meets a later `seq` already there, is then taken on its own (`MailboxLedger.raise`).
+    @MainActor
+    private func twoRevocationsAtOnce(higherFirst: Bool) async throws {
+        let (_, key) = try await wakingApp()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        let off = try revocation("off", to: key), removed = try revocation("removed", seq: 1761244380000, to: key)
+        let mailbox: Mailbox = mailbox
+        let first = Task { await MailboxRefresh.revoke(higherFirst ? removed : off, mailbox: mailbox) }
+        let second = Task { await MailboxRefresh.revoke(higherFirst ? off : removed, mailbox: mailbox) }
+        let (firstOutcome, secondOutcome) = try await (value(of: first, "the first revocation"), value(of: second, "the second revocation"))
+        XCTAssertEqual(higherFirst ? firstOutcome : secondOutcome, .removed)
+        XCTAssertNil(store.copy(for: target.storeID, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), 1761244380000, "the later seq is in the ledger")
+        // The order that loses it: the earlier one's write after the later one's.
+        mailbox.ledger.raise(.init(seq: revocationSeq, etag: nil, store: nil), for: target.slot)
+        XCTAssertEqual(ledgerSeq(), 1761244380000, "a revocation's write went under a later one's")
+    }
+
+    /// CG-7: a second removal while the fetch the first ended is still under way waits for it,
+    /// as the first does: one past its last check for cancellation still commits. Nothing holds
+    /// a commit on the iPhone, so the fetch here runs on through its cancellation instead.
+    @MainActor
+    func testASecondRemovalWaitsForTheFetchTheFirstEnded() async throws {
+        let id = UUID(), release = DispatchSemaphore(value: 0), ended = OSAllocatedUnfairLock(initialState: false)
+        let fetch = Task { await KeepWarmSession.fetch(for: id) { _ = release.wait(timeout: .now() + 10); ended.withLock { $0 = true } } }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let first = Task { await KeepWarmSession.removing([id]) { ended.withLock { $0 } } }
+        for _ in 0..<50 where KeepWarmSession.fetches[id]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        let second = Task { await KeepWarmSession.removing([id]) { ended.withLock { $0 } } }
+        // Time for a second removal that doesn't wait to run.
+        try await Task.sleep(for: .milliseconds(300))
+        release.signal()
+        let (firstRan, secondRan) = try await (value(of: first, "the first removal"), value(of: second, "the second removal"))
+        _ = try await value(of: fetch, "the fetch")
+        XCTAssertTrue(firstRan, "the first removal ran before the fetch ended")
+        XCTAssertTrue(secondRan, "the second removal ran before the fetch ended")
+        XCTAssertNil(KeepWarmSession.fetches[id])
+    }
+
+    /// CG-7: a wake whose limit passes while it waits for the fetch it ended still takes its
+    /// record once that fetch ends: the wait isn't cut, so the fetch can't commit after it.
+    @MainActor
+    func testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() async throws {
+        let (app, key) = try await wakingApp()
+        let fetch = try heldFetch(of: app, unlocked: true)
+        let older = fetch.start()
+        try await waitFor(fetch.asked, "the older fetch asked for its body")
+        let mailbox: Mailbox = mailbox, record = try revocation("off", to: key)
+        let waking = Task { await MailboxRefresh.wake(record, within: .milliseconds(300)) { await MailboxRefresh.revoke($0, mailbox: mailbox) } }
+        for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        // Past the wake's limit, the fetch still held.
+        try await Task.sleep(for: .milliseconds(600))
+        fetch.release.signal()
+        let woke = try await value(of: waking, "the wake")
+        _ = try await value(of: older, "the older fetch")
+        XCTAssertEqual(woke, .newData, "the record was taken")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger")
+    }
+
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
     /// a direct fetch: it would take the bodies brought so far, or the copy just committed.
     func testAnExpiryWaitsForTheMailboxsFetch() async throws {
@@ -1671,20 +1866,105 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.pendingClaims, [], "the claim is still waiting")
     }
 
-    /// Mailbox fetches of `app`'s copy, sealed to its key as it is now, as `MailboxRefresh.fetch`
-    /// runs one, each started by `start` and held at its body until `release`: `asked` says
-    /// when one is asked for.
+    /// The `seq` these tests' revocations carry unless given: after the copy's.
+    private let revocationSeq: Int64 = 1761244320000
+
+    /// A guest's app at a host of its own, the launcher's only one for the test, with its push
+    /// key, whose public half is returned. `target` then names it, so the copies served are its.
+    /// A `registered` one is in the launcher's list under a membership of its own with no claim
+    /// waiting, as `testAWakesRecordFindsItsApp` sets one up, so a `removed` ends access to it.
     @MainActor
-    private func heldFetch(of app: WebApp, unlocked: Bool) throws
-        -> (start: () -> Task<Mailbox.Outcome?, Never>, asked: DispatchSemaphore, release: DispatchSemaphore) {
-        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
-        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key.publicKey)
-        let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+    private func wakingApp(registered: Bool = false) async throws -> (WebApp, Curve25519.KeyAgreement.PublicKey) {
+        let host = "wake-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var shared = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        shared.membershipID = "m1"
+        if registered {
+            let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+            NetworkPath.shared.pretend(satisfied: false)
+            let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                    invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+            await guests.accept(invite)
+            let membershipID = try XCTUnwrap(guests.membershipID(for: invite))
+            addTeardownBlock { @MainActor in
+                guests.notice = nil
+                await NodeManager.shared.removeGuest(membershipID)
+                NetworkPath.shared.pretend(satisfied: true)
+            }
+            shared = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
+            await guests.cancel(invite)
+        }
+        let app = shared, id = app.dataStoreID
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        addTeardownBlock { @MainActor in
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            await KeepWarmSession.stopFetching(id)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        target = try XCTUnwrap(MailboxRefresh.target(for: app))
+        return (app, key.publicKey)
+    }
+
+    /// A wake's `kind` record for the app `target` names, under `seq`, sealed to `key`.
+    private func revocation(_ kind: String, seq: Int64? = nil, to key: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+        try sealedRecord(kind, host: target.host, seq: Int(seq ?? revocationSeq), made: "2026-10-23T18:45:00Z", to: key,
+                         person: kind == "off" ? vectors.person() : nil)
+    }
+
+    /// The `seq` the ledger holds for `target`.
+    private func ledgerSeq() -> Int64? { mailbox.ledger.read()?[target.slot]?.seq }
+
+    /// The relay's wake with `record` (`MailboxRefresh.wake`), into this test's mailbox: once the
+    /// wake has ended `app`'s fetch under way, or after a second, `release` lets that fetch go,
+    /// canceled or not. Says how the wake went, and its revocation.
+    @MainActor
+    private func wake(_ record: Data, releasing release: DispatchSemaphore?, for app: WebApp) async throws
+        -> (UIBackgroundFetchResult, Mailbox.Outcome?) {
+        let mailbox: Mailbox = mailbox, revoked = FirstResult<Mailbox.Outcome?>()
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: .seconds(10)) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox)
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
+        for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
+        release?.signal()
+        let woke = try await value(of: waking, "the wake")
+        let outcome = try await value(of: Task { await revoked.value }, "the revocation")
+        return (woke, outcome)
+    }
+
+    /// Holds each body request until `release`: `asked` says when one waits.
+    private func heldBodies() -> (asked: DispatchSemaphore, release: DispatchSemaphore) {
         let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
         StubProtocol.onRequest = { if $0.url?.path.hasPrefix("/v1/box/c/") == true { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
         addTeardownBlock { StubProtocol.onRequest = nil }
+        return (asked, release)
+    }
+
+    /// Mailbox fetches of `app`'s copy made at `made` under `seq`, sealed to its key as it is
+    /// now, as `MailboxRefresh.fetch` runs one, each started by `start` and held at its body
+    /// until `release`: `asked` says when one is asked for.
+    @MainActor
+    private func heldFetch(of app: WebApp, unlocked: Bool, made: String = "2026-10-23T18:30:00Z", seq: Int = 1761244200000) throws
+        -> (start: () -> Task<Mailbox.Outcome?, Never>, asked: DispatchSemaphore, release: DispatchSemaphore) {
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try serveCopy(made: made, seq: seq, etag: "\"1\"", to: key.publicKey)
+        let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+        let (asked, release) = heldBodies()
         let mailbox: Mailbox = mailbox, now = now
         return ({ Task { await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked, now: now) } } }, asked, release)
+    }
+
+    /// `task`'s value, failing the test once 30 seconds pass without it.
+    private func value<T: Sendable>(of task: Task<T, Never>, _ what: String) async throws -> T {
+        guard await FirstResult<Bool>.ended(Task { _ = await task.value }, orAfter: { try? await Task.sleep(for: .seconds(30)) }) else {
+            XCTFail("\(what) didn't end within 30 seconds")
+            throw XCTestError(.timeoutWhileWaiting)
+        }
+        return await task.value
     }
 
     /// Waits up to five seconds for `semaphore`.
