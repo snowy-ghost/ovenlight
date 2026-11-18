@@ -4000,7 +4000,12 @@ func (m *sim) watch() {
 			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
 			s.since = now
 		}
-		if m.first != nil || m.landed || now.Sub(m.paceAt) >= 2*time.Minute {
+		// Invariant 1 judges a slot stale as the pace began: one seen at a watch in the pace's
+		// first two ticks, whose copy has the rest of the pace to land. The pace's first watch
+		// alone would miss a slot gone stale in the round that watch followed, and a first
+		// watch that a long round took deep into the pace can leave no round to begin in it
+		// (seed 9104389).
+		if m.first != nil || m.landed || now.Sub(m.paceAt) >= 2*simTick {
 			continue
 		}
 		// A slot nothing landed at since the ledger started over, as a new key's, goes by its
