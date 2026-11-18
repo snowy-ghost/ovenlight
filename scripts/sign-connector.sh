@@ -536,8 +536,8 @@ sameps1() {
 }
 
 # checkbuild: refuses the mini's archives unless each is this Air's own build of the commit,
-# with only signatures added. It builds the commit in a clone (go stamps no commit in a
-# worktree) with that commit's release-connector.sh, checks that each file a release signs
+# with only signatures added. It builds the commit in a clone of its own, with that
+# commit's release-connector.sh, checks that each file a release signs
 # is its own build's plus a signature (samemac, samepe, sameps1), and repacks its own archive
 # with those files in, which must give the mini's entry for entry, so a duplicate, an extra
 # entry or a changed mode, owner or file shows. Only then does SHA256SUMS hold the sums it

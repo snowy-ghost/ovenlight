@@ -189,7 +189,7 @@ func testDERP(t *testing.T) *tailcfg.DERPMap {
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return &tailcfg.DERPMap{Regions: map[int]*tailcfg.DERPRegion{1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
 		Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none", STUNPort: -1,
 		DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port, InsecureForTests: true,
 	}}}}}
