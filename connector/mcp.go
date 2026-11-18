@@ -187,7 +187,7 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 				text = sandboxed.mcp()
 			} else if errors.Is(err, errDaemonUnreachable) {
 				text = "Ovenlight's MCP server isn't allowed to reach the Ovenlight connector, which may well be running. " +
-					"Have your agent start the server outside its sandbox (in VS Code, turn off chat.agent.sandbox.mcpServers), or run ovenlight in your own terminal."
+					"If your agent started the server in a sandbox, have it start the server outside it (in VS Code, turn off chat.agent.sandbox.mcpServers), or run ovenlight in your own terminal."
 			}
 			return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": true}, nil
 		}

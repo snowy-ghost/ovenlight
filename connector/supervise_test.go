@@ -2416,6 +2416,11 @@ func TestDaemonFixes(t *testing.T) {
 	if c, err := checkPublished(p, "coach", plain); err != nil || !slices.Equal(c, unreachableChecks()) {
 		t.Errorf("check, kept out: %+v, %v", c, err)
 	}
+	for tool, args := range map[string]string{"doctor": `{}`, "check_app": `{"slug": "coach"}`} {
+		if _, err := callTool(tool, json.RawMessage(args), p); err != errDaemonUnreachable {
+			t.Errorf("MCP %s, kept out: %v", tool, err)
+		}
+	}
 	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4318}, nil, nil, false, plain, nil); err != errDaemonUnreachable {
 		t.Errorf("publish, kept out: %v", err)
 	}
