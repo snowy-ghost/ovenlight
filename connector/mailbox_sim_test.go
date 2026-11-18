@@ -7436,8 +7436,9 @@ func TestMailboxSimulatorHeldGuestOutrunPaceAfterPace(t *testing.T) {
 func TestMailboxSimulatorLostCopyStaysUnlearnedPastAnOff(t *testing.T) {
 	m := newSim(t, 1)
 	land := func(slot, kind, mode string, round int) {
-		// As watch does with each landing.
-		m.ordered(simPut{slot: slot, who: "n" + slot, kind: kind, mode: mode, guest: true, held: true, round: round}, m.clock.now())
+		// As watch does with each landing, whose turn is its round's index's place among the
+		// relay's requests: the round's own number stands in, as each round's index goes first.
+		m.ordered(simPut{slot: slot, who: "n" + slot, kind: kind, mode: mode, guest: true, held: true, round: round, turn: round}, m.clock.now())
 		m.unlearned[slot] = mode == "lose"
 	}
 	land("sam", mailbox.KindCopy, "", 1)
