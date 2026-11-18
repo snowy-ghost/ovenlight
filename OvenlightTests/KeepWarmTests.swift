@@ -315,6 +315,29 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path), "kept until Ovenlight starts again")
     }
 
+    /// A mailbox copy counts from when it was made, not from when its files were written. One
+    /// read aged while a fetch keeps it goes at the next warming, as a background launch's
+    /// failed fetch leaves it.
+    func testAnAgedCopyReadDuringAFetchGoesAfterIt() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        let now = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let made = now - CopyStore.maxAge - 24 * 60 * 60
+        for answer in recipeBox {
+            let body = Data(answer.body.utf8)
+            try store.writeBody(body, hash: sha(body), in: id)
+        }
+        try store.commit(manifest: try manifest(recipeBox, made: ISO8601DateFormatter().string(from: made)), fetched: made, for: id, direct: false, now: now)
+        let later = CopyStore(root: store.root)
+        later.fetching(id, true)
+        XCTAssertNil(later.readStamp(for: id, now: now), "too old to show")
+        XCTAssertTrue(later.hasAged(id, now: now), "known as aged")
+        later.fetching(id, false)
+        later.warm(now: now)
+        XCTAssertFalse(later.exists(id), "kept by its file times")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: later.directory(for: id).path), "and its bodies")
+    }
+
     /// The bodies of a fetch that never made a copy, as when the connection drops midway: no
     /// copy file dates them, so they go once each was written 30 days ago. Never while a fetch
     /// may still write there.

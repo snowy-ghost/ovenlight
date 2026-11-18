@@ -304,18 +304,18 @@ struct CopyStore: Sendable {
     func holdingFetchCount(_ body: () -> Void) { fetches.withLock { _ in body() } }
     #endif
 
-    /// The store's stamp as its copy file says, or nil while the file can't be read yet.
+    /// The store's stamp as its copy file says, or nil while the file can't be read yet. An
+    /// aged copy goes now (`expire`), or stays known by its stamp, so one a fetch under way
+    /// keeps goes by the same age after.
     private func read(_ storeID: UUID, now: Date) -> Known? {
         guard FileManager.default.fileExists(atPath: copyFile(storeID).path) else { return Known.none }
         guard let data = try? Data(contentsOf: copyFile(storeID)) else { return nil }
         guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data.shallowJSON(limit: Self.fileDepth)), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
-        guard Self.young(file.fetched, now: now) else {
-            expire(storeID, now: now)
-            return Known.none
-        }
-        return .copy(Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id))
+        let stamp = Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id)
+        if !Self.young(file.fetched, now: now) { expire(storeID, now: now) }
+        return .copy(stamp)
     }
 
     func hasBody(_ hash: String, in storeID: UUID) -> Bool {
