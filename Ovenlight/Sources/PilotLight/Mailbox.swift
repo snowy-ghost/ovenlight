@@ -221,8 +221,8 @@ struct Mailbox: Sendable {
                                 ledger: MailboxLedger(file: SavedJSON.directory.appendingPathComponent("mailbox.json")),
                                 staging: SavedJSON.directory.appendingPathComponent("mailbox", isDirectory: true))
 
-    /// How long a manifest or starter, and a body, may take to arrive, as on Android: a
-    /// fetch holds its store's slot, which the live app's own refresh waits for.
+    /// How long a manifest or starter, and a body, may take to arrive: a fetch holds its
+    /// store's slot, which the live app's own refresh waits for.
     var objectWithin: Duration = .seconds(30)
     var bodyWithin: Duration = .seconds(120)
 
@@ -677,9 +677,9 @@ enum MailboxRefresh {
     /// iPhone is offline, unless the record is too old to apply (`Mailbox.ends`). One that
     /// applies ends the fetch under way for its store and waits for it
     /// (`KeepWarmSession.removing`): left running, that fetch could hold the store past the
-    /// wake, or commit an older copy after it. Nil when no key opens it, or while a page still
-    /// shows the copy, or, for a record that wouldn't apply, while another fetch holds its
-    /// store (`KeepWarmSession.fetch`).
+    /// wake, or commit an older copy after it. Nil when no key opens it, or, for a record that
+    /// wouldn't apply, while a page still shows the copy or another fetch holds its store
+    /// (`KeepWarmSession.fetch`).
     static func revoke(_ record: Data, mailbox: Mailbox = .shared,
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
@@ -690,7 +690,7 @@ enum MailboxRefresh {
             if ends, KeepWarmSession.showing[app.dataStoreID] != nil {
                 close(app)
                 // A copy still opening counts until its open ends, and the fetch below would find it
-                // showing. The wake's limit ends the wait (`wake`).
+                // showing. The wait ends with that open, since none begins meanwhile.
                 await KeepWarmSession.untilClosed(app.dataStoreID)
             }
             // No delete under a page still showing the copy: the fetch refuses one showing.
@@ -711,14 +711,20 @@ enum MailboxRefresh {
     }
 
     /// The relay's wake: a revocation's record first, when it carries one (`revoke`), then
-    /// every app's manifest, all of it ended after `limit`, as `backgroundWork` is. The record
+    /// every app's manifest, the wake ended after `limit` as `backgroundWork` is. The record
     /// can wait on a copy still opening (`KeepWarmSession.untilClosed`), and iOS wakes an app
-    /// that overruns its 30 seconds less often. Says how it went, as iOS asks.
+    /// that overruns its 30 seconds less often. The limit ends the wake's wait for the record,
+    /// never its taking: one still running is frozen with Ovenlight, and ends once Ovenlight
+    /// wakes again or comes to the front. If iOS ends Ovenlight meanwhile, the taking is lost,
+    /// and the next mailbox fetch that reaches the relay takes the record, which the relay keeps
+    /// as the slot's manifest. Says how it went, as iOS asks.
     static func wake(_ record: Data?, within limit: Duration = backgroundLimit,
                      revoke: @escaping @MainActor (Data) async -> Mailbox.Outcome? = { await MailboxRefresh.revoke($0) }) async -> UIBackgroundFetchResult {
+        let taking = record.map { record in Task { await revoke(record) } }
         let (revoked, outcomes) = await ending(after: limit) {
-            let revoked: Mailbox.Outcome? = if let record { await revoke(record) } else { nil }
-            return (revoked, await manifests())
+            let taken = FirstResult<Mailbox.Outcome?>()
+            if let taking { Task { taken.offer(await taking.value) } } else { taken.offer(nil) }
+            return (await withTaskCancellationHandler { await taken.value } onCancel: { taken.offer(nil) }, await manifests())
         }
         if revoked == .removed || revoked == .off
             || outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return .newData }

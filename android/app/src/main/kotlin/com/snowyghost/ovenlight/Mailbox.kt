@@ -637,8 +637,8 @@ class MailboxRefresh(
      * the record is too old to apply ([Mailbox.ends]). One that applies ends the fetch under way
      * for its store and waits for it (KeepWarmSession.removing): left running, that fetch could
      * hold the store past the wake, or commit an older copy after it. Null when no key opens it,
-     * or while a page still shows the copy, or, for a record that wouldn't apply, while another
-     * fetch holds its store (KeepWarmSession.fetch).
+     * or, for a record that wouldn't apply, while a page still shows the copy or another fetch
+     * holds its store (KeepWarmSession.fetch).
      */
     suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
         val apps = apps()
@@ -668,13 +668,14 @@ class MailboxRefresh(
      * Firebase gives it (OvenlightMessagingService). The record is taken in [scope], which
      * nothing cancels: a limit that passes meanwhile, the wake's own or Firebase's, ends only the
      * wake's wait for it, and the taking runs on to its end, since a cut before [Mailbox.revoke]
-     * returns would lose the record this phone holds. Whatever cuts the wake short, [rest] has a
-     * job finish what didn't fit.
+     * returns would lose the record this phone holds. A taking still running when the process
+     * dies is lost, and the next mailbox fetch that reaches the relay takes the record, which the
+     * relay keeps as the slot's manifest. Whatever cuts the wake short, [rest] has a job finish
+     * what didn't fit.
      *
-     * The iPhone's wake ends its wait for a copy still opening at its limit. Here nothing cuts
-     * that wait ([KeepWarmSession.untilClosed]): it has an end (the open's own join, its copy
-     * read, AppPage.CLEARING_WAIT and [KeepWarm.drain]), and [KeepWarmSession.revoking] keeps any
-     * new open out meanwhile.
+     * Nothing cuts the taking's wait for a copy still opening ([KeepWarmSession.untilClosed]): it
+     * has an end (the open's own join, its copy read, AppPage.CLEARING_WAIT and [KeepWarm.drain]),
+     * and [KeepWarmSession.revoking] keeps any new open out meanwhile.
      */
     suspend fun wake(record: ByteArray?, rest: () -> Unit) {
         var done = false
