@@ -192,7 +192,7 @@ class Mailbox(
     /**
      * A `removed` or `off` record a wake carried, the same bytes as its manifest object: checked
      * and taken as a fetched one, with no network. Wiping a copy only deletes files, which needs
-     * no Keystore key, and the ledger, each copy's `made` and its person ([CopyStore.person]) are plain files.
+     * no Keystore key, and the ledger is a plain file.
      */
     suspend fun revoke(record: ByteArray, target: Target, now: Instant = Instant.now()): Outcome {
         val records = ledger.read() ?: return Outcome.Failed
@@ -207,24 +207,21 @@ class Mailbox(
         val manifest = runCatching { sealing.openManifest(target.key, record) }.getOrNull()?.let(MailboxManifest::decode) ?: return false
         if (Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(target.host) || manifest.kind != "removed" && manifest.kind != "off") return false
         val records = ledger.read() ?: return false
-        return untaken(manifest, records[target.slot], target) == null
+        return untaken(manifest, records[target.slot]) == null
     }
 
-    /** What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't taken, or null when it wipes the copy. */
-    private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?, target: Target): Outcome? {
+    /**
+     * What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't
+     * taken, or null when it wipes the copy. Its `seq` alone orders it, whatever the clocks, so a
+     * computer's clock set back can't keep one out, and once taken it spends that `seq`: a copy
+     * that came direct since stays.
+     */
+    private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?): Outcome? {
         val last = record?.seq ?: 0
         if (manifest.seq < last) return Outcome.Refused
         // A `removed` already taken answers again while the app is still shared here, as when
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
-        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` for someone this phone isn't (CopyStore.person), or for anyone while it is no one
-        // yet, means it was moved, so the copy here is another person's: it goes, whatever the
-        // clocks. One for its own person made before the copy, as a move's before that person's
-        // direct one, would wipe a copy that is theirs, and so would such a copy. A copy naming no
-        // one, once this phone is someone, isn't its person's, so it goes too. While the phone is
-        // no one, the made rule decides.
-        if (manifest.kind != "removed" && store.person(target.storeID) == manifest.person && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
         return null
     }
 
@@ -276,7 +273,7 @@ class Mailbox(
         val storeID = target.storeID.toString()
         when (manifest.kind) {
             "removed", "off" -> {
-                untaken(manifest, record, target)?.let { return it }
+                untaken(manifest, record)?.let { return it }
                 deleteCopy(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
                 ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
@@ -292,7 +289,7 @@ class Mailbox(
                 if (copy?.entry(target.start) == null) {
                     // Never shown, and not asked for again until it changes. One without the start page
                     // takes the copy here as an `off` would: the phone holds the newest its slot says, or nothing.
-                    val ends = copy != null && untaken(manifest, record, target) == null
+                    val ends = copy != null && untaken(manifest, record) == null
                     if (ends) deleteCopy(target.storeID)
                     ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
                     return if (ends) Outcome.Off else Outcome.Failed

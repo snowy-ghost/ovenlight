@@ -382,9 +382,9 @@ class MailboxTests {
 
     /**
      * A wake's record opens with the key of the app it's for: `removed` ends a guest's access, as
-     * a fetched one does, `off` takes only the copy, and one sealed to a key this phone doesn't
-     * hold, or an `off` made before the copy here, does nothing. The registry's removal takes the app's key
-     * with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
+     * a fetched one does, `off` takes only the copy, by its `seq` whenever it was made, and one
+     * sealed to a key this phone doesn't hold does nothing. The registry's removal takes the app's
+     * key with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
      */
     @Test
     fun testAWakesRecordFindsItsApp() = runTest {
@@ -407,8 +407,9 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 1)))
         assertEquals("off takes only the copy", emptyList<WebApp>(), ended)
         commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
-        assertEquals(Mailbox.Outcome.Refused, refresh.revoke(record("off", 2, made = "2026-10-23T18:35:00Z")))
-        assertNotNull(store.copy(app.dataStoreID, now))
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 2, made = "2026-10-23T18:35:00Z")))
+        assertNull("an off made before the copy", store.copy(app.dataStoreID, now))
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
         assertEquals(Mailbox.Outcome.Removed, refresh.revoke(record("removed", 3, made = "2026-10-23T18:45:00Z")))
         assertEquals("access ended", listOf(app), ended)
         assertNull(store.copy(app.dataStoreID, now))
@@ -471,8 +472,8 @@ class MailboxTests {
     /**
      * A wake's record is taken while the copy is on screen: its pages close first, as when access
      * ends, rather than the record waiting for a fetch that may never come while the phone is offline.
-     * A late one, older than the copy this phone took since, leaves it open, and so does an `off`
-     * made before a copy brought direct.
+     * A late one, older than the copy this phone took since, leaves it open, and one made before a
+     * copy brought direct closes it, as its `seq` alone orders it.
      */
     @Test
     fun testAWakesRevocationClosesTheOpenCopy() = runTest {
@@ -506,10 +507,8 @@ class MailboxTests {
         ledger.set(MailboxLedger.Record(2, null, app.dataStoreID.toString()), refresh.target(app)!!.slot)
         assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 1, made = "2026-10-23T18:45:00Z")))
         assertEquals("a late wake leaves the copy open", emptyList<String>(), closed)
-        assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:35:00Z")))
-        assertEquals("an off made before the direct copy leaves it open", emptyList<String>(), closed)
-        assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:45:00Z")))
-        assertEquals(listOf("Chores"), closed)
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:35:00Z")))
+        assertEquals("an off made before the direct copy", listOf("Chores"), closed)
         assertNull("the copy is gone", store.copy(app.dataStoreID))
     }
 
@@ -951,31 +950,30 @@ class MailboxTests {
         assertNull(store.copy(storeID, now))
     }
 
-    /** A copy without the start page older than the copy here, by its `seq` or by when it was made as an `off` is judged, changes nothing. */
+    /** A copy without the start page older than the copy here by its `seq` changes nothing. */
     @Test
     fun testAnOlderCopyWithoutTheStartPageChangesNothing() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         serveCopy(made = "2026-10-23T18:00:00Z", seq = 1761244199999, etag = "\"0\"", path = "/other")
         assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
-
-        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
-        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
-        mailbox.refresh(target, unlocked = true, now)
-        assertEquals("made before the copy here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
     /**
      * A copy without the start page for the person this phone is, made before their copy came
-     * direct, deletes nothing, as such an `off` doesn't.
+     * direct, takes it as such an `off` does, by its `seq`. That spends the `seq`, so served
+     * again it takes no copy that came direct since.
      */
     @Test
-    fun testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesNothing() = runTest {
+    fun testACopyWithoutTheStartPageMadeBeforeTheCopyHereDeletesTheCopyHere() = runTest {
         look("guest:p-annie")
         assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
         serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", person = "guest:p-annie", path = "/other")
-        mailbox.refresh(target, unlocked = true, now)
-        assertEquals("an older copy took the one here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("taken twice", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
     /**
@@ -1032,15 +1030,41 @@ class MailboxTests {
     }
 
     /**
-     * An `off` for the person this phone is, made before the copy here, as a move's before the new
-     * person's copy came direct at the look, is refused by fetch and by wake.
+     * An `off` for the person this phone is, made before the copy here, as by a computer whose
+     * clock was set back since, still wipes it, by fetch and by a wake, which says first that it
+     * would: its `seq` alone orders it.
      */
     @Test
-    fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
+    fun testAnOffMadeBeforeTheCopyHereStillWipesIt() = runTest {
         commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
         serve("off")
-        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, now))
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+
+        tearDown()
+        setUp()
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        val record = sealing.seal(MailboxVectors.plain("off"), key)
+        assertTrue("a wake's closes the copy on screen first", mailbox.ends(record, target))
+        assertEquals(Mailbox.Outcome.Off, mailbox.revoke(record, target, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * An `off` already taken, read again or replayed by a wake, leaves a copy that came direct
+     * since: its `seq` is spent.
+     */
+    @Test
+    fun testAnOffTakenAgainLeavesANewerDirectCopy() = runTest {
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals("a fetch's read again", Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        val record = offRecord(MailboxVectors.person)
+        assertFalse("a wake's leaves the copy on screen", mailbox.ends(record, target))
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.revoke(record, target, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
     }
 
@@ -1165,21 +1189,37 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
-    /** A revocation made after a copy from ahead of the phone's clock came is taken, and an `off` made before it came still isn't. */
+    /** A revocation after a copy from ahead of the phone's clock came is taken by its `seq`, made before the copy came or after. */
     @Test
     fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {
         commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
         val later = now.plusSeconds(3600)
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, later))
-        assertEquals(MailboxVectors.bodyPlain, bodyText())
-        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z"), key), target, later))
+        assertEquals(Mailbox.Outcome.Off, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, later))
+        assertNull(store.copy(storeID, later))
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID, at = later)
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z", seq = 1761244320001), key), target, later))
         assertNull(store.copy(storeID, later))
     }
 
     /**
+     * A copy made while its computer's clock ran ahead, staged while the phone was locked and taken
+     * at the unlock, goes with a newer `off` for the phone's own person made before that unlock,
+     * though the copy was made after it: its `seq` alone orders it.
+     */
+    @Test
+    fun testANewerOffWipesACopyFromAheadTakenAtTheUnlock() = runTest {
+        serveCopy(made = "2026-10-24T10:00:00Z", seq = 1761244200001, etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        val unlock = now.plusSeconds(3600)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, unlock))
+        serveOff("2026-10-24T08:30:00Z", 1761244200002, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, unlock))
+        assertNull(store.copy(storeID, unlock))
+    }
+
+    /**
      * Android only: a revocation needs no Keystore key, as a locked phone's copies refuse it from
-     * Android 15: the copy's `made`, the ledger and what was staged are plain files, and wiping
-     * only deletes.
+     * Android 15: the ledger and what was staged are plain files, and wiping only deletes.
      */
     @Test
     fun testARevocationNeedsNoKeystoreKey() = runTest {

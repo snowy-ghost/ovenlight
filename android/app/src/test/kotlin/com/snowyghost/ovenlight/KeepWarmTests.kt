@@ -233,7 +233,7 @@ class KeepWarmTests {
 
     /**
      * An open counts its fetch before it reads the copy, so an expired copy read then never shows,
-     * and stays whole, its `made` and bodies too, known as aged until the last fetch ends.
+     * and stays whole, its bodies too, known as aged until the last fetch ends.
      */
     @Test
     fun testAnExpiredCopyStaysWholeWhileAFetchIsCounted() {
@@ -245,7 +245,6 @@ class KeepWarmTests {
         assertNull(store.stamp(id))
         assertTrue("known as aged", store.hasAged(id))
         assertTrue("half deleted under the fetch", File(store.directory(id), "copy.json").exists())
-        assertNotNull(store.made(id))
         assertTrue("the fetch's bodies went", store.hasBody(sha(recipeBox[0].body), id))
         store.fetching(id, false)
     }
