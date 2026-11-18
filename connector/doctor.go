@@ -1026,22 +1026,36 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 	return []Check{c}
 }
 
-// clockChecks warns while the sleep alert is on and this computer's clock is more than
-// relayAhead behind the relay's, as its last answer gave it. A stamp goes no further than
-// relayAhead past the computer's clock (see stampLocked), so it is then that much older
-// than it should be, on top of the minutes the relay waits before it sends the alert, and
-// the phones show an alert older than alertNews quietly.
+// clockChecks warns while Pilot Light is active and this computer's clock is more than
+// relayAhead off the relay's either way, as its last answer gave it. A Keep Warm copy is
+// made on this computer's clock and a phone keeps it copyMaxAge from then, so behind it
+// leaves that much early, or comes too old to keep, and ahead it can stay that much late.
+// Behind, with the sleep alert on, a stamp also goes no further than relayAhead past the
+// computer's clock (see stampLocked), so it is that much older than it should be, on top
+// of the minutes the relay waits before it sends the alert, and the phones show an alert
+// older than alertNews quietly.
 func clockChecks(v *pilotView) []Check {
-	behind := time.Duration(0)
-	if v != nil {
-		behind = time.Duration(v.RelayAheadSeconds) * time.Second
-	}
-	if v == nil || !v.Active || !v.Alerts || behind <= relayAhead {
+	if v == nil || !v.Active {
 		return nil
 	}
-	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson,
-		Message: fmt.Sprintf("this computer's clock is about %s behind the relay's, so a sleep alert can reach your phones with no sound or banner", humanDuration(behind.Round(24*time.Hour))),
-		Fix:     "Set this computer's date and time to set themselves automatically"}}
+	behind := time.Duration(v.RelayAheadSeconds) * time.Second
+	about := humanDuration(behind.Abs().Round(24 * time.Hour))
+	var msg string
+	switch {
+	case behind >= copyMaxAge:
+		msg = "this computer's clock is about " + about + " behind the relay's, so phones keep no Keep Warm copy that comes through Pilot Light"
+	case behind > relayAhead:
+		msg = "this computer's clock is about " + about + " behind the relay's, so a Keep Warm copy that reaches a phone through Pilot Light leaves it that much early"
+	case -behind > relayAhead:
+		msg = "this computer's clock is about " + about + " ahead of the relay's, so a Keep Warm copy that reaches a phone through Pilot Light can stay on it up to that much past its 30 days"
+	default:
+		return nil
+	}
+	if behind > 0 && v.Alerts {
+		msg += ", and a sleep alert can reach your phones with no sound or banner"
+	}
+	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson, Message: msg,
+		Fix: "Set this computer's date and time to set themselves automatically"}}
 }
 
 // publishAgain is the command that publishes app as the config has it now: its name,

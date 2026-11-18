@@ -75,6 +75,9 @@ const (
 	// alertNews is how long after its stamp the phones sound a sleep alert
 	// (PushPresentation.alertNews on both): the latest the relay can send one that sounds.
 	alertNews = 53 * time.Minute
+	// copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge
+	// on both).
+	copyMaxAge = 30 * 24 * time.Hour
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.

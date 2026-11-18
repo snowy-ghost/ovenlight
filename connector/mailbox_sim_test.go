@@ -3445,9 +3445,6 @@ func (m *sim) quietHour() {
 	}
 }
 
-// copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
-const copyMaxAge = 30 * 24 * time.Hour
-
 // settle has every failure stop, and every phone that reaches the app register again and
 // open it, as at its next start, runs the loop two hours, and checks the relay converged: each phone
 // that reaches the app holds its person's copy as the app answers now, each that lost it
