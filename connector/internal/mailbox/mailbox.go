@@ -28,7 +28,7 @@ import (
 const (
 	KindCopy    = "copy"
 	KindRemoved = "removed" // the person's access ended: the phone wipes the copy and the app
-	KindOff     = "off"     // the phone wipes its copy: anyone else's than the person its whoami names, or theirs made before it
+	KindOff     = "off"     // the phone wipes its copy, ordered by seq alone like removed: its whoami names the person the phone reaches the app as
 	KindStarter = "starter"
 )
 
