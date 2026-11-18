@@ -370,9 +370,9 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
 }
 
-// The connector's wire fixtures, which the wire test decodes, and its mailbox vectors, whose
-// manifests and body the mailbox tests take, so a connector change that breaks Android fails
-// the same push.
+// The connector's wire fixtures, which the wire test decodes, its mailbox vectors, whose
+// manifests and body the mailbox tests take, and its mailbox simulator's traces, which they
+// replay, so a connector change that breaks Android fails the same push.
 tasks.withType<Test>().configureEach {
     val wire = rootProject.layout.projectDirectory.dir("../connector/testdata/wire")
     inputs.dir(wire).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -380,6 +380,9 @@ tasks.withType<Test>().configureEach {
     val mailbox = rootProject.layout.projectDirectory.file("../connector/testdata/mailbox/vectors.json")
     inputs.file(mailbox).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("ovenlight.mailboxVectors", mailbox.asFile.absolutePath)
+    val traces = rootProject.layout.projectDirectory.file("../connector/testdata/mailbox/traces.json")
+    inputs.file(traces).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("ovenlight.mailboxTraces", traces.asFile.absolutePath)
     // Robolectric reaches into FileDescriptor to fake Android's shared memory.
     jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
     // -Povenlight.clockShiftDays=365 runs them a year ahead on java.time's clock (clockshift).

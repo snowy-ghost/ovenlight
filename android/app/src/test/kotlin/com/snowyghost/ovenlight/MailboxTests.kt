@@ -1797,6 +1797,61 @@ class MailboxTests {
         return CopyFetcher.refresh(host, "/", into, relayStub.send, store, at)
     }
 
+    /**
+     * The mailbox simulator's traces (connector/testdata/mailbox/traces.json, which its
+     * TestMailboxSimulatorTraces keeps current, and which says what they cover): each phone's
+     * slot reads, wakes and opens, replayed through the real Mailbox and CopyStore on the trace's
+     * clock, leave after every step what the simulator's model of the phones holds.
+     */
+    @Test
+    fun testReplaysTheSimulatorsTraces() = runTest {
+        fun seconds(at: Instant?) = at?.epochSecond?.toString() ?: "none"
+        fun state(person: String?, made: Instant?, fetched: Instant?, whoami: String?, seq: Long, stored: Boolean) =
+            "copy ${person ?: "none"} made ${seconds(made)} fetched ${seconds(fetched)}, taken for ${whoami ?: "no one"}, seq $seq ${if (stored) "stored" else "unstored"}"
+        val traces = Json.parseToJsonElement(File(System.getProperty("ovenlight.mailboxTraces")!!).readText()).jsonArray.map { it.jsonObject }
+        assertTrue(traces.isNotEmpty())
+        // Every step that differs, as XCTAssertEqual goes on past one.
+        val differ = mutableListOf<String>()
+        for ((n, trace) in traces.withIndex()) {
+            val dir = File(root, "replay-$n")
+            val store = CopyStore(File(dir, "copies"), seal)
+            val ledger = MailboxLedger(File(dir, "mailbox.json"))
+            val mailbox = Mailbox(relay, relayStub.send, store, ledger, File(dir, "staged"), sealing)
+            val key = sealing.newPushKey()
+            val target = Mailbox.Target(trace.string("host")!!, UUID.randomUUID(), trace.string("start")!!, key, sealing.slotName(sealing.publicKey(key)))
+            val manifests = trace.getValue("manifests").jsonArray.map { it.jsonPrimitive.content.toByteArray() }
+            relayStub.answers.clear()
+            (trace["bodies"] as? JsonObject)?.forEach { (chunk, body) ->
+                relayStub.answers["/v1/box/c/$chunk"] = FetchResponse(200, Base64.getDecoder().decode(body.jsonPrimitive.content))
+            }
+            for ((index, step) in trace.getValue("steps").jsonArray.map { it.jsonObject }.withIndex()) {
+                val now = step.date("now")!!
+                val sealed = step.int("manifest")?.let { sealing.seal(manifests[it.toInt()], key) }
+                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                store.copy(target.storeID, now)
+                when (step.string("kind")) {
+                    // onPersonID's see, then KeepWarmSession.dropCopy's rule when it says the person changed.
+                    "opens" -> if (store.see(step.string("person")!!, target.storeID) && store.stamp(target.storeID, now)?.person != store.person(target.storeID)) {
+                        store.remove(target.storeID)
+                    }
+                    "read" -> {
+                        relayStub.answers["/v1/box/m/${target.slot}"] = sealed?.let { FetchResponse(200, it) } ?: FetchResponse(404)
+                        mailbox.refresh(target, unlocked = true, now)
+                    }
+                    else -> mailbox.revoke(sealed!!, target, now)
+                }
+                val stamp = store.stamp(target.storeID, now)
+                val record = ledger.read()?.get(target.slot)
+                val held = step.getValue("held").jsonObject
+                val phone = state(stamp?.person, stamp?.made, stamp?.fetched, store.person(target.storeID), record?.seq ?: 0, record?.store != null)
+                val model = state(held.string("person"), held.date("made"), held.date("fetched"), held.string("whoami"), held.int("seq")!!, held.boolean("stored")!!)
+                if (phone != model) {
+                    differ += "seed ${trace.int("seed")}, phone ${trace.string("phone")}, step $index (${step.string("kind")}: ${step.string("branch")}): model $model, phone $phone"
+                }
+            }
+        }
+        assertEquals("", differ.joinToString("\n"))
+    }
 }
 
 /**

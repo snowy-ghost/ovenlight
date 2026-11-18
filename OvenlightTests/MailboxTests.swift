@@ -2094,6 +2094,81 @@ final class MailboxFetchTests: XCTestCase {
         let stamp = try XCTUnwrap(store.stamp(for: fresh.storeID, now: now))
         XCTAssertGreaterThanOrEqual(now.timeIntervalSince(stamp.fetched), KeepWarm.refreshInterval, "due at once")
     }
+
+    /// The mailbox simulator's traces (connector/testdata/mailbox/traces.json, which its
+    /// TestMailboxSimulatorTraces keeps current, and which says what they cover): each phone's
+    /// slot reads, wakes and opens, replayed through the real Mailbox and CopyStore on the
+    /// trace's clock, leave after every step what the simulator's model of the phones holds.
+    func testReplaysTheSimulatorsTraces() async throws {
+        struct Trace: Decodable {
+            struct Step: Decodable {
+                struct Held: Decodable {
+                    var person: String?
+                    var made: Date?
+                    var fetched: Date?
+                    var whoami: String?
+                    var seq: Int64
+                    var stored: Bool
+                }
+                var now: Date
+                var kind: String
+                var manifest: Int?
+                var person: String?
+                var branch: String
+                var held: Held
+            }
+            var seed: Int64
+            var phone: String
+            var host: String
+            var start: String
+            var manifests: [String]
+            var bodies: [String: Data]?
+            var steps: [Step]
+        }
+        func seconds(_ date: Date?) -> String { date.map { String(Int64(floor($0.timeIntervalSince1970))) } ?? "none" }
+        func state(person: String?, made: Date?, fetched: Date?, whoami: String?, seq: Int64, stored: Bool) -> String {
+            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)), taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("connector/testdata/mailbox/traces.json")
+        let traces = try AdminAPI.decoder.decode([Trace].self, from: Data(contentsOf: file))
+        XCTAssertFalse(traces.isEmpty)
+        for trace in traces {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("replay-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = CopyStore(root: root.appendingPathComponent("copies"))
+            let ledger = MailboxLedger(file: root.appendingPathComponent("mailbox.json"))
+            let mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store, ledger: ledger,
+                                  staging: root.appendingPathComponent("staged"))
+            let key = Curve25519.KeyAgreement.PrivateKey()
+            let target = Mailbox.Target(host: trace.host, storeID: UUID(), start: trace.start, key: key)
+            StubProtocol.answers = Dictionary(uniqueKeysWithValues: (trace.bodies ?? [:]).map { ("/v1/box/c/\($0.key)", (200, [:], $0.value)) })
+            for (index, step) in trace.steps.enumerated() {
+                let sealed = try step.manifest.map { try seal(Data(trace.manifests[$0].utf8), to: key.publicKey) }
+                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                _ = store.copy(for: target.storeID, now: step.now)
+                switch step.kind {
+                case "opens":
+                    // onPersonID's `see`, then KeepWarmSession.dropCopy's rule when it says the person changed.
+                    if store.see(try XCTUnwrap(step.person), for: target.storeID),
+                       store.stamp(for: target.storeID, now: step.now)?.person != store.person(of: target.storeID) {
+                        store.remove(target.storeID)
+                    }
+                case "read":
+                    StubProtocol.answers["/v1/box/m/\(target.slot)"] = sealed.map { (200, [:], $0) } ?? (404, [:], Data())
+                    _ = await mailbox.refresh(target, unlocked: true, now: step.now)
+                default:
+                    _ = await mailbox.revoke(try XCTUnwrap(sealed), for: target, now: step.now)
+                }
+                let stamp = store.stamp(for: target.storeID, now: step.now), record = ledger.read()?[target.slot]
+                let held = step.held
+                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, whoami: store.person(of: target.storeID),
+                                     seq: record?.seq ?? 0, stored: record?.store != nil),
+                               state(person: held.person, made: held.made, fetched: held.fetched, whoami: held.whoami, seq: held.seq, stored: held.stored),
+                               "seed \(trace.seed), phone \(trace.phone), step \(index) (\(step.kind): \(step.branch))")
+            }
+        }
+    }
 }
 
 private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file: StaticString = #filePath, line: UInt = #line) async throws -> T {
