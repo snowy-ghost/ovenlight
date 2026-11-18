@@ -679,40 +679,40 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790631546126,\"made\":\"2026-09-28T21:39:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"53874418c1bb69a23b5a9dec7bc97a3fbe431fd52ce2ba750b0fd051272f8d97\",\"size\":65,\"chunk\":\"fcm8CDFPnjo5hL5UgDuH_A\",\"key\":\"5mn9nK3jIrgpEMEm2J4wTL5UkfnoeRD12bAUGovFMPo=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632446126,\"made\":\"2026-09-28T21:54:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a3ea6cc632d3bdc6799e5ee1300b9799da6fe38eb247a5aa4d8cdf24704c6ca6\",\"size\":65,\"chunk\":\"Cis53LvRpuBYbGrvLtEsdg\",\"key\":\"Kyrbn5+cqlVoPIco+QqPHJrsTWwhcQoNcKUARe6zMgo=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632506126,\"made\":\"2026-09-28T21:55:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"6bf8437451ec15c08d21668aeb6831e837b2f7a99c8aea79d02006f99a5ac97b\",\"size\":65,\"chunk\":\"50yp8i3ZJVdAqTL-pXrSZA\",\"key\":\"I1h493W2nfGJlLqJizv7i2L9JH6HOPFNAtNMDOgAFO0=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633406126,\"made\":\"2026-09-28T22:10:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b5d96a9b630e5baa34c779f8d00bdf481945caaad3b8bab5f89f9f02a907f8a6\",\"size\":65,\"chunk\":\"XyHDyJLpvNmjnkX8YpH4BA\",\"key\":\"PJJEYxWllLLm97GWLn3A3LNCeUqEB9bgXz8F2xW58II=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633646126,\"made\":\"2026-09-28T22:14:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"7cbfc0dacaf3c9a921803ec3dbc25f54ed19ad099f1386608d7f3053ef5b5af1\",\"size\":65,\"chunk\":\"sMbOyIps-ymerPZvxF6K6A\",\"key\":\"MILyI4fKLSKclG6ifWuEKbdphx6JtVPByIcYmnhlJs0=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634546126,\"made\":\"2026-09-28T22:29:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"43be3a3508c3883d9e46bfbafad581740b0693d45208c6dc1cd0611478161dc4\",\"size\":65,\"chunk\":\"Yhngq8ZeSdw8HHmoZ8JrsA\",\"key\":\"K23atoXYXnS9PP9I6Vc8/PVTyoyrBuIJCyngLzVGeCg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634726126,\"made\":\"2026-09-28T22:32:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"ad097484692596f9ef5e2fca45b74a1231ab3e138e80d3c3803930a996041c9d\",\"size\":65,\"chunk\":\"wPiKDuffP-cCRG4-78bA9Q\",\"key\":\"VoEiYog2EQEmeKoqqB5biXacWs1UTzx/57P8kHcocUQ=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635626126,\"made\":\"2026-09-28T22:47:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b511ad139b3778f458810e90cec32286a5f07bfc091511dc877415244a703fbf\",\"size\":65,\"chunk\":\"pYuyApNz2sRhn8YF8agxGw\",\"key\":\"OoC911UzHSf3DnDSMQRmL2EVp0MM8GSYdOCmv+hbGio=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635686126,\"made\":\"2026-09-28T22:48:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:d6824ec138\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"38955d9c61ae1d7eb13995d9b002170de673bc1de712f3669189507af92aa2be\",\"size\":65,\"chunk\":\"-6pMqs_dsv95U9j9ElPpqA\",\"key\":\"h7MD9JVQo1mwvrBc7spf51BxxTjg8SzxaCDO6+WmLUg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635986125,\"made\":\"2026-09-28T22:53:06Z\",\"whoami\":{\"userId\":\"guest:d6824ec138\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790670486126,\"made\":\"2026-09-29T02:09:07Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790747768125,\"made\":\"2026-09-29T05:56:08Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029128,\"made\":\"2026-09-29T09:37:09Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029130,\"made\":\"2026-09-29T14:21:15Z\",\"whoami\":{\"userId\":\"guest:d53f2090fc\"},\"entries\":[]}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790631546126,\"made\":\"2026-09-28T21:39:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"53874418c1bb69a23b5a9dec7bc97a3fbe431fd52ce2ba750b0fd051272f8d97\",\"size\":65,\"chunk\":\"RZ-mBZCHHB0yon_Rd3Eh4Q\",\"key\":\"NQxKuO/PjqaRtHD+mVhcPM6w0RN6juUy4TAHcKE9PQw=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632446126,\"made\":\"2026-09-28T21:54:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a3ea6cc632d3bdc6799e5ee1300b9799da6fe38eb247a5aa4d8cdf24704c6ca6\",\"size\":65,\"chunk\":\"GSB5zA3oZ_uRfCthgxZGSA\",\"key\":\"US6fkbjM65LO+3WsFuDSMpL4Dmcd6fQqinvsY7vRe+I=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790632506126,\"made\":\"2026-09-28T21:55:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"6bf8437451ec15c08d21668aeb6831e837b2f7a99c8aea79d02006f99a5ac97b\",\"size\":65,\"chunk\":\"q2nGJhqA-bqvD457skjwVQ\",\"key\":\"dL2UheY9RWTsC12L/rPF7omHStc7LIB0Z6ErcUqpJEs=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633406126,\"made\":\"2026-09-28T22:10:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b5d96a9b630e5baa34c779f8d00bdf481945caaad3b8bab5f89f9f02a907f8a6\",\"size\":65,\"chunk\":\"fpvhWSJNqZjdjEbOvDKKpw\",\"key\":\"Rp44wLhblJ6RNACv2+o1qD5ua/26Mj29ANH2JjPYNEY=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790633646126,\"made\":\"2026-09-28T22:14:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"7cbfc0dacaf3c9a921803ec3dbc25f54ed19ad099f1386608d7f3053ef5b5af1\",\"size\":65,\"chunk\":\"3S35GBoNyZAPaKg_c5M5tA\",\"key\":\"DqjxrLII9WHJlDR7g+cwQKlpXkRX0vUf8fM3i4KYcFM=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634546126,\"made\":\"2026-09-28T22:29:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"43be3a3508c3883d9e46bfbafad581740b0693d45208c6dc1cd0611478161dc4\",\"size\":65,\"chunk\":\"wpkuApZrFG2LAHbi8tP4Ew\",\"key\":\"f1izfDAMFzFpYqmsJqeN9Oy86fHhVBbhi14Gls8A06E=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634726126,\"made\":\"2026-09-28T22:32:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"ad097484692596f9ef5e2fca45b74a1231ab3e138e80d3c3803930a996041c9d\",\"size\":65,\"chunk\":\"D7QI8hPmyWcm9AcbE821xQ\",\"key\":\"IQiIQwlNJ+DukdSV3HaBdZQTR8kEJDKk9DWCn2PqofU=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635626126,\"made\":\"2026-09-28T22:47:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b511ad139b3778f458810e90cec32286a5f07bfc091511dc877415244a703fbf\",\"size\":65,\"chunk\":\"GMtGUoKgfxlKKM2xqKb4LQ\",\"key\":\"aEKjlMXT6FSsuYEtFzqi3aIJfBgjRyAUTHa8KWjR/Dc=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635686126,\"made\":\"2026-09-28T22:48:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:00b6cf0c9d\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"38955d9c61ae1d7eb13995d9b002170de673bc1de712f3669189507af92aa2be\",\"size\":65,\"chunk\":\"C-hWuTx8bZRBquBITPKyrw\",\"key\":\"6Ud/TfliLx8cOXM3wlcnhcswtz9I4AyDcHop+EQthF4=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635986125,\"made\":\"2026-09-28T22:53:06Z\",\"whoami\":{\"userId\":\"guest:00b6cf0c9d\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790670486126,\"made\":\"2026-09-29T02:09:07Z\",\"whoami\":{\"userId\":\"guest:bdb8898221\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790747768125,\"made\":\"2026-09-29T05:56:08Z\",\"whoami\":{\"userId\":\"guest:bdb8898221\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029127,\"made\":\"2026-09-29T09:37:09Z\",\"whoami\":{\"userId\":\"guest:bdb8898221\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790761029129,\"made\":\"2026-09-29T14:21:15Z\",\"whoami\":{\"userId\":\"guest:bdb8898221\"},\"entries\":[]}"
   ],
   "bodies": {
-   "-6pMqs_dsv95U9j9ElPpqA": "4nM4tX83zmgf6qJtFSbpJL91fYgo5+Ti0mJJyBm/Txe4f+sdO50Gc+feAGQ/6ykOiZpCVLgJBHe2fssigIdu+FvpFo9XhWcXO8nccKQ5ksPhy7MlmXMACgQK6vap",
-   "50yp8i3ZJVdAqTL-pXrSZA": "G79HfadekfA/rp74Cmx/BCBrCEOv5IVp9aELxPmOwTKb4z/2jUHWGFIvQf9vsA7STS09Wfnz9WsGbDy4/HitdvrMwyPIF+EFxRHpTRh+0WH5kg9kIavmmsD+OuMp",
-   "Cis53LvRpuBYbGrvLtEsdg": "AWbCjzi3iC4BMVpDuUsgjUqMYztptCgKn2l0ArG4d01gdcGRyroVrbk9Y1PLnV9PIIuRau3eLG1YHM+6R9ckpnsdDXu7SLv9BdHXM1XxKHtAxD3HKHpxZa34QcL2",
-   "XyHDyJLpvNmjnkX8YpH4BA": "GFvsqjJT+DGgvbfaiki0i611qIJrmgYDQpcmM7XNjk8fVxyD1SU+VrMf04qqBiU0Vznm9JmCkAzE9Yy42VIMFUyVGa+aKom4KjvEDhTCHy4D/JkeaBdgvDfT2bXw",
-   "Yhngq8ZeSdw8HHmoZ8JrsA": "ir7R2p7YZBb6wwoBx2Zba0aJeuFyn/9X/XYEQQufaqLK28O0kT6Srg9DFxeuqZ6uNpa+PJH8IkhDqlenun6rM0aO/5K51gwIJKVlsweeHvwhVH5dvkBTMWrSh0FK",
-   "fcm8CDFPnjo5hL5UgDuH_A": "5P9PnKoIt71hANB+bfvDiahOmHHzY7DcdOozoG9jQxT7Kof8eG0gPyaFMar7cix5phnOS/C1JYfMMdVQuC4B3kUeS4sMkTjBqDg8XWzMZ2Hj3RLHv4JE9jkv1hq9",
-   "pYuyApNz2sRhn8YF8agxGw": "hA/GtKyWc5YiLcgiI8bqZXDTZj1psbzyO0hNnDAoCvOW05TTqOhUZUqqfplifsYA2JTcCOu6pDFiAi0aAuMnJWaJDobL6x4+W7XzRV4xBZ67bhs59HErCyJdCLoy",
-   "sMbOyIps-ymerPZvxF6K6A": "ZJoCARYZm01EakoCz0r3OSEsDMw3HMKF5aT3DUODgDQ1gw4Sp9amcA4qwyyICHkK8cUlSGV0f2WXfI2QTrXqOWkcO6Wuz2GgiU/th2/i221n46cEq9YABusnDzUY",
-   "wPiKDuffP-cCRG4-78bA9Q": "Yki38f20Pw2IytgzLv8EtmALuAg3KCqV+ret5YRF6xe7NIJiYt+uCudtTbWpFlTVmERgJ4VHcfNkG3tqF2GiJU8os1gkj7+Uqd5+aUcnr7Q7F+TN7ywlMwcYTYIE"
+   "3S35GBoNyZAPaKg_c5M5tA": "gYgBbORtdNcUaqTW2Y3mKTRxxGqUIEjjEXCDN4cQSwjvreJO4/DMDQ/1UUo3suANzN1oHTlqBCpnsOnS/5V9N7Uzxu5fgng9PZbtu44fhsbNS06xe28IfJ18R5aJ",
+   "C-hWuTx8bZRBquBITPKyrw": "NHBhhvWp/BvG9mK00nYqJueA/dM35Zji4FG26eV1+fl8phRTT8Qw3elWzoZiyEN+l8XolStSD87uqpwjnpPhy7yr2fqk1vDKvDPXnQD0w2dKIA9Ig+hJhjfJ7Ush",
+   "D7QI8hPmyWcm9AcbE821xQ": "odiaGiFtByV5ltSQu3zbECyey0mchwmuq0GDnwVXZhtsjNRD7PDaL0cEZf4//DC9rcJDpIhma7BR2dKg9n6FX3rwpbr7zcNslmyDQ5QEaiC5jfEzryLHFxDe1qla",
+   "GMtGUoKgfxlKKM2xqKb4LQ": "QGQW9LhJENAfpuDvslMtWp9Vgp4MgkSdHbmu1lwP90r0EDPiixeYndyPlRVv5jCYjtA35CRVvDpHi+O4wdX7kCF0UeuD8lJ+J6oY98fO/IQfGuc0+uRjwADRPS5f",
+   "GSB5zA3oZ_uRfCthgxZGSA": "mVRxzYjCw1Y45nv4OmflxJN3yegb6xUmZqh62OSAsk+H4x3rmIzTv7+LfF8ZsJoIRsFAgRTn/aoEVVh5escd9G7m+JR4PENy0l9+TYYBx2CLLOKXMxkztr8pTaxC",
+   "RZ-mBZCHHB0yon_Rd3Eh4Q": "TCeOF0qpL/hNSs+H9VCtxliv54+ZwqU10JB5JNSpU3CQoPM1L30pFkKfaKUBBtfhgDE5vV4tELDV6WUcbuVseFJ7WyDvq9QWZlBKWLXQrmvLOrak2Gr1FMOzS4Oa",
+   "fpvhWSJNqZjdjEbOvDKKpw": "JP/v3WWQZ5TljEJmCooLx1Z3FdF/m7xYEDuz/qti3wJXo3P5ClYtjHX8XecdQ1kNcj1XaKIzR/3gCjB3g7KpC/I53MOUICWTGqjQgc8JJfs6PUraK+R9x/EvwEUv",
+   "q2nGJhqA-bqvD457skjwVQ": "Lq9uULxZNNTMaqdgJDYhl/Q4t7V2R1vw9gysSDmGs1HrzjdleeDUnBecTZykVmcARBZv0E6KkxBmSlID8pGSdz55LCyHh82MKRYx1vPiWffojei8uXdHmr2iruf/",
+   "wpkuApZrFG2LAHbi8tP4Ew": "WrJSRKGnU5/uekqWA6RtQZQlqbRZKpMFKkyQSbvs2y24GlaJgwxVzATSqzqjb+L7/u5IS9VuodnxVWyBATcQPRwLjcV6pM8nQe/zhKIFCUW5UFjuYe+uLaCPLJaV"
   },
   "steps": [
    {
     "now": "2026-09-28T21:36:06.123456789Z",
     "kind": "opens",
-    "person": "guest:d6824ec138",
+    "person": "guest:00b6cf0c9d",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 0,
      "stored": false
     }
@@ -722,7 +722,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 0,
      "stored": false
     }
@@ -733,10 +733,10 @@
     "manifest": 0,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T21:39:06Z",
      "fetched": "2026-09-28T21:39:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790631546126,
      "stored": true
     }
@@ -747,10 +747,10 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T21:39:06Z",
      "fetched": "2026-09-28T21:39:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790631546126,
      "stored": true
     }
@@ -761,10 +761,10 @@
     "manifest": 1,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T21:54:06Z",
      "fetched": "2026-09-28T21:54:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790632446126,
      "stored": true
     }
@@ -775,10 +775,10 @@
     "manifest": 2,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T21:55:06Z",
      "fetched": "2026-09-28T21:55:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790632506126,
      "stored": true
     }
@@ -789,10 +789,10 @@
     "manifest": 3,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:10:06Z",
      "fetched": "2026-09-28T22:10:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790633406126,
      "stored": true
     }
@@ -803,10 +803,10 @@
     "manifest": 3,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:10:06Z",
      "fetched": "2026-09-28T22:10:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790633406126,
      "stored": true
     }
@@ -817,10 +817,10 @@
     "manifest": 4,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:14:06Z",
      "fetched": "2026-09-28T22:14:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790633646126,
      "stored": true
     }
@@ -831,10 +831,10 @@
     "manifest": 5,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:29:06Z",
      "fetched": "2026-09-28T22:29:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790634546126,
      "stored": true
     }
@@ -845,10 +845,10 @@
     "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:29:06Z",
      "fetched": "2026-09-28T22:29:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790634546126,
      "stored": true
     }
@@ -859,10 +859,10 @@
     "manifest": 6,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:32:06Z",
      "fetched": "2026-09-28T22:32:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790634726126,
      "stored": true
     }
@@ -873,10 +873,10 @@
     "manifest": 7,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:47:06Z",
      "fetched": "2026-09-28T22:47:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635626126,
      "stored": true
     }
@@ -887,10 +887,10 @@
     "manifest": 8,
     "branch": "copy taken",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:48:06Z",
      "fetched": "2026-09-28T22:48:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635686126,
      "stored": true
     }
@@ -901,10 +901,10 @@
     "manifest": 8,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:48:06Z",
      "fetched": "2026-09-28T22:48:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635686126,
      "stored": true
     }
@@ -915,10 +915,10 @@
     "manifest": 8,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:d6824ec138",
+     "person": "guest:00b6cf0c9d",
      "made": "2026-09-28T22:48:06Z",
      "fetched": "2026-09-28T22:48:06Z",
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635686126,
      "stored": true
     }
@@ -929,7 +929,7 @@
     "manifest": 9,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635986125,
      "stored": false
     }
@@ -940,7 +940,7 @@
     "manifest": 9,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635986125,
      "stored": false
     }
@@ -951,7 +951,7 @@
     "manifest": 9,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635986125,
      "stored": false
     }
@@ -962,7 +962,7 @@
     "manifest": 9,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635986125,
      "stored": false
     }
@@ -973,7 +973,7 @@
     "manifest": 9,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790635986125,
      "stored": false
     }
@@ -984,7 +984,7 @@
     "manifest": 10,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790670486126,
      "stored": false
     }
@@ -995,7 +995,7 @@
     "manifest": 10,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790670486126,
      "stored": false
     }
@@ -1006,7 +1006,7 @@
     "manifest": 10,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790670486126,
      "stored": false
     }
@@ -1017,7 +1017,7 @@
     "manifest": 10,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790670486126,
      "stored": false
     }
@@ -1028,7 +1028,7 @@
     "manifest": 11,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790747768125,
      "stored": false
     }
@@ -1039,7 +1039,7 @@
     "manifest": 11,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790747768125,
      "stored": false
     }
@@ -1050,7 +1050,7 @@
     "manifest": 11,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790747768125,
      "stored": false
     }
@@ -1061,7 +1061,7 @@
     "manifest": 11,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
+     "whoami": "guest:00b6cf0c9d",
      "seq": 1790747768125,
      "stored": false
     }
@@ -1072,8 +1072,8 @@
     "manifest": 12,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1083,8 +1083,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1094,8 +1094,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1105,8 +1105,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1116,8 +1116,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1127,8 +1127,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1138,8 +1138,8 @@
     "manifest": 12,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029128,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029127,
      "stored": false
     }
    },
@@ -1149,8 +1149,8 @@
     "manifest": 13,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1160,8 +1160,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1171,8 +1171,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1182,8 +1182,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1193,8 +1193,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1204,8 +1204,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    },
@@ -1215,8 +1215,8 @@
     "manifest": 13,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d6824ec138",
-     "seq": 1790761029130,
+     "whoami": "guest:00b6cf0c9d",
+     "seq": 1790761029129,
      "stored": false
     }
    }
@@ -1232,10 +1232,10 @@
    {
     "now": "2026-09-28T21:59:06.123456789Z",
     "kind": "opens",
-    "person": "guest:c2bf0b216e",
+    "person": "guest:81fdd32872",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:c2bf0b216e",
+     "whoami": "guest:81fdd32872",
      "seq": 0,
      "stored": false
     }
@@ -1245,7 +1245,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:c2bf0b216e",
+     "whoami": "guest:81fdd32872",
      "seq": 0,
      "stored": false
     }
@@ -1255,7 +1255,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:c2bf0b216e",
+     "whoami": "guest:81fdd32872",
      "seq": 0,
      "stored": false
     }
@@ -1263,10 +1263,10 @@
    {
     "now": "2026-09-28T23:00:06.123456789Z",
     "kind": "opens",
-    "person": "guest:bd1215dd6d",
+    "person": "guest:ee007b4346",
     "branch": "opens moves a phone holding none",
     "held": {
-     "whoami": "guest:bd1215dd6d",
+     "whoami": "guest:ee007b4346",
      "seq": 0,
      "stored": false
     }
@@ -1279,21 +1279,23 @@
   "host": "coach.tail1.ts.net",
   "start": "/home",
   "manifests": [
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666124,\"made\":\"2026-09-28T19:11:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G4\",\"userId\":\"guest:818d4164bc\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"86065caacba676ba08b6568b235f7b8411cfbddd6a5d013e6ea404d14989bdb6\",\"size\":64,\"chunk\":\"NnyDdnDoM5lat8R4aBi-kw\",\"key\":\"4xBPte8exh1D957QT5laq4hKRDHnRfkLofyO+dqt974=\"},{\"path\":\"/home\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"86065caacba676ba08b6568b235f7b8411cfbddd6a5d013e6ea404d14989bdb6\",\"size\":64,\"chunk\":\"NnyDdnDoM5lat8R4aBi-kw\",\"key\":\"4xBPte8exh1D957QT5laq4hKRDHnRfkLofyO+dqt974=\"}],\"pad\":\"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
    "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666131,\"made\":\"2026-09-28T19:07:06Z\",\"whoami\":{\"userId\":\"guest:379011e402\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622966123,\"made\":\"2026-09-28T19:16:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:379011e402\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"8ff48fc907ceba6c39e0ab4c16e45fac76cfec16080d8d1d233237c3786d2feb\",\"size\":64,\"chunk\":\"XtOxJI7_39DlnGtHb5jVeg\",\"key\":\"kGyzoDlH8f2Yz/0WJvzR7JTCiNoB6zCymfjP0dW0V8A=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629508125,\"made\":\"2026-09-28T21:05:08Z\",\"whoami\":null,\"entries\":[]}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622966123,\"made\":\"2026-09-28T19:16:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:379011e402\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"8ff48fc907ceba6c39e0ab4c16e45fac76cfec16080d8d1d233237c3786d2feb\",\"size\":64,\"chunk\":\"LXt7h7b8dlN8OJxY-bbeKQ\",\"key\":\"a0UQhoh6FSGBXKc/Vroocew/p/M7IIy8ifTbU26n3AY=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"removed\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629508124,\"made\":\"2026-09-28T21:05:08Z\",\"whoami\":null,\"entries\":[]}"
   ],
   "bodies": {
-   "XtOxJI7_39DlnGtHb5jVeg": "gCKQJLCVhVu0DkRKACx/A39J8BfCDfz4n7QQOQqI7LH1ve4UyXXsA7f25QSKqjdT7CUTdFQhCkoKixOvDlSQKxvYR+0AnkIMF7GWT8c97VIvVu7jvCbgG7iWOO8="
+   "LXt7h7b8dlN8OJxY-bbeKQ": "MVYWGA1GaTlmiMF+xkOg9ulHZkA9gNolvw0dtAAaJwrZ/bOQOHgTApaxo7ZKnBfRfvyjFWfx50tGkCMN/dJ6IFA+O9GM0W70YrA+EN81JLNUP0cxzsZE0KD0S9M=",
+   "NnyDdnDoM5lat8R4aBi-kw": "wgXfthANBjmavtWyDvszObWroNUnwV2A+90rD8IzDSQBjeooJznXuyIoWjyLByRHch/nUW3zW/bSRzKAAItKWIQi0J+v9V+oHdhuAOUPqGX0bvRkCgNJzZ2SxkU="
   },
   "steps": [
    {
     "now": "2026-09-28T19:10:06.123456789Z",
     "kind": "opens",
-    "person": "guest:d943bd5317",
+    "person": "guest:818d4164bc",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 0,
      "stored": false
     }
@@ -1303,7 +1305,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 0,
      "stored": false
     }
@@ -1313,7 +1315,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 0,
      "stored": false
     }
@@ -1321,60 +1323,80 @@
    {
     "now": "2026-09-28T19:12:06.123456789Z",
     "kind": "read",
-    "branch": "empty slot",
+    "manifest": 0,
+    "branch": "copy taken",
     "held": {
-     "whoami": "guest:d943bd5317",
-     "seq": 0,
-     "stored": false
+     "person": "guest:818d4164bc",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:818d4164bc",
+     "seq": 1790622666124,
+     "stored": true
     }
    },
    {
     "now": "2026-09-28T19:12:06.123456789Z",
     "kind": "read",
-    "branch": "empty slot",
+    "manifest": 0,
+    "branch": "copy unchanged",
     "held": {
-     "whoami": "guest:d943bd5317",
-     "seq": 0,
-     "stored": false
+     "person": "guest:818d4164bc",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:818d4164bc",
+     "seq": 1790622666124,
+     "stored": true
     }
    },
    {
     "now": "2026-09-28T19:12:06.123456789Z",
     "kind": "read",
-    "branch": "empty slot",
+    "manifest": 0,
+    "branch": "copy unchanged",
     "held": {
-     "whoami": "guest:d943bd5317",
-     "seq": 0,
-     "stored": false
+     "person": "guest:818d4164bc",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:818d4164bc",
+     "seq": 1790622666124,
+     "stored": true
     }
    },
    {
     "now": "2026-09-28T19:12:06.123456789Z",
     "kind": "read",
-    "branch": "empty slot",
+    "manifest": 0,
+    "branch": "copy unchanged",
     "held": {
-     "whoami": "guest:d943bd5317",
-     "seq": 0,
-     "stored": false
+     "person": "guest:818d4164bc",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:818d4164bc",
+     "seq": 1790622666124,
+     "stored": true
     }
    },
    {
     "now": "2026-09-28T19:12:06.123456789Z",
     "kind": "read",
-    "branch": "empty slot",
+    "manifest": 0,
+    "branch": "copy unchanged",
     "held": {
-     "whoami": "guest:d943bd5317",
-     "seq": 0,
-     "stored": false
+     "person": "guest:818d4164bc",
+     "made": "2026-09-28T19:11:06Z",
+     "fetched": "2026-09-28T19:11:06Z",
+     "whoami": "guest:818d4164bc",
+     "seq": 1790622666124,
+     "stored": true
     }
    },
    {
     "now": "2026-09-28T19:13:06.123456789Z",
     "kind": "wake",
-    "manifest": 0,
+    "manifest": 1,
     "branch": "off wipes",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 1790622666131,
      "stored": false
     }
@@ -1382,10 +1404,10 @@
    {
     "now": "2026-09-28T19:13:06.123456789Z",
     "kind": "read",
-    "manifest": 0,
+    "manifest": 1,
     "branch": "off kept for a seq taken",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 1790622666131,
      "stored": false
     }
@@ -1393,10 +1415,10 @@
    {
     "now": "2026-09-28T19:22:07.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page wipes",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 1790622966123,
      "stored": false
     }
@@ -1404,10 +1426,10 @@
    {
     "now": "2026-09-28T19:22:07.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 1790622966123,
      "stored": false
     }
@@ -1415,10 +1437,10 @@
    {
     "now": "2026-09-28T19:22:07.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
-     "whoami": "guest:d943bd5317",
+     "whoami": "guest:818d4164bc",
      "seq": 1790622966123,
      "stored": false
     }
@@ -1437,7 +1459,7 @@
    {
     "now": "2026-09-28T19:29:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1448,7 +1470,7 @@
    {
     "now": "2026-09-28T19:29:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1459,7 +1481,7 @@
    {
     "now": "2026-09-28T19:29:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1470,7 +1492,7 @@
    {
     "now": "2026-09-28T19:29:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1481,7 +1503,7 @@
    {
     "now": "2026-09-28T19:29:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1492,7 +1514,7 @@
    {
     "now": "2026-09-28T21:10:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1503,7 +1525,7 @@
    {
     "now": "2026-09-28T21:10:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1514,7 +1536,7 @@
    {
     "now": "2026-09-28T21:10:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1525,7 +1547,7 @@
    {
     "now": "2026-09-28T21:10:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1536,7 +1558,7 @@
    {
     "now": "2026-09-28T21:10:08.123456789Z",
     "kind": "read",
-    "manifest": 1,
+    "manifest": 2,
     "branch": "copy without the start page kept for a seq taken",
     "held": {
      "whoami": "guest:379011e402",
@@ -1547,11 +1569,11 @@
    {
     "now": "2026-09-28T21:11:08.123456789Z",
     "kind": "wake",
-    "manifest": 2,
+    "manifest": 3,
     "branch": "removed wipes",
     "held": {
      "whoami": "guest:379011e402",
-     "seq": 1790629508125,
+     "seq": 1790629508124,
      "stored": false
     }
    }
@@ -1563,21 +1585,21 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666124,\"made\":\"2026-09-28T19:11:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:14beebfd90\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a21b9935ab0683b161480baa3cf283b12cb50d03225df5fefc6892d5dd2075b8\",\"size\":64,\"chunk\":\"MvrzRWDHSEkf6yRadapxXQ\",\"key\":\"FISGxtW2tV3jwaheGKVV9TD2YOGEBXRgSNSdpjstkYs=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666125,\"made\":\"2026-09-28T19:08:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:14beebfd90\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3dfa06f7e02335fa340e803120e23c963117c190e6bb058e40c840ff1311efbe\",\"size\":64,\"chunk\":\"3R0t4meMtL1zpsqIA2UY4A\",\"key\":\"4WUGc0YM5gmbAsoNa+YW5add2BVLtzqP/hYpWIBRfo4=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666123,\"made\":\"2026-09-28T19:11:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:16378fec4e\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a21b9935ab0683b161480baa3cf283b12cb50d03225df5fefc6892d5dd2075b8\",\"size\":64,\"chunk\":\"klA2Yt_Tbhbz4kaz3OpMQQ\",\"key\":\"9D6aqGgr/h1NQG/bZE22CEpAATKEp1fntONa57CZ1IM=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622666124,\"made\":\"2026-09-28T19:08:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G5\",\"userId\":\"guest:16378fec4e\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3dfa06f7e02335fa340e803120e23c963117c190e6bb058e40c840ff1311efbe\",\"size\":64,\"chunk\":\"Gh03p-dWnJwTPLJ0htOgZQ\",\"key\":\"CBu9bEKRYzW+pW6zbOkfXqBwP8ni7DKkUcTvyzdDRXs=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
   ],
   "bodies": {
-   "3R0t4meMtL1zpsqIA2UY4A": "hqMt++cghtF7x9P+OzgEA+Heh1J/XRQQToM3R5fVMFXBey7ctAUlRLqBNCrEjwJvz/TKcgN/+5G4qleeaw5eUhiusbYVFBWUtqti+0tf7O4mAA0/dpS8D5b7t+w=",
-   "MvrzRWDHSEkf6yRadapxXQ": "LhFSh2hiC+PeyG7FsJvFRusfeLayCtmmtn1GwfaejYTqPwcpxq6wHhGUb4q6P4JZMxp61J40l+R6dSvV2kTQaL0rMR4unBWS4OO/bHWnmPNEiQO137oeboQ0gkA="
+   "Gh03p-dWnJwTPLJ0htOgZQ": "jGCfKN95auICEhMEA5jwRkc+qQ0t4SwaXrIVWbnuE2WotENCYWpmmw+6eklvhTxuxWg/ez/g18CjRnCuHNGd0V2TntboJ01HOVsG4eoYdNBHxrAO9rP31Vu+VcU=",
+   "klA2Yt_Tbhbz4kaz3OpMQQ": "fl8Hm5EspgXGB9HZU6OdI59NduBcEjhFmFrjY/Bb96qdFotuS7GK5wD9srvqYg1nGD87v0phk4BqPoAQdOWrZaZiSH3TjaQ3SHCsutML1W3+KKc4QebHqbRn49Y="
   },
   "steps": [
    {
     "now": "2026-09-28T19:10:06.123456789Z",
     "kind": "opens",
-    "person": "guest:14beebfd90",
+    "person": "guest:16378fec4e",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:14beebfd90",
+     "whoami": "guest:16378fec4e",
      "seq": 0,
      "stored": false
     }
@@ -1587,7 +1609,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:14beebfd90",
+     "whoami": "guest:16378fec4e",
      "seq": 0,
      "stored": false
     }
@@ -1598,11 +1620,11 @@
     "manifest": 0,
     "branch": "copy taken",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1612,11 +1634,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1626,11 +1648,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1640,11 +1662,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1654,11 +1676,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1668,11 +1690,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1682,11 +1704,11 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666124,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666123,
      "stored": true
     }
    },
@@ -1696,11 +1718,11 @@
     "manifest": 1,
     "branch": "copy no newer than the one held",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1710,11 +1732,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1724,11 +1746,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1738,11 +1760,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1752,11 +1774,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1766,11 +1788,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1780,11 +1802,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1794,11 +1816,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1808,11 +1830,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    },
@@ -1822,11 +1844,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:14beebfd90",
+     "person": "guest:16378fec4e",
      "made": "2026-09-28T19:11:06Z",
      "fetched": "2026-09-28T19:11:06Z",
-     "whoami": "guest:14beebfd90",
-     "seq": 1790622666125,
+     "whoami": "guest:16378fec4e",
+     "seq": 1790622666124,
      "stored": true
     }
    }
@@ -1838,21 +1860,21 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425190,\"made\":\"2026-09-29T00:13:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:428afc65e4\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"622f5cc9eb4d4919bd36c7575bac2f070dddef8772aed2212977957e5b1f28ca\",\"size\":66,\"chunk\":\"DtHC_h6qYT1Oj--nNIZ7NA\",\"key\":\"LdmrcX/25WRmsiFNhn3b9PnP1xNT6npyAGAjI8zK3kY=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425211,\"made\":\"2026-09-29T02:08:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:428afc65e4\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"bab7e8d5402b96bea45be482ddb4e94acd729855ab309b244a155c3684d14682\",\"size\":66,\"chunk\":\"O4bbG4uwQRIP4_EMXPIRog\",\"key\":\"eUQl2A03WpGS63bbgaCOgTC5dUQ5XL0TLNVw2mTEh1Q=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425188,\"made\":\"2026-09-29T00:13:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:90a7aeb399\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"622f5cc9eb4d4919bd36c7575bac2f070dddef8772aed2212977957e5b1f28ca\",\"size\":66,\"chunk\":\"7zkcFbsRJDpnLo0hTo5Mew\",\"key\":\"X2U2g7pJG2utF1a+Fj5gL4BVXSz447u55nKrLigtt8Q=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790883425201,\"made\":\"2026-09-29T01:57:07Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G21\",\"userId\":\"guest:90a7aeb399\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"bab7e8d5402b96bea45be482ddb4e94acd729855ab309b244a155c3684d14682\",\"size\":66,\"chunk\":\"eVxRv7RWqGKFmglnM5LA-Q\",\"key\":\"Ip6kRDD0epnnHnRwTr1ajmSvVWdGWhZDFHFfa55HbWg=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
   ],
   "bodies": {
-   "DtHC_h6qYT1Oj--nNIZ7NA": "yjKBYPtLtwa17E9pdjZGyPuT7NhleGEH9o08xN2SuSvhO6OROdphBSXqgTP4zDJqgPs76rjH0V9EQDcLBEmGYVHHrNElTc3pbVeCp9thwUrzFnlj7EqVrjGprg+q0Q==",
-   "O4bbG4uwQRIP4_EMXPIRog": "pwNdkPp0dmixTqaOjo6e3WQI6yst/c39KdgRRYxRrYB+idjBk5zVcXK6ka84exy05TFx5MxTV4zW3ldJZlVE8xAsp7LaWO0DxJtd2ZoL1qYSv+ty16hKMqmCXXbhRg=="
+   "7zkcFbsRJDpnLo0hTo5Mew": "+YVhX7tTREy0iG9gnJVsUY/6rLHM+bnDP5AVlK9xXRjrbjNt+4qZNJEfxi0OdoFDnJpgofTF/U+svysoUlWGR2g31wI5tyFjNelC+otapyW34dKgKp8rqo8BzdAlqw==",
+   "eVxRv7RWqGKFmglnM5LA-Q": "hdmXaDfSNn2oFTDkU0xJL2dynRDOlLwKmnCE15GO9rgsPUH9A6hXSOY4ar114iwrmmFS4YPolTuhJEmK+0iqAZtF6zmoMkzFmDee5zDkkzZbCnx0Hon5RYrRjLMLHA=="
   },
   "steps": [
    {
     "now": "2026-09-29T00:14:06.123456789Z",
     "kind": "opens",
-    "person": "guest:b415cf38b3",
+    "person": "guest:ac204172ed",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1862,7 +1884,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1872,7 +1894,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1882,7 +1904,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1893,7 +1915,7 @@
     "manifest": 0,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1904,7 +1926,7 @@
     "manifest": 0,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:b415cf38b3",
+     "whoami": "guest:ac204172ed",
      "seq": 0,
      "stored": false
     }
@@ -1912,10 +1934,10 @@
    {
     "now": "2026-09-29T02:02:07.123456789Z",
     "kind": "opens",
-    "person": "guest:428afc65e4",
+    "person": "guest:90a7aeb399",
     "branch": "opens moves a phone holding none",
     "held": {
-     "whoami": "guest:428afc65e4",
+     "whoami": "guest:90a7aeb399",
      "seq": 0,
      "stored": false
     }
@@ -1923,14 +1945,14 @@
    {
     "now": "2026-09-29T02:03:07.123456789Z",
     "kind": "read",
-    "manifest": 0,
+    "manifest": 1,
     "branch": "copy taken",
     "held": {
-     "person": "guest:428afc65e4",
-     "made": "2026-09-29T00:13:07Z",
-     "fetched": "2026-09-29T00:13:07Z",
-     "whoami": "guest:428afc65e4",
-     "seq": 1790883425190,
+     "person": "guest:90a7aeb399",
+     "made": "2026-09-29T01:57:07Z",
+     "fetched": "2026-09-29T01:57:07Z",
+     "whoami": "guest:90a7aeb399",
+     "seq": 1790883425201,
      "stored": true
     }
    },
@@ -1938,13 +1960,13 @@
     "now": "2026-09-29T02:30:07.123456789Z",
     "kind": "read",
     "manifest": 1,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:428afc65e4",
-     "made": "2026-09-29T02:08:07Z",
-     "fetched": "2026-09-29T02:08:07Z",
-     "whoami": "guest:428afc65e4",
-     "seq": 1790883425211,
+     "person": "guest:90a7aeb399",
+     "made": "2026-09-29T01:57:07Z",
+     "fetched": "2026-09-29T01:57:07Z",
+     "whoami": "guest:90a7aeb399",
+     "seq": 1790883425201,
      "stored": true
     }
    },
@@ -1954,11 +1976,11 @@
     "manifest": 1,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:428afc65e4",
-     "made": "2026-09-29T02:08:07Z",
-     "fetched": "2026-09-29T02:08:07Z",
-     "whoami": "guest:428afc65e4",
-     "seq": 1790883425211,
+     "person": "guest:90a7aeb399",
+     "made": "2026-09-29T01:57:07Z",
+     "fetched": "2026-09-29T01:57:07Z",
+     "whoami": "guest:90a7aeb399",
+     "seq": 1790883425201,
      "stored": true
     }
    }
@@ -1970,12 +1992,12 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622965125,\"made\":\"2026-09-28T19:16:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"698cf3c3ef12d08a96b514cbb57745f68fc0c2d5b99cfed514e25cde79d2be32\",\"size\":49,\"chunk\":\"faUttF1Y5LoQbKBzAjmiQg\",\"key\":\"mPu4L6Q/q+Q6fQbHnuuMq71rLoincSFIab45m+dcSZE=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790624765123,\"made\":\"2026-09-28T19:46:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a58cfb46089bc9e20b8f121c646509494e77ea124a20abb78063f6a4f17dd578\",\"size\":64,\"chunk\":\"HRbJkJCrZxU0ycWPtvfHgA\",\"key\":\"vyCBuTUwJ0+Ieaz+xMMqD7jMBynyBXmgyX1Z2IjbJZg=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790622965125,\"made\":\"2026-09-28T19:16:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"698cf3c3ef12d08a96b514cbb57745f68fc0c2d5b99cfed514e25cde79d2be32\",\"size\":49,\"chunk\":\"hBuak1oI2b6zGl9uJZ0j-A\",\"key\":\"gNSycd+SFdYSrFf4c/A2+o13Zgi46ArCJHMBD1oD05w=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790624765123,\"made\":\"2026-09-28T19:46:05Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:d818d410ee\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a58cfb46089bc9e20b8f121c646509494e77ea124a20abb78063f6a4f17dd578\",\"size\":64,\"chunk\":\"kvVCwdb4X_icKPCIfYw8ig\",\"key\":\"r7/Tx32rPnFQUB0hNqijjkSYSlIA9667WDS5+D7CRV4=\"}],\"pad\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
    "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790624825142,\"made\":\"2026-09-28T19:44:06Z\",\"whoami\":{\"userId\":\"guest:d818d410ee\"},\"entries\":[]}"
   ],
   "bodies": {
-   "faUttF1Y5LoQbKBzAjmiQg": "bO/kGsy0qtXQ3uL8OvdLW3PZfKU2wB4TPWy38tHYQz7wXVPG5HGdwqiRfjM+CXoiqsrWf7ty4XeL4tIEpAfMT9dD4lJnSDpYVN/NrX8="
+   "hBuak1oI2b6zGl9uJZ0j-A": "4J8QFI+JIja5qoEeYPgANcHWQT2IyjIEMduvWU3eSb8yXIb/ftayXhYm7tVLItilW/i74oiLM5aI1LCHyQaV52faWgQEUCg0Bq7sMhk="
   },
   "steps": [
    {
@@ -2309,33 +2331,33 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589212,\"made\":\"2026-09-28T23:10:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"12857b83bcadc61e5f786316c3d5d3852a455520c8bdba2e5afe59a7681db4b3\",\"size\":66,\"chunk\":\"0lSEItpAQzfVUJLYDodILQ\",\"key\":\"kZXwoiUFVT5fecg5e9XJUOS7gb8+wDdYtzEYk5D2Kx4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589224,\"made\":\"2026-09-28T23:28:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a5cb32aefd97612fb935c0bf3e8f51af979d6f677071ec6788acb1cc9abeef75\",\"size\":66,\"chunk\":\"YamYEWlbY7axsUQqLqtjgg\",\"key\":\"oX5Jot+Jt3CS7bFxKoCKbH9TbGasBxvESb2T9OdeiF4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589230,\"made\":\"2026-09-28T23:30:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"54f49b2cff55a1c6cc17896a0350cfaebfcbcad4f80b0d9f329b24529d1c80ae\",\"size\":66,\"chunk\":\"mGQUrKEiq0gsGoB-IW6-Wg\",\"key\":\"WnKHZv8eClLqHeQho0X3o0jkzWk2MicGoz06wWmV61E=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589236,\"made\":\"2026-09-28T23:45:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b8908ec0e58ed774feb0c21e1e4b815df7404f51dcfa52573cddfc11ba4c1bc2\",\"size\":66,\"chunk\":\"uX-55Yznasg8ZU1lZyAAsA\",\"key\":\"B2aITZwj1FcfsLqMkCntoBQv7tRmu1UCFanI8BkusGY=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589241,\"made\":\"2026-09-28T23:46:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"1113cca2afd450bb02f09d8b4a161ecbd79fdb3e3172b130c8ac3ce3c113b138\",\"size\":66,\"chunk\":\"WXEuVScBzDiS_3DVJnl-WA\",\"key\":\"VdR/lrbeldqt4OVCjwhklbfYGcWwq4zcCG4wh247Cls=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589266,\"made\":\"2026-09-29T00:22:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"261be7ab7d12c6da8be45f397a4b0a726558658b4404f9bb17e8bcdc24255d0f\",\"size\":66,\"chunk\":\"aKSCmJSCXZiuL00hkGL_SQ\",\"key\":\"ZVrTr7Dxb/K7uVGdeIh1FWXY34iFst8yU3WF43A6Wls=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589291,\"made\":\"2026-09-29T00:07:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"abd0b28dc71f839afdb5ad7c3a6b8324c429ff15bac79475d84f326da033f859\",\"size\":66,\"chunk\":\"K1TNPzLDvcIje9nPmLOQRQ\",\"key\":\"n+OGtzXk/iqswPpvEs0LrhFPJWyJL65+XpL4lQ+JHAo=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589318,\"made\":\"2026-09-29T00:52:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:5e8371a374\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"eab0b84b866c187191397bf812896f5262c38b5d76ed377c2ed68f95ba60fa44\",\"size\":67,\"chunk\":\"Q-4hYbEHwB-E4Kr31_3ZYQ\",\"key\":\"aq8fgy1hdvYPT5/b1vO0dpPrtw6UnCQGff6kNgpMS0g=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589212,\"made\":\"2026-09-28T23:10:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"12857b83bcadc61e5f786316c3d5d3852a455520c8bdba2e5afe59a7681db4b3\",\"size\":66,\"chunk\":\"BvdqN1omskXEP471zcLs-g\",\"key\":\"kzmkP51c/RAq/XH+LMt50OedB0+zEP0c3neBMu9+h7E=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589224,\"made\":\"2026-09-28T23:28:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a5cb32aefd97612fb935c0bf3e8f51af979d6f677071ec6788acb1cc9abeef75\",\"size\":66,\"chunk\":\"RGl4otE4VCuJKvunUJGcZw\",\"key\":\"mpjTFCb6XRzd7MnrokJPo/J87VLsHsugNyiKezUu9nc=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589230,\"made\":\"2026-09-28T23:30:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"54f49b2cff55a1c6cc17896a0350cfaebfcbcad4f80b0d9f329b24529d1c80ae\",\"size\":66,\"chunk\":\"e4n6FsoBiyZs7DlgUvZyzg\",\"key\":\"Y/1zw1JwpZ4W5ztaDRsUxTH//KmWgviyBOcxqRZQQjg=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589236,\"made\":\"2026-09-28T23:45:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"b8908ec0e58ed774feb0c21e1e4b815df7404f51dcfa52573cddfc11ba4c1bc2\",\"size\":66,\"chunk\":\"vbaoQYmUWy37mZPFNJ7dcQ\",\"key\":\"28J9E3j6R5DiVwMXcmUAGxdmVryQORWpLT+Xkvdw/EQ=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589241,\"made\":\"2026-09-28T23:46:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"1113cca2afd450bb02f09d8b4a161ecbd79fdb3e3172b130c8ac3ce3c113b138\",\"size\":66,\"chunk\":\"EsxZxWCqYJ_xdALy06yhAA\",\"key\":\"YFBq3lSeuQJCPvG814Te/Uv6yDJ7luF4odd8WbpQoTc=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589266,\"made\":\"2026-09-29T00:22:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"261be7ab7d12c6da8be45f397a4b0a726558658b4404f9bb17e8bcdc24255d0f\",\"size\":66,\"chunk\":\"WNe3sgCd3rUsn2WXIgZlQw\",\"key\":\"altX+jP8h5SqEIMnVuADfOthLyn8CyP+umIDY86Di0Q=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589291,\"made\":\"2026-09-29T00:07:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"abd0b28dc71f839afdb5ad7c3a6b8324c429ff15bac79475d84f326da033f859\",\"size\":66,\"chunk\":\"7G2r6AP-0CvNqgBFXbFCIA\",\"key\":\"hSTs/Q8TB7pu27zmZiG91h7FPpIfShRpw8aJKTEKny0=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790972589318,\"made\":\"2026-09-29T00:52:28Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:71e70ead67\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"eab0b84b866c187191397bf812896f5262c38b5d76ed377c2ed68f95ba60fa44\",\"size\":67,\"chunk\":\"UL7rsAmMsXjVd_N3zUIPoQ\",\"key\":\"FOGNgqex7RcJkC2U5PH5uCVrrTwDmUiJ4vJ/Q8KlQ3w=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
   ],
   "bodies": {
-   "0lSEItpAQzfVUJLYDodILQ": "bMwMMQClBQb8uLnnB+wYWJ17OVJfAyxLbhlK9LoH5XdzwL3NAeJo1f6SYt6ZxiZCnru8x7Y/18sG8HPHTao8lfEB/3eXteXZHx4WBjJKKufoZ9PxxwFecs2h86ZMHQ==",
-   "K1TNPzLDvcIje9nPmLOQRQ": "beAoj2awMFu8xiyDD5DnoW8a4rswt2R1wrAMGBqUnxUdcq4+HiIoPS8hj3yYQUqwznqBCY7PY8g52lvqLj2AFPXTWbIVdhZe6VmwW65HxKbmz5/OXJykGeaUEmEmuw==",
-   "Q-4hYbEHwB-E4Kr31_3ZYQ": "kerMJda2q62dMkrgS4jRBp+DJv267b+nq+cLCItCAJmOqOLE90cbVMrqwGr+/w3VuxYR7FWK4tfWdVNw7e+4pnBuEcWFAxqU6DZ/Zhfb0Q1Td4O+gIl+Z0fG7aWKqkU=",
-   "WXEuVScBzDiS_3DVJnl-WA": "wtdc8D9g5MOf2d9p3jC7DvnnMudUYfmtxitWx8XeXSVuIZToUpD22sytDQRz5EAOZitQW4THOBdj3p9IXvEMuDtR29LrxP4mkighwYYdS+rezUt0HlP/m7f2ab1KOQ==",
-   "YamYEWlbY7axsUQqLqtjgg": "eZkoKcpX/INlMwVckxQkH0dpkgDiWB2dgDCKjxBreTRiHWifudimb/RaeXGnf6azD1S9CYQE9SJaUTG9/PvB5MaAZ2S3qf+m18uPoq3VUfnqx/Mzd+NtX7M9Q1V3vA==",
-   "aKSCmJSCXZiuL00hkGL_SQ": "qaSZdrehBkbAwqoeqcb68gAtfXjM/qCITjGJPx5TEL03lR1YgVvNeHn0eqBgnm4SEXN6HDl80x6ynPgr8981TwrOCeh9AoT3JY6yLXBEz2sK9Mj69bIjCbbRrhpiTw==",
-   "mGQUrKEiq0gsGoB-IW6-Wg": "6W5YgEHEcKJdFlIL/cp2cs5ZegrzlmHqUk+M4NEO58BTPY/7wKMd8fzFpdi97gFA3bOCDsPH2PO9LCJCKkPctJRYBvi1sAh1ygQOTDfQ+ERPyU4XPDPyKkhXLjZBvA==",
-   "uX-55Yznasg8ZU1lZyAAsA": "cVUCud7lIqHuly9PEUUC9QJcdigSY0MPGhmCqMrD41dGHu9An9/d4JD7qBk8LLpF9vXCGmXkzbqfnhQnCbM+G9GJjHEIT5xOG8KgqChgXhTM4F48SvP2Id4GANPQJQ=="
+   "7G2r6AP-0CvNqgBFXbFCIA": "ddf1fxlUSnkB4BGfwUc6PNIDl0UFTfGAfaZzkw4hF7mMQT/ajuoEd7qCgyDGouQuSQFKY1OzPq+f11twNeOhvxN7cUXx2BNTVhak0Ba7GPIGDt6TO7mvbndsdUzDZw==",
+   "BvdqN1omskXEP471zcLs-g": "5FKZn4IB72eYiHQLnpAKwGIAUOTflbr+UZ4nlEgIvaqlXrjwGtL5XwoRtozheEoGm8mNJzXMoXMUKqfooZj0qCD1nSCOL7ccZ99kMzkufhQDPNv6pxfzqr/46ftzmA==",
+   "EsxZxWCqYJ_xdALy06yhAA": "lYiJy94E1Qufoa1vPYKS0TolfZYjZ1QkRYv3R9DyVyUEMagdEkL3HOL5sF1aEfuNe90dyTGoiT9VoQVcDFx81An4TOS/KJAgUCql/4GHXlOa3XzGvqEn0GU/qKOrnw==",
+   "RGl4otE4VCuJKvunUJGcZw": "YPdYkacbCrmxNLC5DHgV2sJlHv2C0LlqiyT7cJkocBWrQ+3NqsYxk5MJkl+JGuOAuZsj2tqo4mg+KcC6kTORVzq1/LtIlgaS/6zamj4kGa1tBNpbW4DuvsqxeKBYHQ==",
+   "UL7rsAmMsXjVd_N3zUIPoQ": "gPtfTaDD0O1MhMX8HOUFFDo8OW65UelccuJRWRe8yJLpd2Sg9UQTrwQtIIO0GS5PhmxB3VO2KxYcI7hYZXTRbrz8SgXTKYpu+Tb/P1Zp65vK+MZfl6GD4YWuO1PgVM8=",
+   "WNe3sgCd3rUsn2WXIgZlQw": "VgL4DBTsGcncXVfohR7jjV4BeeGpkxhqwec89iJOlC+JlKAuV7guVTYGZe3A6uqVWJxNt2FcTocvx4qGajesvrEJAUiXEHlkOb8spJQQCXlwP187YWiorc+aS32G2A==",
+   "e4n6FsoBiyZs7DlgUvZyzg": "kMKNHwVhTXnZCO1mIORB5i6okuMCbZqLSwGiNDueKQTzkNw3nWCnJ0PHgqU1nqsCFI4mM18tXWvRui9CzGM5LrU3W5P8vfNRx+xbVHVbHKqwWZB/ZYnR3IlwWYR8JA==",
+   "vbaoQYmUWy37mZPFNJ7dcQ": "A5R1OtQ1U1OIk0pXCEmz3RPdhYEtNIztIgmsRhprvlbbQPyEccDT4yY7meou8n/PdjswXqR4tTJm6yax9vdlu+vWmaBm1LF/hQOjNEfVYwFLVpDTq2Qxk2QuYINhlw=="
   },
   "steps": [
    {
     "now": "2026-09-28T23:09:28.123456789Z",
     "kind": "opens",
-    "person": "guest:5e8371a374",
+    "person": "guest:71e70ead67",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 0,
      "stored": false
     }
@@ -2346,10 +2368,10 @@
     "manifest": 0,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:10:28Z",
      "fetched": "2026-09-28T23:10:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589212,
      "stored": true
     }
@@ -2360,10 +2382,10 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:10:28Z",
      "fetched": "2026-09-28T23:10:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589212,
      "stored": true
     }
@@ -2374,10 +2396,10 @@
     "manifest": 1,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:28:28Z",
      "fetched": "2026-09-28T23:28:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589224,
      "stored": true
     }
@@ -2388,10 +2410,10 @@
     "manifest": 2,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:30:28Z",
      "fetched": "2026-09-28T23:30:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589230,
      "stored": true
     }
@@ -2402,10 +2424,10 @@
     "manifest": 3,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:45:28Z",
      "fetched": "2026-09-28T23:45:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589236,
      "stored": true
     }
@@ -2416,10 +2438,10 @@
     "manifest": 4,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:46:28Z",
      "fetched": "2026-09-28T23:46:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589241,
      "stored": true
     }
@@ -2430,10 +2452,10 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:46:28Z",
      "fetched": "2026-09-28T23:46:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589241,
      "stored": true
     }
@@ -2444,10 +2466,10 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:46:28Z",
      "fetched": "2026-09-28T23:46:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589241,
      "stored": true
     }
@@ -2458,10 +2480,10 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-28T23:46:28Z",
      "fetched": "2026-09-28T23:46:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589241,
      "stored": true
     }
@@ -2472,10 +2494,10 @@
     "manifest": 5,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589266,
      "stored": true
     }
@@ -2486,10 +2508,10 @@
     "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589266,
      "stored": true
     }
@@ -2500,10 +2522,10 @@
     "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589266,
      "stored": true
     }
@@ -2514,10 +2536,10 @@
     "manifest": 6,
     "branch": "copy no newer than the one held",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589291,
      "stored": true
     }
@@ -2528,10 +2550,10 @@
     "manifest": 6,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589291,
      "stored": true
     }
@@ -2542,10 +2564,10 @@
     "manifest": 6,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:22:28Z",
      "fetched": "2026-09-29T00:22:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589291,
      "stored": true
     }
@@ -2556,10 +2578,10 @@
     "manifest": 7,
     "branch": "copy taken",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2570,10 +2592,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2584,10 +2606,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2598,10 +2620,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2612,10 +2634,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2626,10 +2648,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2640,10 +2662,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2654,10 +2676,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2668,10 +2690,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2682,10 +2704,10 @@
     "manifest": 7,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:5e8371a374",
+     "person": "guest:71e70ead67",
      "made": "2026-09-29T00:52:28Z",
      "fetched": "2026-09-29T00:52:28Z",
-     "whoami": "guest:5e8371a374",
+     "whoami": "guest:71e70ead67",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2693,10 +2715,10 @@
    {
     "now": "2026-09-29T03:40:37.123456789Z",
     "kind": "opens",
-    "person": "guest:0f9047e5fe",
+    "person": "guest:486d399345",
     "branch": "opens drops the copy",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2707,7 +2729,7 @@
     "manifest": 7,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2718,7 +2740,7 @@
     "manifest": 7,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2729,7 +2751,7 @@
     "manifest": 7,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2740,7 +2762,7 @@
     "manifest": 7,
     "branch": "another person's copy",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2750,7 +2772,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2760,7 +2782,7 @@
     "kind": "read",
     "branch": "empty slot",
     "held": {
-     "whoami": "guest:0f9047e5fe",
+     "whoami": "guest:486d399345",
      "seq": 1790972589318,
      "stored": true
     }
@@ -2962,36 +2984,36 @@
   "host": "coach.tail1.ts.net",
   "start": "/",
   "manifests": [
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790625306123,\"made\":\"2026-09-28T19:55:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"08ac07aa09a775d5feac1f190d7a51a782f2d2dbc80de8448bc3fedc7c2471ab\",\"size\":65,\"chunk\":\"NsXSRrmw3wcViEmtHNIa8w\",\"key\":\"dgNXDi1R2c2ZIpBMzsMqVXFSwlxn49a1tzOTH7SVq80=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790627028126,\"made\":\"2026-09-28T20:23:48Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3a97dfd51af3b55286dfcede2276da1236278c31db4a6fc5598a08846dc47a46\",\"size\":65,\"chunk\":\"j039oNFLB-fJ9e1NdAQCQQ\",\"key\":\"QYYstBlBHY1g6VVnFhKKBcjGCGPL2q9R7R7b1wvgE6Y=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629716124,\"made\":\"2026-09-28T21:08:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"f031f116756760bf16ad29e4cb5afd1c05bf8f38420ba6e20aabe3149a7db4cd\",\"size\":66,\"chunk\":\"fm9QK7TyVwQi9fRBrGJmQQ\",\"key\":\"ahCzPHdD4EPxB87KNJGf2L4gC8V9e4HEeH8izadrTec=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629716134,\"made\":\"2026-09-28T21:07:36Z\",\"whoami\":{\"userId\":\"guest:e7121f2b85\"},\"entries\":[]}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790635176123,\"made\":\"2026-09-28T22:39:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"8942f53bba4e99faa8e05b945a6b24e7943f107065eeed98f74df53570741a05\",\"size\":66,\"chunk\":\"AprSf_zRQEJSDJ0qSTzCEA\",\"key\":\"tc6lY2B6uoTSD7VAoTx2lZHoFY/mFDxacmWBi/Q3Wdg=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790659476125,\"made\":\"2026-09-29T05:24:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"38beb6f20b7e36edf47c8c33667153a10767fec051eca9240382d08cac2624f3\",\"size\":66,\"chunk\":\"SpiM0nDVUfditzlw63bUxQ\",\"key\":\"5Qs4jj2MclZASy79/TR7iTmObQBrvvqIoyO+GeJvA7o=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790663976125,\"made\":\"2026-09-29T06:39:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"a17d2ea7f68c52bbc19d957f0e6cec45a217db256cceeb25d9f33d76739ccc0b\",\"size\":66,\"chunk\":\"_HFqo3MdRK_uWslEgZ3_WQ\",\"key\":\"Kxa6hj5FU6gmzZaIit+Plyw8SOWN6uTvnHE3J18hCGk=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096154,\"made\":\"2026-09-29T01:24:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"e159a026ae73276954bec12818c8b801a3c5017636b7a8f141a623919c2f4779\",\"size\":66,\"chunk\":\"pLd-KvmcJwNglDDeP4rbnw\",\"key\":\"599fudLdaCJjVnh7DTrY2RdbbFxCJr6u3qsKR3IgmSk=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096191,\"made\":\"2026-09-29T02:09:16Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"1d90113a7a3669d270bbfadfcb8b6734d098ac35ce6ab659ba1c9a22e1f822bb\",\"size\":67,\"chunk\":\"0vdszXc4zPFazLiOi0LdaA\",\"key\":\"VWNEOIr9JjCJdNS4T2ygxi+ZKlkcS6NRoK0knJ4d7Ps=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096228,\"made\":\"2026-09-29T02:54:16Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:e7121f2b85\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"86d0433e1fade7ccc1b43b8d4e5eea4cb838f8f0940d4f3503be389a265cbb34\",\"size\":67,\"chunk\":\"skHXIcmenG1KpI35zGtsdA\",\"key\":\"ACr4PSBOl5ahYLPAAAN5m6tisyxDwp9hVMwArhJ+pew=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790625306123,\"made\":\"2026-09-28T19:55:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"08ac07aa09a775d5feac1f190d7a51a782f2d2dbc80de8448bc3fedc7c2471ab\",\"size\":65,\"chunk\":\"_oXzdmT51tABpPVIdvIvzQ\",\"key\":\"Dmw48A9iaJHJNlugYVIfX29zdIhH7h7lMA2YY+z9i5Q=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790627028126,\"made\":\"2026-09-28T20:23:48Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3a97dfd51af3b55286dfcede2276da1236278c31db4a6fc5598a08846dc47a46\",\"size\":65,\"chunk\":\"nS-x_jNwro78hUwleIeRqQ\",\"key\":\"eAVRERVxTiQ3lE3XzqexQi+eSF3/Xr+XQ6U2nR2FO94=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629716123,\"made\":\"2026-09-28T21:08:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"f031f116756760bf16ad29e4cb5afd1c05bf8f38420ba6e20aabe3149a7db4cd\",\"size\":66,\"chunk\":\"uZqrOoFfdncwd6K2E1OzCw\",\"key\":\"VZ2Xu8v/+HkwZqxxXbD2SDOEtaTRM8acmIPG16sVyEI=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790629716135,\"made\":\"2026-09-28T21:07:36Z\",\"whoami\":{\"userId\":\"guest:0f6a0bb7c0\"},\"entries\":[]}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790634276123,\"made\":\"2026-09-28T22:24:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"df3ec1b77472f0b0032f17c79cdaa02929e4590c1b96ec40fbcd4381c789461e\",\"size\":66,\"chunk\":\"aw1X7pjN0-FewmQ12sbzrg\",\"key\":\"Y77dl0yQxFYrOtFUwBA84mRKpfrKlt2VUa2hasyVOPE=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790658576125,\"made\":\"2026-09-29T05:09:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"5a14d605fe19c0b71459e1f2ef3812143de303393885fab2ddf02b604d95369f\",\"size\":66,\"chunk\":\"4T2J110SNP10TafSgxIoDw\",\"key\":\"Yk8h2tmY69HXdjzOHVHvviaYzVzg/ThYOuhRB1ZV5a4=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790663076125,\"made\":\"2026-09-29T06:24:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"e3ad876ea1e260d974054c62791466a85a44c63a6c79971e95a381ed084e1277\",\"size\":66,\"chunk\":\"ItlzyDLAiZm6AyAHTa5nLA\",\"key\":\"FLaqHMvEfk13/xdUWsbFsOL9dYcGdaqInT+CJxZDgKA=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096141,\"made\":\"2026-09-29T01:09:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3e7e3ca8a6bcc02af68bb6ef9082a8fc34bd4ec6b94a69be61b6822b880474a1\",\"size\":66,\"chunk\":\"U3kyEA93rHvMllXB-LojZA\",\"key\":\"7B0nCm64SNWE/ih1D1Fu0RqafG48h9InihjotBShapc=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096178,\"made\":\"2026-09-29T01:54:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"f4272a769b8f1debcdcef8625a7757db09dd6edf5dc38d9bd133463685e7d3d4\",\"size\":67,\"chunk\":\"sbGHZM-EVYbDmIIV1tD9bQ\",\"key\":\"unxB49bhEJFk6V9RiuwQ6fNcWw4hYGX+6hye29Pc1rU=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+   "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach.tail1.ts.net\",\"seq\":1790664096215,\"made\":\"2026-09-29T02:39:36Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G10\",\"userId\":\"guest:0f6a0bb7c0\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"6d6b9d0ac1e04311ea79e8d133c2f3a891150f35df085244fd7c71efe0466b02\",\"size\":67,\"chunk\":\"vvOjDitbLVR6Of9CalP7bQ\",\"key\":\"jTSYsJTsD6HS9Un5Qax/74qCMNxRutWbVbMX++uVC0o=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"
   ],
   "bodies": {
-   "0vdszXc4zPFazLiOi0LdaA": "7GL445bDx3FfD1wSWq43Ik4QWZnGjVKUItTgLIXfb2jxpSj1CeCxX5fADrmo7bRayNvTkCzZD2Zp+pJgnTgn7WVaJPXNiuZLfH6YVQN5dzFhsLO9aZZ74k97os+DuS4=",
-   "AprSf_zRQEJSDJ0qSTzCEA": "mFQCt49SBSJwcR6c3BjZBNkvq3Fr8kVxLI1G9lNOSB66xEvaP7gsrReAIGXUGwHvJluxUz3UI8iDAEcri0t758bU9ZhuWN3ckNOURJYHsfBxmNYoqzlDQQqJq0Ry5A==",
-   "NsXSRrmw3wcViEmtHNIa8w": "Ons593NjUa54hZ+OFIMhxT1UD1YcFOlv54yCAetDHOyiXTsDCf1oS+Hm5TX0Ns5P/FwrLv3ZmkzOlSmHPCtNYNnKIDzEdjyR81wk1GBS3oJlDcXBpfWCXbtIkKec",
-   "SpiM0nDVUfditzlw63bUxQ": "hjE7llfIDozH8IIEfQJ1aaOmODL69GxO/fdT/OQTG+gKvc8MDQW2E//n2Hf2AmS1cd8wyGaAkCVfAat9tpW+VynUNYCHd4LvvnAoIkTT/ONHbIFG9em3zEVC3y9LxQ==",
-   "_HFqo3MdRK_uWslEgZ3_WQ": "EmpxIum+otbNfO+iieAS53qZxnby1JWmSaWuQP2+6Dje1yyqeWDo19Du9CBs+Y+YEXu2FaRRpO/tKFHQ4fcSRp6M45FK9f0MlvvlIQt0dYkvnYSTm0OWN9C2ovSqZQ==",
-   "fm9QK7TyVwQi9fRBrGJmQQ": "DmrYyiPiZpaTYawrfSkKZSVd3Y2h0KfcIGMoS77h5WII4PIlfQvO/DJArEWQAcKL/8ySXIdPAJ3OcM2RxUqHTecXbt+tkOdgdEDTt10soagBq18HsIwKNtu5s5/V4A==",
-   "j039oNFLB-fJ9e1NdAQCQQ": "7CNbc/Sdvgb0uLWkUIAGR6v1aOYuROgsX+RpfMgcPvl03cM/8VifTVSwKQZ8MfVQPE5g+a2n/lN/7vqcmKrg/FOkcaohUVW6d+rm69m5/nMARqTFEhrjh11D8szJ",
-   "pLd-KvmcJwNglDDeP4rbnw": "BquLyPwxBUsbTQ+SKw+zfBiS+MBJwOjvcZdnOGXYpJZjuEn4guam9z3JA0BglUUQoqjgcYbbTlJEKX3SCi5Swpepa9F3rWHUhymcWlVe1GeOPh00awuE+f0QNdj1Hg==",
-   "skHXIcmenG1KpI35zGtsdA": "cDZ3mPhmeLzQ0Hdzj42AykIpy9v4MMHg9/rr1T/d2QA+uROnh/6I1IzbpsizcrTscK56NsV0x/rvvqQ1zh48RwN8FEYWB4GOV9GGwsUrguqxNpOl1zxV9fTp2gvxFwc="
+   "4T2J110SNP10TafSgxIoDw": "k9Lx2ar/Qml3UDY+KyKaQv4IwEDuiAq5Wac+mXi5EIhZRYlZ/KHVDR2qgev0LKWYkKWn/8wL+EEk7zTsfAksUHruQMou++Liuu8amahMOrAGj6lcdfHAEA3aGcHUGw==",
+   "ItlzyDLAiZm6AyAHTa5nLA": "kt6KXOOlJvc+P6OYz5Y7SKwE3Qn15QILsj+V8x9a3KYeTa/EokD9rncjnyzlWdcp2G0X77s3j8oz+RhXUkUdAqAqQhZcKFKBLDH+FE/j2AQ2PirxanLz/jRNZ4M6jg==",
+   "U3kyEA93rHvMllXB-LojZA": "a2ZkMN0HNHAHM7c75Gy8fU10pVBEz6cR57tZMHfiK7BdK3cI4ecLZkHYfHwlMSqJstcmtvZMm80RVZECl+QiHz/CS+q+cp3UXp4kHBYCXiB6fBaiOvTSOdXpBHCbNw==",
+   "_oXzdmT51tABpPVIdvIvzQ": "7fP4M/3Bb59cPjMwqCFamrzrxvY6GqNoEDXEw+rDrTI6xfwoEROiF4bEC4ozoVlByYcZRkxeakOVuS+s5Ug5K0T2X20tL9sIRl7AAmfSzGy7rYp3vhznRijArC84",
+   "aw1X7pjN0-FewmQ12sbzrg": "V4gmvfpACueQrRFzjmMSHiQEmPAz3AdAY0O2vDIz9BhmXoZLLaT1C+c3QPSGKZCgAPPiigIIwsHnWqAErSkNKv+THyJZgMT/pKgnqh1QZkPefPhDwLDKAPpYvulYIA==",
+   "nS-x_jNwro78hUwleIeRqQ": "n0dmdlXHFs5XXSnFmbIJXdEKTnX94A4du8jOSmmwFz1jwrSE8Qb2sJJfITFkPiYCPlTbHvEo3CYfT1wIIthBybutEnHBCDmtr2+yuzXPAv2Obveyed1lzWCt7dqs",
+   "sbGHZM-EVYbDmIIV1tD9bQ": "SZ2ASPUO9BM5+1b2QyrjsGMEuhSeehR7DQps0WXMy1fBUAWE3/rIMdtmnDBTyMBDzxQ8eunBVxLq0Njm2ZJC9wgicr7ckeHVCTI96tSZHppY1M7sLTPg/PcqBr7CnZw=",
+   "uZqrOoFfdncwd6K2E1OzCw": "/P6o86YmJhIisHI0hbnHEjJSCVGlYTMRKCigFiDu0/BrYIXyEKPSUIkPj0TP0kssk1UVSCRN1YpggfU/batrywBVsTx5f80M5SMm2HpGW6cvlWXm5F+fOrvwuw2Xmg==",
+   "vvOjDitbLVR6Of9CalP7bQ": "vc057dgghQPNa1BT7WZTlJZcxYVanC5Lz2seTpGPqhYd65prFybJcmCwAzILhrcJRoknzsLQtGkYf3XX6V68jEI0YnaOr21lAIDRjpdqm6OSOBlHC5/YrL0KUe3Yzok="
   },
   "steps": [
    {
     "now": "2026-09-28T19:54:06.123456789Z",
     "kind": "opens",
-    "person": "guest:e7121f2b85",
+    "person": "guest:0f6a0bb7c0",
     "branch": "opens names the person",
     "held": {
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 0,
      "stored": false
     }
@@ -3002,10 +3024,10 @@
     "manifest": 0,
     "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T19:55:06Z",
      "fetched": "2026-09-28T19:55:06Z",
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 1790625306123,
      "stored": true
     }
@@ -3016,10 +3038,10 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T19:55:06Z",
      "fetched": "2026-09-28T19:55:06Z",
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 1790625306123,
      "stored": true
     }
@@ -3030,10 +3052,10 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T19:55:06Z",
      "fetched": "2026-09-28T19:55:06Z",
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 1790625306123,
      "stored": true
     }
@@ -3044,10 +3066,10 @@
     "manifest": 0,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T19:55:06Z",
      "fetched": "2026-09-28T19:55:06Z",
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 1790625306123,
      "stored": true
     }
@@ -3058,10 +3080,10 @@
     "manifest": 1,
     "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T20:23:48Z",
      "fetched": "2026-09-28T20:23:48Z",
-     "whoami": "guest:e7121f2b85",
+     "whoami": "guest:0f6a0bb7c0",
      "seq": 1790627028126,
      "stored": true
     }
@@ -3072,11 +3094,11 @@
     "manifest": 2,
     "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3086,11 +3108,11 @@
     "manifest": 2,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3100,11 +3122,11 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3114,11 +3136,11 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3128,11 +3150,11 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3142,11 +3164,11 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3156,11 +3178,11 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
@@ -3170,25 +3192,25 @@
     "manifest": 3,
     "branch": "off kept by the made rule",
     "held": {
-     "person": "guest:e7121f2b85",
+     "person": "guest:0f6a0bb7c0",
      "made": "2026-09-28T21:08:36Z",
      "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790629716123,
      "stored": true
     }
    },
    {
     "now": "2026-09-28T22:39:36.123456789Z",
     "kind": "read",
-    "manifest": 3,
-    "branch": "off kept by the made rule",
+    "manifest": 4,
+    "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T21:08:36Z",
-     "fetched": "2026-09-28T21:08:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790629716124,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-28T22:24:36Z",
+     "fetched": "2026-09-28T22:24:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790634276123,
      "stored": true
     }
    },
@@ -3196,13 +3218,13 @@
     "now": "2026-09-28T22:53:36.123456789Z",
     "kind": "read",
     "manifest": 4,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-28T22:24:36Z",
+     "fetched": "2026-09-28T22:24:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790634276123,
      "stored": true
     }
    },
@@ -3212,11 +3234,11 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-28T22:24:36Z",
+     "fetched": "2026-09-28T22:24:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790634276123,
      "stored": true
     }
    },
@@ -3226,11 +3248,11 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-28T22:24:36Z",
+     "fetched": "2026-09-28T22:24:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790634276123,
      "stored": true
     }
    },
@@ -3240,53 +3262,53 @@
     "manifest": 4,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-28T22:24:36Z",
+     "fetched": "2026-09-28T22:24:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790634276123,
      "stored": true
     }
    },
    {
     "now": "2026-09-28T23:23:36.123456789Z",
     "kind": "read",
-    "manifest": 4,
-    "branch": "copy unchanged",
+    "manifest": 5,
+    "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
    {
     "now": "2026-09-28T23:24:36.123456789Z",
     "kind": "read",
-    "manifest": 4,
+    "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
    {
     "now": "2026-09-28T23:25:36.123456789Z",
     "kind": "read",
-    "manifest": 4,
+    "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-28T22:39:36Z",
-     "fetched": "2026-09-28T22:39:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790635176123,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
@@ -3294,13 +3316,13 @@
     "now": "2026-09-28T23:39:36.123456789Z",
     "kind": "read",
     "manifest": 5,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T05:24:36Z",
-     "fetched": "2026-09-28T23:39:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790659476125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
@@ -3310,11 +3332,11 @@
     "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T05:24:36Z",
-     "fetched": "2026-09-28T23:39:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790659476125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
@@ -3324,39 +3346,39 @@
     "manifest": 5,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T05:24:36Z",
-     "fetched": "2026-09-28T23:39:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790659476125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T05:09:36Z",
+     "fetched": "2026-09-28T23:23:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790658576125,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T00:38:36.123456789Z",
     "kind": "read",
-    "manifest": 5,
-    "branch": "copy unchanged",
+    "manifest": 6,
+    "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T05:24:36Z",
-     "fetched": "2026-09-28T23:39:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790659476125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T06:24:36Z",
+     "fetched": "2026-09-29T00:38:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790663076125,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T00:39:36.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 6,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T05:24:36Z",
-     "fetched": "2026-09-28T23:39:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790659476125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T06:24:36Z",
+     "fetched": "2026-09-29T00:38:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790663076125,
      "stored": true
     }
    },
@@ -3364,13 +3386,13 @@
     "now": "2026-09-29T00:53:36.123456789Z",
     "kind": "read",
     "manifest": 6,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T06:39:36Z",
-     "fetched": "2026-09-29T00:53:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790663976125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T06:24:36Z",
+     "fetched": "2026-09-29T00:38:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790663076125,
      "stored": true
     }
    },
@@ -3380,11 +3402,11 @@
     "manifest": 6,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T06:39:36Z",
-     "fetched": "2026-09-29T00:53:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790663976125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T06:24:36Z",
+     "fetched": "2026-09-29T00:38:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790663076125,
      "stored": true
     }
    },
@@ -3394,67 +3416,67 @@
     "manifest": 6,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T06:39:36Z",
-     "fetched": "2026-09-29T00:53:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790663976125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T06:24:36Z",
+     "fetched": "2026-09-29T00:38:36.123456789Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790663076125,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T01:27:36.123456789Z",
     "kind": "read",
-    "manifest": 6,
-    "branch": "copy unchanged",
+    "manifest": 7,
+    "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T06:39:36Z",
-     "fetched": "2026-09-29T00:53:36.123456789Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790663976125,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T01:09:36Z",
+     "fetched": "2026-09-29T01:09:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096141,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:10:16.123456789Z",
     "kind": "read",
-    "manifest": 7,
+    "manifest": 8,
     "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T01:24:36Z",
-     "fetched": "2026-09-29T01:24:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096154,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T01:54:36Z",
+     "fetched": "2026-09-29T01:54:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096178,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:11:16.123456789Z",
     "kind": "read",
-    "manifest": 7,
+    "manifest": 8,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T01:24:36Z",
-     "fetched": "2026-09-29T01:24:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096154,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T01:54:36Z",
+     "fetched": "2026-09-29T01:54:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096178,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:14:16.123456789Z",
     "kind": "read",
-    "manifest": 7,
+    "manifest": 8,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T01:24:36Z",
-     "fetched": "2026-09-29T01:24:36Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096154,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T01:54:36Z",
+     "fetched": "2026-09-29T01:54:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096178,
      "stored": true
     }
    },
@@ -3462,55 +3484,55 @@
     "now": "2026-09-29T02:24:56.123456789Z",
     "kind": "read",
     "manifest": 8,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:09:16Z",
-     "fetched": "2026-09-29T02:09:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096191,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T01:54:36Z",
+     "fetched": "2026-09-29T01:54:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096178,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:55:16.123456789Z",
     "kind": "read",
-    "manifest": 8,
-    "branch": "copy unchanged",
+    "manifest": 9,
+    "branch": "copy taken",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:09:16Z",
-     "fetched": "2026-09-29T02:09:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096191,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:56:16.123456789Z",
     "kind": "read",
-    "manifest": 8,
+    "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:09:16Z",
-     "fetched": "2026-09-29T02:09:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096191,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
    {
     "now": "2026-09-29T02:59:16.123456789Z",
     "kind": "read",
-    "manifest": 8,
+    "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:09:16Z",
-     "fetched": "2026-09-29T02:09:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096191,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3518,13 +3540,13 @@
     "now": "2026-09-29T03:09:56.123456789Z",
     "kind": "read",
     "manifest": 9,
-    "branch": "copy taken",
+    "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3534,11 +3556,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3548,11 +3570,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3562,11 +3584,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3576,11 +3598,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3590,11 +3612,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3604,11 +3626,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3618,11 +3640,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3632,11 +3654,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3646,11 +3668,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3660,11 +3682,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    },
@@ -3674,11 +3696,11 @@
     "manifest": 9,
     "branch": "copy unchanged",
     "held": {
-     "person": "guest:e7121f2b85",
-     "made": "2026-09-29T02:54:16Z",
-     "fetched": "2026-09-29T02:54:16Z",
-     "whoami": "guest:e7121f2b85",
-     "seq": 1790664096228,
+     "person": "guest:0f6a0bb7c0",
+     "made": "2026-09-29T02:39:36Z",
+     "fetched": "2026-09-29T02:39:36Z",
+     "whoami": "guest:0f6a0bb7c0",
+     "seq": 1790664096215,
      "stored": true
     }
    }
