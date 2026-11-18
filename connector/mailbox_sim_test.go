@@ -2677,6 +2677,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			if plain, err := seal.OpenStarter(st.key, st.signer, object); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
 				w.kind, w.stale = simEmpty, stale(man.Seq)
 			} else if err == nil {
+				w.stale = stale(man.Seq)
 				job = job || len(man.Entries) > 0
 			}
 		} else if st == nil && kind == push.BoxStarter && m.inviting {

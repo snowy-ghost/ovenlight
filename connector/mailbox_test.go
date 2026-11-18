@@ -11769,6 +11769,28 @@ func TestMailboxBudgetStopsAProbeItsOwnFirstAnswerFindsShort(t *testing.T) {
 	}
 }
 
+// An invite's starter whose first body's answer leaves none of the day's writes stops there
+// as a copy does: the writes the ledger read covered it, but another computer spent the
+// rest, so neither its other bodies nor its manifest go for the relay to refuse.
+func TestMailboxBudgetStopsAStarterTheWritesLeftNoLongerCover(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	now := s.clock.now()
+	s.clock.add(relayPace(now).Add(mailboxPace + time.Second).Sub(now))
+	lee := s.invite("coach", "Lee")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 1 // the starter's first body's answer reads 0 left
+	s.relay.mu.Unlock()
+	starters, bodies := s.putsTo(lee.object), s.relay.putsOf(push.BoxBody)
+	s.round(mailboxAfterWrite)
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 1 {
+		t.Errorf("%d of Lee's starter's bodies went, want its first alone", got)
+	}
+	if got := s.putsTo(lee.object) - starters; got != 0 {
+		t.Errorf("Lee's starter's manifest went after its first body's answer read 0 left (%d PUTs)", got)
+	}
+}
+
 // undatedAcrossDays is a lost ledger rebuilding behind a relay whose answers carry no Date,
 // the relay's clock at 23:05 UTC and the computer's ahead of it by skew.
 func undatedAcrossDays(t *testing.T, skew time.Duration) (s *scene, owner *phone, relay func() time.Time) {
