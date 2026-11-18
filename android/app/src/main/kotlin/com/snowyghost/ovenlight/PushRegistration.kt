@@ -260,7 +260,10 @@ class PushRegistration(
         registerIfDue(app, node) { node.makeSession(TIMEOUT) }
     }
 
-    /** [session]: a session through the app's node, null while it can't make one. */
+    /**
+     * The tests' road: with no node, an answer here never brings a look ([lookSoon]). [session]: a
+     * session through the app's node, null while it can't make one.
+     */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) = registerIfDue(app, null, session)
 
     /** Through [node], when known, which an answer worth another try brings a look soon ([lookSoon]). */
@@ -1051,7 +1054,9 @@ class PushRegistration(
     /**
      * A send through [node] whose answer may go again ([mayGoAgain]) brings the node's next look,
      * which sends it again, when [host] answered the node's last. A computer that didn't is looked at
-     * on its own schedule. A send cut short never gets here: [post] rethrows its cancellation.
+     * on its own schedule. A send cut short never gets here: [post] rethrows its cancellation. It has
+     * no cap: a computer that keeps failing is looked at no more often than one that misses a look,
+     * a minute on ([Discovery.lookAgain]).
      */
     private fun lookSoon(outcome: Outcome?, host: String, node: MembershipNode?) {
         if (node != null && mayGoAgain(outcome) && node.answers.value?.get(host) == true) node.lookSoon()

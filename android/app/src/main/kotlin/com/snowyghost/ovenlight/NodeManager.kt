@@ -371,7 +371,7 @@ class MembershipNode(
     private var probedHosts: List<String>? = null
     private var lastProbe: Long? = null
 
-    /** The next look comes a minute after the last: that one had a host that didn't answer, or something sent through the node since may go again ([lookSoon]). */
+    /** The next look comes a minute after the last: that one had a host that didn't answer, or something since asked for it ([lookSoon]). */
     private var lastProbeMissed = false
 
     /** Every host this node has looked at. */
@@ -831,9 +831,9 @@ class MembershipNode(
     }
 
     /**
-     * Brings the next look a minute after the last, as after a look that missed a host: an answer
-     * worth another try came back to something sent through the node (PushRegistration.mayGoAgain),
-     * and the look sends it again.
+     * Brings the next look a minute after the last, as after a look that missed a host. A check
+     * ([canReach]) whose host didn't answer calls it, and so does a send through the node whose answer
+     * is worth another try (PushRegistration.mayGoAgain), which the look sends again.
      */
     fun lookSoon() {
         lastProbeMissed = true

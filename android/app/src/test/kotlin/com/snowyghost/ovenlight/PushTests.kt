@@ -3572,14 +3572,16 @@ class PushTests {
     /**
      * A registration refused with the connector's own failure (5xx), or with its not knowing this
      * phone's node yet (`unknown_caller`), brings the next look. One refused for good, as by a
-     * connector without Pilot Light or for a bad request, brings none.
+     * connector without Pilot Light, for a bad request or for a caller not invited (a 403 with
+     * `not_invited`), brings none.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testOnlyARefusalWorthAnotherTryBringsTheNextLook() = runTest {
         val unknown = """{"error":"unknown caller","code":"unknown_caller"}"""
+        val notInvited = """{"error":"not invited","code":"not_invited"}"""
         val notFound = """{"error":"404 page not found","code":"not_found"}"""
-        for ((status, body, looks) in listOf(Triple(503, "", true), Triple(403, unknown, true), Triple(404, notFound, false), Triple(400, "", false))) {
+        for ((status, body, looks) in listOf(Triple(503, "", true), Triple(403, unknown, true), Triple(403, notInvited, false), Triple(404, notFound, false), Triple(400, "", false))) {
             val rig = lookRig(COACH) { FetchResponse(status, body.toByteArray(), mapOf("Content-Type" to "application/json")) }
             until("the registration went") { rig.posts(COACH) == 1 }
             val before = rig.looks(COACH)
