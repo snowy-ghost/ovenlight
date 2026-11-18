@@ -313,7 +313,7 @@ type sim struct {
 	newProof     map[int]bool
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
-	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until an answer says what's left
+	overstated   bool                         // whether the connector reads more writes left than the relay counts, after a lost answer or a start from a ledger the simulator's crash before a settle or failed save left behind, until an answer says what's left
 	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
@@ -2761,6 +2761,16 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	w.busy = m.mode == "busy" && !w.refused
 	answered := w.counts && !w.refused && !w.stale && !w.busy && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
+	// A write the relay counted whose answer was lost leaves the connector's word for the
+	// day overstated, as a crash before a settle does (the redesign doc's residual for it).
+	if w.counts && !w.refused && !w.stale && !w.busy && m.mode == "lose" {
+		box := m.d.pilot.box
+		box.mu.Lock()
+		if box.writes.Day == day.Unix()/86_400 && box.writes.For == proofSum(proof) && box.writes.Left > m.left(at) {
+			m.overstated = true
+		}
+		box.mu.Unlock()
+	}
 	w.said = answered
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
@@ -4124,9 +4134,10 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 }
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
-// its share and two single copies, the largest in it and the largest guest's, where the connector heard every
-// answer and kept its ledger. Every write counts, whatever its answer: the connector counts
-// one refused busy or stale in its pace, whether the relay gave it back or not. A copy in flight across a pace's end is charged, in each
+// its share and two single copies, the largest in it and the largest guest's, where the
+// connector kept its ledger and the box had room. Every write counts, whatever its answer:
+// the connector counts one refused busy or stale in its pace, whether the relay gave it
+// back or not, and a copy's with no answer. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
 // start stays in the pace the connector had reached, so a write in the minutes it repeats counts there,
 // and so does one the connector's reading of the clock already put in the next pace (see
@@ -4134,10 +4145,10 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // first copy does, so each probe copy in a pace after its first is charged none, and so is
 // a new proof's on a day the connector had word of: it may follow a copy that went on a
 // reading another computer already spent, the one overdraw the largest copy allows (the
-// redesign doc's pace rules). A pace that copies while the ledger overstates the day's
-// writes left after the simulator's own fault takes its share of the connector's word as
-// its first copy went, as budget does (the redesign doc's residual for a crash before a
-// settle).
+// redesign doc's pace rules). A pace that copies while the connector overstates the day's
+// writes left, after a lost answer or the simulator's own fault, takes its share of the
+// connector's word as its first copy went, as budget does (the redesign doc's residual
+// for a crash before a settle).
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
@@ -4203,7 +4214,7 @@ func (m *sim) paced() {
 			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
 			stats[at], order = s, append(order, at)
 		}
-		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
+		s.skip = s.skip || w.mode == "full"
 		if !w.counts || revoking(w.kind) {
 			continue
 		}
