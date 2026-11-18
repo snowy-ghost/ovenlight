@@ -7596,6 +7596,44 @@ func TestMailboxCopyCutBeforeItsWriteKeepsItsPlace(t *testing.T) {
 	}
 }
 
+// A device whose only pace is a try may build within its first pace after a boot: the
+// owner's first copy since the start, every write of it cut off before any answer, leaves
+// its phone's pace holding the try alone (see store), so a write a retry later, still
+// within a pace of a boot clock that began near 0 as Windows' does, sends it at the next
+// tick. With no build to count from, that pace's at is 0, and the write is less than
+// mailboxAfterWrite old, so only the pace's turn lets the device build (see mayCopy).
+func TestMailboxATryAloneHoldsNoPaceAfterABoot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.clock.mu.Lock()
+	s.clock.boot = time.Minute
+	s.clock.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	key, slot := "coach "+ownerID.DeviceID, slotOf(t, owner.device)
+	cutting := true
+	s.refusePut(func(string, []byte) *push.Error { // under the relay's mu
+		if cutting {
+			return errCut
+		}
+		return nil
+	})
+	s.round(0)
+	if p, ok := s.d.pilot.box.paced[key]; !ok || !p.turn || p.at != 0 || s.relay.object(slot) != nil {
+		t.Fatalf("setup: after the first copy's cut writes, the phone's pace is %+v (held %v), the relay's copy %v", p, ok, s.relay.object(slot) != nil)
+	}
+	s.relay.mu.Lock()
+	cutting = false
+	s.relay.mu.Unlock()
+	s.clock.add(mailboxRetry)
+	s.write("coach")
+	s.round(10 * time.Second)
+	if boot := s.clock.sinceBoot(); boot >= mailboxPace {
+		t.Fatalf("setup: the round after the write came %v after the boot, past its first pace", boot)
+	}
+	if s.relay.object(slot) == nil || !s.current(owner) {
+		t.Errorf("the round after a write, %v after the boot, sent the cut copy's device none (pace %+v)", s.clock.sinceBoot(), s.d.pilot.box.paced[key])
+	}
+}
+
 // A slot the relay holds no copy of is ordered by the copy last tried for its phone: a
 // guest's first copy whose manifest the relay refused over_quota (charged, so the try is
 // stamped) sorts behind a guest whose last confirmed copy came before it.
