@@ -1072,12 +1072,29 @@ class KeepWarmTests {
         for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
         store.commit(manifest(recipeBox, made = CopyManifest.formatDate(made)), made, id, direct = false, now = now)
         val later = CopyStore(store.root, seal)
-        later.fetching(id) {
+        later.fetching(id, now) {
             assertNull("too old to show", later.readStamp(id, now))
             assertTrue("known as aged", later.hasAged(id, now))
         }
         assertFalse("kept by its file times", later.exists(id))
         assertFalse("and its bodies", later.directory(id).exists())
+    }
+
+    /**
+     * A fetch end judges by the clock its fetch took. A copy a later fetch committed meanwhile,
+     * fetched after it, stays, as for a fetch suspended for days.
+     */
+    @Test
+    fun testAFetchEndLeavesACopyALaterFetchCommitted() = runBlocking {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        val now = Instant.ofEpochSecond(Instant.now().epochSecond)
+        val later = now + java.time.Duration.ofDays(2)
+        store.fetching(id, now) {
+            store.fetching(id, later) { saveCopy(recipeBox, store, id, fetched = later) }
+        }
+        assertNotNull("taken by the earlier fetch's end", store.stamp(id, later))
+        assertTrue("and its bodies", store.hasBody(sha(recipeBox[0].body), id))
     }
 
     // What a copy answers

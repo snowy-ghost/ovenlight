@@ -320,8 +320,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
      * meanwhile: it would take the bodies brought so far, or the copy just committed. Once the
      * last one ends, failed or cancelled too, a copy aged at [now] goes whole, as [warm] would
      * take it, read from disk first when not known yet. One that can't be read, as while the phone
-     * is locked, goes at the first fetch end or [warm] after it opens. Nothing there suspends, so
-     * a cancelled fetch gets there too.
+     * is locked, goes at the first fetch end or [warm] after it opens. One fetched after [now] is
+     * a later fetch's, left for it or [warm], which still takes one fetched while the clock ran
+     * ahead. Nothing there suspends, so a cancelled fetch gets there too.
      */
     suspend fun <T> fetching(storeID: UUID, now: Instant = Instant.now(), work: suspend () -> T): T {
         fetching(storeID, true)
@@ -330,7 +331,8 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         } finally {
             fetching(storeID, false)
             readStamp(storeID, now)
-            expireIfAged(storeID, now)
+            // Under the store's lock, so no fetch commits between the look and the removal.
+            locked(storeID) { if ((stamps[storeID] as? Known.Copy)?.stamp?.fetched?.isAfter(now) != true) expireIfAged(storeID, now) }
         }
     }
 
