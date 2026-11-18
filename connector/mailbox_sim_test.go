@@ -359,6 +359,7 @@ type sim struct {
 	tried        map[string]time.Time         // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
 	prevGuest    *simLast                     // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time                    // its since then
+	firstLast    time.Time                    // and its device's last build's end (see builtInPace)
 
 	// page is the start page the app refuses m.refused at, "/" or homePage, and how how
 	// (see refuseAs). soft is whether that / is one the copies store never counted them
@@ -2415,7 +2416,11 @@ func (m *sim) cut() {
 	m.reading, m.restarts = reading, append(m.restarts, simRestart{at: m.relayNow(), puts: len(m.puts), from: -1})
 }
 
-// live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
+// simTick is how often live runs the loop, which mailboxLoop runs every 10 seconds
+// (mailbox.go:292): a round comes within one of a device's pace ending.
+const simTick = time.Minute
+
+// live runs the loop for d, a tick at a time, with the guest sync every 3 minutes, and
 // checks what the relay holds after each round.
 func (m *sim) live(d time.Duration) {
 	var last time.Time
@@ -2430,7 +2435,7 @@ func (m *sim) live(d time.Duration) {
 		m.relay.mu.Lock()
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
-		round := m.tick(time.Minute)
+		round := m.tick(simTick)
 		m.noteKeepOffs()
 		m.noteMarks()
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
@@ -3726,7 +3731,7 @@ func (m *sim) watch() {
 	}
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1).
-		if s := m.first; s != nil && !jumped && !back && !m.reentered && !m.landed && s.since.Equal(m.firstAt) {
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !m.landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, pace) {
 			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
 				paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
 		}
@@ -3902,7 +3907,7 @@ func (m *sim) watch() {
 		}
 		// A slot nothing landed at since the ledger started over, as a new key's, goes by its
 		// phone's last copy tried since the start, whose pace holds it across the device's keys
-		// (job.paced): one in the minute before the pace may hold it to the next.
+		// (job.paced): one in the tick before the pace may hold it to the next.
 		last := s.landed
 		if s.landedN == 0 && !m.tried[s.who].IsZero() {
 			for _, w := range slices.Backward(m.puts) {
@@ -3912,8 +3917,8 @@ func (m *sim) watch() {
 				}
 			}
 		}
-		if !last.After(m.paceAt.Add(-time.Minute)) {
-			m.first, m.firstAt = s, s.since
+		if !last.After(m.paceAt.Add(-simTick)) {
+			m.first, m.firstAt, m.firstLast = s, s.since, last
 		}
 	}
 	// Trusting the day (invariant 5): after a day that ran short, a stale slot lands within
@@ -3928,6 +3933,26 @@ func (m *sim) watch() {
 		}
 		m.dawn = time.Time{}
 	}
+}
+
+// builtInPace is whether who's next copy after its device's last build ended at last went
+// from a round that began before end, within that build's pace and a tick: the device's pace
+// ends inside the pace, and its body goes as it ends, so the copy may land in the next. The
+// device builds once its last build is mailboxPace old (mayCopy, mailbox.go:370, the redesign
+// doc's "A device builds when its last build is a pace (15 minutes) old"), an early last copy
+// or not, since the early mark only closes the quiet minute's sooner build (mailbox.go:374).
+// The round's start bounds it, not the copy's first PUT, since the slots ahead of it in the
+// round take what their bodies take. The round's first PUT stands for its start: its builds
+// and index take no time here but where a case sets building, which only makes this stricter.
+func (m *sim) builtInPace(who string, last, end time.Time) bool {
+	i := slices.IndexFunc(m.puts, func(w simPut) bool {
+		return w.kind == mailbox.KindCopy && w.who == who && w.at.After(last) && w.counts && !w.refused && !w.busy && !w.stale
+	})
+	if i < 0 || m.puts[i].round < 0 {
+		return false
+	}
+	began := m.puts[slices.IndexFunc(m.puts, func(w simPut) bool { return w.round == m.puts[i].round })].at
+	return began.Before(end) && !began.After(last.Add(mailboxPace+simTick))
 }
 
 // indexAhead is whether the relay holds an index more than a day past the connector's seqs,
@@ -7157,6 +7182,39 @@ func TestMailboxSimulatorKeptRoomOutcome(t *testing.T) {
 	} {
 		if got := keptRefusal([]simPut{c.kept}, removal); got != c.want {
 			t.Errorf("with %s kept write: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A device whose pace ends late in a pace takes the next round, and its copy may go last
+// in that round, behind another slot's slow bodies, and land in the next pace: invariant 1
+// excuses it by the round's start (builtInPace). A round that began past the device's pace
+// and a tick, or a copy that never landed, still holds it.
+func TestMailboxSimulatorDevicePaceReachesTheNextPace(t *testing.T) {
+	last := time.Date(2026, 9, 28, 19, 28, 52, 0, time.UTC)
+	end := last.Truncate(mailboxPace).Add(2 * mailboxPace) // the next pace's start, where the check judges the pace its pace ends in
+	round := func(began time.Time, refused bool) []simPut {
+		at := func(bodies int) time.Time { return began.Add(time.Duration(bodies) * 119 * time.Second) }
+		return []simPut{
+			{at: last, kind: mailbox.KindCopy, who: "phone", counts: true, round: 4},
+			{at: at(0), kind: "body", who: "a body", counts: true, round: 5, copy: 7},
+			{at: at(1), kind: "body", who: "a body", counts: true, round: 5, copy: 7},
+			{at: at(2), kind: mailbox.KindCopy, who: "other", counts: true, round: 5, copy: 7},
+			{at: at(2), kind: "body", who: "a body", counts: true, round: 5, copy: 8},
+			{at: at(3), kind: mailbox.KindCopy, who: "phone", counts: true, refused: refused, round: 5, copy: 8},
+		}
+	}
+	for _, c := range []struct {
+		name string
+		puts []simPut
+		want bool
+	}{
+		{"last in a busy round that began as its pace ended", round(last.Add(mailboxPace+41*time.Second), false), true},
+		{"in a round that began past its pace and a tick", round(last.Add(mailboxPace+simTick+time.Second), false), false},
+		{"refused", round(last.Add(mailboxPace+41*time.Second), true), false},
+	} {
+		if got := (&sim{puts: c.puts}).builtInPace("phone", last, end); got != c.want {
+			t.Errorf("a copy %s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
