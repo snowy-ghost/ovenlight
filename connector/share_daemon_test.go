@@ -2211,13 +2211,13 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 	}
 	defer ln.Close()
 	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
+		// Every connection, as the connector serves them, answering each that sends a request.
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
+				json.NewEncoder(conn).Encode(controlReply{Error: "a node is still starting"})
+			}
+			conn.Close()
 		}
-		defer conn.Close()
-		json.NewDecoder(conn).Decode(&controlRequest{})
-		json.NewEncoder(conn).Encode(controlReply{Error: "a node is still starting"})
 	}()
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	got, _ := out.(map[string]string)
