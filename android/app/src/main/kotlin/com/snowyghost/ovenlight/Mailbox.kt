@@ -102,6 +102,20 @@ class MailboxLedger(private val file: File) {
         runCatching { CopyStore.write(file, json.encodeToString(all).toByteArray()) }
     }
 
+    /**
+     * As [set], for a revocation: kept only if no higher `seq` is in the ledger by now, checked
+     * under its lock. Two revocations of one store may run at once (KeepWarmSession.removing
+     * counts them, it doesn't take turns), each having read the ledger before the other wrote,
+     * and the later `seq` must stay, or the relay could serve a copy older than it again. Other
+     * writers stay plain: a fetch that committed below a revocation leaves its lower `seq`, so the
+     * next ask takes the revocation again and the copy goes.
+     */
+    @Synchronized
+    fun raise(record: Record, slot: String) {
+        val held = (read() ?: return)[slot]?.seq ?: 0
+        if (held <= record.seq) set(record, slot)
+    }
+
     /** Drops the records of push keys that are gone ([PushKeys.slots]): a new key makes a new slot, so theirs never come back. */
     @Synchronized
     fun keep(slots: Set<String>) {
@@ -276,7 +290,7 @@ class Mailbox(
                 untaken(manifest, record)?.let { return it }
                 deleteCopy(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
-                ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
+                ledger.raise(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
                 return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
             }
             "copy" -> {
@@ -603,23 +617,32 @@ class MailboxRefresh(
      * A wake's record, opened with the key of each app that keeps copies: nothing in the wake says
      * which app it's for. A copy on screen or kept by the pool closes first ([closePages]), as when
      * access ends, since the wake may be the only word of it while the phone is offline, unless
-     * the record is too old to apply ([Mailbox.ends]). Null when no key opens it, or while another
-     * fetch holds its store (KeepWarmSession.fetch): the record is already its manifest object,
-     * for that fetch.
+     * the record is too old to apply ([Mailbox.ends]). One that applies ends the fetch under way
+     * for its store and waits for it (KeepWarmSession.removing): left running, that fetch could
+     * hold the store past the wake, or commit an older copy after it. Null when no key opens it,
+     * or while a page still shows the copy, or, for a record that wouldn't apply, while another
+     * fetch holds its store (KeepWarmSession.fetch).
      */
     suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
         val apps = apps()
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
-        // No copy opens meanwhile: a second open would keep the copy showing, and the fetch from starting.
+        // No copy opens meanwhile: a second open would keep the copy showing, and the record from applying.
         return KeepWarmSession.revoking(app.dataStoreID) {
-            if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
+            val ends = withContext(Dispatchers.IO) { mailbox.ends(record, target) }
+            if (ends && KeepWarmSession.isShowing(app.dataStoreID)) {
                 closePages(app)
                 // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
                 KeepWarmSession.untilClosed(app.dataStoreID)
             }
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }?.also { handle(it, app, target) }
+            // No delete under a page still showing the copy: the fetch refuses one showing.
+            val outcome = if (ends && !KeepWarmSession.isShowing(app.dataStoreID)) {
+                KeepWarmSession.removing(app.dataStoreID) { withContext(Dispatchers.IO) { mailbox.revoke(record, target) } }
+            } else {
+                KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }
+            }
+            outcome?.also { handle(it, app, target) }
         }
     }
 

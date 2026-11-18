@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -418,6 +419,8 @@ class KeepWarmSession(
                 job.await()
             } catch (e: CancellationException) {
                 job.cancel()
+                // It stays under way until it has ended (see stopFetching).
+                withContext(NonCancellable) { job.join() }
                 // Ended by the copy opening or the store going: the caller goes on.
                 if (!currentCoroutineContext().isActive) throw e
                 null
@@ -437,19 +440,19 @@ class KeepWarmSession(
 
         /**
          * Runs [remove], which deletes stores' copies, once the fetches under way have ended, and
-         * with none starting meanwhile: a fetch could bring a copy back.
+         * with none starting meanwhile: a fetch could bring a copy back. Returns what [remove] does.
          */
-        suspend fun removing(storeIDs: List<UUID>, remove: suspend () -> Unit) {
+        suspend fun <T> removing(storeIDs: List<UUID>, remove: suspend () -> T): T {
             for (id in storeIDs) going.merge(id, 1, Int::plus)
             try {
                 for (id in storeIDs) stopFetching(id)
-                remove()
+                return remove()
             } finally {
                 for (id in storeIDs) going.computeIfPresent(id) { _, n -> (n - 1).takeIf { it > 0 } }
             }
         }
 
-        suspend fun removing(storeID: UUID, remove: suspend () -> Unit) = removing(listOf(storeID), remove)
+        suspend fun <T> removing(storeID: UUID, remove: suspend () -> T): T = removing(listOf(storeID), remove)
 
         /**
          * Deletes [apps]' copies, which a new push key for their host is about to make useless,
@@ -478,7 +481,7 @@ class KeepWarmSession(
 
         /**
          * Runs [revoke], which closes a store's copy and takes it away, with no open of the copy
-         * starting meanwhile: one would keep it showing, and the revocation's fetch from starting.
+         * starting meanwhile: one would keep it showing, and the revocation from applying.
          */
         suspend fun <T> revoking(storeID: UUID, revoke: suspend () -> T): T {
             revoking.merge(storeID, 1, Int::plus)
@@ -489,11 +492,20 @@ class KeepWarmSession(
             }
         }
 
-        /** Ends the fetch under way for a store whose data is going, and waits for it. */
+        /**
+         * Ends the fetch under way for a store whose data is going, and waits for it. It stays
+         * under way until it has ended, so a second removal meanwhile waits for it too: one past
+         * its last check for cancellation still commits.
+         */
         private suspend fun stopFetching(storeID: UUID) {
-            val fetch = fetches.remove(storeID) ?: return
+            val fetch = fetches[storeID] ?: return
             fetch.cancel()
-            fetch.join()
+            try {
+                fetch.join()
+            } finally {
+                // One cancelled before it ran never reaches its own finally.
+                if (fetch.isCompleted && fetches[storeID] === fetch) fetches.remove(storeID)
+            }
         }
 
         /**

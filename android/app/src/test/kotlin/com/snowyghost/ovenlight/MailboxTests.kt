@@ -16,6 +16,8 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -27,11 +29,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -177,8 +183,18 @@ class MailboxTests {
     /** The phone's seal, which can refuse as a locked phone's or a missing key does. */
     private class Switch(key: SecretKey) : KeySeal(key) {
         var refusing = false
+        var locked = false
 
-        override fun seal(plain: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.seal(plain, name)
+        override val isLocked: Boolean get() = locked
+
+        /** Runs as a commit seals the copy's own file, past its fetch's last check for cancellation. */
+        @Volatile var committing: (() -> Unit)? = null
+
+        override fun seal(plain: ByteArray, name: String): ByteArray {
+            if (refusing) throw GeneralSecurityException()
+            if (name.endsWith("/copy.json")) committing?.invoke()
+            return super.seal(plain, name)
+        }
 
         override fun open(sealed: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.open(sealed, name)
     }
@@ -558,6 +574,300 @@ class MailboxTests {
         } finally {
             second.close()
         }
+    }
+
+    /** A test that fails after 30 seconds rather than wait for good on a gate never reached or released. */
+    private fun bounded(test: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(30.seconds) { test() } }
+
+    /**
+     * A wake's fixture for CG-7: [refresh] over a mailbox whose next body request, once [hold]
+     * arms it, waits until released. [mailboxSealing] opens manifests for the mailbox only.
+     */
+    private inner class Waking(scope: CoroutineScope, mailboxSealing: Sealing = sealing) {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val pushKey = keys.key(host, owner = false, create = true)!!
+        val ledgerFile = File(root, "cg7.json")
+        val stagingFolder = File(root, "cg7-staged/${storeID.toString().uppercase()}")
+        private var gate: (suspend () -> Unit)? = null
+        val mailbox = Mailbox(
+            relay,
+            { request ->
+                if (request.url.encodedPath.startsWith("/v1/box/c/")) gate?.also { gate = null }?.invoke()
+                relayStub.send(request)
+            },
+            store, MailboxLedger(ledgerFile), File(root, "cg7-staged"), mailboxSealing,
+        )
+        val ended = mutableListOf<WebApp>()
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, scope, hasPilotLight = { true })
+        val slot = refresh.target(app)!!.slot
+        var rested = 0
+        private val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore()), { true }) { r -> refresh.wake(r) { rested += 1 } }
+
+        val seq get() = MailboxLedger(ledgerFile).read()?.get(slot)?.seq
+        val copyMade get() = store.copy(storeID)?.manifest?.made
+
+        /** The relay's manifest becomes a copy with [seq], made [ago] seconds back. */
+        fun serveCopy(seq: Long, ago: Long = 3600) {
+            relayStub.answers["/v1/box/m/$slot"] = FetchResponse(200, sealing.seal(remade("copy", agoText(ago), seq = seq), pushKey), mapOf("ETag" to "\"c$seq\""))
+        }
+
+        fun record(kind: String, seq: Long): ByteArray = sealing.seal(remade(kind, agoText(60), seq = seq), pushKey)
+
+        /** A wake carrying [record], through the delivery a push takes. */
+        suspend fun wake(record: ByteArray) = delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)))
+
+        /** The next body request waits for the returned release, completing the first once it's waiting; past cancellation too if not [cancellable]. */
+        fun hold(cancellable: Boolean = true): Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>> {
+            val reached = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            gate = {
+                reached.complete(Unit)
+                if (cancellable) release.await() else withContext(NonCancellable) { release.await() }
+            }
+            return reached to release
+        }
+
+        fun state(older: Any?) = "older fetch: $older, copy here made: $copyMade, ledger seq: $seq, staged: ${stagingFolder.exists()}, " +
+            "rest called: $rested, access ended: ${ended.map { it.name }}"
+
+        private fun agoText(seconds: Long) = Instant.now().minusSeconds(seconds).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+    }
+
+    /**
+     * CG-7: a wake's `off` that comes while an older mailbox fetch holds the store, its manifest
+     * read and its body on the way, ends that fetch and is taken: the copy is gone and the ledger
+     * holds the off's `seq`.
+     */
+    @Test
+    fun testAWakesOffIsTakenThoughAnOlderFetchHoldsTheStore() = bounded { wakeDuringAnOlderFetch("off") }
+
+    /** CG-7: the same for a `removed`, which also ends access. */
+    @Test
+    fun testAWakesRemovedIsTakenThoughAnOlderFetchHoldsTheStore() = bounded { wakeDuringAnOlderFetch("removed") }
+
+    private suspend fun CoroutineScope.wakeDuringAnOlderFetch(kind: String) {
+        val w = Waking(this)
+        w.serveCopy(10)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(w.record(kind, 20))
+        val restedAtWakeEnd = w.rested
+        release.complete(Unit)
+        val state = w.state(older.await()) + ", rest at wake end: $restedAtWakeEnd"
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+        if (kind == "removed") assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /** CG-7: a wake's `off` during a fetch staging a copy while the phone is locked takes what was staged, and its `seq` stays. */
+    @Test
+    fun testAWakesRevocationEndsALockedStagingFetch() = bounded {
+        val w = Waking(this)
+        seal.locked = true
+        w.serveCopy(10)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(w.record("off", 20))
+        release.complete(Unit)
+        val state = w.state(older.await())
+        assertFalse("nothing staged is left ($state)", w.mailbox.hasStaged(storeID) || w.stagingFolder.exists())
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's `off` while a copy staged when locked is committed at unlock ends the commit, and the copy goes. */
+    @Test
+    fun testAWakesRevocationEndsFinishStagedAtUnlock() = bounded {
+        val w = Waking(this)
+        seal.locked = true
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Staged, w.refresh.fetch(w.app))
+        // Its body comes from the relay, so the commit waits on the way.
+        assertTrue(File(w.stagingFolder, MailboxVectors.CHUNK).delete())
+        seal.locked = false
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.finishStaged() }
+        reached.await()
+        w.wake(w.record("off", 20))
+        release.complete(Unit)
+        older.await()
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertFalse("nothing staged is left ($state)", w.mailbox.hasStaged(storeID) || w.stagingFolder.exists())
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's `off` during a direct fetch's wait to settle ends that fetch, and the mailbox's copy goes. */
+    @Test
+    fun testAWakesRevocationEndsADirectFetchsSettleWait() = bounded {
+        val w = Waking(this)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        CopyStore.shared = store
+        // An hour on, when a new copy is due.
+        KeepWarmSession.refreshIfDue(w.app, { null }, this, now = Instant.now().plusSeconds(3600))
+        assertNotNull("the direct fetch waits to settle", KeepWarmSession.fetches[storeID])
+        w.wake(w.record("off", 20))
+        val state = w.state(KeepWarmSession.fetches[storeID])
+        assertNull("the direct fetch ended ($state)", KeepWarmSession.fetches[storeID])
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("R's seq is in the ledger ($state)", 20L, w.seq)
+    }
+
+    /** CG-7: a wake's record older than one taken cancels no fetch under way, which brings a newer copy. */
+    @Test
+    fun testAStaleRecordCancelsNoFetchInFlight() = bounded {
+        val w = Waking(this)
+        // Taken with no copy here, so the fetch below asks for its body.
+        assertEquals(Mailbox.Outcome.Off, w.refresh.revoke(w.record("off", 30)))
+        stillFetchedThroughAWake(w, w.record("off", 20))
+    }
+
+    /** CG-7: a wake's record already taken, carried again, cancels no fetch under way. */
+    @Test
+    fun testAReplayedRecordCancelsNoFetchInFlight() = bounded {
+        val w = Waking(this)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        val off = w.record("off", 20)
+        assertEquals(Mailbox.Outcome.Off, w.refresh.revoke(off))
+        stillFetchedThroughAWake(w, off)
+    }
+
+    /** A fetch of a copy with `seq` 40 under way, and a wake with [record] during it, after which that copy is here. */
+    private suspend fun CoroutineScope.stillFetchedThroughAWake(w: Waking, record: ByteArray) {
+        w.serveCopy(40, ago = 1800)
+        val (reached, release) = w.hold()
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        w.wake(record)
+        release.complete(Unit)
+        val state = w.state(older.await())
+        assertEquals("the fetch under way ran on ($state)", Mailbox.Outcome.Updated, older.await())
+        assertNotNull("its copy is here ($state)", w.copyMade)
+        assertEquals("its seq is in the ledger ($state)", 40L, w.seq)
+    }
+
+    /** CG-7: two revocations of one store at once, each reading the ledger before the other writes, leave the later `seq` whichever came first. */
+    @Test
+    fun testTwoRevocationsAtOnceKeepTheLaterSeq() = bounded { twoRevocationsAtOnce(higherFirst = false) }
+
+    /** CG-7: the same, the later one arriving first. */
+    @Test
+    fun testTwoRevocationsAtOnceInTheOtherOrderKeepTheLaterSeq() = bounded { twoRevocationsAtOnce(higherFirst = true) }
+
+    /**
+     * An `off` with `seq` 20 and a `removed` with 25 for one store at once. Each waits as its
+     * manifest is opened to be applied, having read the ledger, until both have: the 25 then
+     * writes first.
+     */
+    private suspend fun CoroutineScope.twoRevocationsAtOnce(higherFirst: Boolean) {
+        val held = ConcurrentHashMap<Long, Pair<CompletableDeferred<Unit>, CountDownLatch>>()
+        val opened = ConcurrentHashMap<Long, Int>()
+        val holding = object : Sealing by sealing {
+            override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray {
+                val plain = sealing.openManifest(privateKey, sealed)
+                val seq = MailboxManifest.decode(plain)?.seq
+                // The first opening is the check before closing a page (Mailbox.ends), the second the apply.
+                val hold = seq?.let(held::get)
+                if (hold != null && opened.merge(seq, 1, Int::plus) == 2) {
+                    hold.first.complete(Unit)
+                    hold.second.await(10, TimeUnit.SECONDS)
+                }
+                return plain
+            }
+        }
+        val w = Waking(this, holding)
+        w.serveCopy(10)
+        assertEquals(Mailbox.Outcome.Updated, w.refresh.fetch(w.app))
+        for (seq in listOf(20L, 25L)) held[seq] = CompletableDeferred<Unit>() to CountDownLatch(1)
+        val off = w.record("off", 20)
+        val removed = w.record("removed", 25)
+        try {
+            val first = async { w.refresh.revoke(if (higherFirst) removed else off) }
+            val second = async { w.refresh.revoke(if (higherFirst) off else removed) }
+            val (lower, higher) = if (higherFirst) second to first else first to second
+            val both = withTimeoutOrNull(5.seconds) { held.values.forEach { it.first.await() } }
+            assertNotNull("both revocations read the ledger before either wrote (${w.state(null)}, opened: $opened)", both)
+            held.getValue(25).second.countDown()
+            assertEquals(Mailbox.Outcome.Removed, higher.await())
+            held.getValue(20).second.countDown()
+            assertEquals(Mailbox.Outcome.Off, lower.await())
+        } finally {
+            held.values.forEach { it.second.countDown() }
+        }
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the later seq is in the ledger ($state)", 25L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /** CG-7: a second revocation while the fetch the first ended still commits waits for it as the first does, and the later `seq` stays. */
+    @Test
+    fun testASecondRevocationWaitsForTheFetchTheFirstEnded() = bounded { secondRevocationDuringACommit(higherFirst = false) }
+
+    /** CG-7: the same, the later one arriving first. */
+    @Test
+    fun testASecondRevocationInTheOtherOrderWaitsForTheFetchTheFirstEnded() = bounded { secondRevocationDuringACommit(higherFirst = true) }
+
+    /** An `off` with `seq` 20 and a `removed` with 25 while a fetch commits a copy with 22, past its last check for cancellation. */
+    private suspend fun CoroutineScope.secondRevocationDuringACommit(higherFirst: Boolean) {
+        val w = Waking(this)
+        val committing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        seal.committing = {
+            seal.committing = null
+            committing.complete(Unit)
+            release.await(10, TimeUnit.SECONDS)
+        }
+        w.serveCopy(22, ago = 1800)
+        val older = async { w.refresh.fetch(w.app) }
+        val off = w.record("off", 20)
+        val removed = w.record("removed", 25)
+        val (first, second) = try {
+            committing.await()
+            val first = async { w.refresh.revoke(if (higherFirst) removed else off) }
+            // Once the first has ended the fetch, and waits for it.
+            withTimeoutOrNull(5.seconds) { while (KeepWarmSession.fetches[storeID]?.isCancelled == false) delay(10) }
+            val second = async { w.refresh.revoke(if (higherFirst) off else removed) }
+            assertNull("the second waits for the fetch to end (${w.state(null)})", withTimeoutOrNull(1.seconds) { second.await() })
+            first to second
+        } finally {
+            release.countDown()
+        }
+        older.await()
+        first.await()
+        second.await()
+        val state = w.state(null)
+        assertNull("the copy is gone ($state)", w.copyMade)
+        assertEquals("the later seq is in the ledger ($state)", 25L, w.seq)
+        assertEquals("access ended ($state)", listOf(w.app), w.ended)
+    }
+
+    /** CG-7, Android only: a wake cut short while it waits for the fetch under way to end still has a job finish its work. */
+    @Test
+    fun testACutWakeCallsRestWhenCancelledDuringTheJoin() = bounded {
+        val w = Waking(this)
+        w.serveCopy(10)
+        // The fetch under way ends only once released, canceled or not.
+        val (reached, release) = w.hold(cancellable = false)
+        val older = async { w.refresh.fetch(w.app) }
+        reached.await()
+        var rested = 0
+        val waking = launch { w.refresh.wake(w.record("off", 20)) { rested += 1 } }
+        val joining = try {
+            withTimeoutOrNull(5.seconds) { while (KeepWarmSession.fetches[storeID]?.isCancelled == false) delay(10) }.also {
+                waking.cancel()
+                waking.join()
+            }
+        } finally {
+            release.complete(Unit)
+        }
+        older.await()
+        assertNotNull("the wake stopped the fetch under way and waited for it (rest called: $rested)", joining)
+        assertEquals("rest was called once", 1, rested)
     }
 
     /**
