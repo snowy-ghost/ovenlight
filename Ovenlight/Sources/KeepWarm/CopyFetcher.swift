@@ -37,14 +37,14 @@ enum CopyFetcher {
             store.remove(storeID)
             return .removed
         }
-        store.collect(storeID, keeping: manifest)
+        store.collect(storeID, keeping: manifest, now: now)
         // Each body once, read up to the size its manifest gives it.
         let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let complete = await fetchBodies(sizes.filter { !store.hasBody($0.key, in: storeID) }) { hash, size in
             await fetchBody(hash, size: size, host: host, storeID: storeID, session: session, store: store)
         }
         // Cancelled: the store is going, and nothing may bring its copy back.
-        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
+        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID, now: now)) != nil else { return .failed }
         return .updated
     }
 

@@ -632,6 +632,26 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(kept.withLock { $0 }, true, "the expiry took the store from under the fetch")
     }
 
+    /// A refresh ages the copy here by the clock it's given, as a replay's is: one young by that
+    /// clock stays through a fetch that fails, though the iPhone's own clock has it past its
+    /// age, and the bodies neither copy names still go.
+    func testARefreshAgesTheCopyHereByItsOwnClock() async throws {
+        let fetched = now - 10 * 24 * 60 * 60
+        let direct = try await commitDirect(made: "2026-10-14T08:00:00Z", into: storeID, fetched: fetched)
+        XCTAssertEqual(direct, .updated)
+        XCTAssertGreaterThanOrEqual(Date.now.timeIntervalSince(fetched), CopyStore.maxAge, "past its age by the iPhone's clock")
+        let folder = store.directory(for: storeID)
+        let stray = folder.appendingPathComponent(String(repeating: "f", count: 64))
+        try Data([0]).write(to: stray)
+        // The mailbox's copy brings its body, which the relay doesn't have.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(vectors.body.sha256))
+        StubProtocol.answers["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"] = nil
+        let failed = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-14T08:00:00Z"), "the copy here")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stray.path), "collected")
+    }
+
     /// A ledger that can't be decoded starts over rather than stop the mailbox for good: only
     /// a file that can't be read yet, before the first unlock, holds it back.
     func testAnUndecodableLedgerStartsOver() throws {

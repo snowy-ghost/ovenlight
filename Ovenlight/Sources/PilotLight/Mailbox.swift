@@ -412,7 +412,7 @@ struct Mailbox: Sendable {
             }
             // Aged from when the computer made it, not from when it came: a relay serving a
             // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
-            guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
+            guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch, now: now), !Task.isCancelled,
                   (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false, now: now)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
             removeStaged(target.storeID)
@@ -423,11 +423,12 @@ struct Mailbox: Sendable {
     }
 
     /// Writes each body the copy lacks into the store, opened and checked.
-    private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch) async -> Bool {
+    private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch,
+                       now: Date) async -> Bool {
         let sizes = Dictionary(copy.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let missing = sizes.filter { !store.hasBody($0.key, in: storeID) }
         guard missing.keys.allSatisfy({ sealed[$0] != nil }) else { return false }
-        store.collect(storeID, keeping: copy)
+        store.collect(storeID, keeping: copy, now: now)
         return await CopyFetcher.fetchBodies(missing) { hash, size in
             guard let entry = sealed[hash], let object = await fetch(entry.chunk, size),
                   let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }
@@ -520,8 +521,8 @@ struct Mailbox: Sendable {
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.
-        guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
-              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false)) != nil else {
+        guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody, now: now),
+              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false, now: now)) != nil else {
             store.remove(storeID)
             return nil
         }

@@ -279,7 +279,7 @@ final class CopyStoreTests: XCTestCase {
             try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))
                 .write(to: store.directory(for: id).appendingPathComponent("copy.json"))
             XCTAssertNil(store.copy(for: id), number)
-            store.collect(id)
+            store.collect(id, now: .now)
             XCTAssertTrue(store.hasBody(sha(body), in: id), number)
         }
     }

@@ -359,22 +359,22 @@ struct CopyStore: Sendable {
                 persons[storeID] = id
             }
         }
-        collect(storeID)
+        collect(storeID, now: now)
     }
 
     /// Deletes the bodies neither the copy here nor `manifest`, about to be fetched, names, as
     /// `Mailbox.stage` does its own, so failed fetches of a changing copy leave one copy's worth
-    /// at most. Never while the copy here can't be read or has aged, nor while another fetch is
-    /// under way: it may have written or counted on a body for a copy it hasn't saved yet, and
-    /// a later collection takes what this one leaves. The copy is read under the lock the
-    /// fetches are counted under, so none commits or starts partway through.
-    func collect(_ storeID: UUID, keeping manifest: CopyManifest? = nil) {
+    /// at most. Never while the copy here can't be read or has aged at `now`, nor while
+    /// another fetch is under way: it may have written or counted on a body for a copy it
+    /// hasn't saved yet, and a later collection takes what this one leaves. The copy is read
+    /// under the lock the fetches are counted under, so none commits or starts partway through.
+    func collect(_ storeID: UUID, keeping manifest: CopyManifest? = nil, now: Date) {
         let folder = directory(for: storeID)
         fetches.withLock { fetches in
             guard fetches[storeID] ?? 0 <= 1 else { return }
             var named = Set(manifest?.entries.map(\.body) ?? [])
             if exists(storeID) {
-                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: .now) else { return }
+                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: now) else { return }
                 named.formUnion(copy.manifest.entries.map(\.body))
             }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
