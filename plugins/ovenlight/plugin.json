@@ -1,0 +1,34 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ovenlight",
+  "version": "1.0.6",
+  "description": "Put the web apps you build with Codex on your phone, served from your own computer, and share them with family and friends, who only install the Ovenlight app. Codex publishes and checks each app with the ovenlight command and reads the feedback people send from their phones. It needs a Tailscale account and the Ovenlight connector on your computer.",
+  "author": {
+    "name": "Snowy Ghost",
+    "email": "team@snowyghost.com",
+    "url": "https://ovenlight.app"
+  },
+  "homepage": "https://ovenlight.app",
+  "repository": "https://github.com/snowy-ghost/ovenlight",
+  "license": "Apache-2.0",
+  "keywords": ["ovenlight", "iphone", "android", "web-apps", "self-hosted"],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Ovenlight",
+        "shortDescription": "Your own web apps on your phone, from your own computer",
+        "developerName": "Snowy Ghost",
+        "category": "Developer Tools",
+        "websiteURL": "https://ovenlight.app",
+        "privacyPolicyURL": "https://ovenlight.app/privacy",
+        "defaultPrompt": [
+          "Make a recipe box for my family and put it on my phone.",
+          "Check whether Recipe Box is ready for my phone, and fix what isn't."
+        ],
+        "composerIcon": "./.claude-plugin/icon.png",
+        "logo": "./.claude-plugin/icon.png"
+      }
+    }
+  }
+}

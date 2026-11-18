@@ -49,9 +49,20 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    coding agent that can, Claude Code for example, and publish it from there. When you
    give the person an app's address, tell them it opens in Ovenlight on their phone, and
    in a browser only on a device running the Tailscale app signed in to their own
-   Tailscale account.
-5. **You can't share an app.** When the person wants to share, tell them the steps from
-   the guide and let them do it.
+   Tailscale account. Without the MCP server, the other tools are commands in the shell:
+   `ovenlight status --json`, `ovenlight doctor --json`, `ovenlight check <slug> --json`,
+   `ovenlight logs <slug>`, `ovenlight restart <slug>` and
+   `ovenlight feedback --app <slug> --json`, with the connector's full path from step 3
+   when `ovenlight` isn't on the PATH. When your shell runs commands in a sandbox, as
+   Codex does unless the person changes it, run the `ovenlight` commands outside it, with
+   the person's approval: inside it they can't reach the connector.
+5. **The build ends with the share.** Once the app opens on the person's phone, ask who
+   it's for. When it's for someone else, give the person the two steps, in plain words:
+   run `ovenlight publish --slug <slug> --shareable` in their own terminal and answer its
+   questions, then touch and hold the app in Ovenlight and choose Share. The first step
+   needs a Tailscale API access token, which they store by running `ovenlight auth set`
+   there, never by pasting it to you. Ovenlight gives you no tool to share an app or let
+   anyone in, so leave both steps to them.
 6. **The connector updates itself.** When `status` shows a failed update, tell the
    person what failed, in plain words. With updates on, it tries again the next night, and
    a release waiting its turn needs nothing from either of you. When `doctor`'s `update`
