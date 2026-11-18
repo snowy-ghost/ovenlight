@@ -738,10 +738,10 @@ them.
 
 ### In the mailbox
 
-With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay,
-so their phone can open it while the computer is asleep, whether or not it takes pushes.
-That is app data kept for weeks somewhere that isn't the owner's, so it is sealed like a
-message.
+With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay
+for each of their phones registered with this computer, so that phone can open it while
+the computer is asleep, whether or not it takes pushes. That is app data kept for weeks
+somewhere that isn't the owner's, so it is sealed like a message.
 
 - **Sealed on the computer.** Each answer in a copy is encrypted with AES-256-GCM under a
   key of its own. The list of paths, with each answer's key and SHA-256, is sealed with
@@ -869,8 +869,15 @@ message.
   92 days after the link was made. It deletes everything a connector keeps 30 days, and
   up to an hour, after the connector last wrote with a purchase that counts. A starter
   whose name's hold hasn't ended by then loses its contents but keeps its name, empty,
-  until the hold ends, so no one holding its link can take the name while the computer
-  is away.
+  until the hold ends, so no one holding its link can take the name while the computer is
+  away. For a guest's phone with no registration on this computer, as once Leave or
+  Remove takes the app off it, the relay deletes the answers of the last copy sent to it
+  when the connector next writes its list of copies, and keeps that copy's sealed list of
+  paths, or an `off` or removal that took its place, until 30 days after the connector
+  last sent to that phone, by this computer's clock. A phone whose registration this
+  computer lost (its `push.json` lost, damaged or restored from an older backup) keeps
+  the copy it holds, and gets a newer one once Ovenlight next comes to the front while
+  this computer answers.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it
   is unlocked.
