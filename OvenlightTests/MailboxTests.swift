@@ -795,9 +795,8 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(KeepWarmSession.fetches[id])
     }
 
-    /// CG-7: a wake whose limit passes while it waits for the fetch it ended stops waiting, and
-    /// its record is still taken once that fetch ends: the taking isn't cut, so the fetch can't
-    /// commit after it.
+    /// CG-7: a wake whose limit passes while it waits for the fetch it ended still takes its
+    /// record once that fetch ends: the taking isn't cut, so the fetch can't commit after it.
     @MainActor
     func testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() async throws {
         let (app, key) = try await wakingApp()
