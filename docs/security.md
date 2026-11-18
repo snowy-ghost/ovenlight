@@ -961,14 +961,17 @@ administrators, can't read them:
   to your folder. The connector, and every command that needs it, refuse a state
   directory another account owns or can write into, where a program could stand in for
   the connector. On macOS and Linux that check reads the folder's owner, its mode bits
-  and its access list, as below. Some coding agents' sandboxes on Windows run commands in
-  an AppContainer or with a restricted token, so there the agent runs `ovenlight`
-  commands outside its sandbox, with your approval, as it does for other commands that
-  reach outside your project. Ovenlight's MCP server connects as usual where the agent
-  starts it outside its sandbox, as Claude Code and Codex do. VS Code's agent sandbox,
-  when it's on, starts local MCP servers inside it too, so there Ovenlight's tools are
-  refused. Either turn off `chat.agent.sandbox.mcpServers` (which takes every local MCP
-  server out of the sandbox) or run `ovenlight` in your own terminal.
+  and its access list, as below. Coding agents' sandboxes can keep their commands from
+  the socket too: on Windows with an AppContainer or a restricted token, and on macOS and
+  Linux by refusing the connection, as Codex's does unless you change it. A command kept
+  out says so and changes nothing, and `check` and `doctor` report that alone, since the
+  sandbox would fail their other probes too. So the agent runs `ovenlight` commands
+  outside its sandbox, with your approval, as it does for other commands that reach
+  outside your project. Ovenlight's MCP server connects as usual where the agent starts
+  it outside its sandbox, as Claude Code and Codex do. VS Code's agent sandbox, when it's
+  on, starts local MCP servers inside it too, so there Ovenlight's tools are refused.
+  Either turn off `chat.agent.sandbox.mcpServers` (which takes every local MCP server out
+  of the sandbox) or run `ovenlight` in your own terminal.
 
 Another account that can write into the app list's folder can change the commands the
 connector runs as you. So each time the connector loads the list, at start and at each
