@@ -795,25 +795,93 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(KeepWarmSession.fetches[id])
     }
 
-    /// CG-7: a wake whose limit passes while it waits for the fetch it ended still takes its
-    /// record once that fetch ends: the wait isn't cut, so the fetch can't commit after it.
+    /// CG-7: a wake whose limit passes while it waits for the fetch it ended stops waiting, and
+    /// its record is still taken once that fetch ends: the taking isn't cut, so the fetch can't
+    /// commit after it.
     @MainActor
     func testAWakesLimitPassingDuringTheJoinStillTakesTheRecord() async throws {
         let (app, key) = try await wakingApp()
         let fetch = try heldFetch(of: app, unlocked: true)
         let older = fetch.start()
         try await waitFor(fetch.asked, "the older fetch asked for its body")
-        let mailbox: Mailbox = mailbox, record = try revocation("off", to: key)
-        let waking = Task { await MailboxRefresh.wake(record, within: .milliseconds(300)) { await MailboxRefresh.revoke($0, mailbox: mailbox) } }
+        let mailbox: Mailbox = mailbox, record = try revocation("off", to: key), revoked = FirstResult<Mailbox.Outcome?>()
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: .milliseconds(300)) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox)
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
         for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID]?.isCancelled == false { try await Task.sleep(for: .milliseconds(20)) }
         // Past the wake's limit, the fetch still held.
         try await Task.sleep(for: .milliseconds(600))
         fetch.release.signal()
-        let woke = try await value(of: waking, "the wake")
+        _ = try await value(of: waking, "the wake")
+        let taken = try await value(of: Task { await revoked.value }, "the record's taking")
         _ = try await value(of: older, "the older fetch")
-        XCTAssertEqual(woke, .newData, "the record was taken")
+        XCTAssertEqual(taken, .off, "the record was taken")
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now), "the copy is gone")
         XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger")
+    }
+
+    /// A wake whose limit passes while a copy it closed is still opening returns within its
+    /// limit, and its record is taken once that open ends, with no other open let in meanwhile:
+    /// the copy is gone, the ledger holds the record's `seq`, and a `removed` ends access.
+    @MainActor
+    func testAWakesLimitPassingWhileACopyOpensStillTakesTheRecord() async throws {
+        let (app, key) = try await wakingApp(registered: true)
+        let id = app.dataStoreID
+        addTeardownBlock { CopyStore.shared.remove(id) }
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-limit-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let first = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let second = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // The first open waits at the store's fetch count past the wake's limit.
+        let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
+        }
+        guard holding.wait(timeout: .now() + 10) == .success else { return XCTFail("the fetch count was never held") }
+        let opening = Task { await first.open(appName: app.name) }
+        for _ in 0..<50 where KeepWarmSession.showing[id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        guard KeepWarmSession.showing[id] != nil else {
+            release.signal()
+            return XCTFail("the first open never showed")
+        }
+        let mailbox: Mailbox = mailbox, record = try revocation("removed", to: key), revoked = FirstResult<Mailbox.Outcome?>()
+        let limit: Duration = .milliseconds(300)
+        let waking = Task {
+            await MailboxRefresh.wake(record, within: limit) {
+                let outcome = await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close() }
+                revoked.offer(outcome)
+                return outcome
+            }
+        }
+        let ended = await FirstResult<Bool>.ended(Task { _ = await waking.value }) { try? await Task.sleep(for: limit + .seconds(1)) }
+        XCTAssertTrue(ended, "the wake waited past its limit for the copy to close")
+        let reopening = Task { await second.open(appName: app.name) }
+        // An open let in would wait at the fetch count with the first.
+        let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
+        XCTAssertTrue(refused, "a copy opened while its record was being taken")
+        XCTAssertFalse(revoked.isSettled, "the record was taken before the open it waits on ended")
+        release.signal()
+        let taken = try await value(of: Task { await revoked.value }, "the record's taking")
+        _ = try await value(of: waking, "the wake")
+        XCTAssertEqual(taken, .removed, "the record was taken")
+        XCTAssertNil(store.copy(for: id, now: now), "the copy is gone")
+        XCTAssertEqual(ledgerSeq(), revocationSeq, "R's seq is in the ledger")
+        let made = await opening.value, shown = await reopening.value
+        XCTAssertNil(made, "the open the record closed came to nothing")
+        XCTAssertNil(shown, "the open begun during the taking came to nothing")
+        second.close()
+        XCTAssertNil(KeepWarmSession.showing[id])
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended")
     }
 
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does

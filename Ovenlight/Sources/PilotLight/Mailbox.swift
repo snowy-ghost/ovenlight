@@ -690,7 +690,7 @@ enum MailboxRefresh {
             if ends, KeepWarmSession.showing[app.dataStoreID] != nil {
                 close(app)
                 // A copy still opening counts until its open ends, and the fetch below would find it
-                // showing. The wake's limit ends the wait (`wake`).
+                // showing. The wait ends with that open, since none begins meanwhile.
                 await KeepWarmSession.untilClosed(app.dataStoreID)
             }
             // No delete under a page still showing the copy: the fetch refuses one showing.
@@ -713,12 +713,16 @@ enum MailboxRefresh {
     /// The relay's wake: a revocation's record first, when it carries one (`revoke`), then
     /// every app's manifest, all of it ended after `limit`, as `backgroundWork` is. The record
     /// can wait on a copy still opening (`KeepWarmSession.untilClosed`), and iOS wakes an app
-    /// that overruns its 30 seconds less often. Says how it went, as iOS asks.
+    /// that overruns its 30 seconds less often. The limit ends the wake's wait for the record,
+    /// never its taking: one still running is frozen with Ovenlight, and ends once Ovenlight
+    /// wakes again or comes to the front. Says how it went, as iOS asks.
     static func wake(_ record: Data?, within limit: Duration = backgroundLimit,
                      revoke: @escaping @MainActor (Data) async -> Mailbox.Outcome? = { await MailboxRefresh.revoke($0) }) async -> UIBackgroundFetchResult {
+        let taking = record.map { record in Task { await revoke(record) } }
         let (revoked, outcomes) = await ending(after: limit) {
-            let revoked: Mailbox.Outcome? = if let record { await revoke(record) } else { nil }
-            return (revoked, await manifests())
+            let taken = FirstResult<Mailbox.Outcome?>()
+            if let taking { Task { taken.offer(await taking.value) } } else { taken.offer(nil) }
+            return (await withTaskCancellationHandler { await taken.value } onCancel: { taken.offer(nil) }, await manifests())
         }
         if revoked == .removed || revoked == .off
             || outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return .newData }
