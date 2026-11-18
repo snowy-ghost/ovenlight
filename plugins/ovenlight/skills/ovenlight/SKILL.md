@@ -55,8 +55,7 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    `ovenlight feedback --app <slug> --json`, with the connector's full path from step 3
    when `ovenlight` isn't on the PATH. When your shell runs commands in a sandbox, as
    Codex does unless the person changes it, run the `ovenlight` commands outside it, with
-   the person's approval: inside it they can't reach the connector, and `status` says it
-   isn't running when it is.
+   the person's approval: inside it they can't reach the connector.
 5. **The build ends with the share.** Once the app opens on the person's phone, ask who
    it's for. When it's for someone else, give the person the two steps, in plain words:
    run `ovenlight publish --slug <slug> --shareable` in their own terminal and answer its
