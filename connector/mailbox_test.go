@@ -5928,7 +5928,7 @@ func (s *scene) forgetRelay() {
 	s.d.pilot.clock, s.d.pilot.undated = relayClock{}, false
 	s.d.pilot.mu.Unlock()
 	s.d.pilot.box.mu.Lock()
-	s.d.pilot.box.heard = false
+	s.d.pilot.box.heard, s.d.pilot.box.answered = false, false
 	s.d.pilot.box.mu.Unlock()
 }
 
@@ -10678,9 +10678,9 @@ func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
 }
 
 // A copy held for a round whose probe got no answer goes in the next round, by no clock:
-// the relay's first Date since the start, 20 minutes behind the computer's, given between
-// the two rounds, holds it no longer.
-func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T) {
+// an answer between the two rounds that puts the relay's clock 20 minutes behind the
+// computer's holds it no longer.
+func TestMailboxProbeHoldGoesTheNextRound(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.addApp("zeta")
 	coach := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -10689,9 +10689,7 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	if !s.current(coach) || !s.current(zeta) {
 		t.Fatal("setup: the first copies didn't go")
 	}
-	// A start, whose relay's answers carry no Date until the one after the probe.
-	s.undated()
-	s.forgetRelay()
+	s.forgetRelay() // a start
 	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
 	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
 	var probe string // the relay's lock guards it, as it does the refusal that sets it
@@ -10723,7 +10721,7 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	}
 	s.live(2 * time.Minute)
 	if !s.current(zeta) {
-		t.Error("2 minutes after the relay first dated its clock 20 minutes behind, zeta's copy, which the unanswered probe held, didn't go")
+		t.Error("2 minutes after the relay's clock read 20 minutes behind, zeta's copy, which the unanswered probe held, didn't go")
 	}
 }
 
@@ -13926,10 +13924,9 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 // the seqs after it go on above it, so copies don't wait a round for each day it ran ahead.
 func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
-	s.undated() // the computer's clock is the one the seqs go by
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
-	s.clock.step(3 * 24 * time.Hour)
+	s.clock.step(3 * 24 * time.Hour) // the computer's clock, which the seqs go by, and not the relay's
 	s.refuseFor(func(path string) *push.Error {
 		if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
 			return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
