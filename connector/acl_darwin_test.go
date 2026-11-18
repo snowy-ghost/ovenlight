@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -482,9 +481,7 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 // the connector's start does, so the app runs with its output not kept, and the refusal
 // is in the connector's log, at that start and every one after it.
 func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
-	var logs lockedBuffer
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logs := captureLog(t)
 	parent := t.TempDir()
 	s, dir := testSupervisors(t, quick)
 	s.logDir = filepath.Join(parent, "logs")
