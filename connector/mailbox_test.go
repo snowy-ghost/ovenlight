@@ -17246,3 +17246,96 @@ func TestMailboxAnAgedCopysOffGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) 
 		})
 	}
 }
+
+// chunksOf is the body object names a manifest's entries name.
+func chunksOf(m mailbox.Manifest) []string {
+	var out []string
+	for _, e := range m.Entries {
+		out = append(out, e.Chunk)
+	}
+	return slices.Sorted(slices.Values(slices.Compact(slices.Sorted(slices.Values(out)))))
+}
+
+// The owner's only copied phone is lost with the registry, and two new phones register: the
+// round sending its removal holds their copies back (see mailboxRound). The bodies its
+// landing leaves unnamed stay in the ledger, so the copies that follow name them under
+// their old names, which the relay still holds: two manifests go, and no body.
+func TestMailboxCopiesHeldBackForARemovalKeepItsBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.ownerPhone()
+	old := chunksOf(s.manifest(a))
+	s.d.sweepPush(func(push.Registration) bool { return false })
+	b := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "b1", true)
+	c := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPhone2"}, "Alex", "c1", true)
+	bodies, from := s.relay.putsOf(push.BoxBody), s.requests()
+	s.round(time.Minute)
+	if got := s.manifest(a).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("setup: the lost phone's slot holds %q", got)
+	}
+	if got := s.manifestPuts(from); len(got) != 1 {
+		t.Fatalf("setup: the removal's round put %v, not the removal alone", got)
+	}
+	from = s.requests()
+	s.round(time.Minute)
+	if got := s.manifestPuts(from); len(got) != 2 {
+		t.Errorf("the round after the removal put %v, not both new phones' copies", got)
+	}
+	if got := s.relay.putsOf(push.BoxBody) - bodies; got != 0 {
+		t.Errorf("the new phones' copies sent %d bodies the relay held", got)
+	}
+	for _, p := range []*phone{b, c} {
+		if got := chunksOf(s.manifest(p)); !slices.Equal(got, old) {
+			t.Errorf("a new phone's copy names %v, not the lost phone's %v", got, old)
+		}
+	}
+}
+
+// A guest removed in a round that holds copies back, whose bodies no copy wanted names:
+// they leave the next index, and the ledger at the next round that keeps its jobs.
+func TestMailboxARemovedGuestsBodiesLeaveAfterTheRoundHoldingCopiesBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.ownerPhone()
+	lee := s.guest("coach", "Lee", leeDev)
+	lp := s.phone("coach", leeDev, "Lee", "e1", true)
+	s.live(time.Hour)
+	theirs := slices.DeleteFunc(chunksOf(s.manifest(lp)), func(name string) bool { return slices.Contains(chunksOf(s.manifest(owner)), name) })
+	if len(theirs) == 0 {
+		t.Fatal("setup: the guest's copy names no body of its own")
+	}
+	inLedger := func() (in []string) {
+		for _, c := range s.d.pilot.box.ledger.Read().Bodies {
+			if slices.Contains(theirs, c.Name) {
+				in = append(in, c.Name)
+			}
+		}
+		return in
+	}
+	s.remove(lee)
+	s.round(time.Minute)
+	if got := s.manifest(lp).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("setup: the guest's slot holds %q", got)
+	}
+	if len(inLedger()) != len(theirs) {
+		t.Fatalf("setup: the removal's round kept %v of the guest's bodies %v in the ledger, so it held no copies back", inLedger(), theirs)
+	}
+	from := len(s.relay.calls("/v1/box/index"))
+	s.write("coach") // a round that keeps its jobs
+	s.live(time.Hour)
+	indexes := s.relay.calls("/v1/box/index")[from:]
+	if len(indexes) == 0 {
+		t.Fatal("no index went after the removal")
+	}
+	for _, name := range indexes[0].Body["names"].([]any) {
+		if slices.Contains(theirs, strings.TrimPrefix(name.(string), push.BoxBody+"/")) {
+			t.Errorf("the index after the removal names the guest's body %s", name)
+		}
+	}
+	for _, name := range theirs {
+		if s.relay.object(push.BoxBody+"/"+name) != nil {
+			t.Errorf("the relay still holds the guest's body %s", name)
+		}
+	}
+	if got := inLedger(); len(got) > 0 {
+		t.Errorf("the ledger still holds the guest's bodies %v", got)
+	}
+}

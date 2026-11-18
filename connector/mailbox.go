@@ -522,6 +522,10 @@ type boxRound struct {
 	// unnamed slots' bodies out of, so the relay may still hold what they name: they stay in
 	// the ledger.
 	unindexed bool
+	// deferred is a round that dropped its jobs for a revocation's first try or a slot
+	// leaving the relay. The bodies its landings leave unnamed stay in the ledger for the
+	// next round that keeps its jobs, whose copies use the same names (see settle).
+	deferred bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
 	// registered for each app, by app, device and host (see plan).
 	live     map[string]keyed
@@ -608,7 +612,7 @@ func (d *daemon) mailboxRound() bool {
 	// the builds go next round. While the ledger rebuilds no index goes, so its slots wait
 	// for the rebuild instead.
 	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return box.waits[t.key].kind != t.man.Kind }) || !r.rebuilding && r.leaves() {
-		r.jobs = nil
+		r.jobs, r.deferred = nil, true
 	}
 	live, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -2489,7 +2493,10 @@ func (b *mailboxState) knowsLocked(now mailbox.RelayTime, proof string) bool {
 	return b.heard && b.writes.For == proofSum(proof) && b.writes.Day == now.Day()
 }
 
-// forgetUnnamed drops the bodies no slot names, and returns their object names.
+// forgetUnnamed drops the bodies no slot names, and returns their object names. Until it
+// runs, an unnamed body's entry is inert: the index, fit and the rebuild read slots'
+// bodies only, and a copy that names it again reuses its name, which that round's index
+// then names, so the relay reports it missing if it no longer holds it.
 func forgetUnnamed(f *mailbox.Record) map[string]bool {
 	named, gone := map[string]bool{}, map[string]bool{}
 	for _, slot := range f.Slots {
@@ -2622,7 +2629,10 @@ func (b *mailboxState) copies(now mailbox.RelayTime, proof string) string {
 // slots the relay lost, which aren't current any more, the recipients registered anew, the
 // body names another connector took, the relay's word on the day's writes, and what landed
 // while the ledger rebuilds, or that it's done (see mailbox.Record.Rebuilding). The bodies
-// no slot names go.
+// no slot names go, but in a round that dropped its jobs: a removal landing there frees
+// bodies the copies it held back name next round, which then keep their names, so what
+// the relay holds needn't go again. The next round that keeps its jobs forgets what's
+// still unnamed then.
 func (r *boxRound) settle(lost map[string]bool) {
 	box := r.d.pilot.box
 	err := box.ledger.Edit(func(f *mailbox.Record) {
@@ -2707,7 +2717,9 @@ func (r *boxRound) settle(lost map[string]bool) {
 				f.Slots[key] = slot
 			}
 		}
-		forgetUnnamed(f)
+		if !r.deferred {
+			forgetUnnamed(f)
+		}
 	})
 	if err != nil {
 		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
