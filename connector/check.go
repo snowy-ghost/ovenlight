@@ -109,15 +109,18 @@ func reached(checks []Check) bool {
 // its status reply too, nil when it isn't running. Without a name, a finding says why,
 // and the name is a placeholder, <slug>.example.ts.net, which a dev server refuses as it
 // would the real one. Without a connector, nothing is served, and the finding fails.
+// A connection the system refuses gets its error alone, which says what to do.
 func tailnetHost(p *paths, app App) (string, *controlReply, *Check) {
 	placeholder := app.Slug + ".example.ts.net"
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
-	if errors.Is(err, errDaemonDown) {
+	switch {
+	case errors.Is(err, errDaemonDown):
 		return placeholder, nil, &Check{ID: "daemon", App: app.Slug, Status: statusFail,
 			Message: err.Error() + ", so the phone can't open the app",
 			Fix:     startFix(p), Actor: actorPerson}
-	}
-	if err != nil {
+	case errors.Is(err, errDaemonUnreachable):
+		return placeholder, nil, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn, Message: err.Error(), Actor: actorAgent}
+	case err != nil:
 		return placeholder, nil, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
 			Message: err.Error() + ", so this checked the app with a placeholder for its tailnet name, " + placeholder + ", which a dev server that refuses other host names refuses too",
 			Fix:     daemonFix(p, err), Actor: actorPerson}

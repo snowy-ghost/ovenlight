@@ -2379,6 +2379,34 @@ func TestDaemonFixes(t *testing.T) {
 	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || !strings.HasPrefix(c.Message, refused+", so this checked") || c.Fix != "" {
 		t.Errorf("check, folder refused: %+v", c)
 	}
+
+	// A state folder the system keeps this command from, as an agent's sandbox does, may
+	// hold a running connector: each says so, with no start or restart.
+	if os.Geteuid() == 0 {
+		return // root passes the folder's mode
+	}
+	shut, err := os.MkdirTemp("", "ol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(shut) })
+	p = &paths{config: filepath.Join(state, "config.json"), state: filepath.Join(shut, "s")}
+	if err := os.Mkdir(p.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(shut, 0o700) })
+	if _, err := collectStatus(p, nil); err != errDaemonUnreachable {
+		t.Errorf("status, kept out: %v", err)
+	}
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Message != errDaemonUnreachable.Error() || c.Fix != "" {
+		t.Errorf("doctor, kept out: %+v", c)
+	}
+	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.ID != "tailnet-name" || c.Message != errDaemonUnreachable.Error() || c.Fix != "" {
+		t.Errorf("check, kept out: %+v", c)
+	}
 }
 
 // The bind fix names the flag in the app's own command that gives every address.

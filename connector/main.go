@@ -649,9 +649,9 @@ func restartFix(p *paths) string {
 }
 
 // daemonFix is restartFix for a connector that doesn't answer, and none for a state folder
-// a command refuses, whose message says what to do.
+// a command refuses or a connection the system refuses, whose message says what to do.
 func daemonFix(p *paths, err error) string {
-	if errors.As(err, new(stateFolderError)) {
+	if errors.As(err, new(stateFolderError)) || errors.Is(err, errDaemonUnreachable) {
 		return ""
 	}
 	return restartFix(p)

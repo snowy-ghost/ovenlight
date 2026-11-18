@@ -3,11 +3,41 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// A dial of the control socket the system refused, as an agent's sandbox refuses it, means
+// the connector may be running. Anything else means nothing listens.
+func TestDialError(t *testing.T) {
+	dial := func(call string, err error) error {
+		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError(call, err)}
+	}
+	wsaeacces := error(errDaemonDown)
+	if runtime.GOOS == "windows" {
+		wsaeacces = errDaemonUnreachable
+	}
+	for _, c := range []struct {
+		err, want error
+	}{
+		{dial("connect", syscall.EPERM), errDaemonUnreachable}, // macOS seatbelt, Codex's Linux seccomp
+		{dial("socket", syscall.EPERM), errDaemonUnreachable},  // Claude Code's Linux seccomp, which refuses AF_UNIX sockets
+		{dial("connect", syscall.EACCES), errDaemonUnreachable},
+		{dial("connect", syscall.Errno(10013)), wsaeacces}, // WSAEACCES
+		{dial("connect", syscall.ECONNREFUSED), errDaemonDown},
+		{dial("connect", syscall.ENOENT), errDaemonDown},
+		{&net.OpError{Op: "dial", Net: "unix", Err: os.ErrNotExist}, errDaemonDown},
+	} {
+		if got := dialError(c.err); got != c.want {
+			t.Errorf("%v: %v, want %v", c.err, got, c.want)
+		}
+	}
+}
 
 // A process is sandboxed in an AppContainer, with restricting SIDs, or below medium
 // integrity.
