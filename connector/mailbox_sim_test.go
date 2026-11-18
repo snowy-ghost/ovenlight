@@ -3730,8 +3730,10 @@ func (m *sim) watch() {
 		m.top = c
 	}
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
-		// No hold while there is room (invariant 1).
-		if s := m.first; s != nil && !jumped && !back && !m.reentered && !m.landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, pace) {
+		// No hold while there is room (invariant 1). This round's puts before the pace's end
+		// landed in it, though the loop below reads them after this.
+		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(pace) && lands(w) })
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, pace) {
 			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
 				paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
 		}
@@ -3758,23 +3760,11 @@ func (m *sim) watch() {
 			m.unlearned[w.slot] = w.mode == "lose"
 			delete(m.dropped, w.slot)
 		}
-		// A body refused over quota while full, or answered busy, takes the pace's floor as one
-		// that went (see boxRound.send), so the pace held nothing (invariant 1).
-		if w.kind == "body" && w.counts && !w.refused && (w.busy || w.mode == "full") {
-			m.landed = true
-		}
-		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy {
+		// One before the pace's end counted for the pace before (above).
+		m.landed = m.landed || lands(w) && !w.at.Before(m.paceAt)
+		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy || w.stale {
 			continue
 		}
-		if w.stale {
-			// A copy resent a day ahead at once and refused stale again, under a seq the relay
-			// held for its slot from before a ledger lost it, went all the same, and the next
-			// goes a day nearer it (see boxRound.jump). That is no hold (invariant 1). Any other
-			// stale refusal lands nothing.
-			m.landed = m.landed || w.lost && w.again
-			continue
-		}
-		m.landed = true
 		// A copy the ledger lost the landing of takes a turn once as a stale slot's does: each
 		// slot of its kind waiting behind it waits a pace more (invariant 2). No starter or other
 		// resend earns one.
@@ -3933,6 +3923,22 @@ func (m *sim) watch() {
 		}
 		m.dawn = time.Time{}
 	}
+}
+
+// lands is whether w held the pace no hold (invariant 1): a copy or starter that landed, a
+// body refused over quota while full or answered busy, which takes the pace's floor as one
+// that went (see boxRound.send), or a copy resent a day ahead at once and refused stale
+// again, under a seq the relay held for its slot from before a ledger lost it, which went
+// all the same, the next going a day nearer it (see boxRound.jump). Any other stale refusal
+// lands nothing.
+func lands(w simPut) bool {
+	switch {
+	case w.kind == "body":
+		return w.counts && !w.refused && (w.busy || w.mode == "full")
+	case w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy:
+		return false
+	}
+	return !w.stale || w.lost && w.again
 }
 
 // builtInPace is whether who's next copy after its device's last build ended at last went
