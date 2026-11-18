@@ -131,7 +131,8 @@ type mailboxState struct {
 	copyOnly bool              // the hold keeps back only copies and starters (see failed)
 	revoked  bool              // a revocation's own 429 brought it (see send)
 	writes   mailbox.Writes    // the relay's last word on the day's writes (see budget and saveWrites)
-	heard    bool              // whether the relay has answered since the start, which dates its clock (see knowsLocked)
+	heard    bool              // whether an answer since the start dated the relay's clock (see knowsLocked)
+	answered bool              // whether the relay has answered since the start, with a Date or none (see send)
 	shortAt  mailbox.RelayTime // when a round last held a copy or starter back for the budget, in the relay's time
 	tooLarge map[string]bool
 	gen      uint64                     // counts writes and pokes, so a round knows which came after it began
@@ -938,10 +939,11 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	case !isLive && r.aged(key, slot, person, slot.Sent):
 		return wantGone, person
 	case !isLive:
-		// A guest's phone with no registration (it removed the app, rekeyed, or push.json
-		// was lost): its copy's bodies go, but its manifest stays (see named), and the slot
-		// keeps its recipient while the phone may keep the copy, so a removal or move later
-		// still reaches it.
+		// A guest's phone with no registration (it left the app or removed it, took a new
+		// key across a rename of the app's host, or push.json was lost): its copy's bodies
+		// go, but its manifest stays (see named), and the slot keeps its recipient while the
+		// phone may keep the copy, so a removal or move later still reaches it. A new key at
+		// the same host goes as gone (above).
 		return wantUnnamed, person
 	case byConfig:
 		return "", person // nothing of the person's to hold, and nothing to take back
@@ -1846,6 +1848,23 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return n
 	}
+	// covers is whether the writes left of the relay's day as it last said them under proof
+	// cover the rest of t (see writes), and known whether there's word enough at relayNow to
+	// say. Once anything has answered since the start, a reading no answer dated is word that
+	// nothing fits: the clock standing in may read another pace or day than the relay's. A
+	// dated one is the relay's word for the day and proof the writes left are for (see
+	// knowsLocked). With no word the copy goes as the probe. It's the one test of whether a
+	// copy or starter fits, before its first write and after each answer to its bodies, so
+	// the two never disagree. It starts no pace (see budget).
+	covers := func(t *boxTarget, relayNow mailbox.RelayTime, dated bool) (fits, known bool) {
+		p.box.mu.Lock()
+		defer p.box.mu.Unlock()
+		if !dated {
+			return false, p.box.answered
+		}
+		known = p.box.knowsLocked(relayNow, r.proof)
+		return known && writes(t) <= p.box.writes.Left, known
+	}
 	queue := slices.Concat(revocations, placeholders, due)
 	// Every seq is saved before its PUT, so a start never hands out one that went: a seq
 	// a lane item reuses then names no other record at its slot. Each lane item's is saved
@@ -1903,26 +1922,26 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			relayNow, dated := p.relayReading(p.now())
 			p.box.mu.Lock()
 			now = p.box.nowLocked(relayNow)
-			knows := p.box.knowsLocked(relayNow, r.proof)
 			p.box.mu.Unlock()
-			if !dated && knows {
+			fits, known := covers(t, relayNow, dated)
+			if !dated && known {
 				// An answer came, but none had dated the relay's clock as this reading was taken:
-				// one on another goroutine landed since, or none carried a Date. The pace the
-				// clock standing in reads would begin a pace with a share of its own (see
-				// floor), so the copy goes in a later round on a dated reading, left as the
-				// plan found it (see the pace check below).
+				// one on another goroutine landed since, or none carried a Date. The clock
+				// standing in may read another pace or day than the relay's, so the copy goes in
+				// a later round on a dated reading, left as the plan found it (see the pace check
+				// below), whatever the writes left say.
 				t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 				continue
 			}
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
 			// after it take up. Before the relay's first answer since the start there's no
 			// word (see knowsLocked): the copy goes as the probe. Only a dated reading asks
-			// the budget, so an answer that lands after knows was read moves no pace on an
+			// the budget, so an answer that lands after covers read the word moves no pace on an
 			// undated reading.
-			var budget, left int
-			var floors, known bool
-			if dated {
-				budget, left, floors, known = p.box.budget(relayNow, r.proof)
+			var budget int
+			var floors bool
+			if known {
+				budget, _, floors, _ = p.box.budget(relayNow, r.proof)
 			}
 			if !paceOf(now).Equal(r.paceAt) {
 				// Its turn came in another pace than the plan saw: it goes in the next round,
@@ -1934,7 +1953,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				continue
 			}
 			asGuest = guest(t) == 1
-			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
+			goes := fits && (budget > 0 || floors && p.box.floor(now, asGuest))
 			if !known && !probing {
 				goes, probing = true, true
 			}
@@ -1954,6 +1973,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		var err error
 		taken := false
+		// stop is an answer finding the rest of the copy past the writes left, or word that
+		// none fits (see covers), on the reading stopAt, which an answer dated when stopDated.
+		stop, stopDated := false, false
+		var stopAt mailbox.RelayTime
 		for _, h := range t.bodies() {
 			chunk := r.rec.Bodies[h]
 			if !missing[push.BoxBody+"/"+chunk.Name] {
@@ -1982,6 +2005,28 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				}
 				break
 			}
+			if !ok && !lane {
+				// Its answer said what's left of the day's writes, and the copy stops here once
+				// they can't cover the rest of it, which the relay would refuse past them.
+				relayNow, dated := p.relayReading(p.now())
+				if fits, known := covers(t, relayNow, dated); known && !fits {
+					stop, stopDated, stopAt = true, dated, relayNow
+					break
+				}
+			}
+		}
+		if stop {
+			// What landed stays its slot's (see unwrite), so its next try sends none of it
+			// again. The answer came, so a probe's done. On a reading an answer dated, it's held
+			// for the budget to the pace after that reading's. On one no answer dated there's no
+			// pace to hold it to, so it's held to the next round, which goes on no clock.
+			probed = true
+			var until mailbox.RelayTime
+			if stopDated {
+				until = paceOf(p.box.short(stopAt)).Add(mailboxPace)
+			}
+			r.hold(t, until)
+			continue
 		}
 		if err == nil && !t.revocation() && !r.stillReaches(t) {
 			continue
@@ -2291,10 +2336,12 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, copying bool) error {
 	p := r.d.pilot
 	left, day, computers, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, mailbox.Wire(expires))
-	if left >= 0 {
-		now := p.relayTime(p.now())
+	// Only on a reading an answer dated are the pace and the day's writes the relay's: one
+	// on the clock standing in moves neither (see knowsLocked).
+	now, dated := p.relayReading(p.now())
+	if left >= 0 && dated {
 		p.box.mu.Lock()
-		now = p.box.nowLocked(now)
+		now := p.box.nowLocked(now) // the refusal's knowsLocked below takes the reading as it is
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
@@ -2311,10 +2358,9 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	if boxRefused(err) {
+	if boxRefused(err) && dated {
 		// No word of what's left: one charged is charged as the write it was, and any other
 		// counts in the pace.
-		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
 		if !charged(err) {
@@ -2385,7 +2431,7 @@ func (b *mailboxState) nowLocked(now mailbox.RelayTime) mailbox.RelayTime {
 // at now, as its clock reads it and its answers count it, so never held back into the
 // pace the ledger reached (see nowLocked): an answer in the minutes a relay clock stepped
 // back across 00:00 repeats is the word for them, and the next day's is asked once the
-// relay's clock is back in it. Before the relay's first answer since the start, the
+// relay's clock is back in it. Before an answer since the start dated the relay's clock, the
 // computer's clock stands in for the relay's, so which day now falls in is a guess and
 // there's no word. b.mu is held.
 func (b *mailboxState) knowsLocked(now mailbox.RelayTime, proof string) bool {
@@ -2424,7 +2470,7 @@ func proofSum(proof string) string {
 // stamp in its pace would leave the relay's pace a second floor copy, or spend a later
 // one's early. send asks the budget, and so floor, only on a dated reading, and stamps the
 // probe's floor from its own answer. short notes a copy or starter held back for the
-// budget.
+// budget at now, and returns now as the ledger reads it (see nowLocked).
 func (b *mailboxState) floor(now mailbox.RelayTime, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -2469,6 +2515,10 @@ func (b *mailboxState) spend(now mailbox.RelayTime, proof string, retryAfter tim
 		return false
 	}
 	b.mu.Lock()
+	if !b.heard { // now is the clock standing in, whose day may not be the relay's
+		b.mu.Unlock()
+		return false
+	}
 	b.writes.Day, b.writes.For, b.writes.Left = now.Day(), proofSum(proof), 0
 	b.mu.Unlock()
 	b.saveWrites()
@@ -2482,10 +2532,11 @@ func (b *mailboxState) wentAt(guest bool) *mailbox.RelayTime {
 	return &b.writes.OwnerAt
 }
 
-func (b *mailboxState) short(now mailbox.RelayTime) {
+func (b *mailboxState) short(now mailbox.RelayTime) mailbox.RelayTime {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.shortAt = b.nowLocked(now)
-	b.mu.Unlock()
+	return b.shortAt
 }
 
 // paceOf is when the pace that holds t began, whole paces into its UTC day: Truncate

@@ -66,7 +66,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
-		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{}, overCopy: -1,
+		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
@@ -319,7 +319,6 @@ type sim struct {
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
 	overstated   bool                         // whether a start from a ledger the simulator's crash before a settle or failed save left behind reads more writes left than the relay counts, until an answer says what's left
-	overCopy     int                          // the copy whose write had the answer that ended overstated, the rest of which may go past the 0 it read in that round, -1 for none
 	cutting      bool                         // whether the restart now starting is cut's
 	heard        bool                         // whether one of its writes was answered
 	probeDay     time.Time                    // its relay day
@@ -2731,14 +2730,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		switch {
 		case guessed && (!m.probing || m.probeIDs[w.copy]): // the day's first copy, on a day read off the relay's, or a rebuild's (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
-		// resend after a stale refusal too, and so may the rest of the copy whose answer ended
-		// an overstated count, after a start from a ledger the simulator's own crash before a
-		// settle or failed save left with more writes left than the relay counts (the redesign
-		// doc's residual for a crash before a settle). A 0 the connector reached by charging
-		// refusals gets no such pass.
-		// A clean start gets no such pass: with one computer and no fault of the simulator's,
-		// a ledger that overstates is the connector's fault.
-		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && w.copy != m.overCopy:
+		// resend after a stale refusal too. Any other copy stops at the answer that reads the
+		// rest of it past the writes left, one whose answer ended an overstated count too.
+		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]):
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
@@ -2809,7 +2803,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	// given back, so a run of them or of revocations' 429s keeps the count the ledger
 	// overstated (the redesign doc's residual for a crash before a settle).
 	if m.overstated && (answered || w.refused && w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved) {
-		m.overstated, m.overCopy = false, w.copy
+		m.overstated = false
 	}
 	if w.stored() {
 		delete(m.gaps, w.slot)
@@ -3597,7 +3591,7 @@ func (m *sim) watch() {
 	if m.probing && m.crash != 2 {
 		m.cutRow = 0 // the probe's round went uncut
 	}
-	m.probing, m.probeCopy, m.overCopy = false, false, -1 // overCopy's pass ends with its round
+	m.probing, m.probeCopy = false, false
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
@@ -5948,11 +5942,11 @@ func TestMailboxSimulatorOverstatedUntilAnAnswerSaysWhatsLeft(t *testing.T) {
 	}
 }
 
-// A copy after a start from a ledger the simulator's own failed save left overstated may
-// finish past the 0 an answer in it read (the redesign doc's residual for a crash before a
-// settle). With one write left, its body's answer reads 0 and ends the overstated count,
-// and its manifest goes after, refused for the day's cap. With two or three left, it fits.
-func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) {
+// A copy after a start from a ledger the simulator's own failed save left overstated stops
+// at the answer that finds the rest of it past the writes left (the redesign doc's Pacing).
+// With one write left, its body's answer reads 0 and ends the overstated count, and its
+// manifest doesn't go. With two or three left, it fits.
+func TestMailboxSimulatorOverstatedCopyStopsAtAnAnsweredZero(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			m := newSim(t, 1)
@@ -5985,10 +5979,15 @@ func TestMailboxSimulatorOverstatedCopyFinishesPastAnAnsweredZero(t *testing.T) 
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			puts := m.puts[from:]
-			if n == 1 && !slices.ContainsFunc(puts, func(w simPut) bool {
-				return w.kind == mailbox.KindCopy && w.left == 0 && slices.ContainsFunc(puts, func(b simPut) bool { return b.copy == w.copy && b.kind == "body" && b.left == 1 })
-			}) {
-				t.Fatalf("setup: no copy's manifest went after its body's answer read 0: %v", m.did)
+			zero := slices.IndexFunc(puts, func(b simPut) bool { return b.kind == "body" && !b.refused && b.left == 1 })
+			if n == 1 && zero < 0 {
+				t.Fatalf("setup: no copy's body went with one write left: %v", m.did)
+			}
+			if n == 1 && slices.ContainsFunc(puts[zero:], func(w simPut) bool { return w.kind == mailbox.KindCopy && w.copy == puts[zero].copy }) {
+				t.Errorf("a copy's manifest went after its body's answer read 0: %v", m.did)
+			}
+			if n > 1 && !slices.ContainsFunc(puts, func(w simPut) bool { return w.kind == mailbox.KindCopy && !w.refused }) {
+				t.Errorf("no copy went with %d writes left: %v", n, m.did)
 			}
 		})
 	}

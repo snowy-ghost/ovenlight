@@ -1587,7 +1587,7 @@ func (p *pilot) dated(date time.Time) {
 		log.Printf("Pilot Light: the relay's answer had no Date, so Keep Warm copies wait for one that has")
 	}
 	p.box.mu.Lock()
-	p.box.heard = true
+	p.box.heard, p.box.answered = p.box.heard || !date.IsZero(), true
 	p.box.mu.Unlock()
 }
 
