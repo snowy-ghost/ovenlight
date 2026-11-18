@@ -694,7 +694,9 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// A send through `node` whose answer may go again brings the node's next look, which sends
     /// it again, when `host` answered the node's last. A computer that didn't is looked at on its
-    /// own schedule, and a send cut short says nothing.
+    /// own schedule, and a send cut short says nothing. It has no cap: a computer that keeps
+    /// failing is looked at no more often than one that misses a look, a minute on
+    /// (`Discovery.lookAgain`).
     private func lookSoon(after outcome: Outcome?, at host: String, through node: MembershipNode) {
         guard Self.mayGoAgain(outcome), !Task.isCancelled, node.answers?[host] == true else { return }
         node.lookSoon()

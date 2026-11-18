@@ -358,7 +358,7 @@ final class MembershipNode: ObservableObject {
     private var probedHosts: [String]?
     private var lastProbe: Date?
     /// The next look comes a minute after the last: that one had a host that didn't answer, or
-    /// something sent through the node since may go again (`lookSoon`).
+    /// something since asked for it (`lookSoon`).
     private(set) var lastProbeMissed = false
     /// Every host this node has looked at.
     private var seenHosts: Set<String> = []
@@ -911,9 +911,9 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
-    /// Brings the next look a minute after the last, as after a look that missed a host: an
-    /// answer worth another try came back to something sent through the node
-    /// (`PushRegistration.mayGoAgain`), and the look sends it again.
+    /// Brings the next look a minute after the last, as after a look that missed a host. A check
+    /// (`canReach`) whose host didn't answer calls it, and so does a send through the node whose
+    /// answer is worth another try (`PushRegistration.mayGoAgain`), which the look sends again.
     func lookSoon() { lastProbeMissed = true }
 
     /// A ready node's poll: one out of its map poll for a minute, in front with a network, whose

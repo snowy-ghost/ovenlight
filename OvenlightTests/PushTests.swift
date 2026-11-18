@@ -1558,11 +1558,13 @@ final class PushRegistrationTests: XCTestCase {
 
     /// A registration refused with the connector's own failure (5xx), or with its not knowing
     /// this iPhone's node yet (`unknown_caller`), brings the next look. One refused for good, as by
-    /// a connector without Pilot Light or for a bad request, brings none.
+    /// a connector without Pilot Light, for a bad request or for a caller not invited (a 403 with
+    /// `not_invited`), brings none.
     func testOnlyARefusalWorthAnotherTryBringsTheNextLook() async throws {
         let unknown = try JSONSerialization.data(withJSONObject: ["error": "unknown caller", "code": "unknown_caller"])
+        let notInvited = try JSONSerialization.data(withJSONObject: ["error": "not invited", "code": "not_invited"])
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
-        for (status, body, looks) in [(503, Data(), true), (403, unknown, true), (404, notFound, false), (400, Data(), false)] {
+        for (status, body, looks) in [(503, Data(), true), (403, unknown, true), (403, notInvited, false), (404, notFound, false), (400, Data(), false)] {
             try await registering(answering: (status, body)) { node, _ in
                 XCTAssertEqual(node.lastProbeMissed, looks, "answered \(status)")
             }
