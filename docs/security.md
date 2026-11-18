@@ -876,8 +876,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   paths, or an `off` or removal that took its place, until 30 days after the connector
   last sent to that phone, by this computer's clock. A phone whose registration this
   computer lost (its `push.json` lost, damaged or restored from an older backup) keeps
-  the copy it holds, and gets a newer one once Ovenlight next comes to the front while
-  this computer answers.
+  any copy it holds, 30 days at most ([Keep Warm](#keep-warm)), and is sent its current
+  one after Ovenlight next comes to the front while this computer answers, as the
+  mailbox's pace and the day's writes allow
+  ([app-contract.md](app-contract.md#keep-warm-copies)).
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it
   is unlocked.
