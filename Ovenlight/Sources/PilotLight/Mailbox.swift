@@ -184,6 +184,20 @@ final class MailboxLedger: Sendable {
         }
     }
 
+    /// As `set`, for a revocation: kept only if no higher `seq` is in the ledger by now, checked
+    /// under its lock. Two revocations of one store may run at once (`KeepWarmSession.removing`
+    /// counts them, it doesn't take turns), each having read the ledger before the other wrote,
+    /// and the later `seq` must stay, or the relay could serve a copy older than it again. Other
+    /// writers stay plain: a fetch that committed below a revocation leaves its lower `seq`, so
+    /// the next ask takes the revocation again and the copy goes.
+    func raise(_ record: Record, for slot: String) {
+        records.withLock { records in
+            guard var all = records, all[slot].map({ $0.seq <= record.seq }) ?? true else { return }
+            all[slot] = record
+            save(all, in: &records)
+        }
+    }
+
     private func save(_ all: [String: Record], in records: inout [String: Record]?) {
         records = all
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -282,8 +296,7 @@ struct Mailbox: Sendable {
 
     /// A `removed` or `off` record a wake carried, the same bytes as its manifest object:
     /// checked and taken as a fetched one, with no network. Wiping a copy only deletes files,
-    /// which a locked iPhone can do, and the ledger and the person (`CopyStore.person(of:)`) are
-    /// readable after the first unlock.
+    /// which a locked iPhone can do, and the ledger is readable after the first unlock.
     func revoke(_ record: Data, for target: Target, now: Date = .now) async -> Outcome {
         guard let records = ledger.read() else { return .failed }
         return await apply(record, etag: nil, to: target, record: records[target.slot], unlocked: false, now: now, fetch: nil)
@@ -295,26 +308,19 @@ struct Mailbox: Sendable {
         guard let plain = try? MailboxSeal.openManifest(record, with: target.key), let manifest = MailboxManifest.decode(plain),
               PushKeys.normalized(manifest.host) == PushKeys.normalized(target.host),
               manifest.kind == "removed" || manifest.kind == "off", let records = ledger.read() else { return false }
-        return untaken(manifest, record: records[target.slot], for: target) == nil
+        return untaken(manifest, record: records[target.slot]) == nil
     }
 
     /// What a `removed` or `off`, or a copy without this iPhone's start page, comes to when it
-    /// isn't taken, or nil when it wipes the copy.
-    private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?, for target: Target) -> Outcome? {
+    /// isn't taken, or nil when it wipes the copy. Its `seq` alone orders it, whatever the clocks,
+    /// so a computer's clock set back can't keep one out, and once taken it spends that `seq`: a
+    /// copy that came direct since stays.
+    private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?) -> Outcome? {
         let last = record?.seq ?? 0
         guard manifest.seq >= last else { return .refused }
         // A `removed` already taken answers again while the app is still shared here, as when
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
-        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` for someone this iPhone isn't (`CopyStore.person(of:)`), or for anyone while it
-        // is no one yet, means it was moved, so the copy here is another person's: it goes, whatever
-        // the clocks. One for its own person made before the copy, as a move's before that
-        // person's direct one, would wipe a copy that is theirs, and so would such a copy. A copy
-        // naming no one, once this iPhone is someone, isn't its person's, so it goes too. While
-        // the iPhone is no one, the made rule decides.
-        if manifest.kind != "removed", store.person(of: target.storeID) == manifest.person,
-           let made = store.made(of: target.storeID), made > manifest.made { return .refused }
         return nil
     }
 
@@ -370,10 +376,10 @@ struct Mailbox: Sendable {
         let slot = target.slot
         switch manifest.kind {
         case "removed", "off":
-            if let outcome = untaken(manifest, record: record, for: target) { return outcome }
+            if let outcome = untaken(manifest, record: record) { return outcome }
             deleteCopy(target.storeID)
             // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
-            ledger.set(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
+            ledger.raise(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
             guard let fetch else { return .refused }
@@ -385,7 +391,7 @@ struct Mailbox: Sendable {
             guard let copy = decoded, copy.entry(for: target.start) != nil else {
                 // Never shown, and not asked for again until it changes. One without the start page
                 // takes the copy here as an `off` would: the iPhone holds the newest its slot says, or nothing.
-                let ends = decoded != nil && untaken(manifest, record: record, for: target) == nil
+                let ends = decoded != nil && untaken(manifest, record: record) == nil
                 if ends { deleteCopy(target.storeID) }
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
                 return ends ? .off : .failed
@@ -395,7 +401,7 @@ struct Mailbox: Sendable {
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
             // An age expiry meanwhile leaves the store to this, as it does a direct fetch.
             store.fetching(target.storeID, true)
-            defer { store.fetching(target.storeID, false) }
+            defer { store.fetched(target.storeID, now: now) }
             // Only the copies of the person the computer last took this iPhone for come in, and
             // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
@@ -412,7 +418,7 @@ struct Mailbox: Sendable {
             }
             // Aged from when the computer made it, not from when it came: a relay serving a
             // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
-            guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
+            guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch, now: now), !Task.isCancelled,
                   (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false, now: now)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
             removeStaged(target.storeID)
@@ -423,11 +429,12 @@ struct Mailbox: Sendable {
     }
 
     /// Writes each body the copy lacks into the store, opened and checked.
-    private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch) async -> Bool {
+    private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch,
+                       now: Date) async -> Bool {
         let sizes = Dictionary(copy.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let missing = sizes.filter { !store.hasBody($0.key, in: storeID) }
         guard missing.keys.allSatisfy({ sealed[$0] != nil }) else { return false }
-        store.collect(storeID, keeping: copy)
+        store.collect(storeID, keeping: copy, now: now)
         return await CopyFetcher.fetchBodies(missing) { hash, size in
             guard let entry = sealed[hash], let object = await fetch(entry.chunk, size),
                   let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }
@@ -437,7 +444,9 @@ struct Mailbox: Sendable {
 
     /// Keeps a manifest and the bodies the store lacks, still sealed, until the iPhone is
     /// unlocked, when `finishStaged` checks it again and commits it. Bodies an earlier try
-    /// staged stay, so a wake cut short doesn't fetch them again.
+    /// staged stay, so a wake cut short doesn't fetch them again, and a copy staged before stays
+    /// whole until the new manifest replaces its own. A revocation never comes here: `apply`
+    /// deletes what was staged before it writes anything.
     private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
                        for target: Target) async -> Bool {
         let folder = stagingFolder(target.storeID)
@@ -451,20 +460,25 @@ struct Mailbox: Sendable {
         guard unstaged.isEmpty || DownloadPolicy.leavesRoom(expected: Int64(unstaged.values.reduce(0, +))) else { return false }
         let wanted = Set(missing.compactMap { sealedBodies[$0.body]?.chunk })
         do {
-            // First, since it marks the staging complete.
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent("manifest"))
+            // Every body first, deleting nothing, so a fetch that fails leaves what was staged as it was.
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !wanted.contains(name) {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-            }
             for entry in missing {
                 guard let chunk = sealedBodies[entry.body]?.chunk else { continue }
                 if FileManager.default.fileExists(atPath: folder.appendingPathComponent(chunk).path) { continue }
                 guard let object = await fetchBody(chunk, size: entry.size), !Task.isCancelled else { throw CocoaError(.fileReadUnknown) }
                 try object.write(to: folder.appendingPathComponent(chunk), options: options)
             }
-            try Data((etag ?? "").utf8).write(to: folder.appendingPathComponent("etag"), options: options)
-            try sealed.write(to: folder.appendingPathComponent("manifest"), options: options)
+            // A staging's files. The manifest marks it complete, and an etag on disk always
+            // describes the manifest on disk: the old etag goes before a new manifest is written.
+            let manifestFile = folder.appendingPathComponent("manifest"), etagFile = folder.appendingPathComponent("etag")
+            try? FileManager.default.removeItem(at: etagFile)
+            if FileManager.default.fileExists(atPath: etagFile.path) { throw CocoaError(.fileWriteNoPermission) }
+            try sealed.write(to: manifestFile, options: options)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where !wanted.contains(name) && name != manifestFile.lastPathComponent && name != etagFile.lastPathComponent {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+            try Data((etag ?? "").utf8).write(to: etagFile, options: options)
         } catch {
             return false
         }
@@ -509,12 +523,12 @@ struct Mailbox: Sendable {
               now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
         let storeID = UUID()
         store.fetching(storeID, true)
-        defer { store.fetching(storeID, false) }
+        defer { store.fetched(storeID, now: now) }
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.
-        guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
-              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false)) != nil else {
+        guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody, now: now),
+              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false, now: now)) != nil else {
             store.remove(storeID)
             return nil
         }
@@ -645,21 +659,30 @@ enum MailboxRefresh {
     /// A wake's record, opened with the key of each app that keeps copies: nothing in the
     /// wake says which app it's for. A copy on screen or kept by the pool closes first
     /// (`close`), as when access ends, since the wake may be the only word of it while the
-    /// iPhone is offline, unless the record is too old to apply (`Mailbox.ends`). Nil when no key opens it, or while another fetch holds its store
-    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for that fetch.
+    /// iPhone is offline, unless the record is too old to apply (`Mailbox.ends`). One that
+    /// applies ends the fetch under way for its store and waits for it
+    /// (`KeepWarmSession.removing`): left running, that fetch could hold the store past the
+    /// wake, or commit an older copy after it. Nil when no key opens it, or while a page still
+    /// shows the copy, or, for a record that wouldn't apply, while another fetch holds its
+    /// store (`KeepWarmSession.fetch`).
     static func revoke(_ record: Data, mailbox: Mailbox = .shared,
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        // No copy opens until the record's fetch ends, which one showing would refuse.
+        // No copy opens until the record is applied: one showing would keep it from applying.
         let outcome: Mailbox.Outcome? = await KeepWarmSession.revoking(app.dataStoreID) {
-            if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+            let ends = mailbox.ends(record, for: target)
+            if ends, KeepWarmSession.showing[app.dataStoreID] != nil {
                 close(app)
                 // A copy still opening counts until its open ends, and the fetch below would find it
                 // showing. The wake's limit ends the wait (`wake`).
                 await KeepWarmSession.untilClosed(app.dataStoreID)
             }
-            return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
+            // No delete under a page still showing the copy: the fetch refuses one showing.
+            guard ends, KeepWarmSession.showing[app.dataStoreID] == nil else {
+                return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
+            }
+            return await KeepWarmSession.removing([app.dataStoreID]) { await mailbox.revoke(record, for: target) }
         }
         guard let outcome else { return nil }
         handle(outcome, for: app, opened: target)

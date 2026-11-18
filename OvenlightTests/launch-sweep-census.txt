@@ -13,7 +13,6 @@ file Library/Application%20Support/Ovenlight/icons/** images, decoded by the sys
 file Library/Application%20Support/Ovenlight/mailbox.json swept
 file Library/Application%20Support/Ovenlight/mailbox/** sealed mailbox copies, opened only by a mailbox fetch, through the copies' checks
 file Library/Application%20Support/Ovenlight/copies/*/copy.json swept
-file Library/Application%20Support/Ovenlight/copies/*/made swept
 file Library/Application%20Support/Ovenlight/copies/** bodies, each checked against its hash as it came and served as a page asks
 file Library/Application%20Support/Ovenlight/people/* swept
 file Library/Application%20Support/Ovenlight/push-binding an empty mark, read only for whether it's there

@@ -308,7 +308,7 @@ final class KeepWarmSession {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
-            // One cancelled was replaced or stopped, which took it out of both already.
+            // One cancelled was replaced, which took it out of both, or stopped, whose stopper does.
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 fetches.removeValue(forKey: id)
@@ -384,7 +384,7 @@ final class KeepWarmSession {
 
     /// Runs `revocation` with no page opening the store's copy meanwhile: an open then comes to
     /// nothing, so the live app or Can't Reach shows. One begun during a revocation's wait for
-    /// the copy to close would keep it showing, and its fetch from running, until the wake's
+    /// the copy to close would keep it showing, and the record from applying, until the wake's
     /// limit ended it, leaving the revoked copy to open again.
     static func revoking<T>(_ id: UUID, _ revocation: () async -> T) async -> T {
         let inserted = revocations.insert(id).inserted
@@ -416,12 +416,15 @@ final class KeepWarmSession {
     }
 
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
-    /// no copy comes back after the store's is deleted.
+    /// no copy comes back after the store's is deleted. It stays under way until it has ended,
+    /// so a second removal meanwhile waits for it too: one past its last check for
+    /// cancellation still commits.
     static func stopFetching(_ storeID: UUID) async {
         waits.removeValue(forKey: storeID)
-        guard let fetch = fetches.removeValue(forKey: storeID) else { return }
+        guard let fetch = fetches[storeID] else { return }
         fetch.cancel()
         await fetch.value
+        if fetches[storeID] == fetch { fetches[storeID] = nil }
     }
 
     /// Ovenlight went to the background (true) or is coming back (false). Going ends every

@@ -1476,6 +1476,11 @@ final class NodeManager: ObservableObject {
     #endif
 
     func enableOwner() {
+        // A fresh start of the owner's node comes up under a fresh name, since a Sign Out
+        // before 1.1.0 left the old one behind. Never once its node has a login to start from.
+        if !ownerEnabled, !signingOut, Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) {
+            UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
+        }
         ownerEnabled = true
         guard signingOut else {
             UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)

@@ -20,7 +20,7 @@ enum CopyFetcher {
     static func refresh(host: String, start: String, storeID: UUID, session: URLSession, store: CopyStore = .shared,
                         now: Date = .now) async -> Outcome {
         store.fetching(storeID, true)
-        defer { store.fetching(storeID, false) }
+        defer { store.fetched(storeID, now: now) }
         guard let url = URL(string: "https://\(host)/__ovenlight/copy"),
               let (data, response) = try? await session.cappedData(from: url),
               let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
@@ -37,14 +37,14 @@ enum CopyFetcher {
             store.remove(storeID)
             return .removed
         }
-        store.collect(storeID, keeping: manifest)
+        store.collect(storeID, keeping: manifest, now: now)
         // Each body once, read up to the size its manifest gives it.
         let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let complete = await fetchBodies(sizes.filter { !store.hasBody($0.key, in: storeID) }) { hash, size in
             await fetchBody(hash, size: size, host: host, storeID: storeID, session: session, store: store)
         }
         // Cancelled: the store is going, and nothing may bring its copy back.
-        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
+        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID, now: now)) != nil else { return .failed }
         return .updated
     }
 

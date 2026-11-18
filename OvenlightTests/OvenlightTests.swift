@@ -2450,6 +2450,42 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
     }
 
+    /// A Sign Out before 1.1.0 left the owner's name behind with no node state, which the launch
+    /// has nothing to finish for. Use My Own Computers then starts the owner's node under a new
+    /// name, so the next sign-in doesn't show up as the device it was before.
+    func testATapAfterAnOldSignOutStartsTheOwnersNodeUnderANewName() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", "controlURL", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.hostNameKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        nodes.onOwnerForgotten = {}
+        defer { nodes.onOwnerForgotten = hook }
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.signOutPendingKey)
+        defaults.set("http://127.0.0.1:9", forKey: "controlURL")
+        defaults.set("old-device-name", forKey: NodeManager.hostNameKey)
+        nodes.pretend(ownerEnabled: false)
+
+        await nodes.finishSignOut()
+        nodes.enableOwner()
+        // What the owner's node reads as it starts (`NodeManager.init`).
+        let name = NodeManager.hostName
+        await nodes.owner.ensureRunning()
+        XCTAssertTrue(nodes.owner.isRunning)
+        XCTAssertNotEqual(name, "old-device-name", "the node started under the old name")
+        XCTAssertEqual(NodeManager.hostName, name, "the new name is kept for its next start")
+        await nodes.disableOwner()
+    }
+
     /// Use My Own Computers tapped while launch finishes a Sign Out: the node it couldn't
     /// start then, during the forget, starts once the forget is done, as after a Sign Out.
     func testTurningOnYourComputersDuringALaunchSignOutStartsTheOwnersNode() async throws {
