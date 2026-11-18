@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,21 +44,109 @@ func testSupervisors(t *testing.T, timings superviseTimings) (s *supervisors, di
 	s.timings = timings
 	s.findEnv = func() ([]string, error) { return os.Environ(), nil }
 	// Stamps in the log around a start's steps: probe's return to the command's start is
-	// the held check, and the start's return to running is the process's record.
+	// the port check, and the start's return to running is the process's record.
 	probe, startCmd := s.probe, s.startCmd
+	span := &portCheckSpans{t: t, begun: map[string]*time.Timer{}}
 	s.probe = func(dir string) {
 		probe(dir)
 		log.Printf("probe returned for %s", dir)
+		span.begin()
 	}
 	s.startCmd = func(cmd *exec.Cmd) error {
+		span.end()
 		log.Printf("startCmd began in %s", cmd.Dir)
 		err := startCmd(cmd)
 		log.Printf("startCmd returned %v", err)
 		return err
 	}
+	t.Cleanup(span.close) // after s.close, which can wait on a start
 	t.Cleanup(s.close)
 	t.Cleanup(func() { log.Print("the test ended") })
 	return s, dir
+}
+
+// portCheckLimit is the port check's bound where lsof makes the check (listen_lsof_test.go).
+// Zero leaves the span unchecked, as on Linux, whose check reads /proc.
+var portCheckLimit time.Duration
+
+// portCheckSpans fails the test when a start stays between the probe's return and the
+// command's start, which is runOnce's port check, a second past the check's bound. A timer
+// fires it, so the stacks it logs show where the start sits.
+type portCheckSpans struct {
+	t      *testing.T
+	mu     sync.Mutex
+	closed bool
+	begun  map[string]*time.Timer // by the goroutine starting the copy
+}
+
+func (c *portCheckSpans) begin() {
+	id, at := goroutineID(), time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed && portCheckLimit > 0 {
+		c.begun[id] = time.AfterFunc(portCheckLimit+time.Second, func() { c.fire(id, at) })
+	}
+}
+
+func (c *portCheckSpans) end() {
+	id := goroutineID()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if timer, ok := c.begun[id]; ok {
+		timer.Stop()
+		delete(c.begun, id)
+	}
+}
+
+func (c *portCheckSpans) fire(id string, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.begun[id] == nil {
+		return
+	}
+	delete(c.begun, id)
+	var stacks strings.Builder
+	pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+	if !strings.Contains(stackOf(stacks.String(), id), ").runOnce(") {
+		return // a stop found it quitting, so it never got to the check
+	}
+	ps, err := exec.Command("ps", "-A", "-o", "pid,ppid,etime,comm").Output()
+	var lsofs []string
+	for i, line := range strings.Split(string(ps), "\n") {
+		if i == 0 || strings.Contains(line, "lsof") {
+			lsofs = append(lsofs, line)
+		}
+	}
+	c.t.Errorf("a start's port check ran %v past its bound, %v (goroutine %s)\nlsof processes (ps: %v):\n%s\nevery goroutine:\n%s",
+		(time.Since(at) - portCheckLimit).Round(time.Millisecond), portCheckLimit, id, err, strings.Join(lsofs, "\n"), stacks.String())
+}
+
+// close stops the checks once the test's supervisors have stopped.
+func (c *portCheckSpans) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for _, timer := range c.begun {
+		timer.Stop()
+	}
+}
+
+// goroutineID is the calling goroutine's number, as its stack names it.
+func goroutineID() string {
+	buf := make([]byte, 64)
+	buf = buf[:runtime.Stack(buf, false)]
+	id, _, _ := strings.Cut(strings.TrimPrefix(string(buf), "goroutine "), " ")
+	return id
+}
+
+// stackOf is the goroutine's stack in a goroutine profile written at debug 2.
+func stackOf(stacks, id string) string {
+	for _, stack := range strings.Split(stacks, "\n\n") {
+		if strings.HasPrefix(stack, "goroutine "+id+" [") {
+			return stack
+		}
+	}
+	return ""
 }
 
 // captureLog sends the connector's log, with microsecond times, to a buffer it prints when
@@ -83,6 +172,16 @@ func captureLog(t *testing.T) *lockedBuffer {
 
 var quick = superviseTimings{minBackoff: 20 * time.Millisecond, maxBackoff: 80 * time.Millisecond, stableAfter: time.Hour, dialEvery: 10 * time.Millisecond, grace: 2 * time.Second}
 
+// startLimit is when a supervisor test calls a start hung: wide, so a loaded Mac's slowness
+// doesn't fail a test. A port check that outruns its bound fails one sooner (portCheckSpans).
+const startLimit = 60 * time.Second
+
+// waitStart waits for what a supervisor's start brings about, within startLimit.
+func waitStart(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	waitWithin(t, startLimit, cond, what)
+}
+
 func procStatus(s *supervisors, slug string) (ProcessStatus, bool) {
 	st, ok := s.status()[slug]
 	return st, ok
@@ -107,7 +206,7 @@ func gone(t *testing.T, pid int) bool {
 func readPID(t *testing.T, path string) int {
 	t.Helper()
 	var pid int
-	waitFor(t, func() bool {
+	waitStart(t, func() bool {
 		b, _ := os.ReadFile(path)
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		return pid > 0
@@ -119,7 +218,7 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	s, dir := testSupervisors(t, quick)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `echo "port=$PORT host=$HOST dir=$(pwd -P)"; echo "stderr=$PORT" >&2; sleep 30`, Dir: dir}})
 	real, _ := filepath.EvalSymlinks(dir)
-	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "stderr=4317") }, "the app's output")
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "stderr=4317") }, "the app's output")
 	out := appLog(s, "coach")
 	if !strings.Contains(out, "port=4317 host=127.0.0.1 dir="+real+"\n") {
 		t.Errorf("log:\n%s", out)
@@ -152,7 +251,7 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 func TestSupervisorBacksOff(t *testing.T) {
 	s, dir := testSupervisors(t, quick)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "exit 3", Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 4 }, "four restarts")
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 4 }, "four restarts")
 	out := appLog(s, "coach")
 	for _, want := range []string{"exited (exit status 3); starting it again in 20ms", "in 40ms", "in 80ms"} {
 		if !strings.Contains(out, want) {
@@ -189,7 +288,7 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 		// Each copy ends once it ran as long as stableAfter and the supervisor saw it serve:
 		// it connected, and watchServing, which returns only then or once the copy exits,
 		// has returned. However slow lsof is, the copy serves until then.
-		waitFor(t, func() bool {
+		waitStart(t, func() bool {
 			st, _ := procStatus(s, "coach")
 			_, err := os.Stat(filepath.Join(signals, "dialed"))
 			return err == nil && st.Running && time.Since(st.StartedAt) >= timings.stableAfter && !goroutineIn("(*supervisor).watchServing(")
@@ -197,7 +296,7 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= restarts }, "a restart")
+		waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= restarts }, "a restart")
 	}
 	if out := appLog(s, "coach"); strings.Contains(out, "in 40ms") || !strings.Contains(out, "in 20ms") {
 		t.Errorf("serving: log:\n%s", out)
@@ -211,7 +310,7 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 	defer ln.Close()
 	s, dir = testSupervisors(t, timings)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: port, Run: "sleep 0.1; exit 1", Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "two restarts")
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "two restarts")
 	if out := appLog(s, "coach"); !strings.Contains(out, "in 20ms") || !strings.Contains(out, "in 40ms") {
 		t.Errorf("not serving: log:\n%s", out)
 	}
@@ -282,7 +381,7 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 	}
 	restarts := func() int { st, _ := procStatus(s, "coach"); return st.Restarts }
 	s.apply([]App{app})
-	waitFor(t, func() bool { return restarts() >= 2 && logged("foo= own=connector") }, "the connector's own environment")
+	waitStart(t, func() bool { return restarts() >= 2 && logged("foo= own=connector") }, "the connector's own environment")
 	if n := reads.Load(); n < 3 {
 		t.Errorf("read the environment %d times for 3 starts", n)
 	}
@@ -295,9 +394,9 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 
 	setLogin("FOO=one")
 	since = len(appLog(s, "coach"))
-	waitFor(t, func() bool { return logged("foo=one own=") }, "the environment a start read once it could")
+	waitStart(t, func() bool { return logged("foo=one own=") }, "the environment a start read once it could")
 	n, after := reads.Load(), restarts()
-	waitFor(t, func() bool { return restarts() >= after+2 }, "more restarts")
+	waitStart(t, func() bool { return restarts() >= after+2 }, "more restarts")
 	if reads.Load() != n || s.envError() != "" {
 		t.Errorf("read the environment %d more times once a read worked, envError %q", reads.Load()-n, s.envError())
 	}
@@ -308,7 +407,7 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 	setLogin("FOO=two")
 	since = len(appLog(s, "coach"))
 	s.apply([]App{app, notes}) // starts notes; coach's next start gets FOO too
-	waitFor(t, func() bool { return logged("foo=two own=") }, "the environment the next apply read")
+	waitStart(t, func() bool { return logged("foo=two own=") }, "the environment the next apply read")
 	if s.apply(nil); reads.Load() != n+1 {
 		t.Errorf("read the environment %d more times", reads.Load()-n)
 	}
@@ -316,7 +415,7 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 	login.Store(nil)
 	since = len(appLog(s, "coach"))
 	s.restart(app)
-	waitFor(t, func() bool { return restarts() >= 1 && logged("foo=two own=") }, "the environment read last")
+	waitStart(t, func() bool { return restarts() >= 1 && logged("foo=two own=") }, "the environment read last")
 	if out := appLog(s, "coach")[since:]; strings.Contains(out, "own=connector") || strings.Contains(out, "can't be read") || reads.Load() != n+2 || s.envError() != "" {
 		t.Errorf("a failed read after a good one, %d more reads, envError %q:\n%s", reads.Load()-n, s.envError(), out)
 	}
@@ -324,7 +423,7 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 	setLogin("FOO=three")
 	since = len(appLog(s, "coach"))
 	s.restart(app)
-	waitFor(t, func() bool { return logged("foo=three own=") }, "the environment restart read")
+	waitStart(t, func() bool { return logged("foo=three own=") }, "the environment restart read")
 }
 
 // Stopping ends the whole process group, killing what ignores SIGTERM once the grace
@@ -337,7 +436,7 @@ func TestSupervisorKillsWhatIgnoresSIGTERM(t *testing.T) {
 	child := readPID(t, filepath.Join(dir, "child"))
 	// The shell writes child before runOnce records its pid.
 	var st ProcessStatus
-	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
 	start := time.Now()
 	s.apply(nil)
 	// At least the grace the TERM-trapping shell is given, and far under the child's 60 s
@@ -348,7 +447,7 @@ func TestSupervisorKillsWhatIgnoresSIGTERM(t *testing.T) {
 	if _, ok := procStatus(s, "coach"); ok {
 		t.Error("an app with no command is still supervised")
 	}
-	waitFor(t, func() bool { return gone(t, st.PID) && gone(t, child) }, "the group to be gone")
+	waitStart(t, func() bool { return gone(t, st.PID) && gone(t, child) }, "the group to be gone")
 	if out := appLog(s, "coach"); !strings.Contains(out, "stopped (signal: killed)") {
 		t.Errorf("log:\n%s", out)
 	}
@@ -360,8 +459,8 @@ func TestSupervisorEndsWhatTheAppLeftBehind(t *testing.T) {
 	s, dir := testSupervisors(t, quick)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `[ -e child ] && sleep 30; sleep 30 & echo $! > child; exit 1`, Dir: dir}})
 	child := readPID(t, filepath.Join(dir, "child"))
-	waitFor(t, func() bool { return gone(t, child) }, "the left-behind child to be ended")
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts == 1 && st.Running }, "the restart")
+	waitStart(t, func() bool { return gone(t, child) }, "the left-behind child to be ended")
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts == 1 && st.Running }, "the restart")
 }
 
 // A changed command, directory or port restarts the process; a renamed app keeps it.
@@ -371,7 +470,7 @@ func TestSupervisorsApplyRestartsOnlyOnChange(t *testing.T) {
 	pid := func() int {
 		t.Helper()
 		var st ProcessStatus
-		waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
+		waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
 		return st.PID
 	}
 	s.apply([]App{app})
@@ -389,7 +488,7 @@ func TestSupervisorsApplyRestartsOnlyOnChange(t *testing.T) {
 	if got := pid(); got == first || !gone(t, first) {
 		t.Errorf("a new port kept pid %d (now %d)", first, got)
 	}
-	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "port 4318") }, "the new PORT")
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "port 4318") }, "the new PORT")
 }
 
 func TestLoginShell(t *testing.T) {
@@ -620,7 +719,7 @@ func TestReadingTheEnvironmentAgainIsLimited(t *testing.T) {
 	s, dir := testSupervisors(t, timings)
 	s.findEnv = failing
 	s.apply(apps(dir))
-	waitFor(t, func() bool { return restarts(s) >= 3 }, "restarts")
+	waitStart(t, func() bool { return restarts(s) >= 3 }, "restarts")
 	if n := reads.Load(); n != 1 {
 		t.Errorf("read the environment %d times within envRetry, want the apply's", n)
 	}
@@ -630,7 +729,7 @@ func TestReadingTheEnvironmentAgainIsLimited(t *testing.T) {
 	s, dir = testSupervisors(t, quick)
 	s.findEnv = failing
 	s.apply(apps(dir))
-	waitFor(t, func() bool { return restarts(s) >= 3 }, "restarts")
+	waitStart(t, func() bool { return restarts(s) >= 3 }, "restarts")
 	if reads.Load() < 3 || most.Load() != 1 {
 		t.Errorf("%d reads, %d at once", reads.Load(), most.Load())
 	}
@@ -652,7 +751,7 @@ func TestAProcessKeepsTheEnvironmentItStartedWith(t *testing.T) {
 	coach := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "exec sleep 30", Dir: dir}
 	running := func(slug string) ProcessStatus {
 		var st ProcessStatus
-		waitFor(t, func() bool { st, _ = procStatus(s, slug); return st.Running }, slug+" running")
+		waitStart(t, func() bool { st, _ = procStatus(s, slug); return st.Running }, slug+" running")
 		return st
 	}
 	s.apply([]App{notes})
@@ -1022,13 +1121,13 @@ func TestRestartStartsAFreshProcess(t *testing.T) {
 	}
 	d.cfg.Apps[0].Run, d.cfg.Apps[0].Dir = "sleep 0.05; exit 1", dir
 	s.apply(d.cfg.Apps)
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "a few restarts")
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "a few restarts")
 	d.cfg.Apps[0].Run = "exec sleep 30"
 	if err := d.restartApp("coach"); err != nil {
 		t.Fatal(err)
 	}
 	var st ProcessStatus
-	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the fresh process")
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the fresh process")
 	if st.Restarts != 0 || st.LastExit != "" {
 		t.Errorf("the fresh process inherited %+v", st)
 	}
@@ -1056,13 +1155,13 @@ func TestShutdownStopsTheAppsWhileOpMuIsHeld(t *testing.T) {
 	d.cfg.Apps[0].Run, d.cfg.Apps[0].Dir = "exec sleep 30", dir
 	s.apply(d.cfg.Apps)
 	var st ProcessStatus
-	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
 	d.opMu.Lock()
 	unlock := sync.OnceFunc(d.opMu.Unlock)
 	defer unlock()
 	done := make(chan struct{})
 	go func() { d.shutdown(); close(done) }()
-	waitFor(t, func() bool { return gone(t, st.PID) }, "the app to stop while opMu is held")
+	waitStart(t, func() bool { return gone(t, st.PID) }, "the app to stop while opMu is held")
 	unlock()
 	<-done
 }
@@ -1075,7 +1174,7 @@ func TestCloseStopsAnAppAReloadIsRestarting(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "exec sleep 30", Dir: dir}
 	s.apply([]App{app})
 	var st ProcessStatus
-	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app")
 	reading, release := make(chan struct{}), make(chan struct{})
 	s.findEnv = func() ([]string, error) { close(reading); <-release; return os.Environ(), nil }
 	done := sync.OnceFunc(func() { close(release) })
@@ -1192,7 +1291,7 @@ func TestLinksPlantedAsTheLogAndRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
 	record := filepath.Join(s.logDir, "coach.pid")
 	if err := os.Symlink(filepath.Join(elsewhere, "record"), filepath.Join(s.logDir, "notes.pid")); err != nil {
 		t.Fatal(err)
@@ -1227,7 +1326,7 @@ func TestHardLinkPlantedAsTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}})
-	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running") // and noted its start
 	if got := readFile(t, kept); got != "the owner's" {
 		t.Errorf("written through the planted link: %q", got)
 	}
@@ -1274,7 +1373,7 @@ func TestPlantedLogOfAnotherKindIsRefusedUnopened(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the start waited on the planted file")
 			}
-			waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+			waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
 			want := "[coach] can't keep the app's output: " + planted + " is another account's file or also has another name, so what the app prints could reach another account: remove it, then run ovenlight restart coach"
 			if !strings.Contains(logs.String(), want) {
 				t.Errorf("the connector's log lacks %q:\n%s", want, logs.String())
@@ -1286,7 +1385,8 @@ func TestPlantedLogOfAnotherKindIsRefusedUnopened(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.restart(app)
-			waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "hello") }, "the app's output kept once it is removed")
+			// The app's own line, not the note of its start, which names "echo hello".
+			waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "\nhello\n") }, "the app's output kept once it is removed")
 		})
 	}
 }
@@ -2021,7 +2121,7 @@ func TestStopDoesNotWaitForAStartThatHangs(t *testing.T) {
 	}
 	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "exec sleep 30", Dir: dir}
 	s.apply([]App{app})
-	waitFor(t, func() bool { return probes.Load() == 1 }, "the first probe")
+	waitStart(t, func() bool { return probes.Load() == 1 }, "the first probe")
 	s.mu.Lock()
 	first := s.procs["coach"]
 	s.mu.Unlock()
@@ -2031,7 +2131,7 @@ func TestStopDoesNotWaitForAStartThatHangs(t *testing.T) {
 		t.Errorf("restart took %v, want twice the grace, %v, and a little", took, 2*timings.grace)
 	}
 	var st ProcessStatus
-	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the second copy")
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the second copy")
 	close(release)
 	select {
 	case <-first.done:

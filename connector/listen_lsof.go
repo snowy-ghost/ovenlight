@@ -10,6 +10,14 @@ import (
 	"time"
 )
 
+const (
+	lsofTimeout   = 5 * time.Second // lsof itself
+	lsofWaitDelay = time.Second     // its output, after it exits or is killed
+	// portCheckBound is the most runOnce's port check takes: listeners, then accepts' dial
+	// when lsof fails.
+	portCheckBound = lsofTimeout + lsofWaitDelay + acceptTimeout
+)
+
 // lsofListen is lsof's `-F pcn` output for the TCP listeners on the port.
 func lsofListen(port int) (string, error) {
 	lsof, err := exec.LookPath("lsof")
@@ -17,12 +25,17 @@ func lsofListen(port int) (string, error) {
 		lsof = "/usr/sbin/lsof" // macOS keeps it outside a minimal PATH
 	}
 	// -b and -w keep lsof from stat calls that can block on a dead network mount, and the
-	// timeout bounds it if one blocks anyway.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// timeout bounds it if one blocks anyway. Killing lsof doesn't end a child of its that
+	// holds the output pipe, so the wait for the output gives up after the WaitDelay. No bound
+	// holds in Start's fork and exec handshake, or while lsof sits in an uninterruptible kernel
+	// wait (a hard NFS mount), which blocks the wait for the process before the WaitDelay applies.
+	ctx, cancel := context.WithTimeout(context.Background(), lsofTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, lsof, "-b", "-w", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fpcn").Output()
+	cmd := exec.CommandContext(ctx, lsof, "-b", "-w", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fpcn")
+	cmd.WaitDelay = lsofWaitDelay
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return "", errors.New("lsof took longer than 5 seconds")
+		return "", errors.New("lsof took longer than " + lsofTimeout.String())
 	}
 	if err != nil && len(out) == 0 {
 		// lsof exits 1 when nothing matches; that is "no listener", not a failure.

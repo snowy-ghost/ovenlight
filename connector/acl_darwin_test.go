@@ -487,7 +487,8 @@ func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
 	s.logDir = filepath.Join(parent, "logs")
 	app := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "echo hello; sleep 30", Dir: dir}
 	s.apply([]App{app})
-	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "hello") }, "the output kept in the folder it made")
+	// The app's own line: the note of its start, before the command runs, names "echo hello".
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "\nhello\n") }, "the output kept in the folder it made")
 	if err := os.RemoveAll(s.logDir); err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +498,7 @@ func TestSupervisorJudgesTheLogFolderItMakesAgain(t *testing.T) {
 	want := "[coach] can't keep the app's output: " + logFolderAdvice(s.logDir, "write into", "another account could have the connector end your programs")
 	for start := 1; start <= 2; start++ {
 		s.restart(app)
-		waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+		waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
 		if got := strings.Count(logs.String(), want); got != start {
 			t.Errorf("start %d: the connector's log holds the refusal %d times:\n%s", start, got, logs.String())
 		}
