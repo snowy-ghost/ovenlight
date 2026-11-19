@@ -804,8 +804,8 @@ class PushRegistration(
      */
     suspend fun followNodes(status: TailnetStatus, apps: List<WebApp>, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit): Set<String> {
         // What was sent stands for the node it went through, by whose StableID the connector keys this phone's
-        // registration: one back under a new ID registers again now, as a node that stays ready may have no look
-        // due. Not at the first read after a launch.
+        // registration: one back under a new ID registers again now, or once the send on its way is done, as a node
+        // that stays ready may have no look due. Not at the first read after a launch.
         val self = status.selfNode?.id.orEmpty()
         if (self.isNotEmpty()) {
             val moved = apps.filter { app -> selves.put(slot(Discovery.normalizedHost(app.host), app.membershipID), self).let { it != null && it != self } }

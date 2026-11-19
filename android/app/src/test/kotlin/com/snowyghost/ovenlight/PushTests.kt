@@ -2482,8 +2482,9 @@ class PushTests {
     }
 
     /**
-     * Android only, as only its key reads hop to IO: a changed host whose key goes at any of the read's hops, as a
-     * [PushRegistration.forget] of its app would take it, is still wiped before its loads go.
+     * Android only, as only its key reads hop to IO: a changed host whose key goes at any of the change's four hops
+     * (the read's keyed filter, change()'s read, renew's read, the rekey), as a [PushRegistration.forget] of its app
+     * would take it, is still wiped before its loads go.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
