@@ -4276,7 +4276,7 @@ func (m *sim) due(last time.Time) time.Time {
 
 // reach is the latest a device's next round begins after its last build ended at last,
 // both in real time: at its due (see due), or, with a round running then, as that round
-// ends, as mailboxLoop runs rounds one after another (mailbox.go:282-303), and the next
+// ends, as mailboxLoop runs rounds one after another (mailbox.go:294-306), and the next
 // comes within a tick.
 func (m *sim) reach(last time.Time) time.Time {
 	due := m.due(last)
