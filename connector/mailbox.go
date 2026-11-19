@@ -648,7 +648,7 @@ func (d *daemon) mailboxRound() bool {
 	// copy holds would otherwise bring one every round.
 	var missing []string
 	// While a rate limit pauses copies, only a revocation brings one. While the ledger
-	// rebuilds none goes, and every body not landed since it started over goes up.
+	// rebuilds none goes, and each body the relay hasn't taken since it started over goes up.
 	if rb := r.rec.Rebuilding; r.rebuilding {
 		for _, slot := range r.rec.Slots {
 			for _, h := range slot.Bodies {
@@ -2676,6 +2676,14 @@ func (r *boxRound) settle(lost map[string]bool) {
 					for _, h := range t.bodies() {
 						rb.Bodies[r.rec.Bodies[h].Name] = true
 					}
+				}
+			}
+			// A body the relay took counts too, its copy's manifest landed or not: no index goes
+			// while the ledger rebuilds, so the relay keeps it, and the copy's next try sends
+			// only the rest.
+			for h, err := range r.uploaded {
+				if err == nil {
+					rb.Bodies[r.rec.Bodies[h].Name] = true
 				}
 			}
 		}
