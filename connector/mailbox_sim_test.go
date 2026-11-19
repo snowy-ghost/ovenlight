@@ -68,10 +68,15 @@ func newSim(t *testing.T, seed int64) *sim {
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
 	// OVENLIGHT_MAILBOX_SLOW=1 has the uploads slow for the whole run, so capped rounds meet
-	// everything else a run does. Each body takes 150 to 270 seconds, a large body on a link
-	// at the floor rate: requestTimeout gives an 8 MiB body (copies.MaxBody) 276 seconds
-	// (internal/push/relay.go:234-239), so no PUT that succeeds takes longer. A round then
-	// reaches roundTimeout at its third or fourth body. Off, the run draws nothing for it.
+	// everything else a run does. It is a scouting tool, off by default, and gates nothing.
+	// Each body takes 150 to 270 seconds, one body of about 4 to 8 MiB on a link at the floor
+	// rate: requestTimeout gives an 8 MiB body (copies.MaxBody) 276 seconds
+	// (internal/push/relay.go:234-239), so no PUT that succeeds takes longer. The knob doesn't
+	// bound a copy's sum, though. A copy holds at most maxCopy, 32 MiB
+	// (internal/copies/copies.go:50), so its bodies together take at most 1,024 seconds at the
+	// floor plus 20 a request (relay.go:237), and the knob lets a copy of many bodies run past
+	// that: its reds are leads to trace, not verdicts. A round reaches roundTimeout at its
+	// third or fourth body. Off, the run draws nothing for it.
 	if os.Getenv("OVENLIGHT_MAILBOX_SLOW") == "1" {
 		m.forcedSlow = time.Duration(150+m.rng.IntN(121)) * time.Second
 		m.slow = m.forcedSlow
