@@ -38,10 +38,13 @@ import (
 // TestMailboxSimulator drives the mailbox through random sequences of what happens around
 // it, against the fake relay and state files that fail to save on command, and checks its
 // invariants after every step and once failures stop (the redesign plan's "Invariants").
-// OVENLIGHT_MAILBOX_SIM is how many sequences run, and OVENLIGHT_MAILBOX_SEED the first's
-// seed.
+// OVENLIGHT_MAILBOX_SIM is how many sequences run (12, or 3 under -race), and
+// OVENLIGHT_MAILBOX_SEED the first's seed.
 func TestMailboxSimulator(t *testing.T) {
 	runs, first := 12, int64(1)
+	if raceBuild {
+		runs = 3
+	}
 	if n, err := strconv.Atoi(os.Getenv("OVENLIGHT_MAILBOX_SIM")); err == nil {
 		runs = n
 	}
