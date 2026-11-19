@@ -3641,6 +3641,42 @@ class PushTests {
         assertEquals("a look came", looks, rig.looks(COACH))
     }
 
+    /**
+     * A registration on its way as the node comes back under a new StableID stands for the node
+     * it went through: its answer, a 200 that comes after the read, doesn't count it as sent
+     * through the new one, which registers again once it's in, with no return to the front.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationOnItsWayUnderAnOldStableIDGoesAgain() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onStatus = { node, status -> rig.push.followNodes(status, rig.apps.filter { rig.nodes.node(it) === node }) { _, rekey -> rekey() } }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        rig.read("s1", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        // The registration through the node's next StableID waits for its answer.
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        rig.read("s2", "k1")
+        advanceTimeBy(10_000)
+        until("a new StableID sent nothing") { onItsWay.isCompleted }
+        rig.read("s3", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("sent again before the answer", 2, rig.posts(COACH))
+        answer.complete(Unit)
+        until("the answer to one sent through the old StableID stood for the new one") { rig.posts(COACH) == 3 }
+    }
+
     private class LookRig(val clients: FakeClients, val nodes: NodeManager, val push: PushRegistration, val apps: List<WebApp>, val peers: String) {
         /** The looks that asked [host]: each asks for its manifest. */
         fun looks(host: String) = clients.requests.count { it.url.host == host && it.url.encodedPath == OvenlightManifest.path }
