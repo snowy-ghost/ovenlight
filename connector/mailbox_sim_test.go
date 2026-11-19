@@ -361,7 +361,7 @@ type sim struct {
 	slots        map[string]*simSlot          // by slot
 	watched      int                          // the puts watch has seen
 	seen1        time.Time                    // when watch last ran
-	leapt        bool                         // the simulator slept or drifted the relay ahead since watch last ran (see sleep)
+	leapt        bool                         // the simulator slept or drifted the relay ahead across a pace's start since watch last ran (see sleep, drift)
 	short        time.Time                    // the day whose writes ran short of the copies due, until it ends
 	dawn         time.Time                    // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
 	paceAt       time.Time                    // the pace watch is in
@@ -3901,10 +3901,10 @@ func (m *sim) watch() {
 			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, mailbox.Wire(release).UTC().Format("15:04:05"), early)
 		}
 	}
-	// A sleep, or the relay's clock drifting ahead, since the last watch moved the relay's
-	// clock on with no round run across the gap. A clock set moves no pace (see stepBack),
-	// and a drift back is back's. A long round is no jump: watch runs after each, its length
-	// and a tick apart.
+	// A sleep, or the relay's clock drifting ahead across a pace's start (see drift), since
+	// the last watch moved the relay's clock on with no round run across the gap. A clock
+	// set moves no pace (see stepBack), and a drift back is back's. A long round is no jump:
+	// watch runs after each, its length and a tick apart.
 	jumped := m.leapt
 	m.leapt = false
 	// A relay clock that drifts back across a pace's start leaves that pace minutes in, too
@@ -3923,9 +3923,11 @@ func (m *sim) watch() {
 	}
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1). This round's puts before the pace's end
-		// landed in it, though the loop below reads them after this.
-		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(pace) && lands(w) })
-		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, pace) {
+		// landed in it, though the loop below reads them after this. A watch may cross more
+		// than one pace's start, so the pace judged ends at its own end, not at now's pace.
+		end := m.paceAt.Add(mailboxPace)
+		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(end) && lands(w) })
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, end) {
 			key := ""
 			for k, o := range m.slots {
 				if o == s {
@@ -5482,7 +5484,11 @@ func (m *sim) stepBackAcross(mid time.Time, by time.Duration) {
 // drift moves the relay's clock by d, noting a step back across 00:00 when its day goes back.
 func (m *sim) drift(d time.Duration) {
 	day := m.relayNow().UTC().Truncate(24 * time.Hour)
-	m.skew, m.drifted, m.leapt = m.skew+d, m.relayNow(), m.leapt || d > 0
+	was := m.relayNow()
+	m.skew, m.drifted = m.skew+d, m.relayNow()
+	// A drift ahead skips the relay's clock over the time between, which no round runs in:
+	// it leaves a pace's end unrun only when it crosses one.
+	m.leapt = m.leapt || d > 0 && !m.drifted.Truncate(mailboxPace).Equal(was.Truncate(mailboxPace))
 	if m.relayNow().UTC().Truncate(24 * time.Hour).Before(day) {
 		m.crossed = m.drifted
 	}
