@@ -1819,7 +1819,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // handshake looks like NSURLError -1000 through the proxy): check the path again.
             if failedLoads < Self.maxFailedLoads {
                 failedLoads += 1
-                Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): error \(ns.code), checking the path again")
+                Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): error \(ns.code), checking the path again")
                 advance(.loadFailed)
                 openGate(checkingFront: true)
                 return
