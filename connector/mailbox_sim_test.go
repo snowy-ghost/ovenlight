@@ -257,10 +257,12 @@ type sim struct {
 	deniedHad map[string]bool
 	// calls counts the owner's phones' registration calls the connector took (see send),
 	// called is each phone's last by its key, and startCall the count at the connector's
-	// last start: the ordinals removedBack reads.
+	// last start: the ordinals removedBack reads. startPuts is len(puts) at that start, of
+	// any kind, where what the mailbox keeps in memory alone starts over (see noAnswer).
 	calls     uint64
 	called    map[string]uint64
 	startCall uint64
+	startPuts int
 	replaced  []*simPhone // phones that took a new key, whose old slots nobody reads
 	steps     int         // the steps so far
 	again     []simAgain  // phones that register again some steps after push.json was lost
@@ -2418,7 +2420,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
-	m.startCall = m.calls
+	m.startCall, m.startPuts = m.calls, len(m.puts)
 	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
@@ -3199,16 +3201,32 @@ func (m *sim) restoredOwed(from int) {
 // (boxRound.send's t.job == nil) has the slot wait mailboxRetry from the put, on the
 // connector's clock (see waiting), with no Retry-After, as no answer carries one. A relay
 // down answers 503, its own failure, which waits for the loop's retry and no slot's, and a
-// copy's put with no answer is its job's wait. The slot's wait is in memory, so a start
-// since clears it and the revocation goes at its first round.
+// copy's put with no answer is its job's wait. The slot's wait is in memory, so any start
+// since clears it (openMailbox's waits begin empty) and the revocation goes at its first
+// round. A slot keeps one wait, its last put's outcome, which holds back that kind alone
+// (mailboxState.waiting), and one of a kind the slot no longer owes is gone by the next
+// plan (mailboxPlan), so only the slot's last put since the start counts, and kinds names
+// what the slot owes as the caller judges it.
 func (m *sim) noAnswer(slot string, kinds func(kind string) bool) bool {
-	from := 0
-	if n := len(m.restarts); n > 0 {
-		from = m.restarts[n-1].puts
+	for _, w := range slices.Backward(m.puts[m.startPuts:]) {
+		if w.slot == slot {
+			return w.mode == "cut" && revoking(w.kind) && kinds(w.kind) && m.waiting(w)
+		}
 	}
-	return slices.ContainsFunc(m.puts[from:], func(w simPut) bool {
-		return w.mode == "cut" && w.slot == slot && kinds(w.kind) && m.waiting(w)
-	})
+	return false
+}
+
+// owes is the revocations p's slot may owe, as answered's cases have them: one that lost
+// the app owes its removal, or an off if unmap cut it, and one that holds it owes an off,
+// or a removal while it has no person, only while its record is owed (see owedRecord).
+func (m *sim) owes(p *simPhone) func(kind string) bool {
+	switch {
+	case p.gone >= 0:
+		return func(k string) bool { return k == mailbox.KindRemoved || p.cut && k == mailbox.KindOff }
+	case m.owedRecord(p):
+		return func(k string) bool { return k == mailbox.KindOff || k == mailbox.KindRemoved && p.person == "" }
+	}
+	return func(string) bool { return false }
 }
 
 // offLate is whether p lost the app as unmap's device but no sweep since the start found it
@@ -3424,7 +3442,7 @@ func (m *sim) checkHeld(from int) {
 		h, slot := m.heldOf(p), slotOf(m.t, p.device)
 		if h.old || slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.waiting(w)
-		}) || m.noAnswer(slot, revoking) {
+		}) || m.noAnswer(slot, m.owes(p)) {
 			continue
 		}
 		switch {
@@ -3603,6 +3621,7 @@ func (m *sim) outlived(p *simPhone) string {
 	m.tmu.Lock()
 	unmapped, until := m.unmapped[p.dev.DeviceID], m.hidden[p.dev.DeviceID]
 	m.tmu.Unlock()
+	owes := m.owes(p)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch slot := slotName(p.device); {
@@ -3612,7 +3631,7 @@ func (m *sim) outlived(p *simPhone) string {
 		return "a gap (" + until.Add(-m.back).Format("15:04") + " on the computer's clock)"
 	case slices.ContainsFunc(m.puts, func(w simPut) bool { return w.mode == "busy" && w.slot == slot && m.waiting(w) }):
 		return "a busy answer's retry wait"
-	case m.noAnswer(slot, revoking):
+	case m.noAnswer(slot, owes):
 		return "an unanswered revocation's retry wait"
 	}
 	return ""
@@ -7224,6 +7243,52 @@ func TestMailboxSimulatorCopyDueAtAPacesEndGoesInItsRound(t *testing.T) {
 	if len(m.landedFor(g, mailbox.KindCopy, puts)) == 0 {
 		t.Fatalf("setup: no copy of the write landed at the guest's slot: %v", m.did)
 	}
+}
+
+// Keep Warm leaves a guest out, so their slot's off goes, and the relay breaks its
+// connection: no answer, so the slot waits mailboxRetry. The connector then starts again
+// cleanly, with nothing lost, and openMailbox's waits begin empty, so the off goes at the
+// first round after the start, which answered judges (see noAnswer).
+func TestMailboxSimulatorCutOffGoesAtTheFirstRoundAfterAStart(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	// The relay answers the index and breaks each manifest PUT's connection, as setRelay("cut")
+	// breaks every request's.
+	m.mode = "cut"
+	m.relay.mu.Lock()
+	m.relay.refusePut = func(name string, _ []byte) *push.Error {
+		if strings.HasPrefix(name, push.BoxManifest+"/") {
+			return errCut
+		}
+		return nil
+	}
+	m.relay.mu.Unlock()
+	puts := len(m.puts)
+	m.setKeepWarm(keepWarmOwner)
+	m.live(time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool {
+		return w.who == g.dev.DeviceID && w.kind == mailbox.KindOff && w.mode == "cut" && m.waiting(w)
+	}) {
+		t.Fatalf("setup: no off to the guest went cut: %v", m.did)
+	}
+	m.relay.mu.Lock()
+	m.relay.refusePut = nil
+	m.relay.mu.Unlock()
+	m.setRelay("")
+	m.restart(false, false)
+	from := m.requests()
+	m.live(2 * simTick)
+	m.answered(from)
 }
 
 // A guest's device leaves the app node's map, so its slot's off goes, and the relay stores
