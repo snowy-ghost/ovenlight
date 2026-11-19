@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"time"
@@ -35,7 +35,7 @@ func lsofListen(port int) (string, error) {
 	cmd.WaitDelay = lsofWaitDelay
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return "", errors.New("lsof took longer than " + lsofTimeout.String())
+		return "", fmt.Errorf("lsof took longer than %d seconds", lsofTimeout/time.Second)
 	}
 	if err != nil && len(out) == 0 {
 		// lsof exits 1 when nothing matches; that is "no listener", not a failure.
