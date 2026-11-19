@@ -8034,10 +8034,12 @@ func driftScene(t *testing.T, early, late time.Duration) (*sim, *simPhone, simPu
 // dueScene has the owner write every minute and register a new phone in from a pace's
 // start, whose first copy goes at once, as nothing paces a device the connector never
 // built for: it returns the phone and that copy's landing, and the owner writes on, so
-// the phone's slot stays stale.
+// the phone's slot stays stale. The relay's clock runs 20 minutes behind, so a judge that
+// read the due in real time against the pace's end would read the device due past that
+// end and excuse a copy held to the next pace.
 func dueScene(t *testing.T, in time.Duration) (*sim, *simPhone, simPut) {
 	m := newSim(t, 1)
-	m.skew = 0
+	m.skew = -20 * time.Minute
 	m.relay.mu.Lock()
 	m.relay.writes = 100_000
 	m.relay.mu.Unlock()
