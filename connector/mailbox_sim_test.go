@@ -286,7 +286,8 @@ type sim struct {
 	skew     time.Duration   // how far the relay's clock is ahead of real time
 	puts     []simPut        // every box PUT, as it came
 	timed    []simRound      // the rounds the loop ran (see saturated)
-	sent     map[string]bool // the bodies' names that landed, by the connector's word
+	tickAt   time.Time       // when the loop's last tick began, as a round it ran would
+	sent     map[string]bool // the bodies that landed, by their sums in the ledger and the connector's word
 	bodies   int             // the bodies put since the last manifest or starter
 	copyID   int             // the copy those bodies are of, counting each manifest or starter put
 	retry    string          // the slot whose manifest the relay just refused stale, which goes again a day ahead
@@ -462,8 +463,9 @@ type simPut struct {
 	sum     string
 	unsaved bool
 	// end is the computer's clock as its answer came, after a body's upload. A body's
-	// namers are the slots the ledger named it at as it went, and resent is whether one
-	// under its name had landed before, by the connector's word (see saturated).
+	// namers are the slots the ledger named it at as it went, and resent is whether the same
+	// body, by its sum, had landed before under any name, by the connector's word (see
+	// saturated).
 	end    time.Time
 	namers []string
 	resent bool
@@ -2509,6 +2511,7 @@ func (m *sim) live(d time.Duration) {
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
 		first := len(m.puts)
+		m.tickAt = was.Add(simTick)
 		round := m.tick(simTick)
 		if round {
 			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, first: first, last: len(m.puts)})
@@ -2551,16 +2554,17 @@ func (m *sim) live(d time.Duration) {
 }
 
 // saturated is how much of s's wait to now the link had no room for it: the rounds the
-// loop ran back to back up to now, each starting at the tick after the last one's end, as
-// a round its cap cut is due at once (see boxRound.due), and each filled up to roundTimeout
-// with work ranked at or ahead of s's copy, its last body still up as the cap fell. That
-// work is owners' copies, revocations and empty starters, with no body sent again once it
-// landed. Once s's copy's last body is up, its manifest is the next request its round
-// starts, unless none started after that body because the cap fell, and then the next
-// round must be filled as well. Invariant 2 counts s's paces from its since moved on by the
-// time from the first of those rounds, or since if later, to the last one's end. An
-// owner's phone alone: a guest's ranks behind others of its class by turns the simulator
-// doesn't keep.
+// loop ran back to back up to now, the last at the tick now follows and each before it at
+// the tick after the one before's end, as a round its cap cut is due at once (see
+// boxRound.due), and each filled up to roundTimeout with bodies s's copy lacks, never
+// landed before by their sums, and revocations and empty starters, which send ranks ahead
+// of every copy. Another owner's manifest ends the rounds, since the simulator keeps no
+// turn exact enough to rank owners among themselves (see simTry). Once s's copy's last body
+// is up, its manifest must be the next request its round starts, unless none started after
+// that body because the cap fell, and then the next round must be filled as well. Invariant
+// 2 counts s's paces from its since moved on by the time from the first of those rounds, or
+// since if later, to the last one's end. An owner's phone alone: a guest's ranks behind
+// others of its class by turns the simulator doesn't keep.
 func (m *sim) saturated(s *simSlot) time.Duration {
 	key := ""
 	for k, o := range m.slots {
@@ -2568,11 +2572,11 @@ func (m *sim) saturated(s *simSlot) time.Duration {
 			key = k
 		}
 	}
-	if s.guest || key == "" {
+	if s.guest || key == "" || len(m.timed) == 0 || !m.timed[len(m.timed)-1].from.Equal(m.tickAt) {
 		return 0
 	}
 	var from, to time.Time // on the relay's clock
-	next := m.clock.now()
+	next := m.tickAt
 rounds:
 	for i := len(m.timed) - 1; i >= 0; i-- {
 		r := m.timed[i]
@@ -2582,12 +2586,10 @@ rounds:
 		}
 		last := -1
 		for j, w := range puts {
-			ahead := w.kind == "body" && !w.resent && slices.ContainsFunc(w.namers, func(k string) bool { return m.slots[k] != nil && !m.slots[k].guest }) ||
-				revoking(w.kind) || w.kind == mailbox.KindCopy && !w.guest && w.slot != key
-			if !ahead {
+			if !(w.kind == "body" && !w.resent && slices.Contains(w.namers, key) || revoking(w.kind)) {
 				break rounds
 			}
-			if w.kind == "body" && slices.Contains(w.namers, key) {
+			if w.kind == "body" {
 				last = j
 			}
 		}
@@ -2898,19 +2900,22 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	w.end = m.clock.now()
 	if w.kind == "body" {
-		rec := m.d.pilot.box.ledger.Read()
+		rec, sum := m.d.pilot.box.ledger.Read(), name // a body the ledger no longer holds goes by its name
 		for h, c := range rec.Bodies {
-			for key, slot := range rec.Slots {
-				if push.BoxBody+"/"+c.Name == name && slices.Contains(slot.Bodies, h) && !slices.Contains(w.namers, key) {
-					w.namers = append(w.namers, key)
+			if push.BoxBody+"/"+c.Name == name {
+				sum = h
+				for key, slot := range rec.Slots {
+					if slices.Contains(slot.Bodies, h) {
+						w.namers = append(w.namers, key)
+					}
 				}
 			}
 		}
 		if m.sent == nil {
 			m.sent = map[string]bool{}
 		}
-		w.resent = m.sent[name]
-		m.sent[name] = m.sent[name] || w.counts && !w.refused && m.mode == ""
+		w.resent = m.sent[sum]
+		m.sent[sum] = m.sent[sum] || w.counts && !w.refused && m.mode == ""
 	}
 	// A copy on a day the connector has no word of goes alone, and on a day it reads off the
 	// relay's (above), by a computer clock a day off before any answer since a start, or while
