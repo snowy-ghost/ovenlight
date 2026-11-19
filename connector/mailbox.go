@@ -2690,8 +2690,8 @@ func (r *boxRound) settle(lost map[string]bool) {
 				}
 			}
 			// A body the relay took counts too, its copy's manifest landed or not: the relay keeps
-			// it until the index that ends the rebuild, which forgets it first if it leaves it out
-			// (see mailboxRound), so the copy's next try sends only the rest.
+			// it until the index that ends the rebuild, and the rebuild forgets it before one that
+			// leaves it out goes (see mailboxRound), so the copy's next try sends only the rest.
 			for h, err := range r.uploaded {
 				if err == nil {
 					rb.Bodies[r.rec.Bodies[h].Name] = true
