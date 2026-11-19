@@ -1639,6 +1639,74 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertNotNil(front.configuration(for: ownView))
     }
 
+    /// A front proxy whose socket iOS reclaimed while Ovenlight was suspended, with no failure
+    /// to say so, still reads as running, and a page's load in a store it serves fails before
+    /// it leaves the phone. Coming back to the front asks it, as a page would: a new listener
+    /// takes its place, every store goes to it, and the page's next load reaches the node.
+    func testComingToTheFrontReplacesAFrontProxyThatStoppedAnswering() async throws {
+        let membership = MembershipNode(id: "front-check-test") { nil }
+        let started = await membership.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { membership.front.stop() }
+        membership.front.setUpstream(.init(host: "127.0.0.1", port: node.port, username: node.username, password: node.password))
+        let browser = try makeBrowser()
+        membership.attach(browser.webView.configuration.websiteDataStore, for: ownView)
+        let before = try XCTUnwrap(membership.front.proxy(for: ownView))
+
+        try await membership.front.pretendReclaimed()
+        XCTAssertTrue(membership.front.isRunning, "the seam doesn't model a listener that reads as running")
+        // Refused at the port, which the gate's retry takes for a computer that didn't answer.
+        let failed = await browser.load("https://\(appHost)/", within: 10) as NSError?
+        XCTAssertEqual(failed?.domain, NSURLErrorDomain)
+        XCTAssertEqual(failed?.code, NSURLErrorCannotConnectToHost)
+        XCTAssertTrue(node.connects.isEmpty, "a load went past a reclaimed port: \(node.connects)")
+
+        await membership.ensureRunning()
+        let after = try XCTUnwrap(membership.front.proxy(for: ownView))
+        XCTAssertNotEqual(after.port, before.port, "the listener that stopped answering stayed")
+        XCTAssertNotEqual(after.password, before.password)
+        _ = await browser.load("https://\(appHost)/", within: 10)
+        // WebKit may connect more than once for the one load.
+        XCTAssertEqual(Set(node.connects), ["\(appHost):443"], "the store wasn't pointed at the new listener")
+    }
+
+    /// A front proxy whose port takes connections and never answers, as when iOS swallows
+    /// them rather than refusing, is replaced once its check's time is up, not left waiting.
+    func testAFrontProxyThatTakesConnectionsAndNeverAnswersIsReplacedInTime() async throws {
+        let front = try XCTUnwrap(self.front)
+        try await front.pretendReclaimed(holding: {})
+        let silent = try XCTUnwrap(front.proxy(for: ownView))
+        let checked = expectation(description: "the check gave up")
+        let started = Task {
+            defer { checked.fulfill() }
+            return await front.ensureRunning()
+        }
+        let waited = await XCTWaiter().fulfillment(of: [checked], timeout: FrontProxy.checkLimit + 0.5)
+        guard waited == .completed else { return XCTFail("the check waited on past its limit") }
+        let replaced = await started.value
+        XCTAssertTrue(replaced)
+        let after = try XCTUnwrap(front.proxy(for: ownView))
+        XCTAssertNotEqual(after.port, silent.port, "the silent listener stayed")
+        let answer = try await frontProxyAnswer(username: after.username, password: after.password)
+        XCTAssertEqual(answer, Data([1, 0]))
+    }
+
+    /// A stop while the front proxy's check waits stands: the start under way ends with
+    /// nothing listening, not with a listener its caller has stopped.
+    func testAStopWhileTheFrontProxyIsCheckedStands() async throws {
+        let front = try XCTUnwrap(self.front)
+        let asked = expectation(description: "the check connected")
+        asked.assertForOverFulfill = false
+        try await front.pretendReclaimed(holding: { asked.fulfill() })
+        let started = Task { await front.ensureRunning() }
+        await fulfillment(of: [asked], timeout: 5)
+        front.stop()
+        let restarted = await started.value
+        XCTAssertFalse(restarted)
+        XCTAssertFalse(front.isRunning)
+        XCTAssertNil(front.proxy(for: ownView), "a listener started after the stop")
+    }
+
     /// What became of a page's calls to its app's host, as the front proxy tells it.
     private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
@@ -4157,6 +4225,30 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
     }
 
+    /// The probe answered through the node, and the page's own load failed at a front proxy
+    /// whose socket iOS reclaimed with no failure to say so. Checking the path again asks the
+    /// front proxy too, with no return to the front: a new listener takes its place, and the
+    /// page's next load goes through it to the node.
+    func testARetriedLoadReplacesAFrontProxyThatStoppedAnswering() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let computer = FakeNodeProxy()
+        try await computer.start()
+        addTeardownBlock { computer.stop() }
+        node.front.setUpstream(.init(host: "127.0.0.1", port: computer.port, username: computer.username, password: computer.password))
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        let before = try XCTUnwrap(node.front.proxy(for: app.id))
+        try await node.front.pretendReclaimed()
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8))]
+        node.pretend(readyWith: StubProtocol.session())
+        coordinator.pretend(gate: .ready)
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        for _ in 0..<100 where computer.connects.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotEqual(node.front.proxy(for: app.id)?.port, before.port, "the listener that stopped answering stayed")
+        XCTAssertEqual(computer.connects.first, "\(appHost):443", "the page's next load didn't reach the node")
+    }
+
     /// A live page's calls that miss because the owner stopped sharing the app, which its
     /// computer answers as "not invited", take the app away as the load gate does, rather
     /// than counting the computer reached and leaving a page whose calls all fail. Calls that
@@ -4548,7 +4640,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy on screen as it turns 30 days old stays while its page does, and goes as the page
     /// next appears: the view closes, then the copy goes, and the app's screen gets a new view,
-    /// which finds none, so its computer out of reach shows Can't Reach. Before its age, or with
+    /// which finds none, so a page that won't load says it couldn't. Before its age, or with
     /// the clock set back inside the day the store allows, an appearance changes nothing, and
     /// coming to the front deletes no file a page shows.
     func testACopyOnScreenPastItsAgeGoesWhenItsPageAppears() async throws {
@@ -4577,7 +4669,7 @@ final class KeepWarmSessionTests: XCTestCase {
         inWindow(newView)
         for _ in 0..<3 { page.webView(newView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
         for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(page.loadError, page.cantReachDetail, "the new view doesn't say it can't reach the computer")
+        XCTAssertEqual(page.loadError, ConnectionCopy.pageFailed, "the new view doesn't say the page couldn't load")
         XCTAssertNil(page.copyMade)
     }
 

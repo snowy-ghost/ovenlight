@@ -333,17 +333,23 @@ enum SOCKS5 {
     /// Opens a tunnel to `target` through the SOCKS5 server `connection` is connected to,
     /// with username and password auth. Throws the server's reply code when it refuses.
     static func connect(through connection: NWConnection, to target: Target, username: String, password: String) async throws {
+        try await authenticate(through: connection, username: username, password: password)
+        try await connection.send(Data([version, commandConnect, 0]) + target.encoded)
+        let head = try await connection.receive(exactly: 3)
+        guard head[0] == version else { throw KeepWarmNetError.malformed("reply") }
+        _ = try await readTarget(from: connection) // the bound address, unused
+        guard head[1] == Reply.succeeded.rawValue else { throw KeepWarmNetError.socks(head[1]) }
+    }
+
+    /// Greets the SOCKS5 server `connection` is connected to and signs in, with username and
+    /// password auth. Throws when it refuses.
+    static func authenticate(through connection: NWConnection, username: String, password: String) async throws {
         try await connection.send(Data([version, 1, methodPassword]))
         let method = try await connection.receive(exactly: 2)
         guard method[0] == version, method[1] == methodPassword else { throw KeepWarmNetError.malformed("method") }
         try await connection.send(credentials(username: username, password: password))
         let auth = try await connection.receive(exactly: 2)
         guard auth[1] == 0 else { throw KeepWarmNetError.socks(Reply.notAllowed.rawValue) }
-        try await connection.send(Data([version, commandConnect, 0]) + target.encoded)
-        let head = try await connection.receive(exactly: 3)
-        guard head[0] == version else { throw KeepWarmNetError.malformed("reply") }
-        _ = try await readTarget(from: connection) // the bound address, unused
-        guard head[1] == Reply.succeeded.rawValue else { throw KeepWarmNetError.socks(head[1]) }
     }
 }
 

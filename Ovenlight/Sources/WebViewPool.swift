@@ -568,11 +568,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         openGate()
     }
 
-    func openGate() {
+    /// Opens the gate. `checkingFront` first checks the front proxy, which the page's loads go
+    /// through and the gate's probe doesn't, and replaces one that stopped answering.
+    func openGate(checkingFront: Bool = false) {
         // A page its renderer ends stopped, in a view the pool made anew, stays stopped.
         guard !rendererEnds.stopped else { return fail(ConnectionCopy.pageFailed, "page process ended") }
         gateTask?.cancel()
-        gateTask = Task { [weak self] in await self?.runGate() }
+        let front = checkingFront ? self.node : nil
+        gateTask = Task { [weak self] in
+            await front?.ensureFront()
+            guard !Task.isCancelled else { return }
+            await self?.runGate()
+        }
     }
 
     /// Waits for the node, then probes this app's host until it answers or time runs out.
@@ -1812,18 +1819,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // handshake looks like NSURLError -1000 through the proxy): check the path again.
             if failedLoads < Self.maxFailedLoads {
                 failedLoads += 1
-                Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): error \(ns.code), checking the path again")
+                Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): error \(ns.code), checking the path again")
                 advance(.loadFailed)
-                openGate()
+                openGate(checkingFront: true)
                 return
             }
             failedLoads = 0
             // The computer answers but its pages don't load: the copy, which doesn't look for
-            // the computer by itself, since that would only fail the same way.
+            // the computer by itself, since that would only fail the same way, else that the
+            // page couldn't load. Not Can't Reach: the gate has just reached the computer.
             Task { [weak self] in
                 guard let self else { return }
                 if await showCopy(lookingForLive: false) == false {
-                    fail(cantReachDetail, Self.failure(ns))
+                    fail(ConnectionCopy.pageFailed, Self.failure(ns))
                 }
             }
             return

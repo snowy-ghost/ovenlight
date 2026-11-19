@@ -99,10 +99,11 @@ final class FrontProxy: @unchecked Sendable {
     }
     private var _calls: (@Sendable (UUID, String, Bool) -> Void)?
 
-    /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
-    /// one that failed is replaced, on a new port with a new credential, and the result says
-    /// so, for the caller to hand the stores the new configuration. Callers at the same time
-    /// share one start.
+    /// Starts listening, unless it already is and answers. iOS can reclaim a suspended app's
+    /// listener, and may say nothing of it: one that failed, or that no longer takes its own
+    /// credential (see `answers`), is replaced, on a new port with a new credential, and the
+    /// result says so, for the caller to hand the stores the new configuration. Callers at the
+    /// same time share one start.
     @discardableResult
     func ensureRunning() async -> Bool {
         let task: Task<Bool, Never> = lock.withLock {
@@ -121,7 +122,13 @@ final class FrontProxy: @unchecked Sendable {
 
     private func start() async -> Bool {
         await beforeStart?()
-        if isRunning { return false }
+        if isRunning {
+            let asked = lock.withLock { epoch }
+            if await answers() { return false }
+            // A stop while it asked stands.
+            guard lock.withLock({ epoch == asked }) else { return false }
+            Self.log.notice("front proxy didn't answer, starting it again")
+        }
         let started: Int = lock.withLock {
             listener?.cancel()
             listener = nil
@@ -152,6 +159,75 @@ final class FrontProxy: @unchecked Sendable {
             return false
         }
     }
+
+    /// How long `answers` waits, and the node's own loopback check beside it as Ovenlight
+    /// comes to the front (`MembershipNode.ensureRunning`).
+    static let checkLimit: TimeInterval = 1.5
+
+    /// Whether the port the stores are given takes a connection and the credential a store's
+    /// views present, as a page's request would: a listener whose socket iOS reclaimed can
+    /// still read as ready, and another listener may have taken its port since.
+    private func answers() async -> Bool {
+        guard let (port, username, password) = proxy(for: UUID()) else { return false }
+        let connection = NWConnection(to: .hostPort(host: .ipv4(.loopback), port: port), using: .tcp)
+        // Cancelling ends a receive still waiting.
+        let limit = DispatchWorkItem { connection.cancel() }
+        queue.asyncAfter(deadline: .now() + Self.checkLimit, execute: limit)
+        defer {
+            limit.cancel()
+            connection.cancel()
+        }
+        do {
+            try await connection.start(on: queue, timeout: Self.checkLimit)
+            try await SOCKS5.authenticate(through: connection, username: username, password: password)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    #if DEBUG
+    /// For tests: as when iOS reclaims the listener's socket while Ovenlight is suspended and
+    /// no failure comes. Nothing listens on the port the stores hold, and the proxy still
+    /// reads as running, its listener swapped for one on another port that nothing is given.
+    /// With `holding`, that one is given out instead, as when iOS swallows a connection rather
+    /// than refusing it: it takes each and never answers, and `holding` hears of each.
+    func pretendReclaimed(holding: (@Sendable () -> Void)? = nil) async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let stand = try NWListener(using: parameters)
+        let held = Held()
+        stand.newConnectionHandler = { [queue] connection in
+            guard let holding else { return connection.cancel() }
+            held.connections.append(connection)
+            connection.start(queue: queue)
+            holding()
+        }
+        try await stand.start(on: queue) {}
+        let (reclaimed, port) = lock.withLock {
+            defer {
+                self.listener = stand
+                if holding != nil { self.port = stand.port?.rawValue }
+            }
+            return (self.listener, self.port.flatMap(NWEndpoint.Port.init(rawValue:)))
+        }
+        reclaimed?.stateUpdateHandler = nil
+        reclaimed?.cancel()
+        // Until the port is closed.
+        guard let port else { return }
+        for _ in 0..<50 {
+            let probe = NWConnection(to: .hostPort(host: .ipv4(.loopback), port: port), using: .tcp)
+            defer { probe.cancel() }
+            guard (try? await probe.start(on: queue, timeout: 1)) != nil else { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The connections a holding stand-in keeps open, touched only on `queue`.
+    private final class Held: @unchecked Sendable {
+        var connections: [NWConnection] = []
+    }
+    #endif
 
     /// Stops the proxy. A start that read the epoch before this ends with nothing listening; one
     /// that has yet to read it listens, for its caller to stop.
