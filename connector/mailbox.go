@@ -2107,7 +2107,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue
 		}
-		if t.revocation() || t.placeholder() {
+		if (t.revocation() || t.placeholder()) && !errors.Is(err, errRoundCap) {
 			lost[t.key] = true // the relay may hold it
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
@@ -2662,11 +2662,12 @@ func (r *boxRound) settle(lost map[string]bool) {
 		}
 		// A revocation the relay can't hold leaves it holding what it held (the redesign
 		// doc's step 6), so send's mark goes back, unless the slot changed since: one the
-		// relay answered it wrote nothing for, and one send never reached, since it stopped
-		// at an earlier one. Revoked is put back, and Sum too, which the lost loop below then
-		// clears for one the relay refused, as for any lane item that went with no landing.
-		// RevSeq and RevSum stay, for the resend. Every other end leaves the mark: no answer, a
-		// 5xx but busy, a 3xx, the round's own deadline, and a crash before this.
+		// relay answered it wrote nothing for, one the round's cap stopped before its request,
+		// and one send never reached, since it stopped at an earlier one. Revoked is put back,
+		// and Sum too, which the lost loop below then clears for one the relay refused, as for
+		// any lane item that went with no landing. RevSeq and RevSum stay, for the resend.
+		// Every other end leaves the mark: no answer, a 5xx but busy, a 3xx, and a crash
+		// before this.
 		for _, t := range r.targets {
 			if m, ok := r.marked[t.key]; ok && !t.sent && reflect.DeepEqual(f.Slots[t.key], m[1]) {
 				slot := m[1]

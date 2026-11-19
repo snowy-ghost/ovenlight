@@ -8150,6 +8150,137 @@ func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
 	}
 }
 
+// A removal the round's cap stops before its PUT never went, so its slot is left as it was
+// before the round, Revoked and Sum both. The owner's phone registering again before the
+// next round then gets no copy write and no wake: the relay still holds its copy.
+func TestMailboxARemovalTheCapStoppedLeavesItsSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	before, puts := s.d.pilot.box.ledger.Read().Slots[slot], s.putsTo(slot)
+	if before.Sum == "" || before.Revoked {
+		t.Fatalf("setup: the owner's slot holds %+v, want its copy confirmed", before)
+	}
+	// The index takes the round past its cap on the scene's clock, so the removal's PUT
+	// doesn't start.
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	s.relay.mu.Lock()
+	s.relay.indexHook = func() {
+		s.clock.add(roundTimeout)
+		s.relay.mu.Lock()
+		s.relay.indexHook = nil
+		s.relay.mu.Unlock()
+	}
+	s.relay.mu.Unlock()
+	if rec := s.send("coach", ownerID, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, owner.key)); rec.Code != http.StatusOK {
+		t.Fatalf("removing the app: %d", rec.Code)
+	}
+	s.round(time.Second)
+	roundTimeout = was
+	if n := s.putsTo(slot) - puts; n != 0 || s.manifest(owner).Kind != mailbox.KindCopy {
+		t.Fatalf("setup: past the cap, %d PUTs to the owner's slot, which holds %s", n, s.manifest(owner).Kind)
+	}
+	if after := s.d.pilot.box.ledger.Read().Slots[slot]; after.Revoked != before.Revoked || after.Sum != before.Sum {
+		t.Errorf("after the removal the cap stopped, the owner's slot is Revoked %v, Sum %q: want %v, %q as before the round", after.Revoked, after.Sum, before.Revoked, before.Sum)
+	}
+	from := s.requests()
+	if rec := s.send("coach", ownerID, http.MethodPost, pushPath, owner.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+	}
+	s.live(2 * time.Hour)
+	if n := s.putsTo(slot) - puts; n != 0 {
+		t.Errorf("after the owner's phone registered again, %d PUTs to its slot, which holds its copy (%s)", n, s.manifest(owner).Kind)
+	}
+	if got := s.wakesOf(owner, from); len(got) != 0 {
+		t.Errorf("after the owner's phone registered again, %d wakes to it", len(got))
+	}
+}
+
+// A copy whose last body went as the round passed its cap never sent its manifest: unwrite
+// takes it as unsent, so its slot names no body of it but the one that landed, as Unsent.
+func TestMailboxACopyTheCapStoppedAtItsManifestIsUnwritten(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/data.json", "")
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	prior, manifests := s.d.pilot.box.ledger.Read().Slots[slot], s.putsTo(slot)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	var bodies []string
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			bodies = append(bodies, name)
+			s.relay.mu.Unlock()
+			s.clock.add(roundTimeout)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	s.relay.putHook = nil
+	went := slices.Clone(bodies)
+	s.relay.mu.Unlock()
+	roundTimeout = was
+	if len(went) != 1 || s.putsTo(slot) != manifests {
+		t.Fatalf("setup: past the cap, %d bodies and %d manifests went, want 1 and none", len(went), s.putsTo(slot)-manifests)
+	}
+	after := s.d.pilot.box.ledger.Read()
+	var named []string
+	for _, h := range after.Slots[slot].Bodies {
+		if !slices.Contains(prior.Bodies, h) {
+			named = append(named, push.BoxBody+"/"+after.Bodies[h].Name)
+			if !slices.Contains(after.Slots[slot].Unsent, h) {
+				t.Errorf("the slot names body %s of a copy whose manifest never went, not as Unsent", after.Bodies[h].Name)
+			}
+		}
+	}
+	if !slices.Equal(named, went) {
+		t.Errorf("the slot names %v of the copy whose manifest never went, want the body that landed, %v", named, went)
+	}
+}
+
+// An index answered stale past the round's cap goes no second time that round.
+func TestMailboxAStaleIndexPastTheCapGoesOnce(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	stale := false
+	s.relay.mu.Lock()
+	s.relay.indexHook = func() {
+		s.clock.add(roundTimeout)
+		s.relay.mu.Lock()
+		s.relay.indexHook = nil
+		s.relay.mu.Unlock()
+	}
+	s.relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/box/index" || stale {
+			return nil
+		}
+		stale = true
+		return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
+	}
+	s.relay.mu.Unlock()
+	from := len(s.relay.calls("/v1/box/index"))
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	roundTimeout = was
+	s.refuseFor(nil)
+	if n := len(s.relay.calls("/v1/box/index")) - from; n != 1 {
+		t.Errorf("a round whose index was answered stale past its cap sent %d indexes, want 1", n)
+	}
+}
+
 // A revocation the relay keeps answering busy holds back no copy: only its first try goes
 // before the builds.
 func TestMailboxBusyRevocation(t *testing.T) {
