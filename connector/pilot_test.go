@@ -92,6 +92,9 @@ type fakeRelay struct {
 	// error, as the relay's may after its store took the object: a 5xx other than busy,
 	// since busy means the box wrote nothing.
 	storeThen func(name string) *push.Error
+	// indexThen, when set, has each index it answers an error for applied, then answers
+	// that error, or cuts the connection for errCut, as when the answer is lost.
+	indexThen func() *push.Error
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
 	// keptFor), and a box PUT kept for one is past the day's writes.
@@ -346,6 +349,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					delete(f.box, name)
 					delete(f.seqs, name)
 					delete(f.owners, name)
+				}
+			}
+			if f.indexThen != nil {
+				if e := f.indexThen(); e == errCut {
+					panic(http.ErrAbortHandler)
+				} else if e != nil {
+					w.WriteHeader(e.Status)
+					json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})
+					return
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"missing": missing})
