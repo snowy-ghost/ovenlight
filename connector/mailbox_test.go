@@ -7900,6 +7900,92 @@ func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
 	}
 }
 
+// A body the relay took for a copy the round's cap cut before its manifest stays taken
+// while a lost ledger rebuilds: no index goes to delete it, so the copy's next try sends
+// only the rest, and one whose bodies take more than a round on its link still lands before
+// the rebuild ends.
+func TestMailboxRebuildKeepsTheBodiesACutCopyLanded(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	for _, p := range []string{"/app.js", "/data.json"} {
+		s.send("coach", ownerID, http.MethodGet, p, "")
+	}
+	s.live(time.Hour)
+	if n := len(s.manifest(owner).Entries); n != 3 {
+		t.Fatalf("setup: the owner's copy names %d bodies, want 3", n)
+	}
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	slot := slotOf(t, owner.device)
+	from, manifests := indexes(), s.putsTo(slot)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	// Each body takes its round past the cap, so a round sends one body and no manifest.
+	type put struct {
+		name string
+		tick int
+	}
+	var bodies []put
+	tick := 0
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			bodies = append(bodies, put{name, tick})
+			s.relay.mu.Unlock()
+			s.clock.add(roundTimeout)
+		}
+	}
+	s.relay.mu.Unlock()
+	t.Cleanup(func() {
+		s.relay.mu.Lock()
+		s.relay.putHook = nil
+		s.relay.mu.Unlock()
+	})
+	sent := func() []put {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return slices.Clone(bodies)
+	}
+	s.write("coach")
+	var ran []int // the ticks a round ran in
+	for i := 1; s.putsTo(slot) == manifests; i++ {
+		if i == 180 {
+			t.Fatalf("three hours on, the copy hasn't landed: body PUTs %v", sent())
+		}
+		s.relay.mu.Lock()
+		tick = i
+		s.relay.mu.Unlock()
+		if s.tick(time.Minute) {
+			ran = append(ran, i)
+		}
+		seen := map[string]bool{}
+		for _, p := range sent() {
+			if seen[p.name] {
+				t.Fatalf("body %s went again in tick %d after the relay took it: body PUTs %v", p.name, p.tick, sent())
+			}
+			seen[p.name] = true
+		}
+		if indexes() != from {
+			t.Fatalf("an index went in tick %d before the copy landed", i)
+		}
+	}
+	went, landed := sent(), ran[len(ran)-1]
+	if len(went) != 3 {
+		t.Fatalf("body PUTs %v: want the copy's 3 bodies", went)
+	}
+	if last, k := went[2].tick, slices.Index(ran, went[2].tick); k < 0 || k+1 >= len(ran) || ran[k+1] != landed {
+		t.Errorf("the last body went in tick %d and the manifest in tick %d, not in the next round's (rounds ran in ticks %v)", last, landed, ran)
+	}
+	if !s.current(owner) {
+		t.Errorf("the copy that landed is %q, not %q", s.start(owner), s.greeting("coach", "Alex"))
+	}
+	if s.d.pilot.box.ledger.Read().Rebuilding == nil {
+		t.Error("the rebuild ended in the round the copy landed")
+	}
+}
+
 // A body that leaves every copy during a lost ledger's rebuild and comes back goes up
 // again under its new name.
 func TestMailboxRebuildSendsABodyBackUnderItsNewName(t *testing.T) {
