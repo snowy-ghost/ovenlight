@@ -1,4 +1,5 @@
 import CryptoKit
+import UIKit
 import UserNotifications
 import XCTest
 @testable import Ovenlight
@@ -1740,11 +1741,22 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// Whether the test host's first return to the front is behind it (`registering`).
+    private static var settled = false
+
     /// Registers Coach through the owner's node, whose last look its computer answered, with its
     /// connector answering `answer` (nil: nothing answers), and hands `then` the node, once the
     /// answer is in, and a count of the registrations posted.
     private func registering(answering answer: (status: Int, body: Data)?,
                              then: @MainActor (_ node: MembershipNode, _ posts: () -> Int) async throws -> Void) async throws {
+        // The test host's first return to the front looks through the owner's node: after the
+        // node is pretended ready, the look reads no status, and so Coach's computer as not
+        // answering, which stops the registrations that follow.
+        if !Self.settled {
+            try await until(within: .seconds(30)) { UIApplication.shared.applicationState == .active }
+            try await Task.sleep(for: .milliseconds(500))
+            Self.settled = true
+        }
         let registration = PushRegistration.shared, nodes = NodeManager.shared
         let standard = UserDefaults.standard, suffix = standard.object(forKey: MembershipNode.ownerSuffixKey)
         let (apps, status) = (nodes.appsForCopies, nodes.owner.status)
