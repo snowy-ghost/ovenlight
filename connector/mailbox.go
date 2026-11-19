@@ -525,9 +525,8 @@ type boxRound struct {
 	// the ledger.
 	unindexed bool
 	// deferred is a round that dropped its jobs for a revocation's first try or a slot
-	// leaving the relay. The bodies its landings and its slots gone or unnamed leave unnamed
-	// stay in the ledger for the next round that keeps its jobs, whose copies use the same
-	// names (see settle).
+	// leaving the relay. The bodies no slot names after it stay in the ledger for the next
+	// round that keeps its jobs, whose copies use the same names (see settle).
 	deferred bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
 	// registered for each app, by app, device and host (see plan).
@@ -681,7 +680,10 @@ func (d *daemon) mailboxRound() bool {
 			// next index names its slot. Copies and starters go after one.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !t.placeholder() })
 		} else {
-			box.last, box.indexed, r.found = boot, names, set(slices.DeleteFunc(slices.Clone(names), func(name string) bool { return slices.Contains(missing, name) }))
+			box.last, box.indexed, r.found = boot, names, set(names)
+			for _, name := range missing {
+				delete(r.found, name)
+			}
 			if rb := r.rec.Rebuilding; rb != nil {
 				// The index dropped the copies and starters not landed since the ledger started
 				// over (see named): they go the next round, which finds them missing. They
@@ -1625,11 +1627,11 @@ func (r *boxRound) writeAhead() {
 // this round's answered index found it holding, which its next try then needn't send again:
 // they stay as the slot's Unsent until the next copy written ahead keeps those it names
 // (see writeAhead), or the slot's next record lands, it comes to owe a revocation (see
-// settle) or it leaves the ledger. One with no answer may have landed too, but forgetting it is safe: the next index
-// deletes it, as no manifest names it. It forgets the bodies no slot names then, so an
-// index without them is no change. While the relay doesn't answer, or refuses what goes,
-// each round writes ahead anew, so the ledger holds at most one round's, but for a manifest
-// in doubt, whose bodies stay until a manifest lands.
+// settle) or it leaves the ledger. One with no answer may have landed too, but forgetting
+// it is safe: the next index deletes it, as no manifest names it. It forgets the bodies no
+// slot names then, so an index without them is no change. While the relay doesn't answer,
+// or refuses what goes, each round writes ahead anew, so the ledger holds at most one
+// round's, but for a manifest in doubt, whose bodies stay until a manifest lands.
 func (r *boxRound) unwrite() {
 	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added)+len(t.unsent) == 0 })
 	if len(unsent) == 0 {

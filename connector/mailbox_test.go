@@ -17585,3 +17585,48 @@ func TestMailboxACopyTheRebuildsIndexDropsKeepsNoBodyItNeverNamed(t *testing.T) 
 		}
 	}
 }
+
+// A copy held for the pace after its write-ahead, with a body new to the relay: the round's
+// index names it and the relay finds it missing, and nothing uploaded it, so the slot keeps
+// none of it and the ledger forgets it: its next try sends it before its manifest.
+func TestMailboxAHeldCopyKeepsNoBodyItsIndexFoundMissing(t *testing.T) {
+	s, a, _, _ := shortDay(t, 10)
+	pace := relayPace(s.clock.now()).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(a) {
+		t.Fatal("setup: the first phone's copy didn't go")
+	}
+	b := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+	s.write("coach")
+	from := len(s.relay.calls("/v1/box/index"))
+	s.round(time.Minute)
+	if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, b.device)]; slot.Kind != mailbox.KindCopy || s.relay.object(slotOf(t, b.device)) != nil {
+		t.Fatalf("setup: the second phone's copy wasn't written ahead and held: its slot %+v", slot)
+	}
+	indexes := s.relay.calls("/v1/box/index")[from:]
+	if len(indexes) == 0 {
+		t.Fatal("setup: the round sent no index")
+	}
+	var missing []string
+	for _, name := range indexes[len(indexes)-1].Body["names"].([]any) {
+		if name := name.(string); strings.HasPrefix(name, push.BoxBody+"/") && s.relay.object(name) == nil {
+			missing = append(missing, strings.TrimPrefix(name, push.BoxBody+"/"))
+		}
+	}
+	if len(missing) == 0 {
+		t.Fatal("setup: the index named no body the relay lacks")
+	}
+	rec := s.d.pilot.box.ledger.Read()
+	for key, slot := range rec.Slots {
+		for _, h := range slot.Unsent {
+			if slices.Contains(missing, rec.Bodies[h].Name) {
+				t.Errorf("the slot %s keeps as Unsent %s, which the index found missing", key, rec.Bodies[h].Name)
+			}
+		}
+	}
+	if got := s.inLedger(missing); len(got) > 0 {
+		t.Errorf("the ledger still holds %v, which the index found missing and nothing uploaded", got)
+	}
+}
