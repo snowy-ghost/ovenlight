@@ -84,11 +84,11 @@ func newSim(t *testing.T, seed int64) *sim {
 	// OVENLIGHT_MAILBOX_SLOW=1 has the uploads slow for the whole run, so capped rounds meet
 	// everything else a run does. It is a scouting tool, off by default, and gates nothing.
 	// Each body takes 150 to 270 seconds, one body of about 4 to 8 MiB on a link at the floor
-	// rate: requestTimeout gives an 8 MiB body (copies.MaxBody) 276 seconds
-	// (internal/push/relay.go:234-239), so no PUT that succeeds takes longer. The knob doesn't
-	// bound a copy's sum, though. A copy holds at most maxCopy, 32 MiB
-	// (internal/copies/copies.go:50), so its bodies together take at most 1,024 seconds at the
-	// floor plus 20 a request (relay.go:238), and the knob lets a copy of many bodies run past
+	// rate: requestTimeout (internal/push) gives an 8 MiB body (copies.MaxBody) 276 seconds,
+	// so no PUT that succeeds takes longer. The knob doesn't
+	// bound a copy's sum, though. A copy holds at most copies.maxCopy, 32
+	// MiB, so its bodies together take at most 1,024 seconds at the
+	// floor plus requestTimeout's 20 a request, and the knob lets a copy of many bodies run past
 	// that: its reds are leads to trace, not verdicts. A round reaches roundTimeout at its
 	// third or fourth body. Off, the run draws nothing for it.
 	if os.Getenv("OVENLIGHT_MAILBOX_SLOW") == "1" {
@@ -2534,7 +2534,7 @@ func (m *sim) restart(lost, crash bool) {
 		// that only fails to save starts from its last save, so a slot that save names whose
 		// it was keeps its phone owed.
 		// A start with no save to read starts over as Rebuilding, as a lost ledger does (the
-		// redesign doc's line 102), so it notes no resends.
+		// redesign doc's What is durable), so it notes no resends.
 		var saved mailbox.Record
 		read := false
 		if data, failing := m.failing["mailbox.json"]; failing && !lost {
@@ -2743,18 +2743,18 @@ func (m *sim) cut() {
 }
 
 // simTick is how often live runs the loop, which mailboxLoop runs every 10 seconds
-// (mailbox.go:296): a round comes within one of a device's pace ending.
+// on its ticker: a round comes within one of a device's pace ending.
 const simTick = time.Minute
 
 // taken is the PUTs so far, read under m.mu, which put appends them under on the fake
 // relay's handler goroutine. None is still going when a tick returns: the round's PUTs are
-// synchronous on this goroutine, each waiting on its answer (mailbox.go:2408), and the fake
+// synchronous on this goroutine, each waiting on its answer (boxRound.store's Put), and the fake
 // relay answers, or aborts for a cut or a lost answer, only after putHook returns
-// (pilot_test.go:197, 275 and 379). Nothing gives up on a PUT sooner: the round's context
+// (newFakeRelay's handler). Nothing gives up on a PUT sooner: the round's context
 // ends only at a stop, which no tick makes, and the cap is checked between PUTs. The HTTP
-// client's own request timeout, at least 20 seconds (internal/push/relay.go:260), runs on
+// client's own request timeout, at least 20 seconds (requestTimeout, in push.Relay.do), runs on
 // the wall clock, and put spends none of it waiting: the slow link moves the simulator's
-// clock (mailbox_sim_test.go:3242) and put sleeps on nothing, so a PUT takes no real time to
+// clock (put's m.clock.add) and put sleeps on nothing, so a PUT takes no real time to
 // speak of on any runner. So the lock changes no value. It shows the race detector, which
 // sees no order through the loopback socket, that put's appends came first.
 func (m *sim) taken() []simPut {
@@ -2854,7 +2854,7 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 // starter, which go ahead of every copy, and for a guest also a body never landed that an
 // owner's copy names and an owner's manifest but one refused stale at the very seq the
 // relay holds (simPut.equal), as send's first key puts every owner's copy ahead of every
-// guest's (mailbox.go:1893). Anything else ends the chain: a body sent again, one only a
+// guest's (boxRound.send's sort of due). Anything else ends the chain: a body sent again, one only a
 // starter or a copy behind s's names (another owner's too, since the simulator keeps no turn
 // exact enough to rank owners among themselves, see m.tried), and any other manifest. A
 // product that sends guests first, or that sends an owner's landed manifest again at the seq
@@ -2867,14 +2867,14 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 // for any other ends the chain uncredited:
 //
 //	(i)   the cap: the round ends on a body that took it to roundTimeout, the
-//	      store's errRoundCap (mailbox.go:2391, boxRound.capped). A product that holds
+//	      store's errRoundCap (boxRound.capped). A product that holds
 //	      a copy's manifest a round past its bodies after a cap reds past it.
 //	(ii)  a revocation's first try: the round sent revocations and empty starters alone
-//	      and dropped its jobs for the next (mailbox.go:617-620), by box.waits as the plan
+//	      and dropped its jobs for the next (mailboxRound, r.deferred), by box.waits as the plan
 //	      began (see simRound.deferred). A product that drops the jobs of the round after
 //	      too, with no first try in it, reds past it.
 //	(iii) the hand-on for s: judgePlan found the round moved s's copy to the next by its
-//	      turn's pace (mailbox.go:2003, see sim.movedOut). A product that moves a guest's
+//	      turn's pace (boxRound.send's pace check, see sim.movedOut). A product that moves a guest's
 //	      copy a round with its turn in the plan's pace reds past it.
 //	(iv)  s's own copy landing, which ends the chain, and the span with it at that
 //	      copy's PUT. A product that holds a guest's manifest a round after a cap reds
@@ -3942,7 +3942,7 @@ func (m *sim) costs() {
 // took is each device's revocations the relay took in the hour to now. Three things decide
 // which count:
 //   - from: it counts only those after the last start that forgets what landed, as the
-//     redesign doc's cost rules hold between restarts (line 412). oldSave makes a start
+//     redesign doc's cost rules hold between restarts (its Pacing). oldSave makes a start
 //     that read an old save one of them (seed 1013378).
 //   - first: the first in each slot since the device's last change is the change's,
 //     whenever it lands, as a busy answer or a relay down holds it past the change's
@@ -3951,7 +3951,7 @@ func (m *sim) costs() {
 //     across a start too.
 //   - resends: after that start, the first landing in each slot it noted is the start's
 //     resend when it is the noted kind, as the doc's failure table has a start from the
-//     last save send its landings again (line 376, seed 3530250). It goes once a slot, so
+//     last save send its landings again (seed 3530250). It goes once a slot, so
 //     a second landing counts.
 func (m *sim) took(now time.Time) map[string]int {
 	from, resends := 0, map[string]string(nil)
@@ -4380,7 +4380,7 @@ func (m *sim) watch() {
 		// A slot whose device is due only past the pace's end, on the relay's clock as it read
 		// then, is owed nothing in it (see due and relayAt). One due inside it is owed the
 		// link's room from its due on: the device builds once its last build is a pace old
-		// (mailbox.go:374), so no round before could send its copy.
+		// (mailboxState.mayCopy), so no round before could send its copy.
 		due := m.relayAt(m.due(m.firstLast))
 		owed := m.paceAt
 		if due.After(owed) {
@@ -4639,8 +4639,8 @@ func lands(w simPut) bool {
 // reach (see reach): the device's pace ends inside the pace, and its body goes as it ends,
 // so the copy may land in the next. The round's start bounds it, not the copy's first PUT:
 // the slots ahead of it in the round can push its landing past the pace's end, never its
-// turn, since a turn that comes in the next pace goes in the next round (mailbox.go:2003-2011,
-// see judgePlan). The round's first PUT stands for its start: its builds and index take no
+// turn, since a turn that comes in the next pace goes in the next round (boxRound.send's
+// pace check, see judgePlan). The round's first PUT stands for its start: its builds and index take no
 // time here but where a case sets building, which only makes this stricter. A correct
 // product reaches it when bodies on a slow link push the copy's turn past the pace's end
 // in a round that began on time in it
@@ -4659,14 +4659,14 @@ func (m *sim) builtInPace(who string, last, end time.Time) bool {
 }
 
 // due is when a device whose last build ended at last is due to build again, both in real
-// time. It builds once its last build is mailboxPace old on the boot clock (mayCopy,
-// mailbox.go:374, the redesign doc's "A device builds when its last build is a pace (15
+// time. It builds once its last build is mailboxPace old on the boot clock (mailboxState.mayCopy,
+// the redesign doc's "A device builds when its last build is a pace (15
 // minutes) old"), an early last copy or not, since the early mark only closes the quiet
-// minute's sooner build (mailbox.go:378). Real time and the boot clock move alike: a sleep
-// moves both by its length (sleep, testClock.add, pilot_test.go:608-612), and a clock set
-// moves neither (stepBack moves back by what it sets, testClock.step, pilot_test.go:613-617),
+// minute's sooner build (mayCopy's p.early). Real time and the boot clock move alike: a sleep
+// moves both by its length (sleep, testClock.add), and a clock set
+// moves neither (stepBack moves back by what it sets, testClock.step),
 // so it is a pace after last whatever the relay's clock did. A start empties paced, so the
-// device is due at the first round after the first start after last (mailbox.go:363-365).
+// device is due at the first round after the first start after last (mayCopy's paced lookup).
 func (m *sim) due(last time.Time) time.Time {
 	due := last.Add(mailboxPace)
 	if i := slices.IndexFunc(m.moves, func(v simMove) bool { return v.start && v.at.After(last) }); i >= 0 && m.moves[i].at.Before(due) {
@@ -4677,7 +4677,7 @@ func (m *sim) due(last time.Time) time.Time {
 
 // reach is the latest a device's next round begins after its last build ended at last,
 // both in real time: at its due (see due), or, with a round running then, as that round
-// ends, as mailboxLoop runs rounds one after another (mailbox.go:298-310), and the next
+// ends, as mailboxLoop runs rounds one after another, and the next
 // comes within a tick.
 func (m *sim) reach(last time.Time) time.Time {
 	due := m.due(last)
@@ -4720,10 +4720,10 @@ func (m *sim) notePlan() {
 		waits[key] = w.kind
 	}
 	box.mu.Unlock()
-	// A revocation's wait ends at a plan whose slot owes another kind or none (mailbox.go:773).
+	// A revocation's wait ends at a plan whose slot owes another kind or none (mailboxPlan's sweep of box.waits).
 	// This drops it at every tick by the simulator's owes, where the product drops it only in
-	// a plan past its early return (mailbox.go:749-751), by what the connector has learned
-	// (boxRound.owes, mailbox.go:586). So within mailboxRetry, a slot read as owing nothing
+	// a mailboxPlan past its early return, by what the connector has learned
+	// (boxRound.owes). So within mailboxRetry, a slot read as owing nothing
 	// and then the same kind again, while the plan returns early or before the connector
 	// learns of it, loses its wait here and keeps it there. That gap is strict only, and not
 	// built: answered and checkHeld use a wait only to withhold a red, and outlived, which
@@ -4743,8 +4743,8 @@ func (m *sim) notePlan() {
 // judgePlan judges the copies the round wrote ahead and sent neither out nor held, after
 // a round that ran (sent an index). Each copy's turn reads the relay's clock, and one whose
 // turn reads another pace than the plan's goes in the next round, left as the plan found
-// it: neither held nor built for (mailbox.go:2003-2011), as does one whose turn no answer
-// dated after an answer came since the start (mailbox.go:1984-1992). Nothing else leaves a
+// it: neither held nor built for (boxRound.send's pace check), as does one whose turn no answer
+// dated after an answer came since the start (send's !dated && known check). Nothing else leaves a
 // copy so in a round that ran clean: every PUT taken, the relay working, the files saving,
 // no start, the ledger not rebuilding, nothing undone and the day not spent. A copy written
 // ahead (its slot's Seq moved, see writeAhead), a phone's or a starter's, with no PUT this
@@ -4814,7 +4814,7 @@ func (m *sim) judgePlan(ran bool) {
 			continue // held (see boxRound.hold)
 		}
 		if !past {
-			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, though its turn came in the plan's pace, and only a turn past it goes to the next round (mailbox.go:2003)",
+			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, though its turn came in the plan's pace, and only a turn past it goes to the next round (boxRound.send's pace check)",
 				paceName(mailbox.Wire(plan)), who)
 			continue
 		}
@@ -7361,7 +7361,7 @@ func TestMailboxSimulatorCostCreditsEachChangeItsOwnLandings(t *testing.T) {
 // The guest is removed while mailbox.json can't be saved, so each of the three slots'
 // removals lands and stays in memory alone. A clean stop starts from the last save, which
 // holds a copy in each slot, and after a sleep past the change's hour the first round sends
-// each removal again, as the redesign doc's failure table has it (line 376, seed 3530250):
+// each removal again, as the redesign doc's failure table has it (seed 3530250):
 // the cost property counts none of the three. A second landing in a slot after the start
 // still counts. A crash in place of the clean stop marks the person's openings unseen,
 // which the cost property takes for a change of its own.
@@ -7942,7 +7942,7 @@ func TestMailboxSimulatorKeepSweepThenAnOpeningBuildsAgain(t *testing.T) {
 
 // A guest's copy falls due in a pace's last minutes, and the round's turn for it comes
 // with the relay's clock still in the plan's pace, so it goes in that round: only a turn
-// in another pace moves a copy to the next round (mailbox.go:2003), which judgePlan holds
+// in another pace moves a copy to the next round (boxRound.send's pace check), which judgePlan holds
 // the product to.
 func TestMailboxSimulatorCopyDueAtAPacesEndGoesInItsRound(t *testing.T) {
 	m := newSim(t, 1)
@@ -8648,7 +8648,7 @@ func (m *sim) writeTo(at time.Time) {
 	}
 }
 
-// A device's next build is due a pace after its last on the boot clock (mailbox.go:374),
+// A device's next build is due a pace after its last on the boot clock (mailboxState.mayCopy),
 // and the relay's clock drifts 2 minutes ahead before then, inside the pace the build is
 // due in, which still leaves it due there: invariant 1 holds the copy to that pace.
 func TestMailboxSimulatorDriftAheadLeavesADeviceDueInItsPace(t *testing.T) {
@@ -8666,7 +8666,7 @@ func TestMailboxSimulatorDriftAheadLeavesADeviceDueInItsPace(t *testing.T) {
 	}
 }
 
-// paced is in memory, so after a start a device is due at the first round (mailbox.go:363-365),
+// paced is in memory, so after a start a device is due at the first round (mayCopy's paced lookup),
 // though its last build was less than a pace ago. Its copy goes with slow bodies, so it
 // lands past the pace's end, and invariant 1 excuses it by that round's start in the pace.
 func TestMailboxSimulatorADeviceIsDueAtTheFirstRoundAfterAStart(t *testing.T) {
@@ -8757,7 +8757,7 @@ func TestMailboxSimulatorACopyCappedFromItsDueFillsItsPace(t *testing.T) {
 	pace := first.at.Truncate(mailboxPace).Add(mailboxPace)
 	m.writeTo(pace.Add(5 * time.Minute))
 	l := m.landedFor(p, mailbox.KindCopy, 0)
-	last := l[len(l)-1] // the early copy a quiet minute after the first lets through (mailbox.go:378)
+	last := l[len(l)-1] // the early copy a quiet minute after the first lets through (mayCopy's p.early)
 	m.slow = 110 * time.Second
 	const scripts = 8
 	to := m.apps["coach"].scripts.Add(scripts)
