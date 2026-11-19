@@ -153,6 +153,33 @@ final class FrontProxy: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// For tests: as when iOS reclaims the listener's socket while Ovenlight is suspended and
+    /// no failure comes. Nothing listens on the port the stores hold, and the proxy still
+    /// reads as running, its listener swapped for one on another port that nothing is given.
+    func pretendReclaimed() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let stand = try NWListener(using: parameters)
+        stand.newConnectionHandler = { $0.cancel() }
+        try await stand.start(on: queue) {}
+        let reclaimed = lock.withLock {
+            defer { listener = stand }
+            return listener
+        }
+        reclaimed?.stateUpdateHandler = nil
+        reclaimed?.cancel()
+        // Until the port is closed.
+        guard let port = lock.withLock({ port.flatMap(NWEndpoint.Port.init(rawValue:)) }) else { return }
+        for _ in 0..<50 {
+            let probe = NWConnection(to: .hostPort(host: .ipv4(.loopback), port: port), using: .tcp)
+            defer { probe.cancel() }
+            guard (try? await probe.start(on: queue, timeout: 1)) != nil else { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    #endif
+
     /// Stops the proxy. A start that read the epoch before this ends with nothing listening; one
     /// that has yet to read it listens, for its caller to stop.
     func stop() {

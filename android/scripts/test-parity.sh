@@ -63,6 +63,8 @@ testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: pr
 testNothingOvenlightStoresGoesIntoABackup       # iPhone only: Android makes no backup at all (allowBackup="false")
 testASocksTargetsNameIsTheNormalizedHost        # iPhone only: the front proxy's SOCKS5 target. Android's one proxy takes CONNECT and reports a call's host as it resolved it (proxy_test.go, TestTheProxyReportsACallsHostAsItResolvedIt)
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
+testComingToTheFrontReplacesAFrontProxyThatStoppedAnswering # iPhone only: no front proxy, and Android's one listener never restarts, as above
+testARetriedLoadReplacesAFrontProxyThatStoppedAnswering     # iPhone only, as above
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOnlyABarDownOneSideHasAnEdge               # iPhone only: the iPhone Duo's cover runs its status bar down one side; Android's light follows the camera cutout (LightSource.of)
