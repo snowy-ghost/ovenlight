@@ -280,6 +280,7 @@ class PushRegistration(
         if (pending.any { (owed, removal) -> removal.body == null && hostOf(owed) == host }) return
         val send = session() ?: return
         val registration = scope.launch(start = CoroutineStart.LAZY) {
+            var wentStale = false
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
                 val (body, missed) = withContext(io) { due(app) } ?: return@launch
@@ -305,9 +306,11 @@ class PushRegistration(
                 }
             } finally {
                 sending.remove(slot)
+                // Off on every way out, so one that sent nothing leaves no mark for a later send.
+                wentStale = stale.remove(slot)
             }
             // What it said changed on its way: the registration as it is now goes after it.
-            if (stale.remove(slot)) {
+            if (wentStale) {
                 sent.remove(host)
                 registerIfDue(app, node, session)
             }

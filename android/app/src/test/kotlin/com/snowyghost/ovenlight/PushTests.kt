@@ -3677,6 +3677,41 @@ class PushTests {
         until("the answer to one sent through the old StableID stood for the new one") { rig.posts(COACH) == 3 }
     }
 
+    /**
+     * Android only, as the iPhone reads what's due before its send starts: a registration that
+     * went out of date while it read what's due, and found nothing it could send (a key Keystore
+     * wouldn't seal), leaves no mark, so the next one's answer sends nothing more.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationThatFoundNothingDueLeavesNoMark() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+        )
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        var posts = 0
+        val send: Send = {
+            posts++
+            FetchResponse(200, "{}".toByteArray())
+        }
+        seal.sealFailure = GeneralSecurityException("refused")
+        push.registerIfDue(app) { send }
+        // Out of date before it reads what's due.
+        push.registerAgain()
+        runCurrent()
+        assertEquals("sent with no key", 0, posts)
+        seal.sealFailure = null
+        push.registerIfDue(app) { send }
+        runCurrent()
+        assertEquals("sent again after an answer to one that went as it is", 1, posts)
+    }
+
     private class LookRig(val clients: FakeClients, val nodes: NodeManager, val push: PushRegistration, val apps: List<WebApp>, val peers: String) {
         /** The looks that asked [host]: each asks for its manifest. */
         fun looks(host: String) = clients.requests.count { it.url.host == host && it.url.encodedPath == OvenlightManifest.path }
