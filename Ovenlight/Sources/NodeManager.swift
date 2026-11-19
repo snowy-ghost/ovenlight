@@ -393,26 +393,31 @@ final class MembershipNode: ObservableObject {
     // MARK: Lifecycle
 
     /// Starts the node unless one is running, and replaces one whose loopback listener
-    /// died while Ovenlight was suspended. Face ID prompts make the app briefly inactive
-    /// without backgrounding it; a live node survives those and every other foreground.
+    /// died while Ovenlight was suspended, and the front proxy likewise. Face ID prompts make
+    /// the app briefly inactive without backgrounding it; a live node survives those and every
+    /// other foreground.
     func ensureRunning() async {
-        await ensureFront()
-        if node != nil {
-            guard !isCheckingHealth else { return }
+        // Beside the node's check, so coming to the front waits no longer than that.
+        async let front: Void = ensureFront()
+        var replace = node == nil
+        if node != nil, !isCheckingHealth {
             isCheckingHealth = true
             let alive = await loopbackIsAlive()
             isCheckingHealth = false
-            if alive { return }
-            log.notice("loopback \(self.loopback?.address ?? "?", privacy: .public) is dead, restarting the node")
-            await stop()
+            if !alive {
+                log.notice("loopback \(self.loopback?.address ?? "?", privacy: .public) is dead, restarting the node")
+                await stop()
+                replace = true
+            }
         }
-        await start()
+        await front
+        if replace { await start() }
     }
 
-    /// Starts the front proxy, unless the node logs out or is forgotten: a view made then would
-    /// go through the node on its way out. A logout that began while the start was under way
-    /// stops it again.
-    private func ensureFront() async {
+    /// Starts the front proxy, or replaces one that stopped answering, and points every store
+    /// at it, unless the node logs out or is forgotten: a view made then would go through the
+    /// node on its way out. A logout that began while the start was under way stops it again.
+    func ensureFront() async {
         guard !forgetting else { return }
         guard await front.ensureRunning() else { return }
         if forgetting { front.stop() } else { routeStores() }

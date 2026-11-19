@@ -99,10 +99,11 @@ final class FrontProxy: @unchecked Sendable {
     }
     private var _calls: (@Sendable (UUID, String, Bool) -> Void)?
 
-    /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
-    /// one that failed is replaced, on a new port with a new credential, and the result says
-    /// so, for the caller to hand the stores the new configuration. Callers at the same time
-    /// share one start.
+    /// Starts listening, unless it already is and answers. iOS can reclaim a suspended app's
+    /// listener, and may say nothing of it: one that failed, or that no longer takes its own
+    /// credential (see `answers`), is replaced, on a new port with a new credential, and the
+    /// result says so, for the caller to hand the stores the new configuration. Callers at the
+    /// same time share one start.
     @discardableResult
     func ensureRunning() async -> Bool {
         let task: Task<Bool, Never> = lock.withLock {
@@ -121,7 +122,13 @@ final class FrontProxy: @unchecked Sendable {
 
     private func start() async -> Bool {
         await beforeStart?()
-        if isRunning { return false }
+        if isRunning {
+            let asked = lock.withLock { epoch }
+            if await answers() { return false }
+            // A stop while it asked stands.
+            guard lock.withLock({ epoch == asked }) else { return false }
+            Self.log.notice("front proxy didn't answer, starting it again")
+        }
         let started: Int = lock.withLock {
             listener?.cancel()
             listener = nil
@@ -149,6 +156,31 @@ final class FrontProxy: @unchecked Sendable {
             return published
         } catch {
             Self.log.error("front proxy didn't start: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    /// How long `answers` waits, as long as the node's own loopback check.
+    static let checkLimit: TimeInterval = 1.5
+
+    /// Whether the port the stores are given takes a connection and the credential a store's
+    /// views present, as a page's request would: a listener whose socket iOS reclaimed can
+    /// still read as ready, and another listener may have taken its port since.
+    private func answers() async -> Bool {
+        guard let (port, username, password) = proxy(for: UUID()) else { return false }
+        let connection = NWConnection(to: .hostPort(host: .ipv4(.loopback), port: port), using: .tcp)
+        // Cancelling ends a receive still waiting.
+        let limit = DispatchWorkItem { connection.cancel() }
+        queue.asyncAfter(deadline: .now() + Self.checkLimit, execute: limit)
+        defer {
+            limit.cancel()
+            connection.cancel()
+        }
+        do {
+            try await connection.start(on: queue, timeout: Self.checkLimit)
+            try await SOCKS5.authenticate(through: connection, username: username, password: password)
+            return true
+        } catch {
             return false
         }
     }
