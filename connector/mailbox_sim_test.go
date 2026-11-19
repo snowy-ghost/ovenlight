@@ -74,7 +74,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -376,6 +376,7 @@ type sim struct {
 	slow         time.Duration                // how long each body takes to upload
 	building     time.Duration                // how long a round's builds and index take before send's first turn (see gate)
 	drifted      time.Time                    // when the relay's clock last drifted
+	moves        []simMove                    // each start, and each drift of the relay's clock ahead, in order (see due)
 	slots        map[string]*simSlot          // by slot
 	watched      int                          // the puts watch has seen
 	seen1        time.Time                    // when watch last ran
@@ -402,6 +403,15 @@ type sim struct {
 	// movedOut by slot the round the last judgePlan found moved a copy out of by its turn's pace.
 	plan     simPlan
 	movedOut map[string]int
+	// waits is each slot's revocation wait as the connector keeps it since its last start:
+	// the kind its last put sent that went with no answer, until a plan finds the slot owing
+	// another kind or none (see noAnswer). put writes it under mu, and plan's turns under the
+	// relay's mutex, before the fake relay's handler takes that mutex to record the request,
+	// and gate writes plan while the handler holds it. live takes it through indexes right
+	// after each tick, before any read of either, so restart, notePlan, noAnswer and
+	// judgePlan's copy of plan read them in order without mu, and the race detector reports
+	// none.
+	waits map[string]string
 
 	// page is the start page the app refuses m.refused at, "/" or homePage, and how how
 	// (see refuseAs). soft is whether that / is one the copies store never counted them
@@ -457,9 +467,34 @@ type simPlan struct {
 	rebuilding bool
 	waits      map[string]string // each slot's revocation or empty starter waiting out a failure, by kind
 	indexed    bool
-	reading    time.Time
-	turns      []time.Time
+	reading    simTurn
+	turns      []simTurn
 	last       bool
+}
+
+// simTurn is a reading of the relay's clock as the connector takes it (relayReading): at is
+// the relay's time an answer since the start dated, or else the computer's clock standing
+// in (mailbox.StandIn), with dated which, answered whether any answer came since the start
+// (mailboxState.answered, which covers reads as known on an undated reading), and box
+// whether the request it went with was the index or a box PUT.
+type simTurn struct {
+	at                   time.Time
+	dated, answered, box bool
+}
+
+// turnLocked is the connector's reading now (see simTurn), with relay.mu held.
+func (m *sim) turnLocked(box bool) simTurn {
+	if at := m.connectorReadingLocked(); !at.IsZero() {
+		return simTurn{at: at, dated: true, answered: true, box: box}
+	}
+	return simTurn{at: m.clock.now(), answered: m.relay.delivered != m.started, box: box}
+}
+
+// simMove is a start, at the relay's time it came, or a drift of the relay's clock ahead by
+// drift, at the time it drifted from (see due).
+type simMove struct {
+	at    time.Time
+	drift time.Duration
 }
 
 // simNext is a first slot whose copy the round that ran past the pace's end moved to the
@@ -2556,6 +2591,8 @@ func (m *sim) restart(lost, crash bool) {
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
 	m.startCall, m.startPuts = m.calls, len(m.puts)
+	clear(m.waits)
+	m.moves = append(m.moves, simMove{at: m.relayNow()})
 	m.noteMarks()
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
@@ -3065,11 +3102,11 @@ func (m *sim) put(name, proof string, object []byte) {
 	// may read the day before, as the connector does.
 	rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
 	connNow, reading := at, m.connectorReading()
-	if m.plan.indexed {
-		m.plan.turns, m.plan.last = append(m.plan.turns, reading), true
-	}
 	m.relay.mu.Lock()
 	fresh := m.relay.delivered == m.started
+	if m.plan.indexed {
+		m.plan.turns, m.plan.last = append(m.plan.turns, m.turnLocked(true)), true
+	}
 	m.relay.mu.Unlock()
 	switch {
 	case fresh:
@@ -3367,6 +3404,13 @@ func (m *sim) put(name, proof string, object []byte) {
 	if w.stored() {
 		delete(m.gaps, w.slot)
 	}
+	if w.slot != "" {
+		if w.mode == "cut" && revoking(w.kind) {
+			m.waits[w.slot] = w.kind
+		} else {
+			delete(m.waits, w.slot)
+		}
+	}
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
@@ -3578,13 +3622,14 @@ func (m *sim) restoredOwed(from int) {
 // copy's put with no answer is its job's wait. The slot's wait is in memory, so any start
 // since clears it (openMailbox's waits begin empty) and the revocation goes at its first
 // round. A slot keeps one wait, its last put's outcome, which holds back that kind alone
-// (mailboxState.waiting), and one of a kind the slot no longer owes is gone by the next
-// plan (mailboxPlan), so only the slot's last put since the start counts, and kinds names
-// what the slot owes as the caller judges it.
+// (mailboxState.waiting), so only the slot's last put since the start counts, and kinds
+// names what the slot owes as the caller judges it. A plan that finds the slot owing
+// another kind or none drops the wait (mailboxPlan), as notePlan drops it from waits, so a
+// slot owed the same kind again goes at once.
 func (m *sim) noAnswer(slot string, kinds func(kind string) bool) bool {
 	for _, w := range slices.Backward(m.puts[m.startPuts:]) {
 		if w.slot == slot {
-			return w.mode == "cut" && revoking(w.kind) && kinds(w.kind) && m.waiting(w)
+			return w.mode == "cut" && revoking(w.kind) && kinds(w.kind) && m.waiting(w) && m.waits[slot] == w.kind
 		}
 	}
 	return false
@@ -3592,7 +3637,10 @@ func (m *sim) noAnswer(slot string, kinds func(kind string) bool) bool {
 
 // owes is the revocations p's slot may owe, as answered's cases have them: one that lost
 // the app owes its removal, or an off if unmap cut it, and one that holds it owes an off,
-// or a removal while it has no person, only while its record is owed (see owedRecord).
+// or, an owner's phone (person ""), a removal, only while its record is owed (see
+// owedRecord). An owner's phone may owe either: desire wants an off while the connector
+// holds its registration, and a removal while it holds none (reachesAs finds no person) or
+// the phone hasn't called since its removal's round began.
 func (m *sim) owes(p *simPhone) func(kind string) bool {
 	switch {
 	case p.gone >= 0:
@@ -4302,7 +4350,9 @@ func (m *sim) watch() {
 		// pace the link had no room for the slot in, whole, holds it none (see filled).
 		end := m.paceAt.Add(mailboxPace)
 		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(end) && lands(w) })
-		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, m.paceAt, end) {
+		// A slot whose device a drift ahead left due only past the pace's end is owed nothing
+		// in it (see due).
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.due(m.firstLast).Add(simTick).After(end) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, m.paceAt, end) {
 			key := ""
 			for k, o := range m.slots {
 				if o == s {
@@ -4569,14 +4619,32 @@ func (m *sim) builtInPace(who string, last, end time.Time) bool {
 	return began.Before(end) && !began.After(m.reach(last))
 }
 
-// reach is the latest a device's next round begins after its last build ended at last. The
-// device builds once its last build is mailboxPace old (mayCopy, mailbox.go:370, the redesign
-// doc's "A device builds when its last build is a pace (15 minutes) old"), an early last copy
-// or not, since the early mark only closes the quiet minute's sooner build (mailbox.go:374).
-// A round running then ends first, as mailboxLoop runs rounds one after another
-// (mailbox.go:282-303), and the next comes within a tick.
-func (m *sim) reach(last time.Time) time.Time {
+// due is when a device whose last build ended at last is due to build again, in the relay's
+// time. It builds once its last build is mailboxPace old on the boot clock (mayCopy,
+// mailbox.go:374, the redesign doc's "A device builds when its last build is a pace (15
+// minutes) old"), an early last copy or not, since the early mark only closes the quiet
+// minute's sooner build (mailbox.go:378), so a drift of the relay's clock ahead before then
+// puts it that much later on the relay's, and one after adds nothing. A start empties
+// paced, so the device is due at the first round after one (mailbox.go:363-365).
+func (m *sim) due(last time.Time) time.Time {
 	due := last.Add(mailboxPace)
+	for _, v := range m.moves {
+		switch {
+		case v.at.Before(last) || v.at.After(due):
+		case v.drift > 0:
+			due = due.Add(v.drift)
+		default:
+			due = v.at
+		}
+	}
+	return due
+}
+
+// reach is the latest a device's next round begins after its last build ended at last: at
+// its due (see due), or, with a round running then, as that round ends, as mailboxLoop runs
+// rounds one after another (mailbox.go:286-307), and the next comes within a tick.
+func (m *sim) reach(last time.Time) time.Time {
+	due := m.due(last)
 	for _, w := range m.puts {
 		if w.round >= 0 && !w.at.After(due) && m.ends[w.round].After(due) {
 			due = m.ends[w.round]
@@ -4600,6 +4668,21 @@ func (m *sim) notePlan() {
 		waits[key] = w.kind
 	}
 	box.mu.Unlock()
+	// A revocation's wait ends at a plan whose slot owes another kind or none (mailbox.go:773).
+	// This drops it at every tick by the simulator's owes, where the product drops it only in
+	// a plan past its early return (mailbox.go:749-751), by what the connector has learned
+	// (boxRound.owes, mailbox.go:586). So within mailboxRetry, a slot read as owing nothing
+	// and then the same kind again, while the plan returns early or before the connector
+	// learns of it, loses its wait here and keeps it there. That gap is strict only, and not
+	// built: answered and checkHeld use a wait only to withhold a red, and outlived, which
+	// turns one into settle's red, needs waiting too, which ends mailboxRetry after the cut,
+	// long before settle's hour.
+	for slot, kind := range m.waits {
+		i := slices.IndexFunc(m.phones, func(p *simPhone) bool { return slotName(p.device) == slot })
+		if i < 0 || !m.owes(m.phones[i])(kind) {
+			delete(m.waits, slot)
+		}
+	}
 	m.relay.mu.Lock()
 	m.plan = simPlan{seqs: seqs, paceAt: paceAt, paced: maps.Clone(box.paced), undone: box.undone, rebuilding: rec.Rebuilding != nil, waits: waits}
 	m.relay.mu.Unlock()
@@ -4608,16 +4691,25 @@ func (m *sim) notePlan() {
 // judgePlan judges the copies the round wrote ahead and sent neither out nor held, after
 // a round that ran (sent an index). Each copy's turn reads the relay's clock, and one whose
 // turn reads another pace than the plan's goes in the next round, left as the plan found
-// it: neither held nor built for (mailbox.go:2003-2011). Nothing else leaves a copy so in a
-// round that ran clean: every PUT taken, the relay working, the files saving, no start, the
-// ledger not rebuilding, nothing undone and the day not spent. A copy written ahead (its
-// slot's Seq moved, see writeAhead), a phone's or a starter's, with no PUT this round and
-// its pace as it was (job.paced, see hold) was moved, then, which only a turn past the plan's pace may do: one whose
-// reading (see simPlan) gives another pace than the plan's by the product's own rule
-// (paceOf of nowLocked, under the pace the writes began as the round began or ended, as
-// either may have been in force at the turn), or none dated. Its turn is one of the
-// round's, so a moved copy with no turn of the round past the plan's pace is a red. One with
-// one is noted in movedOut for the next round (see simNext).
+// it: neither held nor built for (mailbox.go:2003-2011), as does one whose turn no answer
+// dated after an answer came since the start (mailbox.go:1984-1992). Nothing else leaves a
+// copy so in a round that ran clean: every PUT taken, the relay working, the files saving,
+// no start, the ledger not rebuilding, nothing undone and the day not spent. A copy written
+// ahead (its slot's Seq moved, see writeAhead), a phone's or a starter's, with no PUT this
+// round and its pace as it was (job.paced, see hold) was moved, then.
+//
+// A moved copy makes no request, and the copy after it reads the same reading, as the
+// sim's clock moves only in a request, under a PaceAt budget moved at most to that
+// reading's own pace, so it moves too: send's queue puts lanes first, so no box request
+// follows a moved copy in its round. Each moved copy's turn is the one after the round's
+// last box request, then (see simPlan), judged by the product's own rule: paceOf of
+// nowLocked, on that reading, under the PaceAt held then, which is the one the round ends
+// with, as no request comes between, against the plan's pace, paceOf of nowLocked on the
+// plan's reading under the PaceAt the tick began with (mailboxPlan). A reading no answer
+// dated is the computer's clock standing in, as the product's is (relayNowLocked), and one
+// at a turn after an answer came moves its copy whatever its pace. A moved copy whose turn
+// is in the plan's pace is a red, and one past it is noted in movedOut for the next round
+// (see simNext).
 func (m *sim) judgePlan(ran bool) {
 	clear(m.movedOut)
 	box, pl := m.d.pilot.box, m.plan
@@ -4635,14 +4727,24 @@ func (m *sim) judgePlan(ran bool) {
 		b := mailboxState{writes: mailbox.Writes{PaceAt: at}}
 		return paceOf(b.nowLocked(mailbox.StandIn(reading)))
 	}
-	turns := pl.turns
-	if pl.last {
-		turns = append(slices.Clone(turns), m.connectorReading())
+	plan := paceIn(pl.reading.at, pl.paceAt)
+	// The moved copies' turn: the first request's after the last box request, or the reading
+	// now if the round's last request was one.
+	after := 0
+	for i, t := range pl.turns {
+		if t.box {
+			after = i + 1
+		}
 	}
-	plan := paceIn(pl.reading, pl.paceAt)
-	past := pl.reading.IsZero() || slices.ContainsFunc(turns, func(r time.Time) bool {
-		return r.IsZero() || !paceIn(r, pl.paceAt).Equal(plan) || !paceIn(r, paceAt).Equal(plan)
-	})
+	var turn simTurn
+	if pl.last || after == len(pl.turns) {
+		m.relay.mu.Lock()
+		turn = m.turnLocked(false)
+		m.relay.mu.Unlock()
+	} else {
+		turn = pl.turns[after]
+	}
+	past := !turn.dated && turn.answered || !paceIn(turn.at, paceAt).Equal(plan)
 	for key, slot := range rec.Slots {
 		if slot.Kind != mailbox.KindCopy && slot.Kind != mailbox.KindStarter || slot.Seq == pl.seqs[key] || slices.ContainsFunc(puts, func(w simPut) bool { return w.slot == key }) {
 			continue
@@ -5101,11 +5203,11 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
 		// A box PUT's reading put notes, before its upload's time (see simPlan).
 		if index := path == "/v1/box/index"; index || !strings.HasPrefix(path, "/v1/box/") {
-			switch reading := m.connectorReadingLocked(); {
+			switch turn := m.turnLocked(index); {
 			case index && !m.plan.indexed:
-				m.plan.indexed, m.plan.reading = true, reading
+				m.plan.indexed, m.plan.reading = true, turn
 			case m.plan.indexed:
-				m.plan.turns = append(m.plan.turns, reading)
+				m.plan.turns = append(m.plan.turns, turn)
 			}
 			m.plan.last = index
 		}
@@ -5888,7 +5990,11 @@ func (m *sim) stepBackAcross(mid time.Time, by time.Duration) {
 func (m *sim) drift(d time.Duration) {
 	day := m.relayNow().UTC().Truncate(24 * time.Hour)
 	was := m.relayNow()
-	m.skew, m.drifted = m.skew+d, m.relayNow()
+	m.skew += d
+	m.drifted = m.relayNow()
+	if d > 0 {
+		m.moves = append(m.moves, simMove{at: was, drift: d})
+	}
 	// A drift ahead skips the relay's clock over the time between, which no round runs in:
 	// it leaves a pace's end unrun only when it crosses one.
 	m.leapt = m.leapt || d > 0 && !m.drifted.Truncate(mailboxPace).Equal(was.Truncate(mailboxPace))
@@ -7821,6 +7927,69 @@ func TestMailboxSimulatorCopyDueAtAPacesEndGoesInItsRound(t *testing.T) {
 	}
 }
 
+// The copy due at a pace's end, as above, with the connector started again cleanly just
+// before the write: the write's round is the first since the start, so its plan reads the
+// computer's clock standing in for the relay's (relayNowLocked), and the copy's turn, on
+// the reading the index's answer dated, is in the plan's pace, so it goes in that round,
+// which judgePlan holds the product to.
+func TestMailboxSimulatorCopyDueAtAPacesEndGoesInTheRoundAfterAStart(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	end := m.relayNow().Truncate(mailboxPace).Add(2 * mailboxPace)
+	for m.relayNow().Before(end.Add(-2 * simTick)) {
+		m.live(simTick)
+	}
+	m.restart(false, false)
+	puts := len(m.puts)
+	m.write("coach")
+	m.live(simTick)
+	if !m.plan.indexed || m.plan.reading.dated {
+		t.Fatalf("setup: the write's round sent no index on an undated plan (indexed %v, dated %v): %v", m.plan.indexed, m.plan.reading.dated, m.did)
+	}
+	if !m.relayNow().Before(end) {
+		t.Fatalf("setup: the write's round ran past the pace's end: %v", m.did)
+	}
+	m.live(3 * simTick)
+	if len(m.landedFor(g, mailbox.KindCopy, puts)) == 0 {
+		t.Fatalf("setup: no copy of the write landed at the guest's slot: %v", m.did)
+	}
+}
+
+// requestTTL is internal/copies' own: the copies store keeps a member's copy a second short
+// of it after their last opening, and none a second past it.
+func TestMailboxSimulatorRequestTTLIsTheCopiesStores(t *testing.T) {
+	s := copies.Open(t.TempDir())
+	opened := time.Date(2026, 9, 28, 19, 0, 0, 0, time.UTC)
+	now := opened
+	s.Now = func() time.Time { return now }
+	s.Opened(t.Context(), "alex@example.com")
+	fetch := func(context.Context, string, string, string) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "text/html")
+		rec.WriteString("<p>Coach</p>")
+		return rec.Result(), nil
+	}
+	if man, err := s.Build(t.Context(), "alex@example.com", "coach.example.ts.net", nil, fetch); man == nil || err != nil {
+		t.Fatalf("setup: the build made no copy: %v", err)
+	}
+	for _, at := range []time.Duration{requestTTL - time.Second, requestTTL + time.Second} {
+		now = opened.Add(at)
+		if kept := s.Saved("alex@example.com") != nil; kept != (at < requestTTL) {
+			t.Errorf("the store keeps a copy %v after the last opening: %v, want %v", at, kept, at < requestTTL)
+		}
+	}
+}
+
 // Keep Warm leaves a guest out, so their slot's off goes, and the relay breaks its
 // connection: no answer, so the slot waits mailboxRetry. The connector then starts again
 // cleanly, with nothing lost, and openMailbox's waits begin empty, so the off goes at the
@@ -8366,4 +8535,72 @@ func TestMailboxSimulatorLostCopyStaysUnlearnedPastAnOff(t *testing.T) {
 	land("sam", mailbox.KindOff, "", 4)
 	land("sam", mailbox.KindCopy, "", 5)
 	land("kim", mailbox.KindCopy, "", 5)
+}
+
+// driftScene has the owner write every minute, so their phone's slot stays stale and the
+// app never goes quiet, until a copy to the phone lands far enough into its pace that the
+// next is due within the next one: it returns the phone and the landing's time.
+func driftScene(t *testing.T, early, late time.Duration) (*sim, *simPhone, time.Time) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.newOwnerPhone()
+	p := m.phones[len(m.phones)-1]
+	for from := len(m.puts); m.relayNow().Before(m.clock.now().Add(3 * time.Hour)); {
+		m.write("coach")
+		m.live(simTick)
+		if l := m.landedFor(p, mailbox.KindCopy, from); len(l) > 0 {
+			last := l[len(l)-1].at
+			from = len(m.puts)
+			if in := last.Sub(last.Truncate(mailboxPace)); in >= early && in <= late {
+				return m, p, last
+			}
+		}
+	}
+	t.Fatalf("setup: no copy landed between %v and %v into a pace: %v", early, late, m.did)
+	return nil, nil, time.Time{}
+}
+
+// writeTo has the owner write every minute until the relay's clock reaches at.
+func (m *sim) writeTo(at time.Time) {
+	for m.relayNow().Before(at) {
+		m.write("coach")
+		m.live(simTick)
+	}
+}
+
+// A device's next build is due a pace after its last on the boot clock (mailbox.go:374),
+// and the relay's clock drifts 2 minutes ahead before then, inside the pace the build is
+// due in, which still leaves it due there: invariant 1 holds the copy to that pace.
+func TestMailboxSimulatorDriftAheadLeavesADeviceDueInItsPace(t *testing.T) {
+	m, p, last := driftScene(t, 2*time.Minute, 12*time.Minute)
+	pace := last.Truncate(mailboxPace).Add(mailboxPace)
+	m.writeTo(pace.Add(2 * time.Minute))
+	from := len(m.puts)
+	m.drift(2 * time.Minute)
+	if !m.due(last).Add(simTick).Before(pace.Add(mailboxPace)) {
+		t.Fatalf("setup: the drift left the device due past the pace's end: %v", m.did)
+	}
+	m.writeTo(pace.Add(mailboxPace + 2*simTick))
+	if len(m.landedFor(p, mailbox.KindCopy, from)) == 0 {
+		t.Fatalf("setup: no copy landed after the drift: %v", m.did)
+	}
+}
+
+// paced is in memory, so after a start a device is due at the first round (mailbox.go:363-365),
+// though its last build was less than a pace ago. Its copy goes with slow bodies, so it
+// lands past the pace's end, and invariant 1 excuses it by that round's start in the pace.
+func TestMailboxSimulatorADeviceIsDueAtTheFirstRoundAfterAStart(t *testing.T) {
+	m, p, last := driftScene(t, 10*time.Minute, 12*time.Minute)
+	end := last.Truncate(mailboxPace).Add(2 * mailboxPace)
+	m.writeTo(last.Add(mailboxPace - 2*simTick))
+	from := len(m.puts)
+	m.restart(false, false)
+	m.slow = 7 * time.Minute
+	m.writeTo(end.Add(2 * simTick))
+	if l := m.landedFor(p, mailbox.KindCopy, from); len(l) == 0 || !l[0].at.After(end) {
+		t.Fatalf("setup: no copy landed past the pace's end: %v", m.did)
+	}
 }
