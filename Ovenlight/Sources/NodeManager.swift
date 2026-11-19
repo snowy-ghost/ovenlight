@@ -426,7 +426,7 @@ final class MembershipNode: ObservableObject {
     /// Asks the node's local API over the loopback listener, the same one the web views'
     /// SOCKS5 proxy uses.
     private func loopbackIsAlive() async -> Bool {
-        guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: 1.5) else { return false }
+        guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: FrontProxy.checkLimit) else { return false }
         return await askLoopback(request)
     }
 
