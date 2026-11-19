@@ -38,9 +38,20 @@ var traceSeeds = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 992624, 913223, 
 // drop's rule, rekeys (each new key's trace starts with a new store), a direct fetch from the
 // computer (CopyFetcher.refresh), which the simulator doesn't model, and states the
 // simulator never makes (a phone's clock off real time).
+//
+// Under -race it runs only the first 2 seeds and checks their traces against the file's traces
+// from those seeds: a trace is kept only for a branch no earlier one took, so later seeds never
+// change which of theirs are kept.
 func TestMailboxSimulatorTraces(t *testing.T) {
+	seeds := traceSeeds
+	if raceBuild {
+		if *update {
+			t.Fatal("-update writes every seed's traces, so it runs without -race")
+		}
+		seeds = traceSeeds[:2]
+	}
 	var all []*simTrace
-	for _, seed := range traceSeeds {
+	for _, seed := range seeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := newSim(t, seed)
 			m.traces = &simTraces{by: map[*simPhone]*simTrace{}}
@@ -75,7 +86,16 @@ func TestMailboxSimulatorTraces(t *testing.T) {
 		}
 		return
 	}
-	if want, err := os.ReadFile(path); err != nil || !bytes.Equal(want, got) {
+	want, err := os.ReadFile(path)
+	if err == nil && raceBuild {
+		var file []*simTrace
+		if err = json.Unmarshal(want, &file); err == nil {
+			file = slices.DeleteFunc(file, func(tr *simTrace) bool { return !slices.Contains(seeds, tr.Seed) })
+			want, err = json.MarshalIndent(file, "", " ")
+			want = append(want, '\n')
+		}
+	}
+	if err != nil || !bytes.Equal(want, got) {
 		t.Errorf("%s isn't what the simulator records now (%v); if the change is meant, run go test -run TestMailboxSimulatorTraces -update", path, err)
 	}
 }
