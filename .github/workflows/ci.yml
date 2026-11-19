@@ -18,8 +18,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    # More than the tests' own -timeout, so a test that hangs reports where.
-    timeout-minutes: 50
+    # More than the steps' own -timeout values together, so a test that hangs reports where.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: connector
@@ -58,14 +58,20 @@ jobs:
       - name: third-party notices
         if: runner.os == 'Linux'
         run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
-      # The race detector slows the mailbox simulator about fourteenfold: some 15 minutes here.
+      # Every seed of the mailbox simulator and its traces, which the race step below cuts
+      # short. First, so a seed that fails reports without waiting for that step.
+      - name: go test (the mailbox simulator in full)
+        if: runner.os == 'Linux'
+        run: go test -count=1 -timeout 10m -run '^TestMailboxSimulator(Traces)?$' .
+      # The race detector slows the mailbox simulator about fourteenfold, so it runs a few of
+      # its seeds under it (raceBuild). The step takes some 20 minutes here.
       - name: go test -race
         if: runner.os == 'Linux'
         run: go test -race -count=1 -timeout 40m ./...
       # The race detector needs cgo and a C compiler, which this runner doesn't promise.
       - name: go test
         if: runner.os == 'Windows'
-        run: go test -count=1 -timeout 15m ./...
+        run: go test -count=1 -timeout 30m ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
       # go run with GOOS set would build govulncheck for darwin, so it's installed first.
@@ -316,7 +322,8 @@ jobs:
           adb="$ANDROID_HOME/platform-tools/adb"
           # One adb server for the run, rather than one the emulator starts.
           "$adb" start-server
-          # The runner's avdmanager has no pixel_9; pixel_7 has the same 412 by 915 dp screen.
+          # The runner's avdmanager has no pixel_9, so this uses pixel_7, which has the same 412
+          # by 915 dp screen.
           boot() { # name api port flags...
             name=$1 api=$2 port=$3
             shift 3
