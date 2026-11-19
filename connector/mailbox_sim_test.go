@@ -2556,15 +2556,14 @@ func (m *sim) live(d time.Duration) {
 // saturated is how much of s's wait to now the link had no room for it: the rounds the
 // loop ran back to back up to now, the last at the tick now follows and each before it at
 // the tick after the one before's end, as a round its cap cut is due at once (see
-// boxRound.due), and each filled up to roundTimeout with bodies s's copy lacks, never
+// boxRound.due), and each filled up to roundTimeout with only bodies s's copy lacks, never
 // landed before by their sums, and revocations and empty starters, which send ranks ahead
-// of every copy. Another owner's manifest ends the rounds, since the simulator keeps no
-// turn exact enough to rank owners among themselves (see simTry). Once s's copy's last body
-// is up, its manifest must be the next request its round starts, unless none started after
-// that body because the cap fell, and then the next round must be filled as well. Invariant
-// 2 counts s's paces from its since moved on by the time from the first of those rounds, or
-// since if later, to the last one's end. An owner's phone alone: a guest's ranks behind
-// others of its class by turns the simulator doesn't keep.
+// of every copy. Any other request ends the rounds: s's own manifest, a body sent again, a
+// guest's, and another owner's, since the simulator keeps no turn exact enough to rank
+// owners among themselves (see m.tried). A round that holds s's bodies must end on one.
+// Invariant 2 counts s's paces from its since moved on by the time from the first of those
+// rounds, or since if later, to the last one's end. An owner's phone alone: a guest's ranks
+// behind others of its class by turns the simulator doesn't keep.
 func (m *sim) saturated(s *simSlot) time.Duration {
 	key := ""
 	for k, o := range m.slots {
