@@ -118,8 +118,7 @@ final class PushRegistration: NSObject, ObservableObject {
     private var sending: [String: Task<Void, Never>] = [:]
     /// The slots whose send on its way is a removal.
     private var removing: Set<String> = []
-    /// The slots whose registration on its way says something out of date (`outOfDate`): each
-    /// goes again once it's done.
+    /// The slots whose registration on its way says something out of date (`outOfDate`).
     private var stale: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
@@ -293,8 +292,9 @@ final class PushRegistration: NSObject, ObservableObject {
                      wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void,
                      close: (_ hosts: Set<String>) -> Void = { _ in }) async -> Set<String> {
         // What was sent stands for the node it went through, by whose StableID the connector
-        // keys this iPhone's registration: one back under a new ID registers again now, as a
-        // node that stays ready may have no look due. Not at the first read after a launch.
+        // keys this iPhone's registration: one back under a new ID registers again now, or once
+        // the send on its way is done, as a node that stays ready may have no look due. Not
+        // at the first read after a launch.
         if let id = status.selfNode?.id, !id.isEmpty {
             var moved = false
             for app in apps {
@@ -398,6 +398,10 @@ final class PushRegistration: NSObject, ObservableObject {
         defaults.set(off.sorted(), forKey: Self.offKey)
         // On its key too, for the extension, should its connector send before it hears.
         _ = PushKeys.key(for: host, owner: !app.isShared, muted: !on, create: false)
+        // What was sent, or is on its way, says otherwise now: this goes now, or once that one
+        // is done, answered or not, since the connector may have taken it.
+        sent[host] = nil
+        outOfDate(host)
         if let node = NodeManager.shared.node(for: app) { registerIfDue(app, node: node) }
     }
 
@@ -651,9 +655,9 @@ final class PushRegistration: NSObject, ObservableObject {
             // A removal owed since outranks it: the app went, or this iPhone is signing out.
             guard pending[slot] == nil else { return }
             answered(outcome, for: host, body: body, misses: misses)
-            // A switch flipped while this was on its way goes now, and so does the token
-            // once an answer says Pilot Light started, or its going once one says it lapsed.
-            // One gone out of date on its way goes again as it is now, whatever its answer.
+            // One gone out of date on its way (a switch flipped, a new StableID) goes again as
+            // it is now, whatever its answer. The token goes once an answer says Pilot Light
+            // started, and its going once one says it lapsed.
             if wasStale {
                 sent[host] = nil
                 registerIfDue(app, node: node)

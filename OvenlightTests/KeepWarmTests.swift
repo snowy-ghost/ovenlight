@@ -477,6 +477,7 @@ final class StubProtocol: URLProtocol {
     private static var _asleep: Set<String> = []
     private static var _held: [String: String] = [:]
     private static var _waiting: [String: StubProtocol] = [:]
+    private static var _lost: Set<String> = []
 
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] {
         get { lock.withLock { _answers } }
@@ -517,6 +518,11 @@ final class StubProtocol: URLProtocol {
             }
         }
     }
+    /// Hosts whose next answer is lost on its way, the request having reached them.
+    static var lost: Set<String> {
+        get { lock.withLock { _lost } }
+        set { lock.withLock { _lost = newValue } }
+    }
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -547,6 +553,10 @@ final class StubProtocol: URLProtocol {
 
     private func answer() {
         let url = request.url!
+        if Self.lock.withLock({ Self._lost.remove(url.host ?? "") != nil }) {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

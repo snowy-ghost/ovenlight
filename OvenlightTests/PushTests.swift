@@ -1673,6 +1673,45 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// A switch turned off and on again while its registration is on its way registers again
+    /// as it is now once that one is done, its answer lost included: the connector may hold
+    /// the one muted, which nothing else would send again before a return to the front.
+    func testASwitchTurnedBackOnItsWayIsTaken() async throws {
+        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
+        defer { defaults.set(off, forKey: PushRegistration.offKey) }
+        try await registering(answering: (200, Data("{}".utf8))) { _, posts in
+            let registration = PushRegistration.shared
+            let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
+            // What the last registration said of the switch.
+            func alerts() -> Bool? {
+                guard let request = StubProtocol.seen.last(where: { $0.url?.path == "/__ovenlight/push" }) else { return nil }
+                var data = request.httpBody ?? Data()
+                if let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+                }
+                return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["alerts"] as? Bool
+            }
+            XCTAssertEqual(alerts(), true)
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer {
+                StubProtocol.held = [:]
+                StubProtocol.lost = []
+            }
+            registration.setOn(false, for: app)
+            try await until { posts() == 2 }
+            XCTAssertEqual(alerts(), false, "muted")
+            registration.setOn(true, for: app)
+            StubProtocol.lost = [Self.coach]
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await until { posts() == 3 }
+            XCTAssertEqual(posts(), 3, "the switch as it is now didn't go")
+            XCTAssertEqual(alerts(), true, "the switch as it is now")
+        }
+    }
+
     /// Registers Coach through the owner's node, whose last look its computer answered, with its
     /// connector answering `answer` (nil: nothing answers), and hands `then` the node, once the
     /// answer is in, and a count of the registrations posted.
