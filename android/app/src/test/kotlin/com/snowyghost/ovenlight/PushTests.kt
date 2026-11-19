@@ -20,6 +20,7 @@ import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -1431,9 +1432,9 @@ class PushTests {
     }
 
     /**
-     * Android only, since an iPhone's computer answers `notifies` whatever the registration says: a switch turned off and on
-     * again while its registration is on its way registers again as it is now, and the computer's answer to that is taken, though
-     * the answer before changed `push` the other way.
+     * A switch turned off and on again while its registration is on its way registers again as it is now once that one is done,
+     * its answer lost included, since the computer may hold the one muted. Here, too, the computer's answer to the one after is
+     * taken, though the answer before changed `push` the other way.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -1457,13 +1458,13 @@ class PushTests {
         push.cameToFront()
         runCurrent()
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
-        val answers = Channel<Unit>(Channel.UNLIMITED)
+        // Whether each answer comes.
+        val answers = Channel<Boolean>(Channel.UNLIMITED)
         // An honest computer: something to send this phone while its notifications are on.
         val send: Send = { request ->
             val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
             posted.send(body)
-            answers.receive()
-            FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray())
+            if (answers.receive()) FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray()) else null
         }
         val started = address.started
 
@@ -1471,18 +1472,27 @@ class PushTests {
         push.registerIfDue(chores) { send }
         assertNotNull("muted, with the address", posted.receive()["to"])
         push.setOn(true, chores)
-        answers.send(Unit)
+        answers.send(true)
         assertEquals("the switch as it is now", JsonPrimitive(true), posted.receive()["alerts"])
-        answers.send(Unit)
+        answers.send(true)
         // And whatever Firebase's start and the relay's grant send after it.
         repeat(10) {
             runCurrent()
             push.registerIfDue(chores) { send }
             runCurrent()
-            if (posted.tryReceive().isSuccess) answers.send(Unit)
+            if (posted.tryReceive().isSuccess) answers.send(true)
         }
         assertEquals("Firebase started again", started + 1, address.started)
         assertEquals("the grant", 2, relay.puts.last()["grants"]?.jsonArray?.size)
+
+        // The same with the muted one's answer lost.
+        push.setOn(false, chores)
+        push.registerIfDue(chores) { send }
+        assertEquals("muted", JsonPrimitive(false), posted.receive()["alerts"])
+        push.setOn(true, chores)
+        answers.send(false)
+        assertEquals("the switch as it is now, with no answer to the one before", JsonPrimitive(true), posted.receive()["alerts"])
+        answers.send(true)
     }
 
     /**
@@ -1989,6 +1999,31 @@ class PushTests {
         assertEquals(listOf(chores.host), clock.wiped)
     }
 
+    /**
+     * Two hosts dropped at one read, the second's key gone during the first's wipe, as a [PushRegistration.forget] of its
+     * app would take it: the second's copies are still wiped before its pin goes.
+     */
+    @Test
+    fun testAHostWhoseKeyWentDuringAnotherDropIsStillWiped() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
+        val apps = listOf(chores, notes)
+        for (app in apps) keys.key(app.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
+        push.followNodes(pinStatus(), apps, clock.wipe)
+        clock.pass(3_600)
+        val pinned = mutableMapOf<String, String?>()
+        push.followNodes(pinStatus(), apps) { app, rekey ->
+            if (pinned.isEmpty()) keys.delete(apps.first { it != app }.host)
+            pinned[app.host] = push.pinnedNode(app.host)
+            clock.wipe(app, rekey)
+        }
+        assertEquals("a host whose key went was never wiped", apps.map { it.host }.toSet(), clock.wiped.toSet())
+        assertEquals("each wiped before its pin went", mapOf(chores.host to "n1", notes.host to "m1"), pinned)
+        assertEquals(listOf(null, null), apps.map { push.pinnedNode(it.host) })
+    }
+
     /** Past the hold, a read before the map loaded never drops: only the next loaded read does. */
     @Test
     fun testAnUnloadedReadPastTheHoldNeverDrops() = runTest {
@@ -2444,6 +2479,45 @@ class PushTests {
         gate.complete(Unit)
         assertEquals("each after its own wipe", listOf(true, true), loads.awaitAll())
         change.join()
+    }
+
+    /**
+     * Android only, as only its key reads hop to IO: a changed host whose key goes at any of the change's four hops
+     * (the read's keyed filter, change()'s read, renew's read, the rekey), as a [PushRegistration.forget] of its app
+     * would take it, is still wiped before its loads go.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChangedHostWhoseKeyGoesMidwayIsWipedBeforeItsLoads() = runTest {
+        for (at in 1..4) {
+            val clock = PinClock()
+            keys.key(chores.host, owner = true, create = true)
+            // IO that takes the key as the read's [at]th hop starts.
+            var hops: Int? = null
+            val io = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    hops = hops?.plus(1)?.also { if (it == at) keys.delete(chores.host) }
+                    block.run()
+                }
+            }
+            val push = pinning(clock, io = io)
+            push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+            hops = 0
+            val gate = CompletableDeferred<Unit>()
+            val change = launch {
+                push.followNodes(pinStatus("chores" to "n2"), listOf(chores)) { app, rekey ->
+                    gate.await()
+                    clock.wipe(app, rekey)
+                }
+            }
+            runCurrent()
+            val load = async { push.afterNodeChange(chores.host); chores.host in clock.wiped }
+            runCurrent()
+            gate.complete(Unit)
+            assertTrue("the key went at hop $at, and a load came before the wipe", load.await())
+            change.join()
+            keys.delete(chores.host)
+        }
     }
 
     /** Hosts changing node at one read have their pages closed at the read, every one before the first wipe: none stays on screen from its old node while it waits its turn. */
@@ -3639,6 +3713,145 @@ class PushTests {
         advanceTimeBy(10_000)
         until("a new StableID sent nothing") { rig.posts(COACH) == 2 }
         assertEquals("a look came", looks, rig.looks(COACH))
+    }
+
+    /**
+     * A registration on its way as the node comes back under a new StableID stands for the node
+     * it went through: its answer, a 200 that comes after the read, doesn't count it as sent
+     * through the new one, which registers again once it's in, with no return to the front.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationOnItsWayUnderAnOldStableIDGoesAgain() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onStatus = { node, status -> rig.push.followNodes(status, rig.apps.filter { rig.nodes.node(it) === node }) { _, rekey -> rekey() } }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        rig.read("s1", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        // The registration through the node's next StableID waits for its answer.
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        rig.read("s2", "k1")
+        advanceTimeBy(10_000)
+        until("a new StableID sent nothing") { onItsWay.isCompleted }
+        rig.read("s3", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("sent again before the answer", 2, rig.posts(COACH))
+        answer.complete(Unit)
+        until("the answer to one sent through the old StableID stood for the new one") { rig.posts(COACH) == 3 }
+    }
+
+    /**
+     * One on its way when its app is forgotten after the read that put it out of date sends
+     * nothing more: the removal owed outranks it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnOutOfDateRegistrationOnItsWayGoesNoMoreForAForgottenApp() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onStatus = { node, status -> rig.push.followNodes(status, rig.apps.filter { rig.nodes.node(it) === node }) { _, rekey -> rekey() } }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        rig.read("s1", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        rig.read("s2", "k1")
+        advanceTimeBy(10_000)
+        until("a new StableID sent nothing") { onItsWay.isCompleted }
+        rig.read("s3", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        rig.push.forget(rig.apps.single(), emptyList(), send = false)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("a forgotten app registered again", 2, rig.posts(COACH))
+    }
+
+    /**
+     * Android only, as the iPhone never marks a removal: a removal on its way as what its host's
+     * registration says changes leaves no mark, so a later registration at its slot goes once.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalOnItsWayLeavesNoMark() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        val coach = rig.apps.single()
+        until("the registration went") { rig.posts(COACH) == 1 }
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        val removal = rig.push.forget(coach, emptyList())
+        until("the removal is on its way") { onItsWay.isCompleted }
+        rig.push.setOn(false, coach)
+        runCurrent()
+        answer.complete(Unit)
+        removal.joinAll()
+        assertEquals(2, rig.posts(COACH))
+        rig.push.registerIfDue(coach, rig.nodes.owner)
+        until("the registration went") { rig.posts(COACH) >= 3 }
+        runCurrent()
+        assertEquals("a registration at a removal's slot went twice", 3, rig.posts(COACH))
+    }
+
+    /**
+     * Android only, as the iPhone reads what's due before its send starts: a registration that
+     * went out of date while it read what's due, and found nothing it could send (a key Keystore
+     * wouldn't seal), leaves no mark, so the next one's answer sends nothing more.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationThatFoundNothingDueLeavesNoMark() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+        )
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        var posts = 0
+        val send: Send = {
+            posts++
+            FetchResponse(200, "{}".toByteArray())
+        }
+        seal.sealFailure = GeneralSecurityException("refused")
+        push.registerIfDue(app) { send }
+        // Out of date before it reads what's due.
+        push.registerAgain()
+        runCurrent()
+        assertEquals("sent with no key", 0, posts)
+        seal.sealFailure = null
+        push.registerIfDue(app) { send }
+        runCurrent()
+        assertEquals("sent again after an answer to one that went as it is", 1, posts)
     }
 
     private class LookRig(val clients: FakeClients, val nodes: NodeManager, val push: PushRegistration, val apps: List<WebApp>, val peers: String) {

@@ -1,4 +1,5 @@
 import CryptoKit
+import UIKit
 import UserNotifications
 import XCTest
 @testable import Ovenlight
@@ -1642,11 +1643,120 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// A registration on its way as the node comes back under a new StableID stands for the
+    /// node it went through: its answer, a 200 that comes after the read, doesn't count it as
+    /// sent through the new one, which registers again once it's in, with no return to the front.
+    /// Named to run after testANodeBackUnderANewStableIDRegistersAgain, whose first read must be
+    /// the first of the run for Coach's node.
+    func testARegistrationOnItsWayUnderAnOldStableIDGoesAgain() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, posts in
+            func read(_ id: String) async throws {
+                await node.onStatus(try XCTUnwrap(TailnetStatus.decode(Data(#"""
+                    {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
+                     "Self":{"ID":"\#(id)","PublicKey":"nodekey:k1","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},
+                     "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
+                    """#.utf8))))
+            }
+            // The ID an earlier test's read left is a move, and its registration is answered at once.
+            try await read(UUID().uuidString)
+            try await Task.sleep(for: .milliseconds(300))
+            let before = posts()
+            // The registration through the node's next StableID waits for its answer.
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer { StubProtocol.held = [:] }
+            try await read(UUID().uuidString)
+            try await until { posts() == before + 1 }
+            XCTAssertEqual(posts(), before + 1, "a new StableID sent nothing")
+            try await read(UUID().uuidString)
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await until { posts() == before + 2 }
+            XCTAssertEqual(posts(), before + 2, "the answer to one sent through the old StableID stood for the new one")
+        }
+    }
+
+    /// One on its way when its app is forgotten after the read that put it out of date sends
+    /// nothing more: the removal owed outranks it.
+    func testAnOutOfDateRegistrationOnItsWayGoesNoMoreForAForgottenApp() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, posts in
+            func read(_ id: String) async throws {
+                await node.onStatus(try XCTUnwrap(TailnetStatus.decode(Data(#"""
+                    {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
+                     "Self":{"ID":"\#(id)","PublicKey":"nodekey:k1","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},
+                     "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
+                    """#.utf8))))
+            }
+            let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
+            try await read(UUID().uuidString)
+            try await Task.sleep(for: .milliseconds(300))
+            let before = posts()
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer { StubProtocol.held = [:] }
+            try await read(UUID().uuidString)
+            try await until { posts() == before + 1 }
+            XCTAssertEqual(posts(), before + 1, "a new StableID sent nothing")
+            try await read(UUID().uuidString)
+            PushRegistration.shared.forget(app, now: false)
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(posts(), before + 1, "a forgotten app registered again")
+        }
+    }
+
+    /// A switch turned off and on again while its registration is on its way registers again
+    /// as it is now once that one is done, its answer lost included: the connector may hold
+    /// the one muted, which nothing else would send again before a return to the front.
+    func testASwitchTurnedBackOnItsWayIsTaken() async throws {
+        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
+        defer { defaults.set(off, forKey: PushRegistration.offKey) }
+        try await registering(answering: (200, Data("{}".utf8))) { _, posts in
+            let registration = PushRegistration.shared
+            let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
+            // What the last registration said of the switch.
+            func alerts() -> Bool? {
+                guard let request = StubProtocol.seen.last(where: { $0.url?.path == "/__ovenlight/push" }) else { return nil }
+                var data = request.httpBody ?? Data()
+                if let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+                }
+                return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["alerts"] as? Bool
+            }
+            XCTAssertEqual(alerts(), true)
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer {
+                StubProtocol.held = [:]
+                StubProtocol.lost = []
+            }
+            registration.setOn(false, for: app)
+            try await until { posts() == 2 }
+            XCTAssertEqual(alerts(), false, "muted")
+            registration.setOn(true, for: app)
+            StubProtocol.lost = [Self.coach]
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await until { posts() == 3 }
+            XCTAssertEqual(posts(), 3, "the switch as it is now didn't go")
+            XCTAssertEqual(alerts(), true, "the switch as it is now")
+        }
+    }
+
+    /// Whether the test host's first return to the front is behind it (`registering`).
+    private static var settled = false
+
     /// Registers Coach through the owner's node, whose last look its computer answered, with its
     /// connector answering `answer` (nil: nothing answers), and hands `then` the node, once the
     /// answer is in, and a count of the registrations posted.
     private func registering(answering answer: (status: Int, body: Data)?,
                              then: @MainActor (_ node: MembershipNode, _ posts: () -> Int) async throws -> Void) async throws {
+        // The test host's first return to the front looks through the owner's node: after the
+        // node is pretended ready, the look reads no status, and so Coach's computer as not
+        // answering, which stops the registrations that follow.
+        if !Self.settled {
+            try await until(within: .seconds(30)) { UIApplication.shared.applicationState == .active }
+            try await Task.sleep(for: .milliseconds(500))
+            Self.settled = true
+        }
         let registration = PushRegistration.shared, nodes = NodeManager.shared
         let standard = UserDefaults.standard, suffix = standard.object(forKey: MembershipNode.ownerSuffixKey)
         let (apps, status) = (nodes.appsForCopies, nodes.owner.status)
@@ -2877,6 +2987,25 @@ extension PushGrantTests {
         await follow(registration, gone, [chores], clock)
         XCTAssertNil(key(chores.host), "the second session's first read")
         XCTAssertEqual(clock.wiped, [chores.host])
+    }
+
+    /// Two hosts dropped at one read, the second's key gone during the first's wipe, as a
+    /// `forget` of its app would take it: the second's copies are still wiped before its pin goes.
+    func testAHostWhoseKeyWentDuringAnotherDropIsStillWiped() async throws {
+        let registration = try registration(), clock = PinClock(), apps = [Self.chores, Self.guide], gone = try pinStatus()
+        for app in apps { _ = PushKeys.key(for: app.host, owner: true, create: true) }
+        await follow(registration, try pinStatus(("chores", "n1"), ("guide", "n2")), apps, clock)
+        await follow(registration, gone, apps, clock)
+        clock.pass(3_600)
+        var pinned: [String: String] = [:]
+        _ = await registration.followNodes(gone, apps: apps, now: clock.now) { app, rekey in
+            if pinned.isEmpty, let other = apps.first(where: { $0.host != app.host }) { PushKeys.delete(host: other.host) }
+            pinned[app.host] = registration.pinnedNode(of: app.host) ?? "none"
+            await clock.wipe(app, rekey)
+        }
+        XCTAssertEqual(Set(clock.wiped), Set(apps.map(\.host)), "a host whose key went was never wiped")
+        XCTAssertEqual(pinned, [Self.chores.host: "n1", Self.guide.host: "n2"], "each wiped before its pin went")
+        XCTAssertEqual(apps.compactMap { registration.pinnedNode(of: $0.host) }, [])
     }
 
     /// Past the hold, a read before the map loaded never drops: only the next loaded read does.
