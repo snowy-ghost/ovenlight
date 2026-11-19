@@ -66,9 +66,11 @@ const (
 	wakeTimeout = 30 * time.Second
 )
 
-// A round has roundTimeout. It builds copies for planTimeout, half of it, and the index
-// and uploads have the rest. It waits buildWait at most for one build, though
-// copies.Store gives up on a build after half that.
+// A round starts no request to the relay once roundTimeout has passed on the boot clock
+// since it began (see capped), and one that started finishes under its own timeout. It
+// builds copies for planTimeout, half of it, and the index and uploads have the rest. It
+// waits buildWait at most for one build, though copies.Store gives up on a build after
+// half that.
 var (
 	roundTimeout = 10 * time.Minute
 	planTimeout  = roundTimeout / 2
@@ -619,10 +621,8 @@ func (d *daemon) mailboxRound() bool {
 		case <-live.Done():
 		}
 	}()
-	ctx, cancel := context.WithTimeout(live, roundTimeout)
-	defer cancel()
-	r.buildAll(ctx)
-	if ctx.Err() != nil {
+	r.buildAll(live)
+	if live.Err() != nil {
 		r.undone = true
 		return true
 	}
@@ -652,14 +652,22 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 	} else if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || box.last == 0 || boot-box.last >= mailboxBackstop) {
+		// One the cap stops fails as the relay's own failure does: the round is undone, and
+		// its jobs go again with the next.
+		index := func() ([]string, error) {
+			if r.capped() {
+				return nil, errRoundCap
+			}
+			return p.relay.Index(live, r.proof, conn, names, box.nextSeq(0, now))
+		}
 		var err error
-		missing, err = p.relay.Index(ctx, r.proof, conn, names, box.nextSeq(0, now))
+		missing, err = index()
 		if relayCode(err) == push.CodeStale {
 			// Superseded, as a manifest refused stale is (see send): the relay applied an index
 			// with a seq never noted, so this one goes again ahead of it.
 			log.Printf("Pilot Light: the mailbox applied a later index than the connector noted: %v", err)
 			r.jump()
-			missing, err = p.relay.Index(ctx, r.proof, conn, names, box.nextSeq(0, now))
+			missing, err = index()
 		}
 		if relayCode(err) == push.CodeStale {
 			r.undone = true // the next round's goes a day further ahead
@@ -701,7 +709,7 @@ func (d *daemon) mailboxRound() bool {
 	}
 	named()
 	lost := r.lost(set(missing))
-	r.send(ctx, conn, set(missing), lost)
+	r.send(live, conn, set(missing), lost)
 	r.settle(lost)
 	// Its own time, so a round cut off still wakes the phones whose copies landed.
 	waking, done := context.WithTimeout(live, wakeTimeout)
@@ -2106,7 +2114,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		// object alone, where any other 5xx is the relay's own failure.
 		code := relayCode(err)
 		switch object := !errors.As(err, new(*push.Error)) || code == push.CodeBusy || code == push.CodeOverQuota || code == push.CodeStale || objectRefused(err); {
-		case outOfTime(ctx, err):
+		case errors.Is(err, errRoundCap):
 			// What landed stays.
 			log.Printf("Pilot Light: the mailbox's round ran out of time: %v", err)
 			r.undone = true
@@ -2222,6 +2230,10 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, r.classOf(t), t); err != nil {
+		if errors.Is(err, errRoundCap) {
+			t.sent = false // it never went
+			return err
+		}
 		var e *push.Error
 		if !(errors.As(err, &e) && e.Code == push.CodeStale && t.reused && e.Seq == seq) {
 			if errors.As(err, &e) && e.WroteNothing() {
@@ -2355,11 +2367,16 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // dated, and else after the answer, on the reading that answer dates, never on the clock
 // standing in. So a body that landed takes it even when its copy stops short of its
 // manifest. Before the relay's first answer since the start only the probe goes, and its
-// own answer dates its pace. A write whose round ended before its request, by the round's
-// deadline or a shutdown, or that Pilot Light's hold keeps back (see pilot.hold), never
-// left and takes none. A hold that begins between that check and the request costs the
-// write its class's floor and its device's turn, once.
+// own answer dates its pace. A write the round's cap stops (see capped) returns
+// errRoundCap without a request. It, one a shutdown stopped before its request, and one
+// that Pilot Light's hold keeps back (see pilot.hold) never left and take none. A hold that
+// begins between that check and the request costs the write its class's floor and its
+// device's turn, once. ctx is the round's live one, which only a shutdown cancels, so a
+// write that started finishes under its own timeout.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass, t *boxTarget) error {
+	if r.capped() {
+		return errRoundCap
+	}
 	p := r.d.pilot
 	copying, leaves := class != notACopy, ctx.Err() == nil && !p.held(r.proof)
 	before, stamped := p.relayReading(p.now())
@@ -2419,8 +2436,8 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	} else if e := (*push.Error)(nil); err != nil && copying && dated && ctx.Err() == nil && (!errors.As(err, &e) || e.Status >= 500) {
 		// A copy's write with no answer, or with the relay's own failure, may have landed and
 		// says nothing of the day: it counts in the pace as a refusal does (a busy, a 503, is
-		// one already). One the round's own end cut off doesn't, as no write of it follows,
-		// and neither does Hold's 402, which answers before any request.
+		// one already). One a shutdown cut off doesn't, as no write of it follows, and
+		// neither does Hold's 402, which answers before any request.
 		p.box.mu.Lock()
 		p.box.writes.PaceRefused++
 		p.box.mu.Unlock()
@@ -3304,9 +3321,14 @@ func charged(err error) bool {
 	return false
 }
 
-// outOfTime is a request the round's own deadline cut short.
-func outOfTime(round context.Context, err error) bool {
-	return !errors.As(err, new(*push.Error)) && errors.Is(round.Err(), context.DeadlineExceeded)
+// errRoundCap is a request the round's cap stopped before it started (see capped).
+var errRoundCap = errors.New("the round passed its cap")
+
+// capped is whether roundTimeout has passed on the boot clock since the round began: from
+// then it starts no request, and one that started finishes. A write outside a round (see
+// settles) has no cap.
+func (r *boxRound) capped() bool {
+	return r.settles && r.d.pilot.wake.bootNow()-r.boot >= roundTimeout
 }
 
 // relayCode is the code of the relay's answer err, or "" for none.

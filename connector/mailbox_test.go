@@ -1883,45 +1883,49 @@ func TestMailboxScenarios(t *testing.T) {
 			was := roundTimeout
 			roundTimeout = time.Second
 			t.Cleanup(func() { roundTimeout = was })
-			// The round's second manifest outlasts it.
-			manifests, stalled := 0, ""
+			// The round's first manifest takes it past its cap on the scene's clock, and lands.
+			stalled := ""
 			s.relay.mu.Lock()
 			s.relay.putHook = func(name, _ string, _ []byte) {
 				if strings.HasPrefix(name, push.BoxManifest+"/") {
 					s.relay.mu.Lock()
-					if manifests++; manifests == 2 {
+					first := stalled == ""
+					if first {
 						stalled = name
 					}
-					stall := stalled == name
 					s.relay.mu.Unlock()
-					if stall {
-						time.Sleep(2 * time.Second)
+					if first {
+						s.clock.add(roundTimeout)
 					}
 				}
 			}
 			s.relay.mu.Unlock()
 			wakes := len(s.relay.calls("/v1/wake"))
 			s.write("coach")
+			began := s.clock.now().Add(mailboxPace)
 			s.round(mailboxPace)
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
 			landed, cut := owner, tablet
-			if stalled == slotOf(t, owner.device) {
+			if stalled == slotOf(t, tablet.device) {
 				landed, cut = tablet, owner
 			}
 			s.relay.mu.Unlock()
+			if !s.current(landed) || s.current(cut) {
+				t.Fatalf("past the cap, the copy in flight current %v, the next %v", s.current(landed), s.current(cut))
+			}
 			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
 				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
 			}
-			// The round's deadline left the copy undone, so the next round waits mailboxRetry,
-			// write or not, and sends it.
+			// The cap left the copy undone, so the next round waits mailboxRetry from the round's
+			// start, write or not, and sends it.
 			s.write("coach")
-			if due := s.nextRound(); due.Before(s.clock.now().Add(mailboxRetry)) {
-				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
+			if due := s.nextRound(); due.Before(began.Add(mailboxRetry)) {
+				t.Errorf("the next round is due %v after the round began", due.Sub(began))
 			}
 			s.round(mailboxRetry)
 			if !s.current(cut) {
-				t.Error("the copy the round's deadline cut off didn't go")
+				t.Error("the copy the round's cap cut off didn't go")
 			}
 		}},
 		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
@@ -3068,11 +3072,12 @@ func TestMailboxScenarios(t *testing.T) {
 		}})
 	}
 	for _, uploads := range []bool{true, false} {
-		// A body upload takes the round's clock, on a slow uplink, so the round's deadline cuts
-		// it. Moved to Annie, the phone's slot holds Eugene's copy no longer all the same:
-		// one whose new copy uploads a body (Annie is new, and coach was written) or that the
-		// relay refuses (Annie's copy is on the relay already, but the box is full) gets the
-		// off record before any upload.
+		// Moved to Annie, the phone's slot holds Eugene's copy no longer all the same: one whose
+		// new copy uploads a body (Annie is new, and coach was written) or that the relay
+		// refuses (Annie's copy is on the relay already, but the box is full) gets the off
+		// record before any upload, in the move's round, which builds nothing. The first round
+		// that uploads a body runs out of time with it, on a slow uplink: the body takes the
+		// round past its cap, and nothing goes after it.
 		cases = append(cases, scenario{fmt.Sprintf("20 a phone moved as the round runs out of time, its copy uploading %v", uploads), func(t *testing.T, s *scene) {
 			s.addApp("zulu")
 			s.keepWarm("coach", keepWarmEveryone)
@@ -3109,11 +3114,11 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				s.relay.mu.Unlock()
 			}
-			was, wasPlan := roundTimeout, planTimeout
-			roundTimeout, planTimeout = 2*time.Second, time.Second
-			t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
-			// The round's first body outlasts it.
-			release, stalled := make(chan struct{}), false
+			was := roundTimeout
+			roundTimeout = time.Second
+			t.Cleanup(func() { roundTimeout = was })
+			// The first body takes its round past its cap on the scene's clock.
+			stalled := false
 			s.relay.mu.Lock()
 			s.relay.putHook = func(name, _ string, _ []byte) {
 				s.relay.mu.Lock()
@@ -3121,7 +3126,7 @@ func TestMailboxScenarios(t *testing.T) {
 				stalled = stalled || stall
 				s.relay.mu.Unlock()
 				if stall {
-					<-release
+					s.clock.add(roundTimeout)
 				}
 			}
 			s.relay.mu.Unlock()
@@ -3130,23 +3135,36 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			phone.name = "Annie"
 			s.send("coach", samDev, http.MethodGet, "/", "")
+			reached := func() bool {
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				return stalled
+			}
 			s.tick(time.Second)
-			close(release)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff || reached() {
+				t.Errorf("after the move's round, the phone's slot is %s, %s, a body uploaded %v: want the off record before any upload", man.Kind, man.Whoami, reached())
+			}
+			for i := 0; !reached(); i++ {
+				if i == 60 {
+					t.Fatal("setup: no body went in the hour after the move")
+				}
+				s.tick(time.Minute)
+			}
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
 			s.relay.mu.Unlock()
-			roundTimeout, planTimeout = was, wasPlan
+			roundTimeout = was
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
-				t.Errorf("after the move's round, cut off, the phone's slot is %s, %s", man.Kind, man.Whoami)
+				t.Errorf("after the round its first body took past its cap, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
 			s.refuseFor(nil)
 			s.live(time.Hour)
 		}})
 	}
-	for _, cut := range []string{"the round's deadline", "a 502"} {
-		// Moved to Annie, who has a phone of her own, the phone's new copy uploads no body.
-		// Whatever cuts the round short at its PUT, its off record went before it, so Eugene's
-		// copy leaves the relay in the move's round.
+	for _, cut := range []string{"the round's cap", "a 502"} {
+		// Moved to Annie, who has a phone of her own, the phone's new copy uploads no body. Its
+		// off record goes in the move's round, which builds nothing, so Eugene's copy leaves
+		// the relay then, whatever cuts the next round short at the copy's PUT.
 		cases = append(cases, scenario{"20 a moved phone's copy that uploads no body, cut short by " + cut, func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
@@ -3159,28 +3177,19 @@ func TestMailboxScenarios(t *testing.T) {
 			phone := s.phone("coach", samDev, "Eugene", "e5", true)
 			s.round(0)
 			s.clock.add(2 * time.Hour)
-			was, wasPlan := roundTimeout, planTimeout
-			roundTimeout, planTimeout = 2*time.Second, time.Second
-			t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
-			// The PUT of a copy to the phone's slot outlasts the round, or the relay fails it.
-			slot, release, failed := slotOf(t, phone.device), make(chan struct{}), false
-			s.relay.mu.Lock()
+			// The relay fails the copy's PUT to the phone's slot, or the copy's round passes its
+			// cap before it: the scene's clock stands still through a round, so a cap of 0 has
+			// passed at its first request.
+			slot, failed := slotOf(t, phone.device), false
 			if cut == "a 502" {
-				s.relay.refusePut = func(name string, object []byte) *push.Error {
+				s.refusePut(func(name string, object []byte) *push.Error {
 					if name != slot || failed || !isCopy(phone.device, object) {
 						return nil
 					}
 					failed = true
 					return &push.Error{Status: http.StatusBadGateway}
-				}
-			} else {
-				s.relay.putHook = func(name, _ string, object []byte) {
-					if name == slot && isCopy(phone.device, object) {
-						<-release
-					}
-				}
+				})
 			}
-			s.relay.mu.Unlock()
 			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
 				t.Fatal(err)
 			}
@@ -3188,13 +3197,18 @@ func TestMailboxScenarios(t *testing.T) {
 			s.send("coach", samDev, http.MethodGet, "/", "")
 			s.tick(time.Second)
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
-				t.Errorf("after the move's round, cut short, the phone's slot is %s, %s", man.Kind, man.Whoami)
+				t.Errorf("after the move's round, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
-			close(release)
-			s.relay.mu.Lock()
-			s.relay.putHook = nil
-			s.relay.mu.Unlock()
-			roundTimeout, planTimeout = was, wasPlan
+			was, puts := roundTimeout, s.putsTo(slot)
+			if cut == "the round's cap" {
+				roundTimeout = 0
+				t.Cleanup(func() { roundTimeout = was })
+			}
+			ran := s.tick(time.Second)
+			roundTimeout = was
+			if man := s.manifest(phone); !ran || man.Kind != mailbox.KindOff || (cut == "a 502") != failed || (cut == "a 502") == (s.putsTo(slot) == puts) {
+				t.Errorf("after the copy's round (ran %v), cut short, the phone's slot is %s, %s, with %d PUTs to it, failed %v", ran, man.Kind, man.Whoami, s.putsTo(slot)-puts, failed)
+			}
 			s.live(time.Hour)
 		}})
 	}
@@ -7560,26 +7574,23 @@ func TestMailboxUndatedProbeThatFailedTakesItsTurn(t *testing.T) {
 	}
 }
 
-// A copy whose round ended before its first write left keeps its device's turn, so its
-// slot keeps its place: the owner's copy lands, the round's deadline passes before the
-// guests' copies' first writes, and neither takes a turn (see store).
+// A copy whose round passed its cap before its first write left keeps its device's turn,
+// so its slot keeps its place: the owner's copy lands, the round passes its cap as its
+// manifest goes, and the guests' copies, whose first writes don't start, take no turn (see
+// store).
 func TestMailboxCopyCutBeforeItsWriteKeepsItsPlace(t *testing.T) {
 	s, owner, guests, _ := shortDay(t, 10_000, "Sam", "Kim")
 	was := roundTimeout
 	roundTimeout = time.Second
 	t.Cleanup(func() { roundTimeout = was })
-	var stall atomic.Bool
 	ownerSlot := slotOf(t, owner.device)
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name, _ string, _ []byte) { stall.Store(stall.Load() || name == ownerSlot) }
-	s.relay.mu.Unlock()
-	done := s.d.pilot.relay.Done
-	s.d.pilot.relay.Done = func(proof string, err error) {
-		done(proof, err)
-		if stall.CompareAndSwap(true, false) {
-			time.Sleep(2 * roundTimeout) // the owner's manifest answers past the round's end
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if name == ownerSlot {
+			s.clock.add(roundTimeout) // the owner's manifest takes the round past its cap
 		}
 	}
+	s.relay.mu.Unlock()
 	tried, puts := map[int]int64{}, map[int]int{}
 	for i, g := range guests {
 		tried[i], puts[i] = s.d.pilot.box.paced[fmt.Sprintf("coach nG%d", i)].tried, s.putsTo(slotOf(t, g.device))
@@ -7827,8 +7838,8 @@ func TestMailboxRebuildOverQuotaStillIndexes(t *testing.T) {
 	}
 }
 
-// A copy the round's deadline cut short still holds a lost ledger's index off: the cut
-// says nothing of whether the relay takes it.
+// A copy the round's cap cut short still holds a lost ledger's index off: the cut says
+// nothing of whether the relay takes it.
 func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -7837,25 +7848,29 @@ func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
 	s.live(time.Hour)
 	s.loseLedger()
 	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
-	from, slot := indexes(), slotOf(t, sam.device)
-	was, wasPlan := roundTimeout, planTimeout
-	roundTimeout, planTimeout = 2*time.Second, time.Second
-	t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
-	release := make(chan struct{})
+	from, slot, puts := indexes(), slotOf(t, sam.device), s.putsTo(slotOf(t, sam.device))
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	// The owner's manifest takes the round past its cap on the scene's clock, and Sam's
+	// doesn't start.
+	ownerSlot := slotOf(t, owner.device)
 	s.relay.mu.Lock()
 	s.relay.putHook = func(name, _ string, _ []byte) {
-		if name == slot {
-			<-release
+		if name == ownerSlot {
+			s.clock.add(roundTimeout)
 		}
 	}
 	s.relay.mu.Unlock()
 	s.write("coach")
 	s.round(mailboxAfterWrite)
-	close(release)
 	s.relay.mu.Lock()
 	s.relay.putHook = nil
 	s.relay.mu.Unlock()
-	roundTimeout, planTimeout = was, wasPlan
+	roundTimeout = was
+	if !s.current(owner) || s.putsTo(slot) != puts {
+		t.Fatalf("setup: past the cap, the owner's copy current %v, Sam's manifests %d: want the owner's alone", s.current(owner), s.putsTo(slot)-puts)
+	}
 	for i := 0; indexes() == from; i++ {
 		if i == 60 {
 			t.Fatal("no index in the hour after the cut")
@@ -12290,27 +12305,20 @@ func TestMailboxBudgetCountsNoRevocationWithNoAnswer(t *testing.T) {
 	}
 }
 
-// A copy's write the round's own end cuts off counts nowhere in the pace: no write of that
-// round follows it.
-func TestMailboxBudgetCountsNoWriteTheRoundsEndCut(t *testing.T) {
+// A copy's write a shutdown cuts off counts nowhere in the pace: no write of that round
+// follows it.
+func TestMailboxBudgetCountsNoWriteAShutdownCut(t *testing.T) {
 	s, _ := stopScene(t)
-	cutFirstBody(t, s)
-	box := s.d.pilot.box
-	box.mu.Lock()
-	at, refused := box.writes.PaceAt, box.writes.PaceRefused
-	box.mu.Unlock()
-	if !mailbox.Wire(at).Equal(relayPace(s.clock.now())) || refused != 0 {
-		t.Errorf("the pace from %v counts %d writes refused after the round's end cut a body off, want none in the pace from %v", mailbox.Wire(at), refused, relayPace(s.clock.now()))
+	// The connector stops with the round's first body in flight, which never answers.
+	stop, cut, stalled := s.d.stopping(), make(chan struct{}), false
+	done := s.d.pilot.relay.Done
+	var once sync.Once
+	s.d.pilot.relay.Done = func(proof string, err error) {
+		done(proof, err)
+		if errors.Is(err, context.Canceled) {
+			once.Do(func() { close(cut) })
+		}
 	}
-}
-
-// cutFirstBody runs a round whose end, a second in, cuts off its first body's PUT.
-func cutFirstBody(t *testing.T, s *scene) {
-	t.Helper()
-	was := roundTimeout
-	roundTimeout = time.Second
-	t.Cleanup(func() { roundTimeout = was })
-	stalled := false
 	s.relay.mu.Lock()
 	s.relay.putHook = func(name, _ string, _ []byte) {
 		if strings.HasPrefix(name, push.BoxBody+"/") {
@@ -12319,7 +12327,8 @@ func cutFirstBody(t *testing.T, s *scene) {
 			stalled = true
 			s.relay.mu.Unlock()
 			if stall {
-				time.Sleep(2 * time.Second)
+				close(stop)
+				<-cut
 			}
 		}
 	}
@@ -12330,21 +12339,82 @@ func cutFirstBody(t *testing.T, s *scene) {
 	reached := stalled
 	s.relay.mu.Unlock()
 	if !reached {
-		t.Fatal("setup: no body went before the round's end")
+		t.Fatal("setup: no body went before the shutdown")
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	at, refused := box.writes.PaceAt, box.writes.PaceRefused
+	box.mu.Unlock()
+	if !mailbox.Wire(at).Equal(relayPace(s.clock.now())) || refused != 0 {
+		t.Errorf("the pace from %v counts %d writes refused after a shutdown cut a body off, want none in the pace from %v", mailbox.Wire(at), refused, relayPace(s.clock.now()))
 	}
 }
 
-// A copy's body the round's own end cut off left the computer, so it takes its owner's
-// floor of the pace, though it counts nowhere in the pace (see store).
-func TestMailboxBudgetBodyTheRoundsEndCutTakesItsFloor(t *testing.T) {
+// capFirstBody runs a round whose first body's PUT takes it past its cap on the scene's
+// clock. The body lands, and the round starts no box request after it.
+func capFirstBody(t *testing.T, s *scene) {
+	t.Helper()
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	stalled := ""
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			first := stalled == ""
+			if first {
+				stalled = name
+			}
+			s.relay.mu.Unlock()
+			if first {
+				s.clock.add(roundTimeout)
+			}
+		}
+	}
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	s.relay.putHook = nil
+	body, sent := stalled, slices.Clone(s.relay.requests[from:])
+	s.relay.mu.Unlock()
+	if body == "" {
+		t.Fatal("setup: no body went before the round's cap")
+	}
+	if s.relay.object(body) == nil {
+		t.Error("the body in flight as the round passed its cap didn't land")
+	}
+	// Its answer came, so its copy was cut at its next write rather than failed at the body.
+	cut := 0
+	for key, w := range s.d.pilot.box.waits {
+		if strings.HasPrefix(key, "coach ") {
+			if !w.cut {
+				t.Errorf("the job %s waits %+v after its body in flight landed past the cap, want a cut", key, w)
+			}
+			cut++
+		}
+	}
+	if cut == 0 {
+		t.Error("no job was cut past the round's cap")
+	}
+	at := slices.IndexFunc(sent, func(c relayCall) bool { return c.Path == "/v1/box/"+body })
+	if after := slices.DeleteFunc(sent[at+1:], func(c relayCall) bool { return !strings.HasPrefix(c.Path, "/v1/box/") }); len(after) > 0 {
+		t.Errorf("past the round's cap, %d box requests started, the first %s", len(after), after[0].Path)
+	}
+}
+
+// A copy's body in flight as the round passes its cap left the computer, so it takes its
+// owner's floor of the pace (see store).
+func TestMailboxBudgetBodyInFlightAtTheCapTakesItsFloor(t *testing.T) {
 	s, _ := stopScene(t)
-	cutFirstBody(t, s)
+	capFirstBody(t, s)
 	box, pace := s.d.pilot.box, mailbox.RelayDate(relayPace(s.clock.now()))
 	box.mu.Lock()
 	owner, guests := box.writes.OwnerAt.Equal(pace), box.writes.GuestAt.Equal(pace)
 	box.mu.Unlock()
 	if !owner || guests {
-		t.Errorf("after the round's end cut the owner's body off, the pace's floors taken: the owner's %v, the guests' %v, want the owner's alone", owner, guests)
+		t.Errorf("after the owner's body went as the round passed its cap, the pace's floors taken: the owner's %v, the guests' %v, want the owner's alone", owner, guests)
 	}
 }
 
@@ -12367,21 +12437,26 @@ func TestMailboxBudgetCopyStoppedAfterABodyTakesItsFloor(t *testing.T) {
 }
 
 // A copy's write whose round ended before its request, by a shutdown or the round's
-// deadline, never left: it takes no floor, the owner's or the guests'.
+// cap, never left: it takes no floor, the owner's or the guests'.
 func TestMailboxBudgetWriteAfterItsRoundEndedTakesNoFloor(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		class copyClass
-	}{{"the owner's", ownersCopy}, {"a guest's", guestsCopy}} {
+		name     string
+		class    copyClass
+		shutdown bool
+	}{{"the owner's, after a shutdown", ownersCopy, true}, {"a guest's, after a shutdown", guestsCopy, true}, {"the owner's, past the cap", ownersCopy, false}, {"a guest's, past the cap", guestsCopy, false}} {
 		t.Run(c.name, func(t *testing.T) {
 			s, _, _, _ := shortDay(t, 360)
 			s.live(mailboxPace)
 			spentPace(t, s)
 			proof, _ := s.d.pilot.current()
 			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
+			r := &boxRound{d: s.d, proof: proof, settles: true, boot: s.d.pilot.wake.bootNow() - roundTimeout}
+			if c.shutdown {
+				cancel()
+				r.boot += roundTimeout
+			}
+			defer cancel()
 			puts := s.relay.putsOf(push.BoxBody)
-			r := &boxRound{d: s.d, proof: proof, settles: true}
 			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class, nil); err == nil || s.relay.putsOf(push.BoxBody) != puts {
 				t.Fatalf("setup: a write after its round ended answered %v, with %d PUTs", err, s.relay.putsOf(push.BoxBody)-puts)
 			}
@@ -17074,8 +17149,20 @@ var undoneCauses = []struct {
 		defer o.refusePut(nil)
 		o.writeRound()
 	}},
-	{"a round its deadline cut off", func(o *offsScene) {
-		o.hung(time.Second, 2*time.Second)
+	{"a round past its cap", func(o *offsScene) {
+		// The scene's clock stands still through the round, so a cap of 0 has passed at its
+		// first request, which doesn't start: neither the index nor any write goes.
+		was, from := roundTimeout, o.requests()
+		roundTimeout = 0
+		defer func() { roundTimeout = was }()
+		o.writeRound()
+		o.relay.mu.Lock()
+		defer o.relay.mu.Unlock()
+		for _, c := range o.relay.requests[from:] {
+			if strings.HasPrefix(c.Path, "/v1/box/") {
+				o.t.Errorf("past the round's cap, %s went", c.Path)
+			}
+		}
 	}},
 	{"a lane item's lost answer", func(o *offsScene) {
 		o.leeLeaves(func(slot string) func(string) *push.Error {
@@ -17088,7 +17175,7 @@ var undoneCauses = []struct {
 		})
 	}},
 	{"a job left unbuilt", func(o *offsScene) {
-		o.hung(3*time.Second, time.Second)
+		o.hung()
 	}},
 	{"a failed owed wake", func(o *offsScene) {
 		o.leeLeaves(func(string) func(string) *push.Error {
@@ -17115,12 +17202,12 @@ func (o *offsScene) leeLeaves(refuse func(slot string) func(path string) *push.E
 	o.round(time.Second)
 }
 
-// hung runs the write's round with coach hanging its builds, under a round's deadline and
-// building's of its own.
-func (o *offsScene) hung(round, building time.Duration) {
-	was, wasPlan := roundTimeout, planTimeout
-	roundTimeout, planTimeout = round, building
-	defer func() { roundTimeout, planTimeout = was, wasPlan }()
+// hung runs the write's round with coach hanging its builds until building stops, a
+// second in.
+func (o *offsScene) hung() {
+	was := planTimeout
+	planTimeout = time.Second
+	defer func() { planTimeout = was }()
 	o.write("coach")
 	a, hang := o.apps["coach"], make(chan struct{})
 	a.mu.Lock()
