@@ -283,14 +283,16 @@ type sim struct {
 	mu sync.Mutex
 
 	// Pacing, all on the relay's clock.
-	skew     time.Duration // how far the relay's clock is ahead of real time
-	puts     []simPut      // every box PUT, as it came
-	bodies   int           // the bodies put since the last manifest or starter
-	copyID   int           // the copy those bodies are of, counting each manifest or starter put
-	retry    string        // the slot whose manifest the relay just refused stale, which goes again a day ahead
-	probeIDs map[int]bool  // the copies that went as probes
-	most     int           // the most writes a copy took
-	reading  simReading    // the day's writes left, as the connector last heard
+	skew     time.Duration   // how far the relay's clock is ahead of real time
+	puts     []simPut        // every box PUT, as it came
+	timed    []simRound      // the rounds the loop ran (see saturated)
+	sent     map[string]bool // the bodies' names that landed, by the connector's word
+	bodies   int             // the bodies put since the last manifest or starter
+	copyID   int             // the copy those bodies are of, counting each manifest or starter put
+	retry    string          // the slot whose manifest the relay just refused stale, which goes again a day ahead
+	probeIDs map[int]bool    // the copies that went as probes
+	most     int             // the most writes a copy took
+	reading  simReading      // the day's writes left, as the connector last heard
 	// unsaved is whether mailbox.json failed a save since reading was last heard, so a start
 	// may find it without the reading (see reread).
 	unsaved bool
@@ -459,6 +461,20 @@ type simPut struct {
 	// would read lacked send's mark for its slot as it went (see noteGap).
 	sum     string
 	unsaved bool
+	// end is the computer's clock as its answer came, after a body's upload. A body's
+	// namers are the slots the ledger named it at as it went, and resent is whether one
+	// under its name had landed before, by the connector's word (see saturated).
+	end    time.Time
+	namers []string
+	resent bool
+}
+
+// simRound is a round the loop ran: from and to on the computer's clock, rel how far the
+// relay's clock read ahead of it, and its PUTs m.puts[first:last].
+type simRound struct {
+	from, to    time.Time
+	rel         time.Duration
+	first, last int
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -2492,7 +2508,11 @@ func (m *sim) live(d time.Duration) {
 		m.relay.mu.Lock()
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
+		first := len(m.puts)
 		round := m.tick(simTick)
+		if round {
+			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, first: first, last: len(m.puts)})
+		}
 		m.noteKeepOffs()
 		m.noteMarks()
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
@@ -2528,6 +2548,64 @@ func (m *sim) live(d time.Duration) {
 			m.answered(from)
 		}
 	}
+}
+
+// saturated is how much of s's wait to now the link had no room for it: the rounds the
+// loop ran back to back up to now, each starting at the tick after the last one's end, as
+// a round its cap cut is due at once (see boxRound.due), and each filled up to roundTimeout
+// with work ranked at or ahead of s's copy, its last body still up as the cap fell. That
+// work is owners' copies, revocations and empty starters, with no body sent again once it
+// landed. Once s's copy's last body is up, its manifest is the next request its round
+// starts, unless none started after that body because the cap fell, and then the next
+// round must be filled as well. Invariant 2 counts s's paces from its since moved on by the
+// time from the first of those rounds, or since if later, to the last one's end. An
+// owner's phone alone: a guest's ranks behind others of its class by turns the simulator
+// doesn't keep.
+func (m *sim) saturated(s *simSlot) time.Duration {
+	key := ""
+	for k, o := range m.slots {
+		if o == s {
+			key = k
+		}
+	}
+	if s.guest || key == "" {
+		return 0
+	}
+	var from, to time.Time // on the relay's clock
+	next := m.clock.now()
+rounds:
+	for i := len(m.timed) - 1; i >= 0; i-- {
+		r := m.timed[i]
+		puts := m.puts[r.first:r.last]
+		if next.Sub(r.to) > simTick || len(puts) == 0 || puts[len(puts)-1].end.Before(r.from.Add(roundTimeout)) || !r.to.Add(r.rel).After(s.since) {
+			break
+		}
+		last := -1
+		for j, w := range puts {
+			ahead := w.kind == "body" && !w.resent && slices.ContainsFunc(w.namers, func(k string) bool { return m.slots[k] != nil && !m.slots[k].guest }) ||
+				revoking(w.kind) || w.kind == mailbox.KindCopy && !w.guest && w.slot != key
+			if !ahead {
+				break rounds
+			}
+			if w.kind == "body" && slices.Contains(w.namers, key) {
+				last = j
+			}
+		}
+		if last >= 0 && last < len(puts)-1 {
+			break
+		}
+		from, next = r.from.Add(r.rel), r.from
+		if to.IsZero() {
+			to = r.to.Add(r.rel)
+		}
+	}
+	if to.IsZero() {
+		return 0
+	}
+	if from.Before(s.since) {
+		from = s.since
+	}
+	return to.Sub(from)
 }
 
 // revoking is whether a manifest of kind revokes, the person removed or the copy turned off,
@@ -2817,6 +2895,22 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	if w.kind == "body" && !w.refused {
 		m.clock.add(m.slow)
+	}
+	w.end = m.clock.now()
+	if w.kind == "body" {
+		rec := m.d.pilot.box.ledger.Read()
+		for h, c := range rec.Bodies {
+			for key, slot := range rec.Slots {
+				if push.BoxBody+"/"+c.Name == name && slices.Contains(slot.Bodies, h) && !slices.Contains(w.namers, key) {
+					w.namers = append(w.namers, key)
+				}
+			}
+		}
+		if m.sent == nil {
+			m.sent = map[string]bool{}
+		}
+		w.resent = m.sent[name]
+		m.sent[name] = m.sent[name] || w.counts && !w.refused && m.mode == ""
 	}
 	// A copy on a day the connector has no word of goes alone, and on a day it reads off the
 	// relay's (above), by a computer clock a day off before any answer since a start, or while
@@ -3996,7 +4090,8 @@ func (m *sim) watch() {
 		}
 		s.behind = max(s.behind, ahead)
 		n += s.behind
-		if !now.Before(s.since.Truncate(mailboxPace).Add(time.Duration(n+1) * mailboxPace)) {
+		// A wait the link had no room for counts none of the paces (see saturated).
+		if !now.Before(s.since.Add(m.saturated(s)).Truncate(mailboxPace).Add(time.Duration(n+1) * mailboxPace)) {
 			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
 			s.since = now
 		}
