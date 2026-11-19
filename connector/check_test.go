@@ -242,7 +242,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				}
 			}
 			s := copies.Open(t.TempDir())
-			t.Cleanup(s.Flush)
+			t.Cleanup(func() { s.Delete() })
 			s.Opened(t.Context(), "alex")
 			s.Record(t.Context(), "alex", "/", "text/html")
 			for _, path := range []string{"/app", "/docs/", "/docs//app"} { // where the redirects that keep lead
