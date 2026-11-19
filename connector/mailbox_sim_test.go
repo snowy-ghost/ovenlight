@@ -246,7 +246,10 @@ type sim struct {
 	absentFrom map[string]int
 	heldAgain  map[string]int
 	// keepOffs is the keep's offs owed, by slot, each with the relay's seq there when noted,
-	// under tmu (see noteKeepOffs).
+	// under tmu (see noteKeepOffs). It alone excuses an off sent again after its answer was
+	// lost and refused stale at the seq the relay holds, once a round has ended uncopied's
+	// excuse (TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns reds without it, and so
+	// does the battery's map-keep-off-unnoted).
 	keepOffs map[string]int64
 	// marked is the slots the ledger held Revoked or an off at as desire last read it, before
 	// a round's mark (see noteMarks), under tmu.
@@ -4607,7 +4610,11 @@ func lands(w simPut) bool {
 // can push its landing past the pace's end, never its turn, since a turn that comes in the
 // next pace goes in the next round (mailbox.go:2003-2011, see judgePlan). The round's first
 // PUT stands for its start: its builds and index take no time here but where a case sets
-// building, which only makes this stricter.
+// building, which only makes this stricter. A correct product reaches it when bodies on a
+// slow link push the copy's turn past the pace's end in a round that began on time in it
+// (TestMailboxSimulatorADeviceIsDueAtTheFirstRoundAfterAStart reds without it). A product
+// that holds the copy to a later round though its turn came in the plan's pace is
+// judgePlan's red at that turn, not an excuse here (the battery's hold-with-room).
 func (m *sim) builtInPace(who string, last, end time.Time) bool {
 	i := slices.IndexFunc(m.puts, func(w simPut) bool {
 		return w.kind == mailbox.KindCopy && w.who == who && w.at.After(last) && w.counts && !w.refused && !w.busy && !w.stale
@@ -4762,7 +4769,7 @@ func (m *sim) judgePlan(ran bool) {
 			continue // held (see boxRound.hold)
 		}
 		if !past {
-			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, with every turn of the round in the plan's pace, which goes to the next round only past it (mailbox.go:2003)",
+			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, though its turn came in the plan's pace, and only a turn past it goes to the next round (mailbox.go:2003)",
 				paceName(mailbox.Wire(plan)), who)
 			continue
 		}
