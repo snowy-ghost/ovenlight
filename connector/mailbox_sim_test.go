@@ -39,7 +39,8 @@ import (
 // it, against the fake relay and state files that fail to save on command, and checks its
 // invariants after every step and once failures stop (the redesign plan's "Invariants").
 // OVENLIGHT_MAILBOX_SIM is how many sequences run, and OVENLIGHT_MAILBOX_SEED the first's
-// seed.
+// seed. OVENLIGHT_MAILBOX_SLOW=1 has every sequence's uploads slow from its start (see
+// forcedSlow).
 func TestMailboxSimulator(t *testing.T) {
 	runs, first := 12, int64(1)
 	if n, err := strconv.Atoi(os.Getenv("OVENLIGHT_MAILBOX_SIM")); err == nil {
@@ -66,6 +67,12 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
+	// OVENLIGHT_MAILBOX_SLOW=1 has the uploads slow for the whole run, as busy's are, so
+	// capped rounds meet everything else a run does. Off, the run draws nothing for it.
+	if os.Getenv("OVENLIGHT_MAILBOX_SLOW") == "1" {
+		m.forcedSlow = time.Duration(30+m.rng.IntN(90)) * time.Second
+		m.slow = m.forcedSlow
+	}
 	m.relay.mu.Lock()
 	m.relay.putHook, m.relay.date, m.relay.boot, m.relay.writes = m.put, m.relayNow, m.clock.sinceBoot, 30+m.rng.IntN(300)
 	m.relay.indexHook = m.noteMarks
@@ -356,6 +363,7 @@ type sim struct {
 	namedSeq     int64                        // the highest seq a stale box answer named in the round under way (see bounded)
 	fresh        bool                         // whether the round under way has sent no seq yet
 	slow         time.Duration                // how long each body takes to upload
+	forcedSlow   time.Duration                // slow outside busy, set for the run by OVENLIGHT_MAILBOX_SLOW
 	building     time.Duration                // how long a round's builds and index take before send's first turn (see gate)
 	drifted      time.Time                    // when the relay's clock last drifted
 	moves        []simMove                    // each start, and each drift of the relay's clock ahead, in order (see due)
@@ -1340,7 +1348,7 @@ func (m *sim) busy() {
 		m.slow = time.Duration(30+m.rng.IntN(90)) * time.Second
 	}
 	m.note("busy, with uploads taking %v a body", m.slow)
-	defer func() { m.slow = 0 }()
+	defer func() { m.slow = m.forcedSlow }()
 	for end := m.clock.now().Add(time.Duration(60+m.rng.IntN(60)) * time.Minute); m.clock.now().Before(end); {
 		m.write("coach")
 		m.live(time.Duration(2+m.rng.IntN(4)) * time.Minute)
