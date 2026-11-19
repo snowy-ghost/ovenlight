@@ -1673,6 +1673,34 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// One on its way when its app is forgotten after the read that put it out of date sends
+    /// nothing more: the removal owed outranks it.
+    func testAnOutOfDateRegistrationOnItsWayGoesNoMoreForAForgottenApp() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, posts in
+            func read(_ id: String) async throws {
+                await node.onStatus(try XCTUnwrap(TailnetStatus.decode(Data(#"""
+                    {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
+                     "Self":{"ID":"\#(id)","PublicKey":"nodekey:k1","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},
+                     "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
+                    """#.utf8))))
+            }
+            let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
+            try await read(UUID().uuidString)
+            try await Task.sleep(for: .milliseconds(300))
+            let before = posts()
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer { StubProtocol.held = [:] }
+            try await read(UUID().uuidString)
+            try await until { posts() == before + 1 }
+            XCTAssertEqual(posts(), before + 1, "a new StableID sent nothing")
+            try await read(UUID().uuidString)
+            PushRegistration.shared.forget(app, now: false)
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(posts(), before + 1, "a forgotten app registered again")
+        }
+    }
+
     /// A switch turned off and on again while its registration is on its way registers again
     /// as it is now once that one is done, its answer lost included: the connector may hold
     /// the one muted, which nothing else would send again before a return to the front.

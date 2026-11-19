@@ -3687,6 +3687,41 @@ class PushTests {
     }
 
     /**
+     * One on its way when its app is forgotten after the read that put it out of date sends
+     * nothing more: the removal owed outranks it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnOutOfDateRegistrationOnItsWayGoesNoMoreForAForgottenApp() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onStatus = { node, status -> rig.push.followNodes(status, rig.apps.filter { rig.nodes.node(it) === node }) { _, rekey -> rekey() } }
+        until("the registration went") { rig.posts(COACH) == 1 }
+        rig.read("s1", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        rig.read("s2", "k1")
+        advanceTimeBy(10_000)
+        until("a new StableID sent nothing") { onItsWay.isCompleted }
+        rig.read("s3", "k1")
+        advanceTimeBy(10_000)
+        runCurrent()
+        rig.push.forget(rig.apps.single(), emptyList(), send = false)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("a forgotten app registered again", 2, rig.posts(COACH))
+    }
+
+    /**
      * Android only, as the iPhone never marks a removal: a removal on its way as what its host's
      * registration says changes leaves no mark, so a later registration at its slot goes once.
      */
