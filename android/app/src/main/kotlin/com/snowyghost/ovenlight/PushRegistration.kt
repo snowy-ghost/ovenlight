@@ -1031,6 +1031,8 @@ class PushRegistration(
             } finally {
                 sending.remove(slot)
                 removing.remove(slot)
+                // A removal says nothing out of date: a mark it took on its way is no later registration's.
+                stale.remove(slot)
             }
             lookSoon(outcome, hostOf(slot), node)
             if (removalAnswered(outcome, owed)) settle(slot)

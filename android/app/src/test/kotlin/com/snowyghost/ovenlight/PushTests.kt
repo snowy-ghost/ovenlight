@@ -3687,6 +3687,39 @@ class PushTests {
     }
 
     /**
+     * Android only, as the iPhone never marks a removal: a removal on its way as what its host's
+     * registration says changes leaves no mark, so a later registration at its slot goes once.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalOnItsWayLeavesNoMark() = runTest {
+        val rig = lookRig(COACH) { FetchResponse(200, "{}".toByteArray()) }
+        val coach = rig.apps.single()
+        until("the registration went") { rig.posts(COACH) == 1 }
+        val respond = rig.clients.respond!!
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push" && !onItsWay.isCompleted) {
+                onItsWay.complete(Unit)
+                answer.await()
+            }
+            respond(request)
+        }
+        val removal = rig.push.forget(coach, emptyList())
+        until("the removal is on its way") { onItsWay.isCompleted }
+        rig.push.setOn(false, coach)
+        runCurrent()
+        answer.complete(Unit)
+        removal.joinAll()
+        assertEquals(2, rig.posts(COACH))
+        rig.push.registerIfDue(coach, rig.nodes.owner)
+        until("the registration went") { rig.posts(COACH) >= 3 }
+        runCurrent()
+        assertEquals("a registration at a removal's slot went twice", 3, rig.posts(COACH))
+    }
+
+    /**
      * Android only, as the iPhone reads what's due before its send starts: a registration that
      * went out of date while it read what's due, and found nothing it could send (a key Keystore
      * wouldn't seal), leaves no mark, so the next one's answer sends nothing more.
