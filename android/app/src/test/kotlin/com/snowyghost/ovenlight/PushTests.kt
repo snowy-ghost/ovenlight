@@ -1431,9 +1431,9 @@ class PushTests {
     }
 
     /**
-     * Android only, since an iPhone's computer answers `notifies` whatever the registration says: a switch turned off and on
-     * again while its registration is on its way registers again as it is now, and the computer's answer to that is taken, though
-     * the answer before changed `push` the other way.
+     * A switch turned off and on again while its registration is on its way registers again as it is now once that one is done,
+     * its answer lost included, since the computer may hold the one muted. Here, too, the computer's answer to the one after is
+     * taken, though the answer before changed `push` the other way.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -1457,13 +1457,13 @@ class PushTests {
         push.cameToFront()
         runCurrent()
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
-        val answers = Channel<Unit>(Channel.UNLIMITED)
+        // Whether each answer comes.
+        val answers = Channel<Boolean>(Channel.UNLIMITED)
         // An honest computer: something to send this phone while its notifications are on.
         val send: Send = { request ->
             val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
             posted.send(body)
-            answers.receive()
-            FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray())
+            if (answers.receive()) FetchResponse(200, """{"push":${body["alerts"]}}""".toByteArray()) else null
         }
         val started = address.started
 
@@ -1471,18 +1471,27 @@ class PushTests {
         push.registerIfDue(chores) { send }
         assertNotNull("muted, with the address", posted.receive()["to"])
         push.setOn(true, chores)
-        answers.send(Unit)
+        answers.send(true)
         assertEquals("the switch as it is now", JsonPrimitive(true), posted.receive()["alerts"])
-        answers.send(Unit)
+        answers.send(true)
         // And whatever Firebase's start and the relay's grant send after it.
         repeat(10) {
             runCurrent()
             push.registerIfDue(chores) { send }
             runCurrent()
-            if (posted.tryReceive().isSuccess) answers.send(Unit)
+            if (posted.tryReceive().isSuccess) answers.send(true)
         }
         assertEquals("Firebase started again", started + 1, address.started)
         assertEquals("the grant", 2, relay.puts.last()["grants"]?.jsonArray?.size)
+
+        // The same with the muted one's answer lost.
+        push.setOn(false, chores)
+        push.registerIfDue(chores) { send }
+        assertEquals("muted", JsonPrimitive(false), posted.receive()["alerts"])
+        push.setOn(true, chores)
+        answers.send(false)
+        assertEquals("the switch as it is now, with no answer to the one before", JsonPrimitive(true), posted.receive()["alerts"])
+        answers.send(true)
     }
 
     /**
