@@ -118,6 +118,9 @@ final class PushRegistration: NSObject, ObservableObject {
     private var sending: [String: Task<Void, Never>] = [:]
     /// The slots whose send on its way is a removal.
     private var removing: Set<String> = []
+    /// The slots whose registration on its way says something out of date (`outOfDate`): each
+    /// goes again once it's done.
+    private var stale: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
     /// Hosts whose renewal or drop is under way or waits its turn (`followNodes`): no read
@@ -299,6 +302,7 @@ final class PushRegistration: NSObject, ObservableObject {
                 guard let was = selves.updateValue(id, forKey: Self.slot(host, through: app.membershipID)), was != id else { continue }
                 sent[host] = nil
                 changedBy[host] = nil
+                outOfDate(host)
                 moved = true
             }
             if moved { NodeManager.shared.registerForNotifications() }
@@ -642,14 +646,27 @@ final class PushRegistration: NSObject, ObservableObject {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
+            let wasStale = stale.remove(slot) != nil
             lookSoon(after: outcome, at: host, through: node)
             // A removal owed since outranks it: the app went, or this iPhone is signing out.
             guard pending[slot] == nil else { return }
             answered(outcome, for: host, body: body, misses: misses)
             // A switch flipped while this was on its way goes now, and so does the token
             // once an answer says Pilot Light started, or its going once one says it lapsed.
-            if case .registered = outcome { registerIfDue(app, node: node) }
+            // One gone out of date on its way goes again as it is now, whatever its answer.
+            if wasStale {
+                sent[host] = nil
+                registerIfDue(app, node: node)
+            } else if case .registered = outcome {
+                registerIfDue(app, node: node)
+            }
         }
+    }
+
+    /// What's on its way to `host`, or to every host for nil, says something out of date, as
+    /// for a node back under a new StableID: each registration goes again once it's done.
+    private func outOfDate(_ host: String? = nil) {
+        stale.formUnion(sending.keys.filter { !removing.contains($0) && (host == nil || Self.host(ofSlot: $0) == host) })
     }
 
     /// Takes a registration's answer: a 200 counts it, and the misses it carried, as sent,
@@ -1005,6 +1022,7 @@ final class PushRegistration: NSObject, ObservableObject {
             // Each app registers again: a connector may have dropped the address when the relay
             // lost the row, and the registration is the same as before.
             sent = [:]
+            outOfDate()
             NodeManager.shared.registerForNotifications()
             onBound()
         case (401, _)?:

@@ -1642,6 +1642,37 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// A registration on its way as the node comes back under a new StableID stands for the
+    /// node it went through: its answer, a 200 that comes after the read, doesn't count it as
+    /// sent through the new one, which registers again once it's in, with no return to the front.
+    /// Named to run after testANodeBackUnderANewStableIDRegistersAgain, whose first read must be
+    /// the first of the run for Coach's node.
+    func testARegistrationOnItsWayUnderAnOldStableIDGoesAgain() async throws {
+        try await registering(answering: (200, Data("{}".utf8))) { node, posts in
+            func read(_ id: String) async throws {
+                await node.onStatus(try XCTUnwrap(TailnetStatus.decode(Data(#"""
+                    {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
+                     "Self":{"ID":"\#(id)","PublicKey":"nodekey:k1","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},
+                     "Peer":{"p0":{"DNSName":"\#(Self.coach).","ID":"n1","Online":true}}}
+                    """#.utf8))))
+            }
+            // The ID an earlier test's read left is a move, and its registration is answered at once.
+            try await read(UUID().uuidString)
+            try await Task.sleep(for: .milliseconds(300))
+            let before = posts()
+            // The registration through the node's next StableID waits for its answer.
+            StubProtocol.held = [Self.coach: "release.invalid"]
+            defer { StubProtocol.held = [:] }
+            try await read(UUID().uuidString)
+            try await until { posts() == before + 1 }
+            XCTAssertEqual(posts(), before + 1, "a new StableID sent nothing")
+            try await read(UUID().uuidString)
+            _ = try? await StubProtocol.session().data(from: URL(string: "https://release.invalid/")!)
+            try await until { posts() == before + 2 }
+            XCTAssertEqual(posts(), before + 2, "the answer to one sent through the old StableID stood for the new one")
+        }
+    }
+
     /// Registers Coach through the owner's node, whose last look its computer answered, with its
     /// connector answering `answer` (nil: nothing answers), and hands `then` the node, once the
     /// answer is in, and a count of the registrations posted.
