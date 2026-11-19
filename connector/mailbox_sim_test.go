@@ -4378,8 +4378,15 @@ func (m *sim) watch() {
 		end := m.paceAt.Add(mailboxPace)
 		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(end) && lands(w) })
 		// A slot whose device is due only past the pace's end, on the relay's clock as it read
-		// then, is owed nothing in it (see due and relayAt).
-		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !m.relayAt(m.due(m.firstLast).Add(simTick)).After(end) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, m.paceAt, end) {
+		// then, is owed nothing in it (see due and relayAt). One due inside it is owed the
+		// link's room from its due on: the device builds once its last build is a pace old
+		// (mailbox.go:374), so no round before could send its copy.
+		due := m.relayAt(m.due(m.firstLast))
+		owed := m.paceAt
+		if due.After(owed) {
+			owed = due
+		}
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !due.Add(simTick).After(end) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, owed, end) {
 			key := ""
 			for k, o := range m.slots {
 				if o == s {
@@ -8737,5 +8744,39 @@ func TestMailboxSimulatorAMoveReadingBeforeTheLastBuildCountsByRealTime(t *testi
 	}
 	if len(m.landedFor(p, mailbox.KindCopy, from)) == 0 {
 		t.Fatalf("setup: no copy landed after the drifts: %v", m.did)
+	}
+}
+
+// A device comes due 12 minutes into a pace its slot was stale from the start of, and its
+// copy goes at its due with room, first in its round. The owner's phone has opened eight
+// scripts on a slow link, each body taking 110 s, so six of its bodies take the round to
+// roundTimeout before the copy's manifest, past the pace's end (seed 9810038). Invariant 1
+// owes the link's room from the device's due, as no round before it could send the copy.
+func TestMailboxSimulatorACopyCappedFromItsDueFillsItsPace(t *testing.T) {
+	m, p, first := dueScene(t, 11*time.Minute)
+	pace := first.at.Truncate(mailboxPace).Add(mailboxPace)
+	m.writeTo(pace.Add(5 * time.Minute))
+	l := m.landedFor(p, mailbox.KindCopy, 0)
+	last := l[len(l)-1] // the early copy a quiet minute after the first lets through (mailbox.go:378)
+	m.slow = 110 * time.Second
+	const scripts = 8
+	to := m.apps["coach"].scripts.Add(scripts)
+	m.opens(p)
+	for i := to - scripts; i < to; i++ {
+		m.send("coach", p.dev, http.MethodGet, fmt.Sprintf("/js/%d.js", i+1), "")
+	}
+	from := len(m.puts)
+	m.writeTo(pace.Add(mailboxPace + 2*simTick))
+	due := m.relayAt(m.due(last.real()))
+	i := slices.IndexFunc(m.timed, func(r simRound) bool { return r.first >= from && r.first < r.last })
+	if i < 0 || !m.capped(m.timed[i]) || slices.ContainsFunc(m.puts[m.timed[i].first:m.timed[i].last], func(w simPut) bool { return w.kind != "body" }) {
+		t.Fatalf("setup: the device's round wasn't bodies alone cut at roundTimeout: %v", m.did)
+	}
+	if began := m.timed[i].from.Add(m.timed[i].rel); began.Before(due) || !began.Before(due.Add(simTick)) || !due.Before(pace.Add(mailboxPace)) {
+		t.Fatalf("setup: the device's round began at %s, not at its due %s inside the pace: %v", began.UTC().Format("15:04:05"), due.UTC().Format("15:04:05"), m.did)
+	}
+	m.writeTo(pace.Add(2*mailboxPace + 2*simTick))
+	if len(m.landedFor(p, mailbox.KindCopy, from)) == 0 {
+		t.Fatalf("setup: the device's copy never landed: %v", m.did)
 	}
 }
