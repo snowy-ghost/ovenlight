@@ -2729,7 +2729,7 @@ extension PushGrantTests {
 
     /// A clock for the hold, the apps whose copies a renewal or drop wiped, and the pages taps
     /// opened.
-    private final class PinClock {
+    @MainActor private final class PinClock {
         var now = Date(timeIntervalSince1970: 1_760_000_000)
         var wiped: [String] = []
         var opened: [String?] = []
