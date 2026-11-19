@@ -1623,8 +1623,8 @@ func (r *boxRound) writeAhead() {
 // slot, since no manifest the relay may hold names them, but for those the relay took or
 // this round's answered index found it holding, which its next try then needn't send again:
 // they stay as the slot's Unsent until the next copy written ahead keeps those it names
-// (see writeAhead), or the slot's next record lands or it leaves the ledger.
-// One with no answer may have landed too, but forgetting it is safe: the next index
+// (see writeAhead), or the slot's next record lands, it comes to owe a revocation (see
+// settle) or it leaves the ledger. One with no answer may have landed too, but forgetting it is safe: the next index
 // deletes it, as no manifest names it. It forgets the bodies no slot names then, so an
 // index without them is no change. While the relay doesn't answer, or refuses what goes,
 // each round writes ahead anew, so the ledger holds at most one round's, but for a manifest
@@ -2709,7 +2709,11 @@ func (r *boxRound) settle(lost map[string]bool) {
 			if owes := r.owes(key) != ""; owes == slot.Owed.IsZero() {
 				slot.Owed = time.Time{}
 				if owes {
+					// Unsent are kept for the slot's next copy, and one that owes a revocation
+					// has none, so the next index leaves out those no other slot names.
 					slot.Owed = r.now
+					slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool { return slices.Contains(slot.Unsent, h) })
+					slot.Unsent = nil
 				}
 				f.Slots[key] = slot
 			}
