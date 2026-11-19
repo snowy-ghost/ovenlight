@@ -2686,6 +2686,23 @@ func (m *sim) cut() {
 // (mailbox.go:292): a round comes within one of a device's pace ending.
 const simTick = time.Minute
 
+// taken is the PUTs so far, read under m.mu, which put appends them under on the fake
+// relay's handler goroutine. None is still going when a tick returns: the round's PUTs are
+// synchronous on this goroutine, each waiting on its answer (mailbox.go:2408), and the fake
+// relay answers, or aborts for a cut or a lost answer, only after putHook returns
+// (pilot_test.go:197, 275 and 379). Nothing gives up on a PUT sooner: the round's context
+// ends only at a stop, which no tick makes, and the cap is checked between PUTs. The HTTP
+// client's own request timeout, at least 20 seconds (internal/push/relay.go:260), runs on
+// the wall clock, and put spends none of it waiting: the slow link moves the simulator's
+// clock (mailbox_sim_test.go:3242) and put sleeps on nothing, so a PUT takes no real time to
+// speak of on any runner. So the lock changes no value. It shows the race detector, which
+// sees no order through the loopback socket, that put's appends came first.
+func (m *sim) taken() []simPut {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.puts
+}
+
 // live runs the loop for d, a tick at a time, with the guest sync every 3 minutes, and
 // checks what the relay holds after each round.
 func (m *sim) live(d time.Duration) {
@@ -2702,15 +2719,15 @@ func (m *sim) live(d time.Duration) {
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
 		m.notePlan()
-		first := len(m.puts)
+		first := len(m.taken())
 		m.tickAt = was.Add(simTick)
 		round := m.tick(simTick)
 		if round {
-			puts := m.puts[first:]
+			puts := m.taken()[first:]
 			deferred := len(puts) > 0 && !slices.ContainsFunc(puts, func(w simPut) bool { return !revoking(w.kind) }) && slices.ContainsFunc(puts, func(w simPut) bool {
 				return m.plan.waits[w.slot] != map[bool]string{true: mailbox.KindStarter, false: w.kind}[w.kind == simEmpty]
 			})
-			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, first: first, last: len(m.puts), deferred: deferred})
+			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, first: first, last: first + len(puts), deferred: deferred})
 			m.pages.Lock()
 			m.roundsRun++
 			m.pages.Unlock()
@@ -2775,11 +2792,12 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 // went stale. In each, every PUT up to s's own copy ranks at or ahead of that copy in send's
 // order: a body never landed before by its sum that s's copy lacks, a revocation or an empty
 // starter, which go ahead of every copy, and for a guest also a body never landed that an
-// owner's copy names, as owners' copies go ahead of guests', and an owner's manifest in a
-// round moved for s by (iii). Anything else ends the chain: a body sent again, one only a
-// starter or a copy behind s's names (another owner's too, since the simulator keeps no turn
-// exact enough to rank owners among themselves, see m.tried), and any other manifest. A
-// product that sends guests first reds past it.
+// owner's copy names and an owner's manifest but a resend of one that landed, as send's
+// first key puts every owner's copy ahead of every guest's (mailbox.go:1893). Anything else
+// ends the chain: a body sent again, one only a starter or a copy behind s's names (another
+// owner's too, since the simulator keeps no turn exact enough to rank owners among
+// themselves, see m.tried), and any other manifest. A product that sends guests first, or
+// that sends an owner's landed manifest again ahead of the guests each round, reds past it.
 //
 // Each round in it ends for one of the product's reasons, a closed list, and a round ending
 // for any other ends the chain uncredited:
@@ -2801,7 +2819,14 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 // A chain none of whose rounds ended by (i) credits nothing. The span runs from the chain's
 // first round's start, or since if later, to its last one's end. Invariant 2 counts s's
 // paces from its since moved on by its length, invariants 1 and 5 judge no wait it covers
-// whole (see filled), and convergence counts none of it (see covers).
+// whole (see filled), and convergence counts none of it (see covers). Invariants 1, 2 and 5
+// read the chain that ends now, so a chain that breaks takes its credit with it, and
+// anything the walk can't rank, such as another guest ahead of s by turn, drops earlier
+// credit while s is still stale, which only adds false reds. Convergence subtracts each
+// tick's own stretch as the tick runs, so what was covered stays credited after the chain
+// ends. So a product whose round after a cap waits five minutes past roundTimeout (see
+// boxRound.due) reds invariant 2 at once, and convergence, which allows an hour of wait
+// uncovered, only hours later if ever.
 func (m *sim) saturated(s *simSlot) (from, to time.Time) {
 	key := ""
 	for k, o := range m.slots {
@@ -2812,7 +2837,7 @@ func (m *sim) saturated(s *simSlot) (from, to time.Time) {
 	if key == "" || len(m.timed) == 0 || !m.timed[len(m.timed)-1].from.Equal(m.tickAt) {
 		return
 	}
-	ahead := func(w simPut, moved bool) bool {
+	ahead := func(w simPut) bool {
 		switch o := m.slots[w.slot]; {
 		case revoking(w.kind):
 			return true
@@ -2822,7 +2847,7 @@ func (m *sim) saturated(s *simSlot) (from, to time.Time) {
 				return k == key || s.guest && o != nil && !o.guest
 			})
 		case w.kind == mailbox.KindCopy:
-			return moved && s.guest && o != nil && !o.guest
+			return s.guest && o != nil && !o.guest && !w.equal
 		}
 		return false
 	}
@@ -2842,7 +2867,7 @@ rounds:
 			}
 			puts, end = puts[:own], puts[own].clock
 		}
-		if slices.ContainsFunc(puts, func(w simPut) bool { return !ahead(w, moved) }) {
+		if slices.ContainsFunc(puts, func(w simPut) bool { return !ahead(w) }) {
 			break
 		}
 		switch {
@@ -4526,7 +4551,7 @@ func lands(w simPut) bool {
 // ends inside the pace, and its body goes as it ends, so the copy may land in the next.
 // The round's start bounds it, not the copy's first PUT: the slots ahead of it in the round
 // can push its landing past the pace's end, never its turn, since a turn that comes in the
-// next pace goes in the next round (mailbox.go:1945-1953, see judgePlan). The round's first
+// next pace goes in the next round (mailbox.go:2003-2011, see judgePlan). The round's first
 // PUT stands for its start: its builds and index take no time here but where a case sets
 // building, which only makes this stricter.
 func (m *sim) builtInPace(who string, last, end time.Time) bool {
@@ -4579,7 +4604,7 @@ func (m *sim) notePlan() {
 // judgePlan judges the copies the round wrote ahead and sent neither out nor held, after
 // a round that ran (sent an index). Each copy's turn reads the relay's clock, and one whose
 // turn reads another pace than the plan's goes in the next round, left as the plan found
-// it: neither held nor built for (mailbox.go:1945-1953). Nothing else leaves a copy so in a
+// it: neither held nor built for (mailbox.go:2003-2011). Nothing else leaves a copy so in a
 // round that ran clean: every PUT taken, the relay working, the files saving, no start, the
 // ledger not rebuilding, nothing undone and the day not spent. A copy written ahead (its
 // slot's Seq moved, see writeAhead), a phone's or a starter's, with no PUT this round and
@@ -4631,7 +4656,7 @@ func (m *sim) judgePlan(ran bool) {
 			continue // held (see boxRound.hold)
 		}
 		if !past {
-			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, with every turn of the round in the plan's pace, which goes to the next round only past it (mailbox.go:1945)",
+			m.fail("pace %s, slot %s: the round wrote its copy ahead and sent it neither out nor held, with every turn of the round in the plan's pace, which goes to the next round only past it (mailbox.go:2003)",
 				paceName(mailbox.Wire(plan)), who)
 			continue
 		}
@@ -7600,9 +7625,15 @@ func TestMailboxSimulatorKeepSweepKeepsNoneUntilABuild(t *testing.T) {
 // roundTimeout, before its manifest goes. The guest's copy, stale from the same write before
 // the first of them began, waits behind the owner's by send's order, owners ahead of guests,
 // and goes in the round after the owner's manifest. The judges hold the guest's wait to the
-// rounds the link had no room for it in.
+// rounds the link had no room for it in, wherever the pace boundaries fall (see warmUps).
 func TestMailboxSimulatorGuestWaitsOutAnOwnersCappedRounds(t *testing.T) {
-	m, o, g, from := ownersCappedRounds(t, false)
+	for _, warm := range warmUps {
+		t.Run(warm.String(), func(t *testing.T) { guestWaitsOutAnOwnersCappedRounds(t, warm) })
+	}
+}
+
+func guestWaitsOutAnOwnersCappedRounds(t *testing.T, warm time.Duration) {
+	m, o, g, from := ownersCappedRounds(t, false, warm)
 	m.live(3 * time.Hour)
 	// The rounds before the guest's manifest: those its cap cut hold bodies alone.
 	capped, round, began, bodies := 0, -1, time.Time{}, true
@@ -7629,10 +7660,18 @@ func TestMailboxSimulatorGuestWaitsOutAnOwnersCappedRounds(t *testing.T) {
 
 // The guest of TestMailboxSimulatorGuestWaitsOutAnOwnersCappedRounds has opened forty scripts
 // of its own too: its copy's bodies fill seven more rounds after the owner's manifest, all
-// but the last cut at roundTimeout. The last starts on a pace's last tick and lands the copy
-// behind the rest of them, past the pace's end (saturated's (iv)).
+// but the last cut at roundTimeout. At a warm-up of 20 minutes the last starts on a pace's
+// last tick and lands the copy behind the rest of them, past the pace's end (saturated's
+// (iv)). At 28 and 32 a capped round holds the owner's last bodies, its manifest and one of
+// the guest's own bodies, with no move, so the chain runs on through the owner's manifest.
 func TestMailboxSimulatorGuestWaitsOutItsOwnCappedRounds(t *testing.T) {
-	m, o, g, from := ownersCappedRounds(t, true)
+	for _, warm := range warmUps {
+		t.Run(warm.String(), func(t *testing.T) { guestWaitsOutItsOwnCappedRounds(t, warm) })
+	}
+}
+
+func guestWaitsOutItsOwnCappedRounds(t *testing.T, warm time.Duration) {
+	m, o, g, from := ownersCappedRounds(t, true, warm)
 	m.live(4 * time.Hour)
 	owner, guest := m.landedFor(o, mailbox.KindCopy, from), m.landedFor(g, mailbox.KindCopy, from)
 	if len(owner) == 0 || len(guest) == 0 || guest[0].end.Sub(owner[0].end) < 6*roundTimeout {
@@ -7645,7 +7684,13 @@ func TestMailboxSimulatorGuestWaitsOutItsOwnCappedRounds(t *testing.T) {
 // the next round, ahead of the owner's bodies, which go on behind it. The judges of removals
 // read no span of saturated's.
 func TestMailboxSimulatorGuestRemovedInAnOwnersCappedRounds(t *testing.T) {
-	m, o, g, from := ownersCappedRounds(t, false)
+	for _, warm := range warmUps {
+		t.Run(warm.String(), func(t *testing.T) { guestRemovedInAnOwnersCappedRounds(t, warm) })
+	}
+}
+
+func guestRemovedInAnOwnersCappedRounds(t *testing.T, warm time.Duration) {
+	m, o, g, from := ownersCappedRounds(t, false, warm)
 	m.live(25 * time.Minute)
 	at := len(m.puts)
 	if at == from || slices.ContainsFunc(m.puts[from:], func(w simPut) bool { return w.kind != "body" }) {
@@ -7663,10 +7708,15 @@ func TestMailboxSimulatorGuestRemovedInAnOwnersCappedRounds(t *testing.T) {
 	m.settle()
 }
 
-// ownersCappedRounds is those scenes' setup: the owner's phone and the guest's hold copies,
-// and the owner's has opened forty scripts the app has yet to be written with, and the
-// guest's forty more if own, each body taking 110 s, from len(m.puts) on.
-func ownersCappedRounds(t *testing.T, own bool) (m *sim, o, g *simPhone, from int) {
+// warmUps are the waits after the first write the capped-rounds scenes run at, four minutes
+// apart across a whole pace, so a pace boundary falls at each place in their rounds.
+var warmUps = []time.Duration{20 * time.Minute, 24 * time.Minute, 28 * time.Minute, 32 * time.Minute, 36 * time.Minute}
+
+// ownersCappedRounds is those scenes' setup: the owner's phone and the guest's hold copies
+// warm after the app's first write, and the owner's has opened forty scripts the app has yet
+// to be written with, and the guest's forty more if own, each body taking 110 s, from
+// len(m.puts) on.
+func ownersCappedRounds(t *testing.T, own bool, warm time.Duration) (m *sim, o, g *simPhone, from int) {
 	m = newSim(t, 1)
 	m.skew = 0
 	m.relay.mu.Lock()
@@ -7677,7 +7727,7 @@ func ownersCappedRounds(t *testing.T, own bool) (m *sim, o, g *simPhone, from in
 	o = m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
 	g = m.guest()
 	m.write("coach")
-	m.live(20 * time.Minute)
+	m.live(warm)
 	for _, p := range []*simPhone{o, g} {
 		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
 			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
@@ -7732,7 +7782,7 @@ func TestMailboxSimulatorKeepSweepThenAnOpeningBuildsAgain(t *testing.T) {
 
 // A guest's copy falls due in a pace's last minutes, and the round's turn for it comes
 // with the relay's clock still in the plan's pace, so it goes in that round: only a turn
-// in another pace moves a copy to the next round (mailbox.go:1945), which judgePlan holds
+// in another pace moves a copy to the next round (mailbox.go:2003), which judgePlan holds
 // the product to.
 func TestMailboxSimulatorCopyDueAtAPacesEndGoesInItsRound(t *testing.T) {
 	m := newSim(t, 1)
