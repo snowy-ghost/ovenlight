@@ -3178,8 +3178,8 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(0)
 			s.clock.add(2 * time.Hour)
 			// The relay fails the copy's PUT to the phone's slot, or the copy's round passes its
-			// cap before it: the scene's clock stands still through a round, so a cap of 0 has
-			// passed at its first request.
+			// cap before it: the index's answer takes the scene's clock past the cap, so the
+			// copy's PUT, its first request after the index, doesn't start.
 			slot, failed := slotOf(t, phone.device), false
 			if cut == "a 502" {
 				s.refusePut(func(name string, object []byte) *push.Error {
@@ -3199,13 +3199,27 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
 				t.Errorf("after the move's round, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
-			was, puts := roundTimeout, s.putsTo(slot)
+			was, puts, indexed := roundTimeout, s.putsTo(slot), false
 			if cut == "the round's cap" {
-				roundTimeout = 0
+				roundTimeout = time.Second
 				t.Cleanup(func() { roundTimeout = was })
+				s.relay.mu.Lock()
+				s.relay.indexHook = func() {
+					s.clock.add(roundTimeout)
+					s.relay.mu.Lock()
+					s.relay.indexHook, indexed = nil, true
+					s.relay.mu.Unlock()
+				}
+				s.relay.mu.Unlock()
 			}
 			ran := s.tick(time.Second)
 			roundTimeout = was
+			s.relay.mu.Lock()
+			unindexed := cut == "the round's cap" && !indexed
+			s.relay.mu.Unlock()
+			if unindexed {
+				t.Fatal("setup: the copy's round sent no index")
+			}
 			if man := s.manifest(phone); !ran || man.Kind != mailbox.KindOff || (cut == "a 502") != failed || (cut == "a 502") == (s.putsTo(slot) == puts) {
 				t.Errorf("after the copy's round (ran %v), cut short, the phone's slot is %s, %s, with %d PUTs to it, failed %v", ran, man.Kind, man.Whoami, s.putsTo(slot)-puts, failed)
 			}
@@ -8229,8 +8243,11 @@ func TestMailboxACopyTheCapStoppedAtItsManifestIsUnwritten(t *testing.T) {
 	went := slices.Clone(bodies)
 	s.relay.mu.Unlock()
 	roundTimeout = was
-	if len(went) != 1 || s.putsTo(slot) != manifests {
-		t.Fatalf("setup: past the cap, %d bodies and %d manifests went, want 1 and none", len(went), s.putsTo(slot)-manifests)
+	if len(went) != 1 {
+		t.Fatalf("setup: %d bodies went, want the one the round passed its cap at", len(went))
+	}
+	if n := s.putsTo(slot) - manifests; n != 0 {
+		t.Fatalf("past the round's cap, %d manifests went to the slot", n)
 	}
 	after := s.d.pilot.box.ledger.Read()
 	var named []string
@@ -12568,7 +12585,7 @@ func TestMailboxBudgetCopyStoppedAfterABodyTakesItsFloor(t *testing.T) {
 }
 
 // A copy's write whose round ended before its request, by a shutdown or the round's
-// cap, never left: it takes no floor, the owner's or the guests'.
+// cap, never left: it takes no floor, the owner's or the guests', and no turn.
 func TestMailboxBudgetWriteAfterItsRoundEndedTakesNoFloor(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -12587,12 +12604,15 @@ func TestMailboxBudgetWriteAfterItsRoundEndedTakesNoFloor(t *testing.T) {
 				r.boot += roundTimeout
 			}
 			defer cancel()
-			puts := s.relay.putsOf(push.BoxBody)
-			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class, nil); err == nil || s.relay.putsOf(push.BoxBody) != puts {
+			puts, tg := s.relay.putsOf(push.BoxBody), &boxTarget{key: "s/ended", job: &job{inv: &Invite{}}}
+			if err := r.store(ctx, s.d.pilot.connectorID(), push.BoxBody, "b1", []byte("body"), 0, mailbox.RelayTime{}, c.class, tg); err == nil || s.relay.putsOf(push.BoxBody) != puts {
 				t.Fatalf("setup: a write after its round ended answered %v, with %d PUTs", err, s.relay.putsOf(push.BoxBody)-puts)
 			}
 			if now := s.d.pilot.relayTime(s.clock.now()); !s.d.pilot.box.floor(now, false) || !s.d.pilot.box.floor(now, true) {
 				t.Errorf("after %s write that never left, the floors free: the owner's %v, the guests' %v", c.name, s.d.pilot.box.floor(now, false), s.d.pilot.box.floor(now, true))
+			}
+			if _, turned := s.d.pilot.box.paced[tg.key]; tg.tried || turned {
+				t.Errorf("%s write that never left took its turn: tried %v, paced %v", c.name, tg.tried, turned)
 			}
 		})
 	}

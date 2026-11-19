@@ -66,8 +66,8 @@ const (
 	wakeTimeout = 30 * time.Second
 )
 
-// A round starts no request to the relay once roundTimeout has passed on the boot clock
-// since it began (see capped), and one that started finishes under its own timeout. It
+// A round starts no box request once roundTimeout has passed on the boot clock since it
+// began (see capped), and one that started finishes under its own timeout. It
 // builds copies for planTimeout, half of it, and the index and uploads have the rest. It
 // waits buildWait at most for one build, though copies.Store gives up on a build after
 // half that.
@@ -2371,8 +2371,9 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // errRoundCap without a request. It, one a shutdown stopped before its request, and one
 // that Pilot Light's hold keeps back (see pilot.hold) never left and take none. A hold that
 // begins between that check and the request costs the write its class's floor and its
-// device's turn, once. ctx is the round's live one, which only a shutdown cancels, so a
-// write that started finishes under its own timeout.
+// device's turn, once. ctx is the round's live one, which only a shutdown cancels, or an
+// invite's reserve, whose deadline is reserveTimeout: a write a round started finishes
+// under its own timeout.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass, t *boxTarget) error {
 	if r.capped() {
 		return errRoundCap
@@ -3326,7 +3327,7 @@ func charged(err error) bool {
 var errRoundCap = errors.New("the round passed its cap")
 
 // capped is whether roundTimeout has passed on the boot clock since the round began: from
-// then it starts no request, and one that started finishes. A write outside a round (see
+// then it starts no box request, and one that started finishes. A write outside a round (see
 // settles) has no cap.
 func (r *boxRound) capped() bool {
 	return r.settles && r.d.pilot.wake.bootNow()-r.boot >= roundTimeout
