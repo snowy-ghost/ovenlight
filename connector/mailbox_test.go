@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -8210,6 +8211,95 @@ func TestMailboxARemovalTheCapStoppedLeavesItsSlot(t *testing.T) {
 	}
 	if got := s.wakesOf(owner, from); len(got) != 0 {
 		t.Errorf("after the owner's phone registered again, %d wakes to it", len(got))
+	}
+}
+
+// An open invite's name whose empty starter the round's cap stopped before its PUT is left
+// as it was before the round, so the next round sends that empty starter once, as for any
+// name newly closed.
+func TestMailboxAnEmptyStarterTheCapStoppedLeavesItsSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	eugene := s.guest("coach", "Eugene", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"})
+	st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+	s.round(0)
+	if !s.starterCurrent(st) {
+		t.Fatal("setup: the starter didn't land")
+	}
+	before, puts := s.d.pilot.box.ledger.Read().Slots[st.object], s.putsTo(st.object)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	s.relay.mu.Lock()
+	s.relay.indexHook = func() {
+		s.clock.add(roundTimeout)
+		s.relay.mu.Lock()
+		s.relay.indexHook = nil
+		s.relay.mu.Unlock()
+	}
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOff)
+	s.round(time.Second)
+	roundTimeout = was
+	if n := s.putsTo(st.object) - puts; n != 0 || !s.starterCurrent(st) {
+		t.Fatalf("setup: past the cap, %d PUTs to the name, which holds the starter %v", n, s.starterCurrent(st))
+	}
+	// RevSeq and RevSum stay, for the resend (see settle).
+	after := s.d.pilot.box.ledger.Read().Slots[st.object]
+	if after.RevSeq, after.RevSum = before.RevSeq, before.RevSum; !reflect.DeepEqual(after, before) {
+		t.Errorf("after the empty starter the cap stopped, the name's slot is %+v, want %+v as before the round", after, before)
+	}
+	s.live(2 * time.Hour)
+	if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 || s.putsTo(st.object)-puts != 1 {
+		t.Errorf("two hours on, %d PUTs to the name, which holds %+v: want the empty starter, once", s.putsTo(st.object)-puts, man)
+	}
+}
+
+// A revocation answered stale went, whatever stops its resend: the relay's cap or a second
+// stale answer. Its slot ends as for any lane item that went with no landing, its Sum clear.
+func TestMailboxARevocationAnsweredStaleThenStoppedClearsItsSum(t *testing.T) {
+	for _, resend := range []string{"stopped by the cap", "answered stale"} {
+		t.Run(resend, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			slot := slotOf(t, owner.device)
+			before := s.d.pilot.box.ledger.Read().Slots[slot]
+			was := roundTimeout
+			roundTimeout = time.Second
+			t.Cleanup(func() { roundTimeout = was })
+			stale := 0
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name, _ string, _ []byte) {
+				if name == slot && resend == "stopped by the cap" {
+					s.clock.add(roundTimeout)
+				}
+			}
+			s.relay.mu.Unlock()
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name != slot {
+					return nil
+				}
+				stale++
+				return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
+			})
+			if rec := s.send("coach", ownerID, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, owner.key)); rec.Code != http.StatusOK {
+				t.Fatalf("removing the app: %d", rec.Code)
+			}
+			s.round(time.Second)
+			roundTimeout = was
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			tries := stale
+			s.relay.mu.Unlock()
+			s.refusePut(nil)
+			if want := map[string]int{"stopped by the cap": 1, "answered stale": 2}[resend]; tries != want {
+				t.Fatalf("setup: %d PUTs answered stale, want %d", tries, want)
+			}
+			if after := s.d.pilot.box.ledger.Read().Slots[slot]; after.Sum != "" || after.Revoked != before.Revoked {
+				t.Errorf("after the removal answered stale and its resend %s, the owner's slot is Revoked %v, Sum %q: want %v, no Sum", resend, after.Revoked, after.Sum, before.Revoked)
+			}
+		})
 	}
 }
 

@@ -2072,9 +2072,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		if err == nil && !t.revocation() && !r.stillReaches(t) {
 			continue
 		}
+		went := false // whether a request of it left, which a retry the cap stops doesn't undo
 		if err == nil {
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale {
+				went = true
 				// The relay holds a later seq than the connector noted, one a restart or an
 				// unsaved ledger lost: it goes again at once past the one the relay names, or a
 				// day ahead when it names none in reach, a day more each round refused.
@@ -2107,8 +2109,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue
 		}
-		if (t.revocation() || t.placeholder()) && !errors.Is(err, errRoundCap) {
-			lost[t.key] = true // the relay may hold it
+		if (t.revocation() || t.placeholder()) && (went || !errors.Is(err, errRoundCap)) {
+			lost[t.key] = true // the relay may hold it, unless no request of it left
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
 		// object alone, where any other 5xx is the relay's own failure.
