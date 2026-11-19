@@ -761,10 +761,13 @@ class PushRegistration(
      * a saved one that won't open, even just now. An app with no key yet makes its first as its
      * registration comes due, and wipes nothing. [dropping]: the key goes with no new one, and the
      * host's copies are no longer asked for, until its computer answers again ([NodePins]).
+     * Whether [wipe] ran: when it didn't, a caller whose host's copies go either way wipes them
+     * itself, so one wipe always runs, and only one.
      */
-    suspend fun renew(app: WebApp, dropping: Boolean = false, wipe: suspend (rekey: suspend () -> Unit) -> Unit) {
+    suspend fun renew(app: WebApp, dropping: Boolean = false, wipe: suspend (rekey: suspend () -> Unit) -> Unit): Boolean {
         val host = Discovery.normalizedHost(app.host)
-        if (withContext(io) { keys.has(host) }) {
+        val keyed = withContext(io) { keys.has(host) }
+        if (keyed) {
             wipe { withContext(io) { if (dropping || keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
             // Sealed to the old key, they'd open nothing, and a page trusted under it waits no longer.
             notices.removeShown(host)
@@ -776,6 +779,7 @@ class PushRegistration(
         sent.remove(host)
         outOfDate(host)
         updateGrants()
+        return keyed
     }
 
     /** The app node each key here was made for ([NodePins]), saved. */
@@ -835,7 +839,7 @@ class PushRegistration(
                     continue
                 }
                 try {
-                    renew(app, dropping = true) { wipe(app, it) }
+                    if (!renew(app, dropping = true) { wipe(app, it) }) wipe(app) {}
                 } finally {
                     following -= host
                 }
@@ -871,7 +875,10 @@ class PushRegistration(
     private suspend fun change(app: WebApp, id: String?, wipe: suspend (WebApp, rekey: suspend () -> Unit) -> Unit) {
         val host = Discovery.normalizedHost(app.host)
         try {
-            if (withContext(io) { keys.has(host) }) renew(app) { wipe(app, it) } else wipe(app) {}
+            // A host with no key is wiped and nothing more, kept from renew's bookkeeping, and one
+            // whose key goes before renew reads it is wiped all the same.
+            val keyed = withContext(io) { keys.has(host) }
+            if (!keyed || !renew(app) { wipe(app, it) }) wipe(app) {}
             // Only now, so a change cut short (a poll cancelled, say) comes again.
             nodePins = if (id != null) nodePins + (host to NodePins.Pin(id)) else nodePins - host
         } finally {

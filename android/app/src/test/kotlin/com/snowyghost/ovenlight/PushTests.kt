@@ -20,6 +20,7 @@ import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -1998,6 +1999,31 @@ class PushTests {
         assertEquals(listOf(chores.host), clock.wiped)
     }
 
+    /**
+     * Two hosts dropped at one read, the second's key gone during the first's wipe, as a [PushRegistration.forget] of its
+     * app would take it: the second's copies are still wiped before its pin goes.
+     */
+    @Test
+    fun testAHostWhoseKeyWentDuringAnotherDropIsStillWiped() = runTest {
+        val clock = PinClock()
+        val push = pinning(clock)
+        val notes = WebApp("Notes", URI("https://notes.example.ts.net/"), discovered = true)
+        val apps = listOf(chores, notes)
+        for (app in apps) keys.key(app.host, owner = true, create = true)
+        push.followNodes(pinStatus("chores" to "n1", "notes" to "m1"), apps, clock.wipe)
+        push.followNodes(pinStatus(), apps, clock.wipe)
+        clock.pass(3_600)
+        val pinned = mutableMapOf<String, String?>()
+        push.followNodes(pinStatus(), apps) { app, rekey ->
+            if (pinned.isEmpty()) keys.delete(apps.first { it != app }.host)
+            pinned[app.host] = push.pinnedNode(app.host)
+            clock.wipe(app, rekey)
+        }
+        assertEquals("a host whose key went was never wiped", apps.map { it.host }.toSet(), clock.wiped.toSet())
+        assertEquals("each wiped before its pin went", mapOf(chores.host to "n1", notes.host to "m1"), pinned)
+        assertEquals(listOf(null, null), apps.map { push.pinnedNode(it.host) })
+    }
+
     /** Past the hold, a read before the map loaded never drops: only the next loaded read does. */
     @Test
     fun testAnUnloadedReadPastTheHoldNeverDrops() = runTest {
@@ -2453,6 +2479,44 @@ class PushTests {
         gate.complete(Unit)
         assertEquals("each after its own wipe", listOf(true, true), loads.awaitAll())
         change.join()
+    }
+
+    /**
+     * Android only, as only its key reads hop to IO: a changed host whose key goes at any of the read's hops, as a
+     * [PushRegistration.forget] of its app would take it, is still wiped before its loads go.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChangedHostWhoseKeyGoesMidwayIsWipedBeforeItsLoads() = runTest {
+        for (at in 1..4) {
+            val clock = PinClock()
+            keys.key(chores.host, owner = true, create = true)
+            // IO that takes the key as the read's [at]th hop starts.
+            var hops: Int? = null
+            val io = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    hops = hops?.plus(1)?.also { if (it == at) keys.delete(chores.host) }
+                    block.run()
+                }
+            }
+            val push = pinning(clock, io = io)
+            push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
+            hops = 0
+            val gate = CompletableDeferred<Unit>()
+            val change = launch {
+                push.followNodes(pinStatus("chores" to "n2"), listOf(chores)) { app, rekey ->
+                    gate.await()
+                    clock.wipe(app, rekey)
+                }
+            }
+            runCurrent()
+            val load = async { push.afterNodeChange(chores.host); chores.host in clock.wiped }
+            runCurrent()
+            gate.complete(Unit)
+            assertTrue("the key went at hop $at, and a load came before the wipe", load.await())
+            change.join()
+            keys.delete(chores.host)
+        }
     }
 
     /** Hosts changing node at one read have their pages closed at the read, every one before the first wipe: none stays on screen from its old node while it waits its turn. */
