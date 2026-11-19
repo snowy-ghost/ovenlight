@@ -264,12 +264,14 @@ final class PushRegistration: NSObject, ObservableObject {
     /// for the new one in one PUT, never passing through an empty set, and the registration
     /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
     /// and the next registration makes one (`due`), as does a saved key that won't open.
-    /// Nothing for a host with no key saved here.
+    /// Whether `wipe` ran: for a host with no key saved here this does nothing, and a caller
+    /// whose host's copies go either way wipes them itself, going by this one read.
     /// `dropping`: the key goes with no new one, and the host's copies are no longer asked for,
     /// until its computer answers again (`NodePins`).
-    func renewKey(of app: WebApp, dropping: Bool = false, wipe: (_ rekey: () -> Void) async -> Void) async {
+    @discardableResult
+    func renewKey(of app: WebApp, dropping: Bool = false, wipe: (_ rekey: () -> Void) async -> Void) async -> Bool {
         let host = PushKeys.normalized(app.host)
-        guard PushKeys.saved(host: host) else { return }
+        guard PushKeys.saved(host: host) else { return false }
         await wipe {
             if dropping || PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
         }
@@ -281,6 +283,7 @@ final class PushRegistration: NSObject, ObservableObject {
             remember(notifies: notifies.subtracting([host]))
         }
         syncRelay()
+        return true
     }
 
     /// A read of the node `apps` go through, against the node each of their hosts was pinned
@@ -329,7 +332,7 @@ final class PushRegistration: NSObject, ObservableObject {
                 await change(app, to: id, wipe: wipe)
                 continue
             }
-            await renewKey(of: app, dropping: true) { await wipe(app, $0) }
+            if !(await renewKey(of: app, dropping: true) { await wipe(app, $0) }) { await wipe(app, {}) }
             // Only now, so a drop cut short (iOS ending Ovenlight, say) comes again.
             pins[host] = nil
         }
@@ -358,7 +361,7 @@ final class PushRegistration: NSObject, ObservableObject {
 
     private func change(_ app: WebApp, to id: String?, wipe: @escaping (_ app: WebApp, _ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
-        if PushKeys.saved(host: host) { await renewKey(of: app) { await wipe(app, $0) } } else { await wipe(app, {}) }
+        if !(await renewKey(of: app) { await wipe(app, $0) }) { await wipe(app, {}) }
         // Only now, so a change cut short (iOS ending Ovenlight, say) comes again.
         pins[host] = id.map { NodePins.Pin(id: $0) }
     }

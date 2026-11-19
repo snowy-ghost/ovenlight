@@ -2989,6 +2989,25 @@ extension PushGrantTests {
         XCTAssertEqual(clock.wiped, [chores.host])
     }
 
+    /// Two hosts dropped at one read, the second's key gone during the first's wipe, as a
+    /// `forget` of its app would take it: the second's copies are still wiped before its pin goes.
+    func testAHostWhoseKeyWentDuringAnotherDropIsStillWiped() async throws {
+        let registration = try registration(), clock = PinClock(), apps = [Self.chores, Self.guide], gone = try pinStatus()
+        for app in apps { _ = PushKeys.key(for: app.host, owner: true, create: true) }
+        await follow(registration, try pinStatus(("chores", "n1"), ("guide", "n2")), apps, clock)
+        await follow(registration, gone, apps, clock)
+        clock.pass(3_600)
+        var pinned: [String: String] = [:]
+        _ = await registration.followNodes(gone, apps: apps, now: clock.now) { app, rekey in
+            if pinned.isEmpty, let other = apps.first(where: { $0.host != app.host }) { PushKeys.delete(host: other.host) }
+            pinned[app.host] = registration.pinnedNode(of: app.host) ?? "none"
+            await clock.wipe(app, rekey)
+        }
+        XCTAssertEqual(Set(clock.wiped), Set(apps.map(\.host)), "a host whose key went was never wiped")
+        XCTAssertEqual(pinned, [Self.chores.host: "n1", Self.guide.host: "n2"], "each wiped before its pin went")
+        XCTAssertEqual(apps.compactMap { registration.pinnedNode(of: $0.host) }, [])
+    }
+
     /// Past the hold, a read before the map loaded never drops: only the next loaded read does.
     func testAnUnloadedReadPastTheHoldNeverDrops() async throws {
         let registration = try registration(), clock = PinClock(), chores = Self.chores
