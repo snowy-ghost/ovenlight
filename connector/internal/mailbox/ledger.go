@@ -55,7 +55,8 @@ type Record struct {
 }
 
 // Rebuild is what landed since the ledger started over, the slots and the object names of
-// the bodies they named and of every other body the relay took, and when the rebuild ends
+// the bodies they named and of every other body the relay took, but those an index left
+// out since (a save that failed before a restart aside), and when the rebuild ends
 // whatever is still to land.
 type Rebuild struct {
 	Until  time.Time       `json:"until,omitzero"` // set by the first round (see mailboxPlan)

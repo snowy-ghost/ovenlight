@@ -648,7 +648,7 @@ func (d *daemon) mailboxRound() bool {
 	// copy holds would otherwise bring one every round.
 	var missing []string
 	// While a rate limit pauses copies, only a revocation brings one. While the ledger
-	// rebuilds none goes, and each body the relay hasn't taken since it started over goes up.
+	// rebuilds none goes, and each body the rebuild doesn't know the relay holds goes up.
 	if rb := r.rec.Rebuilding; r.rebuilding {
 		for _, slot := range r.rec.Slots {
 			for _, h := range slot.Bodies {
@@ -663,6 +663,17 @@ func (d *daemon) mailboxRound() bool {
 		index := func() ([]string, error) {
 			if r.capped() {
 				return nil, errRoundCap
+			}
+			if r.rec.Rebuilding != nil {
+				// The relay deletes each body the index leaves out, though no answer may come back
+				// to end the rebuild, so the rebuild forgets them first: a copy landing after sends
+				// them again.
+				kept := set(names)
+				if err := box.ledger.Edit(func(f *mailbox.Record) {
+					maps.DeleteFunc(f.Rebuilding.Bodies, func(name string, _ bool) bool { return !kept[push.BoxBody+"/"+name] })
+				}); err != nil {
+					log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+				}
 			}
 			return p.relay.Index(live, r.proof, conn, names, box.nextSeq(0, now))
 		}
@@ -2678,9 +2689,9 @@ func (r *boxRound) settle(lost map[string]bool) {
 					}
 				}
 			}
-			// A body the relay took counts too, its copy's manifest landed or not: no index goes
-			// while the ledger rebuilds, so the relay keeps it, and the copy's next try sends
-			// only the rest.
+			// A body the relay took counts too, its copy's manifest landed or not: the relay keeps
+			// it until the index that ends the rebuild, which forgets it first if it leaves it out
+			// (see mailboxRound), so the copy's next try sends only the rest.
 			for h, err := range r.uploaded {
 				if err == nil {
 					rb.Bodies[r.rec.Bodies[h].Name] = true

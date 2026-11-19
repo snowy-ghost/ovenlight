@@ -8069,6 +8069,7 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
 			s.addApp("zeta")
 			owner := s.phone("zeta", ownerID, "Alex", "a1", true)
+			s.send("zeta", ownerID, http.MethodGet, "/app.js", "")
 			s.guest("coach", "Sam", samDev)
 			sam := s.phone("coach", samDev, "Sam", "b2", true)
 			s.live(time.Hour)
@@ -8127,13 +8128,32 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 			if s.relay.object(body) != nil || s.d.pilot.box.ledger.Read().Rebuilding == nil {
 				t.Fatalf("setup: after the index, the relay holds Sam's body %v, the rebuild ended %v", s.relay.object(body) != nil, s.d.pilot.box.ledger.Read().Rebuilding == nil)
 			}
+			// The node comes back, and the owner's start page changes, so the owner's copy goes
+			// again while the rebuild does.
+			bodyPuts := func() (names []string) {
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				for _, c := range s.relay.requests {
+					if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && strings.HasPrefix(name, push.BoxBody+"/") {
+						names = append(names, name)
+					}
+				}
+				return names
+			}
+			before := len(bodyPuts())
+			s.relay.mu.Lock()
+			held := maps.Clone(s.relay.box)
+			s.relay.mu.Unlock()
+			ownerPuts = s.putsTo(ownerSlot)
 			nodeUp(s.d.nodes["coach"], host)
 			if restart {
 				s.restart()
 			}
-			for i := 0; s.putsTo(samSlot) == samPuts; i++ {
+			s.write("zeta")
+			s.clock.add(mailboxAfterWrite)
+			for i := 0; s.putsTo(samSlot) == samPuts || s.putsTo(ownerSlot) == ownerPuts; i++ {
 				if i == 60 {
-					t.Fatal("an hour on, Sam's copy hasn't gone")
+					t.Fatalf("an hour on, Sam's manifests %d, the owner's %d: want both to have gone", s.putsTo(samSlot)-samPuts, s.putsTo(ownerSlot)-ownerPuts)
 				}
 				s.tick(time.Minute)
 				if indexes() > from+1 {
@@ -8143,6 +8163,12 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 			for _, e := range s.manifest(sam).Entries {
 				if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
 					t.Errorf("Sam's copy landed naming %s's body %s, which the index took off the relay", e.Path, e.Chunk)
+				}
+			}
+			// The bodies the index named stay counted as taken, so none the relay holds goes again.
+			for _, name := range bodyPuts()[before:] {
+				if held[name] != nil {
+					t.Errorf("body %s went again after the index though the relay held it", name)
 				}
 			}
 			if !t.Failed() && !s.current(sam) {
