@@ -8065,7 +8065,7 @@ func TestMailboxRebuildSendsAgainABodyTheRelayRefused(t *testing.T) {
 // index went without it.
 func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 	for _, restart := range []bool{false, true} {
-		t.Run(map[bool]string{false: "refused", true: "restarted"}[restart], func(t *testing.T) {
+		t.Run(map[bool]string{false: "500", true: "no answer, restarted"}[restart], func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
 			s.addApp("zeta")
 			owner := s.phone("zeta", ownerID, "Alex", "a1", true)
@@ -8106,9 +8106,19 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 				t.Fatalf("setup: cut after %q, the owner's copy current %v, Sam's manifests %d: want the owner's alone", body, s.current(owner), s.putsTo(samSlot)-samPuts)
 			}
 			// With Sam's app's node down, the relay applies the index that ends the rebuild,
-			// then answers 500 or loses the answer.
+			// then answers 500 or loses the answer. As the index arrives, the ledger on disk
+			// already counts Sam's body as gone.
 			host := nodeDown(s.d.nodes["coach"])
+			var onDisk *mailbox.Rebuild
 			s.relay.mu.Lock()
+			s.relay.indexHook = func() {
+				l, err := mailbox.OpenLedger(filepath.Join(s.d.stateDir, "mailbox.json"))
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				if err == nil && onDisk == nil {
+					onDisk = l.Read().Rebuilding
+				}
+			}
 			s.relay.indexThen = func() *push.Error {
 				if restart {
 					return errCut
@@ -8123,8 +8133,12 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 				s.tick(time.Minute)
 			}
 			s.relay.mu.Lock()
-			s.relay.indexThen = nil
+			s.relay.indexHook, s.relay.indexThen = nil, nil
+			disk := onDisk
 			s.relay.mu.Unlock()
+			if disk == nil || disk.Bodies[strings.TrimPrefix(body, push.BoxBody+"/")] {
+				t.Errorf("as the index arrived, the rebuild on disk %+v still counted Sam's body %s as taken", disk, body)
+			}
 			if s.relay.object(body) != nil || s.d.pilot.box.ledger.Read().Rebuilding == nil {
 				t.Fatalf("setup: after the index, the relay holds Sam's body %v, the rebuild ended %v", s.relay.object(body) != nil, s.d.pilot.box.ledger.Read().Rebuilding == nil)
 			}
@@ -8175,6 +8189,29 @@ func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
 				t.Errorf("Sam's copy is %q, not %q", s.start(sam), s.greeting("coach", "Sam"))
 			}
 		})
+	}
+}
+
+// The index that ends a lost ledger's rebuild goes while the ledger can't be saved: the
+// rebuild's cut before it doesn't wait for its save (see mailboxRound).
+func TestMailboxRebuildIndexGoesWhileTheLedgerCantBeSaved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if rb := s.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slotOf(t, owner.device)] || indexes() != from {
+		t.Fatalf("setup: the rebuild %+v, %d indexes: want the owner's copy landed and none", rb, indexes()-from)
+	}
+	t.Cleanup(s.unsavable("mailbox.json"))
+	for i := 0; indexes() == from; i++ {
+		if i == 60 {
+			t.Fatal("no index in the hour the ledger couldn't be saved")
+		}
+		s.tick(time.Minute)
 	}
 }
 

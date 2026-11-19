@@ -665,12 +665,14 @@ func (d *daemon) mailboxRound() bool {
 				return nil, errRoundCap
 			}
 			if r.rec.Rebuilding != nil {
-				// The relay deletes each body the index leaves out, though no answer may come back
-				// to end the rebuild, so the rebuild forgets them first: a copy landing after sends
+				// The relay deletes each body the index leaves out, and no answer may come back to
+				// end the rebuild, so the rebuild forgets them first: a copy landing after sends
 				// them again.
 				kept := set(names)
 				if err := box.ledger.Edit(func(f *mailbox.Record) {
-					maps.DeleteFunc(f.Rebuilding.Bodies, func(name string, _ bool) bool { return !kept[push.BoxBody+"/"+name] })
+					if rb := f.Rebuilding; rb != nil {
+						maps.DeleteFunc(rb.Bodies, func(name string, _ bool) bool { return !kept[push.BoxBody+"/"+name] })
+					}
 				}); err != nil {
 					log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 				}
