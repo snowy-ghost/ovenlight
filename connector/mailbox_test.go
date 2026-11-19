@@ -7900,6 +7900,321 @@ func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
 	}
 }
 
+// A body the relay took for a copy the round's cap cut before its manifest stays taken
+// while a lost ledger rebuilds: no index goes to delete it, so the copy's next try sends
+// only the rest, and one whose bodies take more than a round on its link still lands before
+// the rebuild ends.
+func TestMailboxRebuildKeepsTheBodiesACutCopyLanded(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	for _, p := range []string{"/app.js", "/data.json"} {
+		s.send("coach", ownerID, http.MethodGet, p, "")
+	}
+	s.live(time.Hour)
+	if n := len(s.manifest(owner).Entries); n != 3 {
+		t.Fatalf("setup: the owner's copy names %d bodies, want 3", n)
+	}
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	slot := slotOf(t, owner.device)
+	from, manifests := indexes(), s.putsTo(slot)
+	was := roundTimeout
+	roundTimeout = time.Second
+	t.Cleanup(func() { roundTimeout = was })
+	// Each body takes its round past the cap, so a round sends one body and no manifest.
+	type put struct {
+		name string
+		tick int
+	}
+	var bodies []put
+	tick := 0
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			bodies = append(bodies, put{name, tick})
+			s.relay.mu.Unlock()
+			s.clock.add(roundTimeout)
+		}
+	}
+	s.relay.mu.Unlock()
+	t.Cleanup(func() {
+		s.relay.mu.Lock()
+		s.relay.putHook = nil
+		s.relay.mu.Unlock()
+	})
+	sent := func() []put {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return slices.Clone(bodies)
+	}
+	s.write("coach")
+	var ran []int // the ticks a round ran in
+	for i := 1; s.putsTo(slot) == manifests; i++ {
+		if i == 180 {
+			t.Fatalf("three hours on, the copy hasn't landed: body PUTs %v", sent())
+		}
+		s.relay.mu.Lock()
+		tick = i
+		s.relay.mu.Unlock()
+		if s.tick(time.Minute) {
+			ran = append(ran, i)
+		}
+		seen := map[string]bool{}
+		for _, p := range sent() {
+			if seen[p.name] {
+				t.Fatalf("body %s went again in tick %d after the relay took it: body PUTs %v", p.name, p.tick, sent())
+			}
+			seen[p.name] = true
+		}
+		if indexes() != from {
+			t.Fatalf("an index went in tick %d before the copy landed", i)
+		}
+	}
+	went, landed := sent(), ran[len(ran)-1]
+	if len(went) != 3 {
+		t.Fatalf("body PUTs %v: want the copy's 3 bodies", went)
+	}
+	if last, k := went[2].tick, slices.Index(ran, went[2].tick); k < 0 || k+1 >= len(ran) || ran[k+1] != landed {
+		t.Errorf("the last body went in tick %d and the manifest in tick %d, not in the next round's (rounds ran in ticks %v)", last, landed, ran)
+	}
+	if !s.current(owner) {
+		t.Errorf("the copy that landed is %q, not %q", s.start(owner), s.greeting("coach", "Alex"))
+	}
+	if s.d.pilot.box.ledger.Read().Rebuilding == nil {
+		t.Error("the rebuild ended in the round the copy landed")
+	}
+}
+
+// A body the relay refused while a lost ledger rebuilds counts as nothing it took, so it
+// goes again under the same name when the connector stopped before the round took it off
+// its copy's slot (see unwrite): here between settle and the wake of a copy that landed.
+func TestMailboxRebuildSendsAgainABodyTheRelayRefused(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	ledger := filepath.Join(s.d.stateDir, "mailbox.json")
+	ownerSlot := slotOf(t, owner.device)
+	ownerPuts := s.putsTo(ownerSlot)
+	// The owner's copy goes first and lands, then Sam's start page, its one body the
+	// owner's doesn't name, is refused. As the owner's phone is woken, the connector stops.
+	var refused string
+	var saved []byte
+	s.relay.mu.Lock()
+	s.relay.refusePut = func(name string, _ []byte) *push.Error {
+		went := 0
+		for _, c := range s.relay.requests {
+			if c.Path == "/v1/box/"+ownerSlot {
+				went++
+			}
+		}
+		if refused == "" && strings.HasPrefix(name, push.BoxBody+"/") && went > ownerPuts {
+			refused = name
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	}
+	s.relay.refuseFor = func(path string) *push.Error {
+		if path == "/v1/wake" && refused != "" && saved == nil {
+			saved, _ = os.ReadFile(ledger)
+		}
+		return nil
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.relay.mu.Lock()
+	s.relay.refusePut, s.relay.refuseFor = nil, nil
+	name, snapshot := refused, saved
+	s.relay.mu.Unlock()
+	if name == "" || snapshot == nil || !s.current(owner) {
+		t.Fatalf("setup: refused %q, a ledger saved at the wake %v, the owner's copy current %v", name, snapshot != nil, s.current(owner))
+	}
+	if err := os.WriteFile(ledger, snapshot, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	if rec := s.d.pilot.box.ledger.Read(); rec.Rebuilding == nil || !slices.ContainsFunc(rec.Slots[slotOf(t, sam.device)].Bodies, func(h string) bool { return push.BoxBody+"/"+rec.Bodies[h].Name == name }) {
+		t.Fatalf("setup: the ledger the start read doesn't name the refused body %s at Sam's slot, or isn't rebuilding", name)
+	}
+	// Sam's copy lands only with the refused body on the relay, as the rebuild still holds
+	// the index that would find it missing.
+	samSlot := slotOf(t, sam.device)
+	manifests := s.putsTo(samSlot)
+	for i := 0; s.putsTo(samSlot) == manifests; i++ {
+		if i == 60 {
+			t.Fatal("an hour on, Sam's copy hasn't gone")
+		}
+		s.tick(time.Minute)
+	}
+	if s.relay.object(name) == nil {
+		t.Fatalf("Sam's copy went with the refused body %s off the relay", name)
+	}
+	if !s.current(sam) {
+		t.Errorf("Sam's copy is %q, not %q", s.start(sam), s.greeting("coach", "Sam"))
+	}
+}
+
+// The index that ends a lost ledger's rebuild deletes on the relay each body it leaves
+// out, those the relay took for a copy still to land too. When no answer ends the rebuild,
+// the copy that lands after it sends them again, whether the connector goes on or starts
+// again. Here Sam's copy was cut after its body went, and its app's node went down, so the
+// index went without it.
+func TestMailboxRebuildSendsAgainWhatAnUnansweredIndexDropped(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "500", true: "no answer, restarted"}[restart], func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.addApp("zeta")
+			owner := s.phone("zeta", ownerID, "Alex", "a1", true)
+			s.send("zeta", ownerID, http.MethodGet, "/app.js", "")
+			s.guest("coach", "Sam", samDev)
+			sam := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			s.loseLedger()
+			indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+			ownerSlot, samSlot := slotOf(t, owner.device), slotOf(t, sam.device)
+			from, ownerPuts, samPuts := indexes(), s.putsTo(ownerSlot), s.putsTo(samSlot)
+			// The owner's copy lands, then Sam's start page takes the round past its cap, so
+			// Sam's manifest doesn't go.
+			was := roundTimeout
+			roundTimeout = time.Second
+			t.Cleanup(func() { roundTimeout = was })
+			var cut string
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name, _ string, _ []byte) {
+				if strings.HasPrefix(name, push.BoxBody+"/") && s.putsTo(ownerSlot) > ownerPuts {
+					s.relay.mu.Lock()
+					if cut == "" {
+						cut = name
+						s.clock.add(roundTimeout)
+					}
+					s.relay.mu.Unlock()
+				}
+			}
+			s.relay.mu.Unlock()
+			s.write("coach")
+			s.write("zeta")
+			s.round(mailboxAfterWrite)
+			s.relay.mu.Lock()
+			s.relay.putHook, roundTimeout = nil, was
+			body := cut
+			s.relay.mu.Unlock()
+			if body == "" || s.relay.object(body) == nil || !s.current(owner) || s.putsTo(samSlot) != samPuts {
+				t.Fatalf("setup: cut after %q, the owner's copy current %v, Sam's manifests %d: want the owner's alone", body, s.current(owner), s.putsTo(samSlot)-samPuts)
+			}
+			// With Sam's app's node down, the relay applies the index that ends the rebuild,
+			// then answers 500 or loses the answer. As the index arrives, the ledger on disk
+			// already counts Sam's body as gone.
+			host := nodeDown(s.d.nodes["coach"])
+			var onDisk *mailbox.Rebuild
+			s.relay.mu.Lock()
+			s.relay.indexHook = func() {
+				l, err := mailbox.OpenLedger(filepath.Join(s.d.stateDir, "mailbox.json"))
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				if err == nil && onDisk == nil {
+					onDisk = l.Read().Rebuilding
+				}
+			}
+			s.relay.indexThen = func() *push.Error {
+				if restart {
+					return errCut
+				}
+				return &push.Error{Status: http.StatusInternalServerError}
+			}
+			s.relay.mu.Unlock()
+			for i := 0; indexes() == from; i++ {
+				if i == 60 {
+					t.Fatal("setup: no index in the hour after the node went down")
+				}
+				s.tick(time.Minute)
+			}
+			s.relay.mu.Lock()
+			s.relay.indexHook, s.relay.indexThen = nil, nil
+			disk := onDisk
+			s.relay.mu.Unlock()
+			if disk == nil || disk.Bodies[strings.TrimPrefix(body, push.BoxBody+"/")] {
+				t.Errorf("as the index arrived, the rebuild on disk %+v still counted Sam's body %s as taken", disk, body)
+			}
+			if s.relay.object(body) != nil || s.d.pilot.box.ledger.Read().Rebuilding == nil {
+				t.Fatalf("setup: after the index, the relay holds Sam's body %v, the rebuild ended %v", s.relay.object(body) != nil, s.d.pilot.box.ledger.Read().Rebuilding == nil)
+			}
+			// The node comes back, and the owner's start page changes, so the owner's copy goes
+			// again while the rebuild does.
+			bodyPuts := func() (names []string) {
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				for _, c := range s.relay.requests {
+					if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && strings.HasPrefix(name, push.BoxBody+"/") {
+						names = append(names, name)
+					}
+				}
+				return names
+			}
+			before := len(bodyPuts())
+			s.relay.mu.Lock()
+			held := maps.Clone(s.relay.box)
+			s.relay.mu.Unlock()
+			ownerPuts = s.putsTo(ownerSlot)
+			nodeUp(s.d.nodes["coach"], host)
+			if restart {
+				s.restart()
+			}
+			s.write("zeta")
+			s.clock.add(mailboxAfterWrite)
+			for i := 0; s.putsTo(samSlot) == samPuts || s.putsTo(ownerSlot) == ownerPuts; i++ {
+				if i == 60 {
+					t.Fatalf("an hour on, Sam's manifests %d, the owner's %d: want both to have gone", s.putsTo(samSlot)-samPuts, s.putsTo(ownerSlot)-ownerPuts)
+				}
+				s.tick(time.Minute)
+				if indexes() > from+1 {
+					t.Fatal("setup: an index the relay answered went before Sam's copy")
+				}
+			}
+			for _, e := range s.manifest(sam).Entries {
+				if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+					t.Errorf("Sam's copy landed naming %s's body %s, which the index took off the relay", e.Path, e.Chunk)
+				}
+			}
+			// The bodies the index named stay counted as taken, so none the relay holds goes again.
+			for _, name := range bodyPuts()[before:] {
+				if held[name] != nil {
+					t.Errorf("body %s went again after the index though the relay held it", name)
+				}
+			}
+			if !t.Failed() && !s.current(sam) {
+				t.Errorf("Sam's copy is %q, not %q", s.start(sam), s.greeting("coach", "Sam"))
+			}
+		})
+	}
+}
+
+// The index that ends a lost ledger's rebuild goes while the ledger can't be saved: the
+// rebuild's cut before it doesn't wait for its save (see mailboxRound).
+func TestMailboxRebuildIndexGoesWhileTheLedgerCantBeSaved(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if rb := s.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slotOf(t, owner.device)] || indexes() != from {
+		t.Fatalf("setup: the rebuild %+v, %d indexes: want the owner's copy landed and none", rb, indexes()-from)
+	}
+	t.Cleanup(s.unsavable("mailbox.json"))
+	for i := 0; indexes() == from; i++ {
+		if i == 60 {
+			t.Fatal("no index in the hour the ledger couldn't be saved")
+		}
+		s.tick(time.Minute)
+	}
+}
+
 // A body that leaves every copy during a lost ledger's rebuild and comes back goes up
 // again under its new name.
 func TestMailboxRebuildSendsABodyBackUnderItsNewName(t *testing.T) {

@@ -2708,6 +2708,29 @@ class WebViewPoolTests {
     }
 
     /**
+     * The gate reached the computer, and the page's load and both tries after it couldn't
+     * connect, with no copy to show: the page couldn't load. Not that the computer may be
+     * asleep, which the gate has just found it isn't. The probe goes through the node, and the
+     * page through a proxy where nothing listens.
+     */
+    @Test
+    fun testAPageThatWontLoadFromAComputerThatAnswersSaysThePageCouldntLoad() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val closed = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        useProxy("http://127.0.0.1:$closed")
+        try {
+            val page = open(app) { null }
+            waitFor("the page's word", 60_000) { onMain { page.loadError.value != null } }
+            assertNull(onMain { page.copyMade.value })
+            assertEquals(ConnectionCopy.pageFailed, onMain { page.loadError.value })
+            onMain { pool.discard(app.id) }
+        } finally {
+            useProxy("http://${TailnetCore.proxyAddress}")
+        }
+    }
+
+    /**
      * A form the person submitted couldn't reach the computer, as a link they tapped: the copy
      * opens over the live page. WebView asks nothing of the app for a POST, so no tap is told
      * apart: any load of the app's own page that fails goes the same way.

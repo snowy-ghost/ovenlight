@@ -55,7 +55,9 @@ type Record struct {
 }
 
 // Rebuild is what landed since the ledger started over, the slots and the object names of
-// the bodies they named, and when the rebuild ends whatever is still to land.
+// the bodies they named and of every other body the relay took, but those left out of an
+// index sent since (a save that failed before a restart aside), and when the rebuild ends
+// whatever is still to land.
 type Rebuild struct {
 	Until  time.Time       `json:"until,omitzero"` // set by the first round (see mailboxPlan)
 	Slots  map[string]bool `json:"slots"`
@@ -243,7 +245,9 @@ func (f Record) clone() Record {
 // saves it: what's on disk is never less than the relay may hold either way, but for
 // Slot.Revoked's mark before a revocation's PUT. That mark is held in memory only while
 // Edit can't save it, and a crash before the next save loses it. An off that landed stays
-// on the relay all the same, as the index keeps an unnamed slot's manifest.
+// on the relay all the same, as the index keeps an unnamed slot's manifest. The rebuild's
+// cut before an index goes the other way: one that can't be saved leaves the disk naming
+// bodies the index then deletes (see Rebuild).
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
