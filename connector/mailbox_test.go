@@ -17528,3 +17528,60 @@ func TestMailboxARemovedGuestsBodyLeavesWhileTheHeldSlotsRemovalIsRefused(t *tes
 	s.refusePut(nil)
 	s.leave(theirs)
 }
+
+// The index that ends a rebuild names only the slots landed since the ledger started over,
+// so it says nothing of the bodies written ahead for a copy it drops: the copy's slot keeps
+// as Unsent none the relay doesn't hold, and its next copy uploads them before its manifest.
+func TestMailboxACopyTheRebuildsIndexDropsKeepsNoBodyItNeverNamed(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	ownerSlot, samSlot := slotOf(t, owner.device), slotOf(t, sam.device)
+	refusing := true
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if !refusing || !strings.HasPrefix(name, push.BoxBody+"/") {
+			return nil
+		}
+		rec := s.d.pilot.box.ledger.Read()
+		for _, h := range rec.Slots[ownerSlot].Bodies {
+			if push.BoxBody+"/"+rec.Bodies[h].Name == name {
+				return nil
+			}
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+	})
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	start := s.clock.now()
+	for indexes() == from {
+		if s.clock.now().Sub(start) > 25*time.Hour {
+			t.Fatal("setup: no index in the day after the loss")
+		}
+		s.round(30 * time.Minute)
+	}
+	rec := s.d.pilot.box.ledger.Read()
+	if rec.Rebuilding != nil {
+		t.Fatal("setup: the first index didn't end the rebuild")
+	}
+	for _, h := range rec.Slots[samSlot].Unsent {
+		if name := rec.Bodies[h].Name; s.relay.object(push.BoxBody+"/"+name) == nil {
+			t.Errorf("the guest's slot keeps as Unsent %s, which the relay doesn't hold", name)
+		}
+	}
+	refusing = false
+	s.write("coach")
+	s.live(time.Hour)
+	if !s.current(sam) || !s.current(owner) {
+		t.Fatalf("once the relay took the guest's bodies: owner current %v, guest %v", s.current(owner), s.current(sam))
+	}
+	for _, name := range chunksOf(s.manifest(sam)) {
+		if s.relay.object(push.BoxBody+"/"+name) == nil {
+			t.Errorf("the guest's landed copy names %s, which the relay doesn't hold", name)
+		}
+	}
+}

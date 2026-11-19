@@ -30,8 +30,8 @@ type Ledger struct {
 // Record is what the ledger holds.
 type Record struct {
 	// Bodies are the objects sent for bodies, by SHA-256: one per body, whoever's copies
-	// hold it, and those no slot names since a round that held its copies back, until the
-	// next round that doesn't.
+	// hold it, and those no slot names since a round that held its copies back, until a
+	// round that keeps its jobs writes a copy ahead or settles.
 	Bodies map[string]Chunk `json:"bodies"`
 	// Slots are the manifests and starters the relay may hold, by object ("m/<name>" or
 	// "s/<name>").

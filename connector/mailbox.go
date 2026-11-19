@@ -503,10 +503,10 @@ type boxRound struct {
 	jobs    map[string][]*job     // the jobs that may build, by app
 	targets []*boxTarget
 	ahead   []*boxTarget // those written ahead (see unwrite)
-	// uploaded is each body tried this round, and how it went, and missing what the relay
-	// found missing of this round's index, nil while none answered (see unwrite).
+	// uploaded is each body tried this round, and how it went, and found what this round's
+	// index named that the relay didn't find missing, nil while none answered (see unwrite).
 	uploaded map[string]error
-	missing  map[string]bool
+	found    map[string]bool
 	// boot is now on the boot clock (see sinceBoot), which a device's pace is on.
 	boot time.Duration
 	// relayNow is the relay's time as the plan read it, once, and paceAt its pace as the
@@ -525,8 +525,9 @@ type boxRound struct {
 	// the ledger.
 	unindexed bool
 	// deferred is a round that dropped its jobs for a revocation's first try or a slot
-	// leaving the relay. The bodies its landings leave unnamed stay in the ledger for the
-	// next round that keeps its jobs, whose copies use the same names (see settle).
+	// leaving the relay. The bodies its landings and its slots gone or unnamed leave unnamed
+	// stay in the ledger for the next round that keeps its jobs, whose copies use the same
+	// names (see settle).
 	deferred bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
 	// registered for each app, by app, device and host (see plan).
@@ -680,7 +681,7 @@ func (d *daemon) mailboxRound() bool {
 			// next index names its slot. Copies and starters go after one.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !t.placeholder() })
 		} else {
-			box.last, box.indexed, r.missing = boot, names, set(missing)
+			box.last, box.indexed, r.found = boot, names, set(slices.DeleteFunc(slices.Clone(names), func(name string) bool { return slices.Contains(missing, name) }))
 			if rb := r.rec.Rebuilding; rb != nil {
 				// The index dropped the copies and starters not landed since the ledger started
 				// over (see named): they go the next round, which finds them missing. They
@@ -1636,7 +1637,7 @@ func (r *boxRound) unwrite() {
 	}
 	held := func(h string) bool {
 		err, tried := r.uploaded[h]
-		return tried && err == nil || r.missing != nil && !r.missing[push.BoxBody+"/"+r.rec.Bodies[h].Name]
+		return tried && err == nil || r.found[push.BoxBody+"/"+r.rec.Bodies[h].Name]
 	}
 	box := r.d.pilot.box
 	var gone map[string]bool
