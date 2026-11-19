@@ -233,6 +233,7 @@ const maxAnswer, maxIndexAnswer = 1 << 20, 8 << 20
 
 // requestTimeout is how long a request to the relay may take: 20 seconds, plus what its
 // body needs at 32 KiB a second, so an 8 MiB body has over four minutes on a slow uplink.
+// An index is timed on twice its names, as its answer lists the ones the relay lacks.
 func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
@@ -252,7 +253,11 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	if r.Done != nil {
 		defer func() { r.Done(proof, err) }()
 	}
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
+	size := len(data)
+	if path == "/v1/box/index" {
+		size *= 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout(size))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
 	if err != nil {

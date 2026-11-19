@@ -887,6 +887,35 @@ func TestALargeIndexAnswer(t *testing.T) {
 	}
 }
 
+// The largest index, maxBoxObjects' 155,000 names, has the time to send them and to read
+// back an answer that lists every one missing, both at 32 KiB a second. The rest of the
+// answer is small beside requestTimeout's 20 seconds.
+func TestIndexTimedForItsAnswer(t *testing.T) {
+	names := make([]string, 155_000)
+	for i := range names {
+		name := fmt.Sprintf("%0*d", base64.RawURLEncoding.EncodedLen(seal.NameSize), i)
+		names[i] = BoxManifest + "/" + name
+	}
+	sent, _ := json.Marshal(map[string]any{"names": names})
+	missing, _ := json.Marshal(names)
+	var deadline time.Time
+	was := relayClient.Transport
+	relayClient.Transport = roundTripper(func(req *http.Request) (*http.Response, error) {
+		deadline, _ = req.Context().Deadline()
+		return nil, errors.New("no relay")
+	})
+	t.Cleanup(func() { relayClient.Transport = was })
+	start := time.Now()
+	(&Relay{Base: "http://relay.invalid"}).Index(context.Background(), "apple:jws", "conn", names, 1)
+	if need := requestTimeout(len(sent) + len(missing)); deadline.Sub(start) < need {
+		t.Errorf("an index of %d bytes, its answer listing %d, has %v, want %v", len(sent), len(missing), deadline.Sub(start), need)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 // A redirect from the relay is an answer like any other, so the proof in the body never
 // goes to another host.
 func TestRelayFollowsNoRedirect(t *testing.T) {
