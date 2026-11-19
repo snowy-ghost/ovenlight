@@ -4621,7 +4621,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy on screen as it turns 30 days old stays while its page does, and goes as the page
     /// next appears: the view closes, then the copy goes, and the app's screen gets a new view,
-    /// which finds none, so its computer out of reach shows Can't Reach. Before its age, or with
+    /// which finds none, so a page that won't load says it couldn't. Before its age, or with
     /// the clock set back inside the day the store allows, an appearance changes nothing, and
     /// coming to the front deletes no file a page shows.
     func testACopyOnScreenPastItsAgeGoesWhenItsPageAppears() async throws {
@@ -4650,7 +4650,7 @@ final class KeepWarmSessionTests: XCTestCase {
         inWindow(newView)
         for _ in 0..<3 { page.webView(newView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
         for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(page.loadError, page.cantReachDetail, "the new view doesn't say it can't reach the computer")
+        XCTAssertEqual(page.loadError, ConnectionCopy.pageFailed, "the new view doesn't say the page couldn't load")
         XCTAssertNil(page.copyMade)
     }
 

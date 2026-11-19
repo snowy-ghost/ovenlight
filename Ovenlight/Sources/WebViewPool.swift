@@ -1826,11 +1826,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             failedLoads = 0
             // The computer answers but its pages don't load: the copy, which doesn't look for
-            // the computer by itself, since that would only fail the same way.
+            // the computer by itself, since that would only fail the same way, else that the
+            // page couldn't load. Not Can't Reach: the gate has just reached the computer.
             Task { [weak self] in
                 guard let self else { return }
                 if await showCopy(lookingForLive: false) == false {
-                    fail(cantReachDetail, Self.failure(ns))
+                    fail(ConnectionCopy.pageFailed, Self.failure(ns))
                 }
             }
             return

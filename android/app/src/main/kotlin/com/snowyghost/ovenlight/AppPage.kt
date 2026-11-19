@@ -949,11 +949,12 @@ class AppPage(
         if (code !in retryableThroughNode) OvenlightLog.i("${app.host}: error $code, $description")
         if (code in retryableThroughNode) {
             // The computer answers but its pages don't load: the copy, which doesn't look for the
-            // computer by itself, since that would only fail the same way.
+            // computer by itself, since that would only fail the same way, else that the page
+            // couldn't load. Not Can't Reach: the gate has just reached the computer.
             scope.launch {
                 if (showCopy(lookingForLive = false)) return@launch
                 loadFailure = AppLoadGate.loadFailure(code, description)
-                error.value = cantReachDetail(app, node)
+                error.value = ConnectionCopy.pageFailed
             }
             return
         }
