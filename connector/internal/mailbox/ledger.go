@@ -30,7 +30,8 @@ type Ledger struct {
 // Record is what the ledger holds.
 type Record struct {
 	// Bodies are the objects sent for bodies, by SHA-256: one per body, whoever's copies
-	// hold it.
+	// hold it, and those no slot names since a round that held its copies back, until a
+	// round that keeps its jobs writes a copy ahead or settles.
 	Bodies map[string]Chunk `json:"bodies"`
 	// Slots are the manifests and starters the relay may hold, by object ("m/<name>" or
 	// "s/<name>").
@@ -122,7 +123,8 @@ type Slot struct {
 	// there names (the confirmed one's, and those written ahead since until a manifest
 	// lands, its PUT in doubt or not yet sent), and Unsent. Unsent are the bodies it took
 	// for a copy whose manifest never went or that it answered it wrote nothing for, which
-	// the next copy written ahead keeps only if it names them.
+	// the next copy written ahead keeps only if it names them. A slot that comes to owe a
+	// revocation drops them, as it has no next copy.
 	Bodies []string `json:"bodies,omitempty"`
 	Unsent []string `json:"unsent,omitempty"`
 	// Wake is a revocation's wake not yet delivered, carrying the record as sent: tried
