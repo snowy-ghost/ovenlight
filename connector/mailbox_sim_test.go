@@ -7411,6 +7411,7 @@ func TestMailboxSimulatorCopyDueAtAPacesEndGoesInTheRoundAfterAStart(t *testing.
 // of it after their last opening, and none a second past it.
 func TestMailboxSimulatorRequestTTLIsTheCopiesStores(t *testing.T) {
 	s := copies.Open(t.TempDir())
+	t.Cleanup(func() { s.Delete() })
 	opened := time.Date(2026, 9, 28, 19, 0, 0, 0, time.UTC)
 	now := opened
 	s.Now = func() time.Time { return now }
