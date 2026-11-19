@@ -4111,9 +4111,10 @@ func (m *sim) watch() {
 		}
 		// Invariant 1 judges a slot stale as the pace began: one seen at a watch in the pace's
 		// first two ticks, whose copy has the rest of the pace to land. The pace's first watch
-		// alone would miss a slot gone stale in the round that watch followed, and a first
-		// watch that a long round took deep into the pace can leave no round to begin in it
-		// (seed 9104389).
+		// alone would miss a slot gone stale in the round that watch followed. A later watch can
+		// first see a slot gone stale after the pace began (seed 140), so a pace whose first
+		// watch a long round took two ticks in or more judges no slot here: judgePlan judges the
+		// copies a round moved past it, and invariant 2 bounds the rest.
 		if m.first != nil || m.landed || now.Sub(m.paceAt) >= 2*simTick {
 			continue
 		}
