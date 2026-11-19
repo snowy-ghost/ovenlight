@@ -2792,12 +2792,16 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 // went stale. In each, every PUT up to s's own copy ranks at or ahead of that copy in send's
 // order: a body never landed before by its sum that s's copy lacks, a revocation or an empty
 // starter, which go ahead of every copy, and for a guest also a body never landed that an
-// owner's copy names and an owner's manifest but a resend of one that landed, as send's
-// first key puts every owner's copy ahead of every guest's (mailbox.go:1893). Anything else
-// ends the chain: a body sent again, one only a starter or a copy behind s's names (another
-// owner's too, since the simulator keeps no turn exact enough to rank owners among
-// themselves, see m.tried), and any other manifest. A product that sends guests first, or
-// that sends an owner's landed manifest again ahead of the guests each round, reds past it.
+// owner's copy names and an owner's manifest but one refused stale at the very seq the
+// relay holds (simPut.equal), as send's first key puts every owner's copy ahead of every
+// guest's (mailbox.go:1893). Anything else ends the chain: a body sent again, one only a
+// starter or a copy behind s's names (another owner's too, since the simulator keeps no turn
+// exact enough to rank owners among themselves, see m.tried), and any other manifest. A
+// product that sends guests first, or that sends an owner's landed manifest again at the seq
+// the relay holds ahead of the guests each round, reds past it. One sent again under a fresh
+// seq ranks ahead, as the product's own resends do (overtake's, a cut's copies), and takes no
+// time on the slow link. An equal seq can also be a ledger that lost its word landing on the
+// relay's seq, which ends the chain: that adds only a false red.
 //
 // Each round in it ends for one of the product's reasons, a closed list, and a round ending
 // for any other ends the chain uncredited:
@@ -7709,7 +7713,9 @@ func guestRemovedInAnOwnersCappedRounds(t *testing.T, warm time.Duration) {
 }
 
 // warmUps are the waits after the first write the capped-rounds scenes run at, four minutes
-// apart across a whole pace, so a pace boundary falls at each place in their rounds.
+// apart, 5, 9, 13, 2 and 6 minutes into a pace, so the pace's start falls at different
+// places in their rounds. At 28 and 32 round 8 ends on the cap with no move, holding the
+// owner's manifest.
 var warmUps = []time.Duration{20 * time.Minute, 24 * time.Minute, 28 * time.Minute, 32 * time.Minute, 36 * time.Minute}
 
 // ownersCappedRounds is those scenes' setup: the owner's phone and the guest's hold copies
