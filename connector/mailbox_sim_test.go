@@ -60,7 +60,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -114,12 +114,17 @@ func (m *sim) serve(a *copyApp) http.HandlerFunc {
 		// keeps them copies (recordForCopy), whatever the answer.
 		if id != "" && !copied && (m.keep == keepWarmEveryone || m.keep == keepWarmOwner && !strings.HasPrefix(id, "guest:")) {
 			delete(m.unseen, id)
+			if _, ok := m.reopened[id]; !ok && m.uncopied[id] {
+				m.reopened[id] = m.roundsRun
+			}
 		}
 		// A build as them asks for /, and what it makes is the copy Saved finds from its end,
 		// saved as it ends (copies.Store.build's Flush), or none when the app's answers end it
-		// (see foundNone).
-		if id != "" && copied && r.URL.Path == "/" {
+		// (see foundNone) or the app refuses a / they opened, which fails the build and keeps
+		// the copy they had, none (copies.ErrNoStartPage).
+		if id != "" && copied && r.URL.Path == "/" && !(refused && m.page == "/" && !m.soft) {
 			delete(m.uncopied, id)
+			delete(m.reopened, id)
 		}
 		switch {
 		case r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions:
@@ -396,6 +401,13 @@ type sim struct {
 	// lost every opening of theirs. Each of those is on disk as it happens, as is a build's
 	// copy, so a crash keeps it as it was and a backup holds it.
 	uncopied map[string]bool
+	// reopened is, by person the store holds no copy of (see uncopied), roundsRun as they
+	// first opened the app since it dropped them. From the first round begun after that, the
+	// store holds a member who opened the app lately and has no copy, so their slots want an
+	// off (desire), which differs from a copy job's kind, and consider builds for them: the
+	// store's lack of a copy no longer excuses their slots (see keepsNone).
+	reopened  map[string]int
+	roundsRun int // the rounds the loop ran, whether or not they reached the relay
 	// traces records each phone's slot reads, wakes and opens as the model takes them, nil
 	// unless a test asks (see TestMailboxSimulatorTraces).
 	traces *simTraces
@@ -986,12 +998,47 @@ func (m *sim) owedRecord(p *simPhone) bool {
 func (m *sim) keepsNone(p *simPhone) bool {
 	m.pages.Lock()
 	unseen, uncopied := m.unseen[m.personOf(p)], m.uncopied[m.personOf(p)]
+	if at, ok := m.reopened[m.personOf(p)]; ok && m.roundsRun > at {
+		uncopied = false // a round since was due to build them a copy (see reopened)
+	}
 	m.pages.Unlock()
 	return m.keptOut(p) || unseen || uncopied || m.foundNone(m.personOf(p))
 }
 
 // uncopy has the copies store hold id no copy (see uncopied), with m.pages held.
-func (m *sim) uncopy(id string) { m.uncopied[id] = true }
+func (m *sim) uncopy(id string) {
+	m.uncopied[id] = true
+	delete(m.reopened, id)
+}
+
+// reopen notes, after a restore, whether the copies store's file holds an opening of id's
+// within its requestTTL as of now, with m.pages held: one of a person it holds no copy of
+// came since it dropped them, which deleted their file or left it no opening (Keep,
+// Forget), so the next round builds them a copy (see reopened).
+func (m *sim) reopen(id string) {
+	delete(m.reopened, id)
+	if at := m.storedMember(id).LastOpened; m.uncopied[id] && !at.IsZero() && m.clock.now().Sub(at) <= requestTTL {
+		m.reopened[id] = m.roundsRun
+	}
+}
+
+// requestTTL is internal/copies' own, how long the copies store counts a member's last
+// opening (member.openedLately).
+const requestTTL = 30 * 24 * time.Hour
+
+// simStoredMember is what the copies store's file holds of a member, as the simulator reads it.
+type simStoredMember struct {
+	RefusedSince time.Time `json:"refusedSince"`
+	LastOpened   time.Time `json:"lastOpened"`
+}
+
+// storedMember is id's member as the copies store's file holds it, zero for no file.
+func (m *sim) storedMember(id string) (mb simStoredMember) {
+	sum := sha256.Sum256([]byte(id))
+	data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
+	json.Unmarshal(data, &mb)
+	return mb
+}
 
 // keptOut is whether Keep Warm leaves p's person out.
 func (m *sim) keptOut(p *simPhone) bool {
@@ -1690,7 +1737,7 @@ func (m *sim) restoreFolder() {
 	}
 	m.d.node("coach").copies.Flush()
 	m.pages.Lock()
-	m.uncopied = maps.Clone(b.uncopied)
+	m.uncopied, m.reopened = maps.Clone(b.uncopied), map[string]int{} // reopened as the restored store says, below
 	m.pages.Unlock()
 	for _, f := range []string{sharingFileName, "push.json", "mailbox.json", filepath.Join("copies", "coach")} {
 		os.RemoveAll(filepath.Join(m.d.stateDir, f))
@@ -1741,16 +1788,7 @@ func (m *sim) restoreFolder() {
 	// too, and the copy it ruled ended is kept until then. The store's file is read, not the
 	// app's clock as the backup was taken, since the store saves a change up to a minute after
 	// it (see live).
-	type restoredMember struct {
-		RefusedSince time.Time `json:"refusedSince"`
-		LastOpened   time.Time `json:"lastOpened"`
-	}
-	member := func(id string) (mb restoredMember) {
-		sum := sha256.Sum256([]byte(id))
-		data, _ := os.ReadFile(filepath.Join(copiesDir(m.d.stateDir, "coach"), "members", hex.EncodeToString(sum[:])+".json"))
-		json.Unmarshal(data, &mb)
-		return mb
-	}
+	member := m.storedMember
 	a := m.apps["coach"]
 	a.mu.Lock()
 	for id := range a.refusedAt {
@@ -1763,12 +1801,14 @@ func (m *sim) restoreFolder() {
 	// A person a crash's empty copies store left unseen is seen again once the restored store
 	// holds an opening of theirs within the store's requestTTL as of now, the window its
 	// Keeps reads (member.openedLately in internal/copies), so the copy it keeps them is owed.
-	const requestTTL = 30 * 24 * time.Hour
 	m.pages.Lock()
 	for id := range m.unseen {
 		if m.clock.now().Sub(member(id).LastOpened) <= requestTTL {
 			delete(m.unseen, id)
 		}
+	}
+	for id := range m.uncopied {
+		m.reopen(id)
 	}
 	m.pages.Unlock()
 	m.restart(false, true)
@@ -1841,6 +1881,7 @@ func (m *sim) restoreRemoved() {
 			id := Guest{Person: b.person}.UserID()
 			m.pages.Lock()
 			m.uncopied[id] = b.uncopied[id]
+			m.reopen(id)
 			m.pages.Unlock()
 			bodies, _ := os.ReadDir(filepath.Join(from, "bodies"))
 			for _, e := range bodies {
@@ -2493,6 +2534,11 @@ func (m *sim) live(d time.Duration) {
 		m.fresh, m.roundSeq = true, m.d.pilot.box.seq
 		m.relay.mu.Unlock()
 		round := m.tick(simTick)
+		if round {
+			m.pages.Lock()
+			m.roundsRun++
+			m.pages.Unlock()
+		}
 		m.noteKeepOffs()
 		m.noteMarks()
 		// A round ends at its settle, whose Ledger.Edit saves the whole ledger when the file
@@ -6998,6 +7044,34 @@ func TestMailboxSimulatorKeepSweepKeepsNoneUntilABuild(t *testing.T) {
 			m.disk("mailbox.json")
 			m.live(mailboxRetry + simTick)
 		})
+	}
+}
+
+// Keep Warm leaves a guest out, so Keep's sweep deletes their copy, then goes back to
+// everyone. The guest opens / and the app is written to: the copies store holds a member who
+// opened it lately with no copy, so the next rounds build them one, which their slot holds,
+// and the judges' excuse for a store that dropped them (see reopened) ends with the first
+// round begun after the opening.
+func TestMailboxSimulatorKeepSweepThenAnOpeningBuildsAgain(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	m.setKeepWarm(keepWarmOwner)
+	m.setKeepWarm(keepWarmEveryone)
+	m.opens(g)
+	m.write("coach")
+	m.live(3 * time.Hour)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Errorf("the guest's slot holds %q 3 hours after they opened the app again with Keep Warm everyone, want a copy: %v", man.Kind, m.did)
 	}
 }
 
