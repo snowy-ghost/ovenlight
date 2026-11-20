@@ -912,6 +912,10 @@ func (m *sim) namedBy(name string) []string {
 				out = append(out, p.dev.DeviceID)
 			}
 		}
+		// A denied phone's tries go under its slot's name (see put), so it is one of them too.
+		if m.denied[key] != nil && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
 	}
 	return out
 }
@@ -1313,8 +1317,9 @@ const requestTTL = 30 * 24 * time.Hour
 
 // simStoredMember is what the copies store's file holds of a member, as the simulator reads it.
 type simStoredMember struct {
-	RefusedSince time.Time `json:"refusedSince"`
-	LastOpened   time.Time `json:"lastOpened"`
+	RefusedSince time.Time        `json:"refusedSince"`
+	LastOpened   time.Time        `json:"lastOpened"`
+	Manifest     *copies.Manifest `json:"manifest"`
 }
 
 // storedMember is id's member as the copies store's file holds it, zero for no file.
@@ -2105,6 +2110,17 @@ func (m *sim) restoreFolder() {
 	for id := range a.refusedAt {
 		if member(id).RefusedSince.IsZero() {
 			delete(a.refusedAt, id)
+			a.noCopy[id] = false
+		}
+	}
+	// A no-store finding leaves the store no date at all, so a person the restored store
+	// keeps a copy that lands, as Keeps finds it at the node's name now, keeps it until a
+	// build as them finds the no-store again (the redesign doc's restore residual, seed
+	// 9731235).
+	host := m.d.node("coach").DNSName()
+	for id, none := range a.noCopy {
+		mb := member(id)
+		if _, refused := a.refusedAt[id]; none && !refused && mb.Manifest != nil && m.clock.now().Sub(mb.LastOpened) <= requestTTL && copies.LandsInCopy(mb.Manifest.Entries, host) {
 			a.noCopy[id] = false
 		}
 	}
@@ -4839,7 +4855,17 @@ func (m *sim) settle() {
 	// connector's seqs, which the index passes a day a round (the redesign doc's step 5,
 	// whose rate TestMailboxAnIndexDaysAheadLandsADayARound holds, since rounds before the
 	// quiet hour count against no bound).
-	for end := m.clock.now().Add(25 * time.Hour); m.d.pilot.box.ledger.Read().Rebuilding != nil || m.indexAhead(); m.live(mailboxRetry) {
+	// A stop the loop drew itself (see cut) leaves its restart's work to come, which gives
+	// every job a reason: the loop runs on until a pace and a tick pass with no round (item
+	// 51, seed 9741436).
+	restarts, rounds, still := len(m.restarts), m.rounds, m.clock.now()
+	draining := func() bool {
+		if m.rounds != rounds {
+			rounds, still = m.rounds, m.clock.now()
+		}
+		return len(m.restarts) > restarts && m.clock.now().Sub(still) <= mailboxPace+simTick
+	}
+	for end := m.clock.now().Add(25 * time.Hour); m.d.pilot.box.ledger.Read().Rebuilding != nil || m.indexAhead() || draining(); m.live(mailboxRetry) {
 		if !m.clock.now().Before(end) {
 			var never []string
 			if m.d.pilot.box.ledger.Read().Rebuilding != nil {
@@ -4847,6 +4873,9 @@ func (m *sim) settle() {
 			}
 			if m.indexAhead() {
 				never = append(never, "the relay still holds an index more than a day past the connector's seqs")
+			}
+			if draining() {
+				never = append(never, "the rounds after a stop it drew never ended")
 			}
 			m.fail("25 hours after failures stopped, the loop never converged: %s", strings.Join(never, ", and "))
 			break
@@ -8307,6 +8336,67 @@ func TestMailboxSimulatorRestoreStartsTheRefusalOver(t *testing.T) {
 	})
 }
 
+// A whole-folder restore from a backup taken before a build found the app's no-store answer
+// leaves the copies store keeping the person a copy that lands, and no-store has no date to
+// age from, so no off is owed after it (the redesign doc's restore residual, seed 9731235).
+// The owner's build finds no-store while the relay is down, so the off can't land. The node
+// is renamed, which leaves the owner's slot under a name that takes no build, the app
+// answers again and the folder is restored: the slot keeps its copy and no invariant trips.
+// A second owner phone at the node's new name then brings a build as the owner, the app
+// answers it no-store, and the off owed then goes to both slots, the old name's included.
+func TestMailboxSimulatorRestoreFromBeforeANoStoreOwesNoOff(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	a, h := m.owner(), m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	for _, p := range []*simPhone{a, h} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.dev.DeviceID, man.Kind, m.did)
+		}
+	}
+	m.drop(h)
+	m.live(mailboxPace)
+	if man, ok := m.peek(h); !ok || man.Kind != mailbox.KindRemoved {
+		t.Fatalf("setup: the removed guest's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+	person := m.personOf(a)
+	m.refuseAs(a, "answers no-store to")
+	m.setRelay("down")
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if !m.foundNone(person) {
+		t.Fatalf("setup: no build found the no-store: %v", m.did)
+	}
+	m.rename()
+	m.refuseAs(nil, "answers")
+	m.restoreFolder()
+	if m.backup != nil {
+		t.Fatalf("setup: the folder wasn't restored: %v", m.did)
+	}
+	m.setRelay("")
+	m.live(time.Hour)
+	if kind, off := m.holdsOff(a); off || m.foundNone(person) {
+		t.Errorf("the owner's slot holds %q, and the app keeps them no copy %v, an hour after a restore from before the no-store: %v", kind, m.foundNone(person), m.did)
+	}
+	b := m.owner()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.refuseAs(b, "answers no-store to")
+	m.write("coach")
+	m.live(2 * mailboxPace)
+	for _, p := range []*simPhone{a, b} {
+		if kind, off := m.holdsOff(p); !off {
+			t.Errorf("%s's slot holds %q two paces after a build at the node's new name found the no-store: %v", p.dev.DeviceID, kind, m.did)
+		}
+	}
+	m.settle()
+}
+
 // The app refuses a guest's start page after the backup taken at another guest's removal,
 // the copies store's grace ends and the guest's off lands. The state folder is then restored
 // from that backup, so the restored ledger says the slot holds the copy and the restored
@@ -9145,6 +9235,14 @@ func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
 	if !cut {
 		t.Error("no seed's probe in settle's first hour drew a cut")
 	}
+}
+
+// Seed 9741436's settle draws its own stop in the convergence loop's last round, a minute
+// before the quiet hour, and the restart's work goes one copy a pace from there. The loop
+// runs on until that work has settled, so the quiet hour opens with none of it left (item
+// 51, see settle).
+func TestMailboxSimulatorConvergesPastItsOwnStop(t *testing.T) {
+	newSim(t, 9741436).run()
 }
 
 // carries takes a wake's record as the one the relay holds only when it is that very
@@ -10064,6 +10162,81 @@ func TestMailboxSimulatorAMovedOwnersCopyGetsNoPassFromABodyAGuestsCopyCarried(t
 		return w.kind == "body" && slices.Contains(w.namers, ak) && slices.Contains(w.namers, gk)
 	}) {
 		t.Fatalf("setup: no body both the first owner's copy and the guest's name went after the moving round: %v", m.did)
+	}
+}
+
+// Three guests' phones take their first copies a round apart. The first then joins the
+// second's person and takes a new key while push.json can't be saved, so the connector
+// answers it 500 and copies to its new slot unfollowed (see newKey). The second opens a new
+// script, and in the next pace, whose share is 3, the denied slot goes first, never tried,
+// with the new body and its manifest. That body is the second guest's copy's too, which is
+// held to the next pace and goes there ahead of the third's, by their phones' own tries. A
+// body the denied slot put is no try of the followed phone's whose slot also names it: which
+// copy it went with is unknown until that phone's next write (item 47's fourth place, seed
+// 9700589).
+func TestMailboxSimulatorADeniedSlotsBodyIsNoFollowedGuestsTry(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	z := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	y := m.guest()
+	m.live(2 * time.Minute)
+	x := m.guest()
+	m.live(2 * time.Minute)
+	pace := m.relayNow().Truncate(mailboxPace).Add(mailboxPace)
+	for m.relayNow().Before(pace.Add(-simTick)) {
+		m.live(simTick)
+	}
+	if _, err := m.d.moveDevice(z.dev.DeviceID, guestRef{Person: y.person}); err != nil {
+		t.Fatal(err)
+	}
+	m.moved[m.personOf(z)], m.moved[m.personOf(y)] = true, true
+	z.person = y.person
+	m.disk("push.json")
+	m.newKey(z)
+	m.disk("push.json")
+	m.mu.Lock()
+	denied := slices.Collect(maps.Keys(m.denied))
+	m.mu.Unlock()
+	if len(denied) != 1 {
+		t.Fatalf("setup: %d slots denied, want the new key's: %v", len(denied), m.did)
+	}
+	m.opened(y, 1)
+	day := pace.UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 3*int(day.Add(24*time.Hour).Sub(pace)/mailboxPace)
+	m.relay.mu.Unlock()
+	from := len(m.puts)
+	m.live(pace.Add(mailboxPace + 2*simTick).Sub(m.relayNow()))
+	yk := slotOf(t, y.device)
+	together := func(from int) bool {
+		ys, xs := m.landedFor(y, mailbox.KindCopy, from), m.landedFor(x, mailbox.KindCopy, from)
+		return len(ys) == 1 && len(xs) == 1 && ys[0].round == xs[0].round
+	}
+	if !slices.ContainsFunc(m.puts[from:], func(w simPut) bool {
+		return w.kind == "body" && slices.Contains(w.namers, yk) && slices.Contains(w.namers, denied[0]) && w.clock.Before(pace.Add(mailboxPace))
+	}) || !together(from) {
+		t.Fatalf("setup: no body the denied slot and the second guest's both name went in the first pace, or the second and third guests' copies didn't land in one round in the next: %v", m.did)
+	}
+	// A pace later the second guest opens another script and the app is written, so the
+	// second and third guests' copies go in one round with both tries known, and the second's
+	// has the more bodies. A connector that ranks them by Turn alone sends the third's first,
+	// and the scene reds.
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.live(mailboxPace)
+	m.opened(y, 2)
+	m.write("coach")
+	from = len(m.puts)
+	m.live(2 * simTick)
+	if !together(from) {
+		t.Fatalf("setup: the second and third guests' next copies didn't land in one round: %v", m.did)
 	}
 }
 
