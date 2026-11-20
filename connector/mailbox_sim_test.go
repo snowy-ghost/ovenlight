@@ -10200,3 +10200,68 @@ func TestMailboxSimulatorAStaleAnswerAtARemovalsOwnSeqIsNoLanding(t *testing.T) 
 		t.Errorf("the guest's slot holds %q, want removed: %v", man.Kind, m.did)
 	}
 }
+
+// A guest is removed while the relay stores every write and loses its answer, four tries
+// running, then answers. Each try after the first is answered stale at the seq the last went
+// under and goes again past it: a charged write whose answer is lost, which the cost property
+// never counts. That is 12 charged writes an hour at a slot, or 24 once the day's refunds are
+// spent, since each round's stale then costs a write too, and the day's writes cap it. No wake
+// goes for the whole fault, only one when an answer is heard: the record sits on the relay all
+// the while, so the phone takes it at its next fetch. Nothing goes to the slot after.
+func TestMailboxSimulatorARemovalWhoseAnswersAreLostGoesAgainEachTry(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	waits := []time.Duration{mailboxRetry, mailboxRetry, mailboxRetry} // between the lost tries
+	slot, wakes, puts := slotName(g.device), len(m.wakes[g.token]), len(m.puts)
+	removals := func() []simPut {
+		return slices.DeleteFunc(slices.Clone(m.puts[puts:]), func(w simPut) bool { return w.slot != slot || w.kind != mailbox.KindRemoved })
+	}
+	tries := func() []simPut {
+		return slices.DeleteFunc(removals(), func(w simPut) bool { return w.again })
+	}
+	m.setRelay("lose")
+	m.drop(g)
+	for end := m.clock.now().Add(time.Hour); len(tries()) < len(waits)+1 && m.clock.now().Before(end); {
+		m.live(time.Minute)
+	}
+	lost := removals()
+	if len(tries()) != len(waits)+1 {
+		t.Fatalf("setup: the removal went %d times in an hour with its answers lost, want %d: %v", len(tries()), len(waits)+1, m.did)
+	}
+	for i, w := range tries()[1:] {
+		if gap := w.at.Sub(tries()[i].at); gap < waits[i] || gap > waits[i]+time.Minute {
+			t.Errorf("try %d went %v after the last, want %v", i+2, gap, waits[i])
+		}
+	}
+	for i, w := range lost {
+		stale, charged := i%2 == 1, w.stored() && !w.landed() // a try's stale answer, or a write the cost property skips
+		if w.stale != stale || charged == stale || w.again != (i > 0 && !stale) || w.again && w.copy != lost[i-1].copy {
+			t.Errorf("the removal's PUT %d is stale %v, charged and uncounted %v, a resend %v of copy %d, want the first charged, then a stale answer and a charged resend of the same copy in turn: %v", i+1, w.stale, charged, w.again, w.copy, m.did)
+		}
+	}
+	if n := len(m.wakes[g.token]) - wakes; n != 0 {
+		t.Errorf("%d wakes went while the removal's answers were lost, want none", n)
+	}
+	m.setRelay("")
+	m.live(mailboxRetry + time.Minute)
+	if n := len(m.landedFor(g, mailbox.KindRemoved, puts)); n != 1 {
+		t.Errorf("the removal landed %d times once the relay answered, want once: %v", n, m.did)
+	}
+	if n := len(m.wakes[g.token]) - wakes; n != 1 {
+		t.Errorf("%d wakes went once the removal's answer was heard, want one", n)
+	}
+	sent := len(removals())
+	m.live(time.Hour)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindRemoved || len(removals()) != sent {
+		t.Errorf("the guest's slot holds %q, want removed, with %d more PUTs to it after the landing: %v", man.Kind, len(removals())-sent, m.did)
+	}
+}
