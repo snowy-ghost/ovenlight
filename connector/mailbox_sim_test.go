@@ -5019,9 +5019,9 @@ func slotName(dv device) string {
 }
 
 // carries is whether a wake's record is the very object the relay holds at the phone's
-// slot. A wake goes only at a heard landing, with the object that landed (boxRound.put), and
-// no stale answer is a landing, so the same record sealed again, or with another made, is
-// another write.
+// slot. A wake goes only at a heard landing, with the object that landed (boxRound.put), or
+// at a booked one with the bytes read back (heldOwn), and no other stale answer is a
+// landing, so the same record sealed again, or with another made, is another write.
 func (m *sim) carries(p *simPhone, record string) bool {
 	return record == base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))
 }
@@ -10455,7 +10455,7 @@ func TestMailboxSimulatorAStaleAnswerAtARemovalsOwnSeqIsNoLanding(t *testing.T) 
 // its reads. The first try is stored, and the next, a retry on, is answered stale at the seq
 // the first went under: the connector reads the slot back, finds the try it sent and books
 // it as the removal's landing. That is one stored write, the one the cost property counts,
-// one wake at the booking, and nothing more to the slot.
+// one wake at the booking, carrying the bytes the relay holds, and nothing more to the slot.
 func TestMailboxSimulatorARemovalWhoseAnswerIsLostIsBookedAtItsReadBack(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -10476,6 +10476,7 @@ func TestMailboxSimulatorARemovalWhoseAnswerIsLostIsBookedAtItsReadBack(t *testi
 	m.relay.mu.Lock()
 	m.readsLost = false
 	m.relay.mu.Unlock()
+	from := m.requests()
 	m.drop(g)
 	m.live(mailboxRetry + 2*time.Minute)
 	if w := removals(); len(w) != 2 || !w[0].stored() || w[0].landed() || !w[1].booked || w[1].at.Sub(w[0].at) < mailboxRetry {
@@ -10486,6 +10487,9 @@ func TestMailboxSimulatorARemovalWhoseAnswerIsLostIsBookedAtItsReadBack(t *testi
 	}
 	if n := len(m.wakes[g.token]) - wakes; n != 1 {
 		t.Errorf("%d wakes went for the removal, want one at its booking", n)
+	}
+	if records := m.wakesOf(g.phone, from); len(records) != 1 || !m.carries(g, records[0]) {
+		t.Errorf("the booking's wakes carry %d records, want one, the object the relay holds", len(records))
 	}
 	m.setRelay("")
 	m.live(time.Hour)
