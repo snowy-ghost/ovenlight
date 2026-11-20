@@ -928,11 +928,11 @@ func (s *scene) starterCurrent(st *starter) bool {
 // putsTo is how many PUTs of the object the relay was sent.
 func (s *scene) putsTo(object string) int { return len(s.relay.calls("/v1/box/" + object)) }
 
-// bodiesLeft is each body the relay was sent since its request from, and each body the
-// ledger's slots name now that hadn't landed by then, by was, the ledger as of then: both
-// sorted, for a scene whose relay refuses no body. A copy puts only the bodies that hadn't
-// landed, once each, past a round's cap too, and one that landed keeps its name, so the
-// two match.
+// bodiesLeft is each body the relay was sent since the relay's from'th request, and each
+// body the ledger's slots name now that hadn't landed by then, by was, the ledger as of
+// then: both sorted, for a scene whose relay refuses no body. A copy puts only the bodies
+// that hadn't landed, once each, past a round's cap too, and one that landed keeps its
+// name, so the two match.
 func (s *scene) bodiesLeft(from int, was mailbox.Record) (went, left []string) {
 	s.relay.mu.Lock()
 	landed := map[string]bool{}
@@ -3193,7 +3193,6 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("after the round its first body took past its cap, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
 			from, ledger := s.requests(), s.d.pilot.box.ledger.Read()
-			s.refuseFor(nil)
 			s.live(time.Hour)
 			if went, left := s.bodiesLeft(from, ledger); !slices.Equal(went, left) {
 				t.Errorf("after the round its first body took past its cap, bodies %v went, want only those that hadn't landed, %v", went, left)
@@ -3262,7 +3261,11 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); !ran || man.Kind != mailbox.KindOff || (cut == "a 502") != failed || (cut == "a 502") == (s.putsTo(slot) == puts) {
 				t.Errorf("after the copy's round (ran %v), cut short, the phone's slot is %s, %s, with %d PUTs to it, failed %v", ran, man.Kind, man.Whoami, s.putsTo(slot)-puts, failed)
 			}
+			from, ledger := s.requests(), s.d.pilot.box.ledger.Read()
 			s.live(time.Hour)
+			if went, left := s.bodiesLeft(from, ledger); !slices.Equal(went, left) {
+				t.Errorf("after the copy's round was cut short, bodies %v went, want only those that hadn't landed, %v", went, left)
+			}
 		}})
 	}
 	cases = append(cases, scenario{"20 a starter built under the node's old name, which changes", func(t *testing.T, s *scene) {
@@ -18027,6 +18030,8 @@ var undoneCauses = []struct {
 	{"a round the cap stopped at a write", func(o *offsScene) {
 		// The round's first body takes it past its cap on the scene's clock, so store refuses
 		// every write after it but that copy's manifest: the other phone's copy doesn't go.
+		// The cap is a second so the clock moves on only that, and the next tick falls well
+		// inside mailboxRetry, where only due's own rule brings a round.
 		was := roundTimeout
 		roundTimeout = time.Second
 		defer func() { roundTimeout = was }()
