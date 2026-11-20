@@ -997,7 +997,7 @@ func (d *daemon) retireUnpublished() bool {
 	}
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	canceled, removed := d.sh.st.retireUnpublished(apps, time.Now())
+	canceled, removed := d.sh.st.retireUnpublished(apps, d.sh.now())
 	if len(canceled)+len(removed) == 0 {
 		return false
 	}
