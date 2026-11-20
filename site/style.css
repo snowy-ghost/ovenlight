@@ -290,7 +290,7 @@ a:hover { text-decoration-thickness: 2px; }
 .store { display: inline-block; border-radius: 0.6rem; line-height: 0; }
 .store img { width: 9.375rem; height: auto; }
 .store img.play { width: 12.125rem; }
-.store-note { margin-top: 0.85rem; color: var(--ink-soft); font-size: var(--step--1); }
+.store-note { margin-top: 0.85rem; color: var(--ink-soft); font-size: var(--step--1); text-wrap: balance; }
 
 /* The launch clip: dark in either theme, since it plays in the oven's own light. Its
    controls let a visitor pause it, since the page runs no script. */
