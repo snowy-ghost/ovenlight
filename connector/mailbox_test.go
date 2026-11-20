@@ -13427,9 +13427,11 @@ func TestMailboxBudgetFollowsARelayDaysAhead(t *testing.T) {
 }
 
 // A copy that goes as a pace ends and lands in the next is charged to the next, floor and
-// all: the next owner's copy waits for the pace after, as the pace's share is spent.
+// all: its body, sent before the pace's start and answered after it, counts in the next
+// pace beside its manifest, which spends that pace's share of two, so the next owner's
+// copy waits for the pace after. Charged to the pace before, the body would leave one.
 func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
-	s, owner, _, _ := shortDay(t, 60)
+	s, owner, _, _ := shortDay(t, 130) // a share of two in each pace left from 02:30
 	s.addApp("zeta")
 	other := s.phone("zeta", ownerID, "Alex", "a2", true)
 	s.live(mailboxPace)
@@ -13451,8 +13453,23 @@ func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
 	if !crossed {
 		t.Fatal("no copy went as the pace ended")
 	}
-	if s.current(owner) && s.current(other) {
-		t.Error("both of the owner's copies went in the pace the first one's writes landed in")
+	first, next := owner, other
+	if !s.current(owner) {
+		first, next = other, owner
+	}
+	if !s.current(first) || s.current(next) {
+		t.Fatalf("the round as the pace ended sent %s's copy %v and %s's %v, want one", owner.app, s.current(owner), other.app, s.current(other))
+	}
+	if got := paceOfBox(s); !got.at.Equal(end) || got.left-got.dayLeft != 2 {
+		t.Errorf("the pace from %s counts %d writes, want the pace from %s counting the body and the manifest", got.at.UTC().Format("15:04"), got.left-got.dayLeft, end.UTC().Format("15:04"))
+	}
+	s.live(mailboxPace - 2*time.Minute)
+	if s.current(next) {
+		t.Errorf("%s's copy went in the pace the %s copy's body and manifest spent", next.app, first.app)
+	}
+	s.live(2 * time.Minute)
+	if !s.current(next) {
+		t.Errorf("%s's copy didn't go in the pace after", next.app)
 	}
 }
 
