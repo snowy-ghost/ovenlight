@@ -805,7 +805,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	for _, i := range idx {
 		devices = append(devices, d.sh.st.Guests[i].DeviceID)
 	}
-	d.sh.st.removeGuests(idx, removedByOwner, time.Now())
+	d.sh.st.removeGuests(idx, removedByOwner, d.sh.now())
 	for _, i := range idx {
 		res.Removed = append(res.Removed, d.sh.st.Guests[i])
 	}

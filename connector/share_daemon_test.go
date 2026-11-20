@@ -186,8 +186,9 @@ func TestRevokeDoesntReportANotFoundDeviceDeleted(t *testing.T) {
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
 	link, _ := parseInviteLink(res.Link)
 	claim(t, d, samDev, link.Key)
+	advance(d, 48*time.Hour)              // the removal is dated by the guest list's clock
 	rr, err := d.revoke("sam", "", false) // nSam isn't in the fake's device list
-	if err != nil || len(rr.Removed) != 1 || len(rr.Deleted) != 0 || len(rr.Errors) != 1 ||
+	if err != nil || len(rr.Removed) != 1 || rr.Removed[0].RemovedAt.Before(time.Now().Add(47*time.Hour)) || len(rr.Deleted) != 0 || len(rr.Errors) != 1 ||
 		!strings.Contains(rr.Errors[0], "device nSam isn't in the tailnet your Tailscale API credential reaches") {
 		t.Fatalf("revoke: %+v %v", rr, err)
 	}
