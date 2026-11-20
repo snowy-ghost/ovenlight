@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -59,6 +60,32 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 		return -1, 0, 0, err
 	}
 	return *reply.Writes, *reply.Day, reply.Computers, nil
+}
+
+// Get reads one manifest or starter back as a phone does, by kind and name, with no proof:
+// the relay answers only `User-Agent: Ovenlight`. It reads at most the relay's cap on such
+// an object, and returns nil with no error when the relay holds none (a 404, as for a
+// starter it holds back).
+func (r *Relay) Get(ctx context.Context, kind, name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout(0)) // a small PUT's
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.Base+"/v1/box/"+kind+"/"+name, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Ovenlight")
+	resp, err := relayClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	case http.StatusNotFound:
+		return nil, nil
+	}
+	return nil, &Error{Status: resp.StatusCode}
 }
 
 // boxHeader carries the proof and the connector's ID for a PUT or an index, whose body

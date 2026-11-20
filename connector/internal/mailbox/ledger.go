@@ -146,10 +146,11 @@ type Slot struct {
 	Revoked bool `json:"revoked,omitempty"`
 	// RevSeq and RevSum are the seq and sum a revocation or empty starter goes under, saved
 	// before its PUT: a resend of the same record goes under the same seq, and a stale
-	// answer is never read as its landing (see the connector's boxRound.put). A landing
-	// clears them, and so does every write that takes the slot's Kind or Sum to another
-	// record (writeAhead, and settle's unnaming), so a record owed after another goes under
-	// a seq of its own, not one that other record passed (the redesign doc's step 4).
+	// answer is never read as its landing by its seq alone (see the connector's
+	// boxRound.put). A landing clears them, and so does every write that takes the slot's
+	// Kind or Sum to another record (writeAhead, and settle's unnaming), so a record owed
+	// after another goes under a seq of its own, not one that other record passed (the
+	// redesign doc's step 4).
 	RevSeq int64  `json:"revSeq,omitempty"`
 	RevSum string `json:"revSum,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds

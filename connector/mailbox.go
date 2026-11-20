@@ -118,6 +118,7 @@ type mailboxState struct {
 	built   map[string]stamp  // when each slot was last built for, by its key
 	waits   map[string]wait   // each job's wait after a failure, by its key, and each revocation's, by slot
 	paced   map[string]pace   // each device's pace (see pace), by app and device, and each starter's, by slot
+	doubted map[string]doubt  // the tries in doubt under each lane slot's seq (see heldOwn)
 	undone  stamp             // the last round that left something undone: the next waits mailboxRetry
 	owing   map[string]string // the revocations that round held, their sums by slot (see due)
 	seq     int64             // the highest seq written ahead or sent (see nextSeq)
@@ -153,6 +154,17 @@ type stamp struct {
 	at  time.Duration // on the boot clock, 0 for none
 	gen uint64
 }
+
+// doubt is the digests of a lane slot's tries under seq that got no answer, or one in
+// doubt, so the relay may have stored any of them.
+type doubt struct {
+	seq  int64
+	sums [][32]byte
+}
+
+// doubtsKept is the most tries in doubt a slot keeps: a relay out of reach for days adds
+// one a round.
+const doubtsKept = 16
 
 // wait is how long something the relay didn't take waits from its stamp: wait, or,
 // lasting, until its app is written or the mailbox poked after it, or mailboxRefresh.
@@ -197,7 +209,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &mailboxState{ledger: l, poke: make(chan struct{}, 1), built: map[string]stamp{}, waits: map[string]wait{}, paced: map[string]pace{},
+	b := &mailboxState{ledger: l, poke: make(chan struct{}, 1), built: map[string]stamp{}, waits: map[string]wait{}, paced: map[string]pace{}, doubted: map[string]doubt{},
 		tooLarge: map[string]bool{}, wrote: map[string]stamp{}, asked: map[string][]time.Duration{}, called: map[string]uint64{}}
 	rec := l.Read()
 	b.seq = rec.Seq
@@ -1942,13 +1954,18 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// before settle leaves a ledger that knows the relay may hold it, so a start sends it
 	// again rather than match the record it last confirmed there. Best effort for a lane
 	// item: one goes even while the save fails, so its seq may be one another record went
-	// under, and a stale answer is never read as its landing (see put). A copy or starter
-	// whose seq is drawn here doesn't, and its job waits as one writeAhead can't save does
-	// (the redesign doc's step 4).
+	// under, and a stale answer is never read as its landing by its seq alone (see put). A
+	// copy or starter whose seq is drawn here doesn't, and its job waits as one writeAhead
+	// can't save does (the redesign doc's step 4).
 	r.marked = map[string][2]mailbox.Slot{}
 	if len(queue) > 0 {
 		var drawn []*boxTarget
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
+			for key, d := range p.box.doubted {
+				if f.Slots[key].RevSeq != d.seq {
+					delete(p.box.doubted, key) // landed, gone past or left
+				}
+			}
 			for _, t := range queue {
 				slot, ok := f.Slots[t.key]
 				if lane := t.revocation() || t.placeholder(); !lane || !ok {
@@ -2097,11 +2114,13 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		went := false // whether a request of it left, which a retry the cap stops doesn't undo
 		if err == nil {
 			err = r.put(ctx, conn, t)
+			if relayCode(err) == push.CodeStale && lane && r.heldOwn(ctx, t, err) {
+				err = nil
+			}
 			if relayCode(err) == push.CodeStale {
 				went = true
-				// Never a landing, even at its own seq (see put): it moves past the one the
-				// relay names, or a day ahead when it names none in reach, a day more each
-				// round refused.
+				// Not its own landing (see put): it moves past the one the relay names, or a
+				// day ahead when it names none in reach, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds this seq or a later one: %v", t.app, err)
 				r.overtake(t, err)
 				seq, sum := t.seq, t.sum()
@@ -2224,15 +2243,15 @@ func (r *boxRound) overtake(t *boxTarget, err error) {
 
 // put sends the manifest or starter under the seq saved for it (see writeAhead and send),
 // and notes what the slot now holds: a revocation owes its phone a wake carrying
-// the record, until it goes (see wake). Only a stored answer is a landing. A stale one says
-// the relay holds some record under that seq or a later one, never which: this one, landed
-// with its answer lost, or another that went under the same seq while the ledger couldn't
-// save it, or after the backup it was put back from. So send moves past the seq named: a
-// revocation or empty starter goes again at once, one more write when the record held was
-// its own, and a copy or starter goes again only once its new seq is saved, or else fails
-// with the stale answer.
+// the record, until it goes (see wake). A stale answer is never a landing by its seq alone.
+// It says the relay holds some record under that seq or a later one, never which: this one,
+// landed with its answer lost, or another that went under the same seq while the ledger
+// couldn't save it, or after the backup it was put back from. Only the bytes tell: a
+// revocation's or empty starter's stale at its own seq is its landing when the object the
+// relay holds is a body this run sent under that seq (see heldOwn). Otherwise send moves
+// past the seq named: a revocation or empty starter goes again at once, and a copy or
+// starter goes again only once its new seq is saved, or else fails with the stale answer.
 func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
-	slot := r.rec.Slots[t.key]
 	seq := t.seq
 	man := t.man
 	man.Seq = seq
@@ -2269,9 +2288,61 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 			}
 		} else if t.job != nil {
 			r.pace(t, false) // no answer, or one in doubt: it may have landed
+		} else {
+			r.doubt(t, seq, object)
 		}
 		return err
 	}
+	r.land(t, seq, object)
+	return nil
+}
+
+// doubt keeps a lane item's try that may have landed under seq, for heldOwn: at most
+// doubtsKept a slot, the latest, since one dropped only reads as another record's.
+func (r *boxRound) doubt(t *boxTarget, seq int64, object []byte) {
+	d := r.d.pilot.box.doubted[t.key]
+	if d.seq != seq {
+		d = doubt{seq: seq}
+	}
+	d.sums = append(d.sums, sha256.Sum256(object))
+	d.sums = d.sums[max(len(d.sums)-doubtsKept, 0):]
+	r.d.pilot.box.doubted[t.key] = d
+}
+
+// heldOwn reads back the object a stale answer naming t's own seq says the relay holds,
+// and books it as t's landing when its bytes are a try of t's in doubt under that seq: the
+// relay stored that try and lost its answer, so it's charged as the write it was. A read
+// that fails, finds nothing or finds other bytes, and one past the round's cap, is no
+// landing. The read takes nothing from the day's writes or the pace.
+func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
+	p := r.d.pilot
+	d := p.box.doubted[t.key]
+	if e := (*push.Error)(nil); !errors.As(err, &e) || e.Seq != t.seq || d.seq != t.seq || len(d.sums) == 0 || r.capped() {
+		return false
+	}
+	kind, name, _ := strings.Cut(t.key, "/")
+	held, err := p.relay.Get(ctx, kind, name)
+	if err != nil || held == nil || !slices.Contains(d.sums, sha256.Sum256(held)) {
+		return false
+	}
+	log.Printf("[%s] Pilot Light: the mailbox holds the %s record at %s that this computer sent, its answer lost", t.app, t.man.Kind, t.key)
+	t.sent = true
+	r.land(t, t.seq, held)
+	now, dated := p.relayReading(p.now())
+	if dated {
+		p.box.mu.Lock()
+		zero := p.box.chargeLocked(now, r.proof)
+		p.box.mu.Unlock()
+		if zero || !r.settles {
+			p.box.saveWrites()
+		}
+	}
+	return true
+}
+
+// land notes that object, under seq, is what t's slot now holds.
+func (r *boxRound) land(t *boxTarget, seq int64, object []byte) {
+	slot := r.rec.Slots[t.key]
 	t.landed = true
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Turn: r.turn, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
@@ -2299,7 +2370,6 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		delete(r.d.pilot.box.paced, t.key)
 		delete(r.d.pilot.box.built, t.key)
 	}
-	return nil
 }
 
 // pace counts a copy that landed, or that the relay refused, against its device's pace
@@ -2448,9 +2518,8 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		zero := false
 		if !charged(err) {
 			p.box.writes.PaceRefused++
-		} else if p.box.knowsLocked(now, r.proof) {
-			zero = p.box.writes.Left == 1
-			p.box.writes.Left = max(p.box.writes.Left-1, 0)
+		} else {
+			zero = p.box.chargeLocked(now, r.proof)
 		}
 		p.box.mu.Unlock()
 		if zero {
@@ -2516,6 +2585,18 @@ func (b *mailboxState) nowLocked(now mailbox.RelayTime) mailbox.RelayTime {
 		return at
 	}
 	return now
+}
+
+// chargeLocked counts one write the relay charged but didn't answer with what's left, when
+// the writes left are its word at now (see knowsLocked), and returns whether that spent the
+// last. b.mu is held.
+func (b *mailboxState) chargeLocked(now mailbox.RelayTime, proof string) (zero bool) {
+	if !b.knowsLocked(now, proof) {
+		return false
+	}
+	zero = b.writes.Left == 1
+	b.writes.Left = max(b.writes.Left-1, 0)
+	return zero
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
