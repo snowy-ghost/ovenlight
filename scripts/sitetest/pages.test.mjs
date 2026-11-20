@@ -299,9 +299,9 @@ describe("/connect", () => {
     await context.close();
   });
 
-  test("Trouble connecting? says Claude Free takes one custom connector", async () => {
+  test("Trouble connecting? says Claude Free allows one custom connector", async () => {
     const { page, context } = await open(IPHONE, "https://ovenlight.app/connect#" + new URLSearchParams({ u: MCP, k: CODE }));
-    assert.match(await page.locator("#trouble").textContent(), /Claude Free takes one custom connector, so remove any other in Claude first\./);
+    assert.match(await page.locator("#trouble").textContent(), /Claude Free allows one custom connector, so remove any other in Claude first\./);
     await context.close();
   });
 
