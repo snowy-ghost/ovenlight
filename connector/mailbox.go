@@ -2099,9 +2099,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale {
 				went = true
-				// Never a landing, even at its own seq (see put): it goes again at once past the
-				// one the relay names, or a day ahead when it names none in reach, a day more
-				// each round refused.
+				// Never a landing, even at its own seq (see put): it moves past the one the
+				// relay names, or a day ahead when it names none in reach, a day more each
+				// round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds this seq or a later one: %v", t.app, err)
 				r.overtake(t, err)
 				seq, sum := t.seq, t.sum()
