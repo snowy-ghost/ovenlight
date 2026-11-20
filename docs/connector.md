@@ -483,9 +483,9 @@ run, and [security.md](security.md#later-changes) has the details.
 Renaming your tailnet changes every app's address. Guests' phones keep the old ones, so
 every shared app stops opening live for them with nothing to say why. A phone that holds
 a copy of one may open that copy instead, read-only and never updated, until it's 30 days
-old, since the app at its new address is never asked for it again. Invites sent before the
-rename name the old addresses too, so send each guest a new one. Your own phone adds each
-app at its new address, and its tiles for the old ones stop opening, so remove those.
+old, since the app at its new address is never asked for it again. Invites sent before
+the rename name the old addresses too, so send each guest a new one. Your own phone adds
+each app at its new address, and its tiles for the old ones stop opening, so remove those.
 
 ### If your tailnet uses Tailnet Lock
 
