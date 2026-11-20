@@ -17448,9 +17448,9 @@ func TestMailboxACrashBeforeARevocationsPUT(t *testing.T) {
 // counted in the pace once, one wake carrying the bytes the relay holds, and nothing more
 // after. The booking charges nothing, so the connector's count of the writes left may read
 // one above the relay's until the next answered write sets it. From a relay that names
-// none, it goes again a day ahead. Answered stale at the very seq a first try took, it goes past it, as
-// it does past any seq named within 30 days of the clock, and never below one already
-// taken; past that, a day ahead.
+// none, it goes again a day ahead. Answered stale at the very seq a first try took, it
+// goes past it, as it does past any seq named within 30 days of the clock, and never
+// below one already taken; past that, a day ahead.
 func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
 	day := (24 * time.Hour).Milliseconds()
 	for _, tc := range []string{"resend, seq named", "resend, none named", "first try at the seq held", "named past 30 days", "named below the next"} {

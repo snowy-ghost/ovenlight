@@ -2311,8 +2311,10 @@ func (r *boxRound) doubt(t *boxTarget, seq int64, object []byte) {
 // relay stored that try and lost its answer. A read that fails, finds nothing or finds
 // other bytes, and one past the round's cap, is no landing. Neither the read nor the
 // booking takes anything from the day's writes or the pace: the relay counted the try as it
-// stored it, and the next answered write's count says so, where a charge here would leave
-// the count one below the relay's, which nothing corrects.
+// stored it, and the next answered write's count says so. A charge here would count the try
+// twice whenever a write was answered since it, and at one write left that reads as the day
+// spent, which holds every copy until the relay's next day unless a revocation or empty
+// starter is answered first.
 func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
 	p := r.d.pilot
 	d := p.box.doubted[t.key]
