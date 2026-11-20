@@ -5192,8 +5192,9 @@ func (m *sim) watch() {
 	}
 	// A first slot moved past the pace's end takes its copy in the next round, the first watch
 	// after one ran, unless it stopped being stale and free to take one, the day ran short, the
-	// round moved it again, the connector started again, which forgets the plan, or the next
-	// pace's share went before its turn (see spentBefore) (invariant 1).
+	// round moved it again, a start that lost, failed or restored an old ledger forgot the plan
+	// (sim.restarts), or the next pace's share went before its turn (see spentBefore)
+	// (invariant 1).
 	if n := m.next; n != nil && m.indexes() > n.round {
 		m.next = nil
 		_, again := m.movedOut[n.key]
