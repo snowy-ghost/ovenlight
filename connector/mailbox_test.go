@@ -928,6 +928,35 @@ func (s *scene) starterCurrent(st *starter) bool {
 // putsTo is how many PUTs of the object the relay was sent.
 func (s *scene) putsTo(object string) int { return len(s.relay.calls("/v1/box/" + object)) }
 
+// bodiesLeft is each body the relay was sent since the relay's from'th request, and each
+// body the ledger's slots name now that hadn't landed by then, by was, the ledger as of
+// then: both sorted, for a scene whose relay refuses no body. A copy puts only the bodies
+// that hadn't landed, once each, past a round's cap too, and one that landed keeps its
+// name, so the two match.
+func (s *scene) bodiesLeft(from int, was mailbox.Record) (went, left []string) {
+	s.relay.mu.Lock()
+	landed := map[string]bool{}
+	for i, c := range s.relay.requests {
+		if name, ok := strings.CutPrefix(c.Path, "/v1/box/"+push.BoxBody+"/"); ok && i < from {
+			landed[name] = true
+		} else if ok {
+			went = append(went, name)
+		}
+	}
+	s.relay.mu.Unlock()
+	now := s.d.pilot.box.ledger.Read()
+	for _, slot := range now.Slots {
+		for _, h := range slot.Bodies {
+			if name := now.Bodies[h].Name; !landed[was.Bodies[h].Name] && !slices.Contains(left, name) {
+				left = append(left, name)
+			}
+		}
+	}
+	slices.Sort(went)
+	slices.Sort(left)
+	return went, left
+}
+
 func (s *scene) refuseFor(f func(path string) *push.Error) {
 	s.relay.mu.Lock()
 	s.relay.refuseFor = f
@@ -1924,9 +1953,13 @@ func TestMailboxScenarios(t *testing.T) {
 			if due := s.nextRound(); due.Before(began.Add(mailboxRetry)) {
 				t.Errorf("the next round is due %v after the round began", due.Sub(began))
 			}
+			from, ledger := s.requests(), s.d.pilot.box.ledger.Read()
 			s.round(mailboxRetry)
 			if !s.current(cut) {
 				t.Error("the copy the round's cap cut off didn't go")
+			}
+			if went, left := s.bodiesLeft(from, ledger); !slices.Equal(went, left) {
+				t.Errorf("the round after the cut put bodies %v, want only those that hadn't landed, %v", went, left)
 			}
 		}},
 		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
@@ -3159,8 +3192,11 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
 				t.Errorf("after the round its first body took past its cap, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
-			s.refuseFor(nil)
+			from, ledger := s.requests(), s.d.pilot.box.ledger.Read()
 			s.live(time.Hour)
+			if went, left := s.bodiesLeft(from, ledger); !slices.Equal(went, left) {
+				t.Errorf("after the round its first body took past its cap, bodies %v went, want only those that hadn't landed, %v", went, left)
+			}
 		}})
 	}
 	for _, cut := range []string{"the round's cap", "a 502"} {
@@ -3225,7 +3261,11 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); !ran || man.Kind != mailbox.KindOff || (cut == "a 502") != failed || (cut == "a 502") == (s.putsTo(slot) == puts) {
 				t.Errorf("after the copy's round (ran %v), cut short, the phone's slot is %s, %s, with %d PUTs to it, failed %v", ran, man.Kind, man.Whoami, s.putsTo(slot)-puts, failed)
 			}
+			from, ledger := s.requests(), s.d.pilot.box.ledger.Read()
 			s.live(time.Hour)
+			if went, left := s.bodiesLeft(from, ledger); !slices.Equal(went, left) {
+				t.Errorf("after the copy's round was cut short, bodies %v went, want only those that hadn't landed, %v", went, left)
+			}
 		}})
 	}
 	cases = append(cases, scenario{"20 a starter built under the node's old name, which changes", func(t *testing.T, s *scene) {
@@ -17987,6 +18027,35 @@ var undoneCauses = []struct {
 			}
 		})
 	}},
+	{"a round the cap stopped at a write", func(o *offsScene) {
+		// The round's first body takes it past its cap on the scene's clock, so store refuses
+		// every write after it but that copy's manifest: the other phone's copy doesn't go.
+		// The cap is a second so the clock moves on only that, and the next tick falls well
+		// inside mailboxRetry, where only due's own rule brings a round.
+		was := roundTimeout
+		roundTimeout = time.Second
+		defer func() { roundTimeout = was }()
+		alex, kim := slotOf(o.t, o.alex.device), slotOf(o.t, o.kim.device)
+		before, bodies := o.putsTo(alex)+o.putsTo(kim), 0
+		o.relay.mu.Lock()
+		o.relay.putHook = func(name, _ string, _ []byte) {
+			if strings.HasPrefix(name, push.BoxBody+"/") {
+				o.relay.mu.Lock()
+				bodies++
+				o.relay.mu.Unlock()
+				o.clock.add(roundTimeout)
+			}
+		}
+		o.relay.mu.Unlock()
+		o.writeRound()
+		o.relay.mu.Lock()
+		o.relay.putHook = nil
+		went := bodies
+		o.relay.mu.Unlock()
+		if manifests := o.putsTo(alex) + o.putsTo(kim) - before; went != 1 || manifests > 1 {
+			o.t.Fatalf("setup: past the round's cap, %d bodies and %d manifests went, want one body and at most its copy's manifest", went, manifests)
+		}
+	}},
 }
 
 // leeLeaves has a guest, Lee, take coach's copy on a phone, then be removed in a round
@@ -18139,6 +18208,36 @@ func TestMailboxAnAgedCopysOffGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) 
 			aged.Store(true)
 			o.sync()
 			o.lands(o.kim, mailbox.KindOff, "Kim's copy aged")
+		})
+	}
+}
+
+// Lee's phone registering while push.json can't be saved is answered 500, but registered
+// in memory all the same, so it takes its copy: the removal or off its slot then owes goes
+// at the next tick, as for any registration.
+func TestMailboxARegistrationAnswered500HasItsSlotsRevocationAtTheNextTick(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		owe  func(o *offsScene, lee string)
+	}{
+		{mailbox.KindRemoved, func(o *offsScene, lee string) { o.remove(lee) }},
+		{mailbox.KindOff, func(o *offsScene, _ string) { o.keepWarm("coach", keepWarmOwner) }},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			o := newOffsScene(t)
+			lee := o.guest("coach", "Lee", leeDev)
+			t.Cleanup(o.unsavable("push.json"))
+			p := &phone{device: newDevice(t, "d4"), app: "coach", name: "Lee"}
+			if rec := o.send("coach", leeDev, http.MethodPost, pushPath, p.body(true)); rec.Code != http.StatusInternalServerError {
+				t.Fatalf("setup: registering with push.json unsavable: %d", rec.Code)
+			}
+			o.send("coach", leeDev, http.MethodGet, "/", "")
+			o.live(mailboxPace)
+			if got, _ := o.slotHolds(p); got != mailbox.KindCopy {
+				t.Fatalf("setup: the phone answered 500 has no copy: its slot holds %q", got)
+			}
+			c.owe(o, lee)
+			o.lands(p, c.kind, "its slot came to owe "+c.kind)
 		})
 	}
 }

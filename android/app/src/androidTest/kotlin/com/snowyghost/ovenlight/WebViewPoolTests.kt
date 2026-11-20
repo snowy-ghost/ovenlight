@@ -2896,9 +2896,10 @@ class WebViewPoolTests {
      * The live page's own `beforeunload` listener, which runs as the empty page that takes its
      * place starts to load, sets [action] off in a task of its own, since Chromium takes no
      * navigation from the listener itself, and with [repeating] again in each task after, until
-     * the page goes. Each run is in the live page, never under the copy's label, doesn't throw,
-     * and leaves the page at [moved]. Then the copy's page comes, or the live page stays, with
-     * no copy.
+     * the page goes. How many of those tasks run is WebView's to say: the empty page commits a
+     * few milliseconds after the listener, and Android 10's at times takes it after the first. Each
+     * run is in the live page, never under the copy's label, doesn't throw, and leaves the page
+     * at [moved]. Then the copy's page comes, or the live page stays, with no copy.
      */
     private fun copysPageComes(body: String, action: String, moved: String, repeating: Boolean = false) {
         val act = "(() => { try { $action; return String(window.kept) + ' at ' + location.href.split('/').pop() } catch (e) { return 'threw ' + e } })()"
@@ -2908,7 +2909,7 @@ class WebViewPoolTests {
         val probe = Probe { page.copyMade.value != null }
         onMain { page.view.addJavascriptInterface(probe, "probe") }
         notes.computerGoes()
-        waitFor("the live page's move as it gives way", 20_000) { probe.runs.size >= if (repeating) 2 else 1 }
+        waitFor("the live page's move as it gives way", 20_000) { probe.runs.isNotEmpty() }
         waitFor("the copy's opening") { onMain { !page.checksStillLive } }
         assertEquals(setOf("yes at $moved"), probe.runs.toSet())
         copysPageOrLivePage(page)
