@@ -75,7 +75,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), grng: rand.New(rand.NewPCG(uint64(seed), 11)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -98,7 +98,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	m.relay.mu.Lock()
 	m.relay.putHook, m.relay.date, m.relay.boot, m.relay.writes = m.put, m.relayNow, m.clock.sinceBoot, 30+m.rng.IntN(300)
 	m.relay.indexHook = m.noteMarks
-	m.relay.refuseFor = m.gate("")
+	m.relay.refuseFor, m.relay.refuseRead = m.gate(""), m.readBack
 	m.relay.mu.Unlock()
 	m.proof = m.proofNow()
 	a := m.apps["coach"]
@@ -254,6 +254,7 @@ type sim struct {
 	krng    *rand.Rand           // and the computer's clock set hours off (see clockOff)
 	lrng    *rand.Rand           // and an owner's phone lost while push.json can't be saved (see lostUnsaved)
 	frng    *rand.Rand           // and a guest's slot whose every write is cut (see failingGuest)
+	grng    *rand.Rand           // and the answers to the connector's reads of the box (see readBack), under relay.mu
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -365,6 +366,8 @@ type sim struct {
 	bodies        int             // the bodies put since the last manifest or starter
 	copyID        int             // the copy those bodies are of, counting each manifest or starter put
 	retry         string          // the slot whose manifest the relay just refused stale, which goes again a day ahead
+	readsLost     bool            // whether the reads' answers are lost too in this lose mode, under relay.mu
+	reads         []simRead       // the box reads in order, under relay.mu
 	probeIDs      map[int]bool    // the copies that went as probes
 	most          int             // the most writes a copy took
 	reading       simReading      // the day's writes left, as the connector last heard
@@ -783,6 +786,42 @@ func (m *sim) leftInDoubt(p *simPhone, object []byte) bool {
 	}
 	return p != nil && p.person != "" && object != nil && m.preLost[sha256.Sum256(object)] &&
 		!m.until.IsZero() && !m.clock.now().Before(m.until) && m.d.sh.doubted("coach", p.dev.DeviceID)
+}
+
+// simRead is a read of a box object, the place among the relay's requests it came at, and
+// its answer: "answered" with its bytes' sum, "failed" (a 500), "missing" (a 404) or "cut"
+// (its answer lost).
+type simRead struct {
+	name, fault string
+	pos         int
+	sum         [32]byte
+}
+
+// readBack answers a read of a box object as the relay may, under relay.mu, and notes it
+// in reads: in lose mode each is answered, or each one's answer is lost as the writes' are,
+// as the mode drew, and otherwise half are answered and a sixth each fail, find nothing or
+// lose their answer. One answered finds what the box holds, or nothing.
+func (m *sim) readBack(name string) *push.Error {
+	fault := map[bool]string{false: "answered", true: "cut"}[m.readsLost]
+	if !m.relay.lose {
+		fault = []string{"answered", "answered", "answered", "failed", "missing", "cut"}[m.grng.IntN(6)]
+	}
+	r := simRead{name: name, fault: fault, pos: len(m.relay.requests)}
+	if object, ok := m.relay.box[name]; fault == "answered" && (!ok || m.relay.held[name]) {
+		r.fault = "missing"
+	} else if fault == "answered" {
+		r.sum = sha256.Sum256(object)
+	}
+	m.reads = append(m.reads, r)
+	switch fault {
+	case "failed":
+		return &push.Error{Status: http.StatusInternalServerError, Message: "failed"}
+	case "missing":
+		return &push.Error{Status: http.StatusNotFound, Code: "not_found"}
+	case "cut":
+		return errCut
+	}
+	return nil
 }
 
 // simAgain is a phone that registers again at its next start, the step it comes at.
@@ -2594,7 +2633,7 @@ func (m *sim) setRelay(mode string) {
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
 	case "lose":
-		m.relay.lose = true
+		m.relay.lose, m.readsLost = true, m.grng.IntN(2) == 0
 	case "full":
 		m.relay.room = 1
 	case "spent":
@@ -10390,6 +10429,9 @@ func TestMailboxSimulatorARemovalWhoseAnswersAreLostGoesAgainEachTry(t *testing.
 		return slices.DeleteFunc(removals(), func(w simPut) bool { return w.again })
 	}
 	m.setRelay("lose")
+	m.relay.mu.Lock()
+	m.readsLost = true // its reads' answers are lost too, so no read finds the try
+	m.relay.mu.Unlock()
 	m.drop(g)
 	for end := m.clock.now().Add(time.Hour); len(tries()) < len(waits)+1 && m.clock.now().Before(end); {
 		m.live(time.Minute)
