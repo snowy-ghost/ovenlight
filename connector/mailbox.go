@@ -66,9 +66,9 @@ const (
 	wakeTimeout = 30 * time.Second
 )
 
-// A round starts no box request once roundTimeout has passed on the boot clock since it
-// began (see capped), but the manifest or starter of the one copy whose write already
-// left, and one that started finishes under its own timeout. It
+// Once roundTimeout has passed on the boot clock since a round began, the round starts no
+// box request but the manifest or starter of the copy whose write already left (see capped
+// and store), and a request that started finishes under its own timeout. It
 // builds copies for planTimeout, half of it, and the index and uploads have the rest. It
 // waits buildWait at most for one build, though copies.Store gives up on a build after
 // half that.
@@ -2396,14 +2396,12 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 // own answer dates its pace. Past the round's cap (see capped) a write returns errRoundCap
 // without a request, but for the manifest or starter of a copy whose own write already left
 // this round, and its resend after a stale answer: every body that copy needed is on the
-// relay by then, and its turn and its class's floor are spent. So every body, every
-// revocation and empty starter, and every copy whose first write would come past the cap
-// stops there. A write the cap stops, one a shutdown stopped before its request, and one
-// that Pilot Light's hold keeps back (see pilot.hold) never left and take none. A hold that
-// begins between that check and the request costs the write its class's floor and its
-// device's turn, once. ctx is the round's live one, which only a shutdown cancels, or an
-// invite's reserve, whose deadline is reserveTimeout: a write a round started finishes
-// under its own timeout.
+// relay, its turn is spent, and its writes were counted before its first body went. A write
+// the cap stops, one a shutdown stopped before its request, and one that Pilot Light's hold
+// keeps back (see pilot.hold) never left and take none. A hold that begins between that
+// check and the request costs the write its class's floor and its device's turn, once. ctx
+// is the round's live one, which only a shutdown cancels, or an invite's reserve, whose
+// deadline is reserveTimeout: a write a round started finishes under its own timeout.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires mailbox.RelayTime, class copyClass, t *boxTarget) error {
 	if r.capped() && (kind == push.BoxBody || t == nil || !t.tried) {
 		return errRoundCap
@@ -3377,9 +3375,8 @@ func charged(err error) bool {
 var errRoundCap = errors.New("the round passed its cap")
 
 // capped is whether roundTimeout has passed on the boot clock since the round began: from
-// then it starts no box request but the manifest or starter of a copy whose own write
-// already left (see store), and one that started finishes. A write outside a round (see
-// settles) has no cap.
+// then it starts only what store lets past the cap, and a request that started finishes. A
+// write outside a round (see settles) has no cap.
 func (r *boxRound) capped() bool {
 	return r.settles && r.d.pilot.wake.bootNow()-r.boot >= roundTimeout
 }

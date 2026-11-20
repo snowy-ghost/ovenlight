@@ -3078,7 +3078,8 @@ func TestMailboxScenarios(t *testing.T) {
 		// refuses (Annie's copy is on the relay already, but the box is full) gets the off
 		// record before any upload, in the move's round, which builds nothing. The first round
 		// that uploads a body runs out of time with it, on a slow uplink: the body takes the
-		// round past its cap, and nothing goes after it.
+		// round past its cap, its copy still sends its manifest, and nothing of the phone's
+		// copy goes.
 		cases = append(cases, scenario{fmt.Sprintf("20 a phone moved as the round runs out of time, its copy uploading %v", uploads), func(t *testing.T, s *scene) {
 			s.addApp("zulu")
 			s.keepWarm("coach", keepWarmEveryone)
@@ -7704,9 +7705,9 @@ func TestMailboxACopyTheCapFallsAfterLandsInItsRound(t *testing.T) {
 	}
 }
 
-// Past the round's cap only the copy whose own write left sends its manifest: one queued
-// after it that needs no body, the owner's other phone's, whose copy's bodies the first
-// phone's sent, sends nothing and takes no turn (see store).
+// Past the round's cap only the copy whose own write left sends its manifest. The owner's
+// other phone, whose copy shares its one body with the first phone's and so needs only its
+// manifest, sends nothing past the cap and takes no turn (see store).
 func TestMailboxPastTheCapAManifestOnlyCopyWaits(t *testing.T) {
 	s, owner, _, _ := shortDay(t, 10_000)
 	tabletID := Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nTablet"}
@@ -7748,9 +7749,68 @@ func TestMailboxPastTheCapAManifestOnlyCopyWaits(t *testing.T) {
 	}
 }
 
+// The manifest of a copy whose last body takes its round past the cap, answered stale, goes
+// again at once as the same copy in flight (see send): past the cap two manifest PUTs leave,
+// the second lands, and nothing goes after them.
+func TestMailboxPastTheCapAStaleManifestGoesAgainOnce(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 10_000, "Sam")
+	ownerSlot := slotOf(t, owner.device)
+	_, bodies := capBodies(t, s, nil, func(_ string, _ int) bool { return true }) // the owner's body goes first
+	s.relay.mu.Lock()
+	s.relay.seqs[ownerSlot] = s.clock.now().Add(time.Hour).UnixMilli() // past the connector's, so its first try is stale
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if went, puts := bodies(), s.manifestPuts(from); len(went) != 1 || !slices.Equal(puts, []string{ownerSlot, ownerSlot}) || !s.current(owner) {
+		t.Errorf("past the cap, body PUTs %v and manifest PUTs %v, the owner's copy current %v: want one body, then the owner's manifest twice, landed", went, puts, s.current(owner))
+	}
+}
+
+// A copy whose bodies all landed and whose manifest the relay refused goes again as its
+// manifest alone: the bodies stay its slot's as Unsent (see unwrite), so none goes twice.
+func TestMailboxARefusedManifestGoesAgainAlone(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	refused := false
+	s.refusePut(func(name string, _ []byte) *push.Error { // under the relay's mu
+		if name != slot || refused {
+			return nil
+		}
+		refused = true
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	})
+	bodyPuts := func(from int) (names []string) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		for _, c := range s.relay.requests[from:] {
+			if name, ok := strings.CutPrefix(c.Path, "/v1/box/"); ok && strings.HasPrefix(name, push.BoxBody+"/") {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	from, manifests := s.requests(), s.putsTo(slot)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	went := bodyPuts(from)
+	s.relay.mu.Lock()
+	once := refused
+	s.relay.mu.Unlock()
+	if !once || len(went) == 0 || s.current(owner) {
+		t.Fatalf("setup: the manifest refused %v, body PUTs %v, the copy current %v", once, went, s.current(owner))
+	}
+	s.live(mailboxPace)
+	if got := bodyPuts(from); !s.current(owner) || s.putsTo(slot)-manifests != 2 || !slices.Equal(got, went) {
+		t.Errorf("after the refusal, the copy current %v with %d manifest PUTs and body PUTs %v: want it landed on a second manifest, its bodies %v sent once", s.current(owner), s.putsTo(slot)-manifests, got, went)
+	}
+}
+
 // The cap falling between a copy's last body and its manifest starves no one: with the
 // app written every pace and the round passing its cap at the last-ranked guest's one body
-// each round, every guest's copy lands within two paces, and no body goes twice.
+// each round, every guest's copy lands every pace.
 func TestMailboxTheCapAfterALastBodyStarvesNoGuest(t *testing.T) {
 	s, owner, guests, _ := shortDay(t, 10_000, "Sam", "Kim", "Lee")
 	slots := []string{slotOf(t, owner.device)}
@@ -7758,14 +7818,13 @@ func TestMailboxTheCapAfterALastBodyStarvesNoGuest(t *testing.T) {
 		slots = append(slots, slotOf(t, g.device))
 	}
 	cuts := 0
-	reset, bodies := capBodies(t, s, slots, func(_ string, manifests int) bool {
+	reset, _ := capBodies(t, s, slots, func(_ string, manifests int) bool {
 		if manifests == len(slots)-1 { // the last copy's body, as every other copy landed
 			cuts++
 			return true
 		}
 		return false
 	})
-	last := make([]int, len(guests)) // the pace each guest's copy last landed in
 	for i := 1; i <= 8; i++ {
 		reset()
 		s.write("coach")
@@ -7776,21 +7835,11 @@ func TestMailboxTheCapAfterALastBodyStarvesNoGuest(t *testing.T) {
 		if cut != i {
 			t.Fatalf("setup: in %d paces the round passed its cap %d times, want once a pace", i, cut)
 		}
-		for k, g := range guests {
-			if s.current(g) {
-				last[k] = i
-			}
-			if i-last[k] >= 2 {
-				t.Fatalf("pace %d: %s's copy last landed in pace %d", i, g.name, last[k])
+		for _, g := range guests {
+			if !s.current(g) {
+				t.Fatalf("pace %d: %s's copy didn't land", i, g.name)
 			}
 		}
-	}
-	seen := map[string]bool{}
-	for _, name := range bodies() {
-		if seen[name] {
-			t.Errorf("body %s went twice: body PUTs %v", name, bodies())
-		}
-		seen[name] = true
 	}
 }
 
