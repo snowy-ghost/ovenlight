@@ -91,9 +91,8 @@ private fun answer(status: Int, json: String, code: String? = null) =
 private fun bodyOf(request: Request) = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
 
 /**
- * An admitted guest's answer to each look, null for any other request. A guest node whose looks
- * go unanswered restarts after a few (GuestSilence), which a test waiting on another thread,
- * as the push keys are read on one, lets virtual time reach.
+ * An admitted guest's answer to each look, null for any other request. A guest node whose look
+ * goes unanswered isn't Ready, so it sends no removal, and restarts after a few (GuestSilence).
  */
 private fun admitted(request: Request) = if (request.url.encodedPath == "/__ovenlight/whoami") answer(200, "{}") else null
 
@@ -156,8 +155,9 @@ class GuestManagerTests {
 
     /**
      * A setup with Pilot Light's registrations, wired to the guests as the app model wires them.
-     * [forgotten] runs once each removed app's registration is forgotten, which reads the keys
-     * on a thread of their own.
+     * [forgotten] runs once each removed app's registration is forgotten. The keys are read on
+     * the test's scheduler, as the nodes' work is: a wait on a thread of their own would let
+     * virtual time run on through the nodes' looks, or not, as the threads happened to go.
      */
     private fun TestScope.withPush(keys: PushKeys, now: () -> Instant = Instant::now, forgotten: suspend (WebApp) -> Unit = {}): Pair<Setup, PushRegistration> {
         lateinit var push: PushRegistration
@@ -169,7 +169,7 @@ class GuestManagerTests {
             },
             owesRemoval = { push.owes(it) }, deviceRemoved = { push.deviceRemoved(it) },
         )
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps }, now = now)
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps }, now = now, io = StandardTestDispatcher(testScheduler))
         push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
         backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
         return s to push
@@ -896,7 +896,7 @@ class GuestManagerTests {
                     removals += bodyOf(request)
                     if (asleep) null else answer(200, "{}")
                 }
-                else -> null
+                else -> admitted(request)
             }
         }
         s.guests.accept(echoInvite)
@@ -946,7 +946,7 @@ class GuestManagerTests {
         lateinit var push: PushRegistration
         lateinit var s: Setup
         s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps }, io = StandardTestDispatcher(testScheduler))
         s.clients.anyStatus = guestRunning
         // The computer takes claims but is asleep to the removal.
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
