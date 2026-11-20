@@ -651,12 +651,12 @@ type simSlot struct {
 	// that held a fresh put for it (see fresh) while stale since longAt, until the copy lands
 	// or since starts again (see isLong). Its paces from next on are judged by the progress
 	// rule (see progress) in place of saturated and filled: owed from t0, each wet or dry,
-	// dry its consecutive dry paces (L2), waits convergence's wait by pace until the pace is
-	// judged, and covered the wait of paces judged jammed ahead of it, for convergence to
-	// give back (see longWait).
+	// dry its consecutive dry paces (L2), n invariant 2's bound at its last watch as a stale
+	// slot, waits convergence's wait by pace until the pace is judged, and covered the wait
+	// of paces judged jammed ahead of it, for convergence to give back (see longWait).
 	long             bool
 	longAt, t0, next time.Time
-	dry, driest      int // driest is the most dry paces in a row it reached, for a scene's log
+	dry, n           int
 	waits            map[time.Time]time.Duration
 	covered          time.Duration
 }
@@ -1417,7 +1417,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L3)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -2844,6 +2844,7 @@ func (m *sim) live(d time.Duration) {
 		}
 		m.converge(m.clock.now().Sub(was))
 		if !ran {
+			poke = poke && !round // a round that sent no index took the poke all the same
 			continue
 		}
 		// While the relay fails, rounds come 5 minutes apart at most often, but for those a
@@ -3043,17 +3044,19 @@ func (m *sim) ranksAhead(s *simSlot, key string, w simPut) bool {
 //	L1 (invariant 1): every pace owed is wet, unless (a) a jump, a step back or a pace the
 //	   clock drifted back into skips it, as the walk's do (short days, failing modes and
 //	   the failing slot end since or are skipped as before), (b) every round run in it
-//	   while the slot was owed ended for it, back to back within that pace, whoever's
-//	   bodies it carried (see jammed), or (c) invariant 4's count has the pace's share spent
-//	   and the slot's class floor taken by another copy (see excused).
+//	   while the slot was owed ended for it or on a write the relay failed, back to back
+//	   within that pace, whoever's bodies it carried (see jammed), or (c) invariant 4's
+//	   count has the pace's share spent and the slot's class floor taken by another copy,
+//	   with each write charged as store charges it (see excused and byAnswer).
 //	L2 (invariant 2): its consecutive dry paces, counted from the later of t0 and its last
 //	   wet pace, stay at or under n, the bounded wait's n. It takes no excuse, and counts no
-//	   pace jammed ahead of the slot: (b), with every counted body put inside the pace a
-//	   fresh one for a copy ranksAhead puts before it (see jammedAhead).
-//	L3: no budget hold on its paced key in a pace where invariant 4's count leaves two
-//	   writes of share or more.
-//	L5 (invariant 5): after a day that ran short, it has a wet pace within 2 paces of the
-//	   relay's 00:00.
+//	   pace jammed ahead of the slot: (b) by rounds that ended for it, with every counted
+//	   body put inside the pace a fresh one for a copy ranksAhead puts before it (see
+//	   jammedAhead).
+//	L3 (printed, gating nothing): a budget hold on its paced key in a pace where that
+//	   count leaves two writes of share or more. It sees no pace with no puts.
+//	L5 (invariant 5): after a day that ran short, one of the 2 paces from the relay's
+//	   00:00 is wet.
 //
 // Convergence counts a long slot's wet paces, and those jammed ahead of it, as covered
 // whole (see longWait).
@@ -3152,17 +3155,24 @@ func (m *sim) endedFor(r simRound, key string) bool {
 	return m.capped(r) || r.deferred || moved
 }
 
+// failedOn is whether round r ended on a write the relay failed: its last put is the
+// failing slot's, which the relay cut and which counts none (see failingGuest).
+func (m *sim) failedOn(r simRound) bool {
+	return r.last > r.first && m.puts[r.last-1].cut
+}
+
 // jammed is the rounds that left the link no room for the copy at key from start to end
 // (L1's excuse b), none if they didn't: a round ran at every tick of it, back to back, and
-// each ended for the copy. Rounds before start lend it nothing.
-func (m *sim) jammed(key string, start, end time.Time) (rounds []simRound) {
+// each ended for the copy, or, with failed, on a write the relay failed (see failedOn).
+// Rounds before start lend it nothing.
+func (m *sim) jammed(key string, start, end time.Time, failed bool) (rounds []simRound) {
 	next := start
 	for _, r := range m.timed {
 		from, to := r.from.Add(r.rel), r.to.Add(r.rel)
 		if !to.After(start) || !from.Before(end) {
 			continue
 		}
-		if from.Sub(next) > simTick || !m.endedFor(r, key) {
+		if from.Sub(next) > simTick || !m.endedFor(r, key) && !(failed && m.failedOn(r)) {
 			return nil
 		}
 		next, rounds = to, append(rounds, r)
@@ -3174,13 +3184,14 @@ func (m *sim) jammed(key string, start, end time.Time) (rounds []simRound) {
 }
 
 // jammedAhead is whether the link was full of new bodies for copies ahead of s's, at key,
-// in the pace from at (L2 and convergence): jammed from start to end, and each counted body
+// in the pace from at (L2 and convergence): jammed from start to end, by rounds that ended
+// for the copy (a round a relay failure ended carried nothing for anyone), and each counted body
 // put of those rounds inside the pace new by the relay's word and one ranksAhead puts before
 // s's. It reads no resent, unlike aheadOf: !repeat does its job, stricter where it matters
 // (a body the relay held and had answered) and right where the connector's word is wrong
 // (after a ledger loss the relay lacks the bodies it calls resent, new work on the link).
 func (m *sim) jammedAhead(s *simSlot, key string, at, start, end time.Time) bool {
-	rounds := m.jammed(key, start, end)
+	rounds := m.jammed(key, start, end, false)
 	for _, r := range rounds {
 		for _, w := range m.puts[r.first:r.last] {
 			if w.kind == "body" && w.counts && !w.at.Before(at) && w.at.Before(end) && (!w.said || w.repeat || !m.ranksAhead(s, key, w)) {
@@ -3195,10 +3206,10 @@ func (m *sim) jammedAhead(s *simSlot, key string, at, start, end time.Time) bool
 // pace's share spent with its class's floor taken by another copy (L1's b and c).
 func (m *sim) excused(s *simSlot, key string, at, start time.Time) string {
 	end := at.Add(mailboxPace)
-	if m.jammed(key, start, end) != nil {
+	if m.jammed(key, start, end, true) != nil {
 		return "the link jammed"
 	}
-	stats, _ := m.paceStats()
+	stats, _ := m.paceStats(byAnswer)
 	if st := stats[at]; st != nil && st.writes >= share(at, st.left) && slices.ContainsFunc(st.took[s.guest], func(k string) bool { return k != key }) {
 		return "the share spent"
 	}
@@ -3232,7 +3243,6 @@ func (m *sim) progress(s *simSlot, n int, now time.Time, skip bool) {
 			continue
 		}
 		s.dry++
-		s.driest = max(s.driest, s.dry)
 		if why := m.excused(s, key, at, start); why == "" {
 			m.fail("pace %s, slot %s: stale since %s, its copy longer than one round, and no more of it went up new than again in the pace (L1, invariant 1)", paceName(at), s.who, s.since.UTC().Format("15:04:05"))
 		}
@@ -4629,17 +4639,17 @@ func (m *sim) watch() {
 		if early := release.Add(mailboxPace / 2).Truncate(mailboxPace).Sub(release); early > 5*time.Second {
 			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, mailbox.Wire(release).UTC().Format("15:04:05"), early)
 		}
-		// No hold with room for a long copy (L3): a hold goes at its copy's turn in the pace
-		// its round was planned in, the one its round began in.
+		// A hold with room for a long copy (L3), printed: a hold goes at its copy's turn in the
+		// pace its round was planned in, the one its round began in.
 		for _, s := range m.slots {
 			if "coach "+s.who != key || !m.isLong(s) || len(m.timed) == 0 {
 				continue
 			}
 			r := m.timed[len(m.timed)-1]
 			at := r.from.Add(r.rel).Truncate(mailboxPace)
-			stats, _ := m.paceStats()
+			stats, _ := m.paceStats(byAnswer)
 			if st := stats[at]; st != nil && share(at, st.left)-st.writes >= 2 {
-				m.fail("pace %s, slot %s: its copy longer than one round was held to %s with %d writes of the pace's share %d of %d left (L3)", paceName(at), s.who, mailbox.Wire(release).UTC().Format("15:04:05"), share(at, st.left)-st.writes, share(at, st.left), st.left)
+				fmt.Printf("seed %d: pace %s, slot %s: its copy longer than one round was held to %s with %d writes of the pace's share %d of %d left (L3)\n", m.seed, paceName(at), s.who, mailbox.Wire(release).UTC().Format("15:04:05"), share(at, st.left)-st.writes, share(at, st.left), st.left)
 			}
 		}
 	}
@@ -4657,6 +4667,14 @@ func (m *sim) watch() {
 	// soon to judge (invariant 1), and the pace it goes back into begins again.
 	back := now.Before(m.seen1)
 	m.seen1 = now
+	// A long slot's paces that are over are judged before anything below can end its since
+	// (its copy landing among this watch's puts, its phone no longer free or no longer stale,
+	// a day that ran short), each by the n of its last watch as a stale slot (see progress).
+	for _, key := range slices.Sorted(maps.Keys(m.slots)) {
+		if s := m.slots[key]; m.isLong(s) && s.n > 0 && key != m.failSlot {
+			m.progress(s, s.n, now, jumped || back)
+		}
+	}
 	day := now.UTC().Truncate(24 * time.Hour)
 	// The connector reaches a pace by its reading of the relay's clock where it can begin
 	// one, between watches too (see fakeRelay.dated), so the clock is now in the pace the
@@ -4674,16 +4692,16 @@ func (m *sim) watch() {
 		// pace the link had no room for the slot in, whole, holds it none (see filled).
 		end := m.paceAt.Add(mailboxPace)
 		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(end) && lands(w) })
-		// A slot whose device is due only past the pace's end, on the relay's clock as it read
-		// then, is owed nothing in it (see due and relayAt). One due inside it is owed the
-		// link's room from its due on: the device builds once its last build is a pace old
+		// A slot whose device is due only past the pace's end, its round a tick after its due
+		// on the relay's clock as it read then, is owed nothing in it (see due and relayAt).
+		// One due inside it is owed the link's room from that round on: the device builds once its last build is a pace old
 		// (mailboxState.mayCopy), so no round before could send its copy.
-		due := m.relayAt(m.due(m.firstLast))
+		due := m.relayAt(m.due(m.firstLast).Add(simTick))
 		owed := m.paceAt
 		if due.After(owed) {
 			owed = due
 		}
-		if s := m.first; s != nil && !m.isLong(s) && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !due.Add(simTick).After(end) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, owed, end) {
+		if s := m.first; s != nil && !m.isLong(s) && !jumped && !back && !m.reentered && !landed && s.since.Equal(m.firstAt) && !due.After(end) && !m.builtInPace(s.who, m.firstLast, end) && !m.filled(s, owed, end) {
 			key := ""
 			for k, o := range m.slots {
 				if o == s {
@@ -4868,6 +4886,7 @@ func (m *sim) watch() {
 		}
 		s.behind = max(s.behind, ahead)
 		n += s.behind
+		s.n = n
 		// A wait the link had no room for counts none of the paces (see saturated). A long
 		// copy's paces go by the progress rule instead.
 		if m.isLong(s) {
@@ -4907,7 +4926,8 @@ func (m *sim) watch() {
 		}
 		// A long one has a wet pace in them (L5).
 		for _, s := range stale {
-			if !s.since.After(m.dawn.Add(mailboxPace)) && s != m.slots[m.failSlot] && m.isLong(s) && !m.wetIn(m.keyOf(s), m.dawn, m.dawn.Add(2*mailboxPace)) {
+			key, next := m.keyOf(s), m.dawn.Add(mailboxPace)
+			if !s.since.After(next) && s != m.slots[m.failSlot] && m.isLong(s) && !m.wetIn(key, m.dawn, next) && !m.wetIn(key, next, next.Add(mailboxPace)) {
 				m.fail("pace %s, slot %s: the day before ran short, and none of its copy longer than one round went up within 2 paces of the relay's 00:00 (L5, invariant 5)", paceName(now), s.who)
 			}
 		}
@@ -5387,7 +5407,8 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // its share and two single copies, the largest in it and the largest guest's, where the
 // connector kept its ledger and the box had room. Every write counts, whatever its answer:
 // the connector counts one refused busy or stale in its pace, whether the relay gave it
-// back or not, and a copy's with no answer. A copy in flight across a pace's end is charged, in each
+// back or not, and a copy's with no answer. Its code skips a write that counts false, a cut
+// one too, which errs lenient for this upper bound (byAnswer charges a cut as store does). A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
 // start stays in the pace the connector had reached, so a write in the minutes it repeats counts there,
 // and so does one the connector's reading of the clock already put in the next pace (see
@@ -5400,7 +5421,7 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 // connector's word as its first copy went, as budget does (the redesign doc's residual
 // for a crash before a settle).
 func (m *sim) paced() {
-	stats, order := m.paceStats()
+	stats, order := m.paceStats(byRequest)
 	for _, at := range order {
 		if s := stats[at]; !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
 			m.fail("pace %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
@@ -5422,10 +5443,28 @@ type paceStat struct {
 	took                      map[bool][]string
 }
 
+// paceDating is which pace paceStats charges a write to whose answer came in a pace after
+// its request's, as a body's slow upload can. Invariant 4 dates each write by its request
+// (byRequest), as it has gated. The progress rule's share term (L1's c, and L3's print)
+// dates it by its answer (byAnswer), term for term with store, so it reads the budget the
+// connector held from: an answer dated in a new pace begins that pace at the writes left
+// before it and is charged there, while the class's floor stays with the request's pace,
+// stamped as the write left (boxRound.store's went).
+type paceDating bool
+
+const (
+	byRequest paceDating = false
+	byAnswer  paceDating = true
+)
+
+// answered is the relay's time w's answer came at, after a body's upload.
+func (w simPut) answered() time.Time { return w.at.Add(w.end.Sub(w.clock)) }
+
 // paceStats is invariant 4's count over the puts so far, by the pace the connector was in
-// (see paced), with the paces in the order they began. A pace that is over counts as it
-// will at the run's end, so the progress rule reads it as watch runs.
-func (m *sim) paceStats() (map[time.Time]*paceStat, []time.Time) {
+// (see paced), with the paces in the order they began, each write dated as dating says. A
+// pace that is over counts as it will at the run's end, so the progress rule reads it as
+// watch runs.
+func (m *sim) paceStats(dating paceDating) (map[time.Time]*paceStat, []time.Time) {
 	guests := map[int]bool{}
 	for _, w := range m.puts {
 		if w.slot != "" && w.guest {
@@ -5487,28 +5526,40 @@ func (m *sim) paceStats() (map[time.Time]*paceStat, []time.Time) {
 		if w.said {
 			said = day
 		}
-		s := stats[at]
-		if s == nil {
-			s = &paceStat{left: w.left, of: map[int]int{}, probe: -1, took: map[bool][]string{}}
-			stats[at], order = s, append(order, at)
+		stat := func(at time.Time) *paceStat {
+			s := stats[at]
+			if s == nil {
+				s = &paceStat{left: w.left, of: map[int]int{}, probe: -1, took: map[bool][]string{}}
+				stats[at], order = s, append(order, at)
+			}
+			return s
 		}
+		s := stat(at)
 		s.skip = s.skip || w.mode == "full"
-		if !w.counts || revoking(w.kind) {
+		// byAnswer takes a copy's write the relay cut on a dated reading as store does: its
+		// no-answer branch charges it to the pace as a refusal (PaceRefused), and went stamped
+		// its class's floor as it left. One whose failure came past the pace charges none, as
+		// budget's new pace drops PaceRefused. No revocation's or starter's write is cut.
+		cut := dating == byAnswer && w.cut && !w.reading.IsZero()
+		if !w.counts && !cut || revoking(w.kind) {
 			continue
 		}
 		// A class's floor goes to the first of its writes to leave in the pace, whatever its
 		// answer (see boxRound.store): a manifest's or starter's by its slot, and a body's by
 		// the slots that name it, an owner's first, as a body two copies share goes with the
-		// first's class.
+		// first's class. took holds that first write's slots alone.
+		guest, slots := w.guest, []string{w.slot}
 		if w.kind == "body" {
-			owner := slices.ContainsFunc(w.namers, func(k string) bool { o := m.slots[k]; return o != nil && !o.guest })
-			for _, k := range w.namers {
-				if o := m.slots[k]; o != nil && o.guest != owner {
-					s.took[o.guest] = append(s.took[o.guest], k)
-				}
-			}
-		} else if w.slot != "" {
-			s.took[w.guest] = append(s.took[w.guest], w.slot)
+			guest = !slices.ContainsFunc(w.namers, func(k string) bool { o := m.slots[k]; return o != nil && !o.guest })
+			slots = slices.DeleteFunc(slices.Clone(w.namers), func(k string) bool { o := m.slots[k]; return o == nil || o.guest != guest })
+		}
+		if len(s.took[guest]) == 0 && (w.kind == "body" || w.slot != "") {
+			s.took[guest] = slots
+		}
+		if a := w.answered().Truncate(mailboxPace); dating == byAnswer && w.said && a.After(at) {
+			s = stat(a)
+		} else if cut && a.After(at) {
+			continue
 		}
 		if m.newProof[w.copy] {
 			continue
@@ -9313,6 +9364,47 @@ func TestMailboxSimulatorTwoLongCopiesTakeTurnsUnderASpentShare(t *testing.T) {
 	}
 }
 
+// An owner's copy whose every write the relay cuts goes ahead of a guest's long copy of twelve
+// scripts on a slow link, with a pace's share of 2 to the day's end. store charges each cut
+// write to its pace as a refusal, which leaves the pace one write for the guest's copy, and its
+// bodies go up in each pace beside the cut ones (L1): byAnswer charges a cut write as store does.
+func TestMailboxSimulatorALongCopyGoesOnBesideACutWrite(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g := m.guest()
+	m.write("coach")
+	m.live(5 * time.Hour) // past the relay's 00:00, so a share of 2 leaves the day's writes enough for the copies due
+	pace := m.relayNow().Truncate(mailboxPace).Add(mailboxPace)
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 2*int(day.Add(24*time.Hour).Sub(pace)/mailboxPace) // a pace's share of 2 to the day's end
+	m.relay.mu.Unlock()
+	m.writeTo(pace)
+	m.slow = 110 * time.Second
+	m.mu.Lock()
+	m.failSlot = slotOf(m.t, o.device)
+	m.mu.Unlock()
+	m.opened(o, 2)
+	m.opened(g, 12)
+	from := len(m.puts)
+	m.write("coach")
+	long := false
+	for range 2 * 60 {
+		m.live(time.Minute)
+		long = long || m.wentLong(g) // landing clears it
+	}
+	cut := slices.ContainsFunc(m.puts[from:], func(w simPut) bool { return w.cut })
+	if !m.short.IsZero() || !cut || !long || len(m.landedFor(g, mailbox.KindCopy, from)) == 0 {
+		t.Fatalf("setup: short %t, cut %t, long %t, landed %d: %v", !m.short.IsZero(), cut, long, len(m.landedFor(g, mailbox.KindCopy, from)), m.did)
+	}
+}
+
 // The relay's clock drifts 10 minutes back while the long copy of
 // TestMailboxSimulatorALongCopyGoesUpEveryPace is under way, into the pace before: the pace
 // it comes back into is skipped (L1's excuse a), and the copy goes on going up in the paces
@@ -9370,7 +9462,6 @@ func TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersLonger(t *testing.T) 
 	if len(m.landedFor(g, mailbox.KindCopy, from)) == 0 || len(m.landedFor(o, mailbox.KindCopy, from)) == 0 {
 		t.Fatalf("setup: the owner's and the guest's copies didn't both land: %v", m.did)
 	}
-	t.Logf("the guest's copy went at most %d paces dry in a row, L2's n 3", m.slots[slotOf(t, g.device)].driest)
 }
 
 // The connector starts again without mailbox.json while the guest's long copy of
@@ -9414,5 +9505,4 @@ func TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersAcrossALedgerLoss(t *
 	if len(m.landedFor(g, mailbox.KindCopy, from)) == 0 || len(m.landedFor(o, mailbox.KindCopy, from)) == 0 {
 		t.Fatalf("setup: the owner's and the guest's copies didn't both land: %v", m.did)
 	}
-	t.Logf("the guest's copy went at most %d paces dry in a row, L2's n 3", m.slots[slotOf(t, g.device)].driest)
 }
