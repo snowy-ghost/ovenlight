@@ -4758,6 +4758,11 @@ func (m *sim) book(next string) {
 	if resent || !w.counts || w.refused || w.busy || !w.stale || !w.equal || !revoking(w.kind) {
 		return
 	}
+	// Past the round's cap it reads nothing back, and its resend can't start (heldOwn and
+	// store): undecided.
+	if !w.end.Before(m.tickAt.Add(roundTimeout)) {
+		return
+	}
 	w.booked, m.retry = true, ""
 	if read.fault != "answered" || m.tries[read.sum] != w.seq {
 		m.fail("slot %s: the connector took the relay's stale answer to its %s at seq %d as its landing, read back %s, no try of this start's under that seq (read-back booking)", w.slot, w.kind, w.seq, read.fault)
