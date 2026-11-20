@@ -2336,7 +2336,7 @@ class KeepWarmTests {
             closePages = { app -> c.closing?.invoke(app); phone.guests.closePages(listOf(app)) }, copySession = { if (refetch) phone.nodes.copySession(it) else null },
         )
         keys.lost = c.refresh::lost
-        c.push = PushRegistration(keys, MemoryStore(), phone.nodes, backgroundScope, FakeNotices(), FakeAddress(), { phone.registry.apps })
+        c.push = PushRegistration(keys, MemoryStore(), phone.nodes, backgroundScope, FakeNotices(), FakeAddress(), { phone.registry.apps }, io = StandardTestDispatcher(testScheduler))
         return c
     }
 
