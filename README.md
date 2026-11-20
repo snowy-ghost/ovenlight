@@ -109,8 +109,8 @@ Once your computer is [set up](#get-started) and your agent
   drafts the rules for you to approve.
 - **A tunnel or an open port** works in any browser, on any phone, but puts the app on the
   public internet, where the app or the tunnel has to keep strangers out. With Ovenlight,
-  only devices in your tailnet can reach the app, and the connector turns away anyone you
-  didn't invite.
+  only devices in your Tailscale network can reach the app, and the connector turns away
+  anyone you didn't invite.
 - **A hosting service** keeps the app up while your computer is off, but puts the app on
   the public internet. Ovenlight keeps it off the public internet, whether it runs on your
   own computer or a [cloud server you rent](#where-your-apps-run). Either way, that
@@ -505,7 +505,7 @@ a lost phone, a stolen computer or a compromised app. To report a vulnerability,
 Any web app that serves plain HTTP on `127.0.0.1` works, whatever it's written in, and it
 doesn't need a login of its own: the connector tells the app who is calling with headers such as
 `Ovenlight-User-Id` and `Ovenlight-Role`. A web manifest gives the app its icon and color
-in Ovenlight. Two features need Ovenlight 1.1.0 and connector 1.2.0 or later
+in Ovenlight. Two features need Ovenlight 1.1.0 or later and connector 1.2.0 or later
 ([it updates itself](docs/connector.md#update)). While the app's computer is asleep or
 offline, Ovenlight opens a read-only copy of what you last saw, and guests get copies too
 once you allow it ([Keep Warm](docs/app-contract.md#keep-warm-copies)). An app can also
