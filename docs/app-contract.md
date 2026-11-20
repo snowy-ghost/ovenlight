@@ -339,13 +339,15 @@ What a copy keeps:
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
   out. With Pilot Light, the copy the relay holds for the person loses a path that drops
-  out within the mailbox's pace, about 15 minutes, of the connector asking the app for
-  it, even while the app fails its builds. Over a connection too slow to send what's
-  waiting within a pace, the copy can take as many paces as the sending needs, and the
-  owner's phones' copies go first. When the day's writes run low, each pace still sends a
-  copy to one of the owner's phones and to one guest's phone, so a phone can wait as many
-  paces as there are phones of its kind waiting, and two more. Once the writes are spent,
-  that wait starts at the relay's next 00:00 UTC.
+  out usually within the mailbox's pace (about 15 minutes) of the connector asking the
+  app for it. When a phone's fetch was what asked, the app failing its builds can stretch
+  that, and a large upload already under way over a slow connection can take it to about
+  40 minutes. Over a connection too slow to send what's waiting within a pace, the copy
+  can take as many paces as the sending needs, and the owner's phones' copies go first.
+  When the day's writes run low, each pace still sends a copy to one of the owner's
+  phones and to one guest's phone, so a phone can wait as many paces as there are phones
+  of its kind waiting, and two more. Once the writes are spent, that wait starts at the
+  relay's next 00:00 UTC.
 - **The start page (`/`):** once the person has opened it, it doesn't drop out when the
   app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
   206), a redirect or a 304, `no-store` or not, even one too large for any copy, so
@@ -354,9 +356,11 @@ What a copy keeps:
   minutes later, the person has no copy, and their phone deletes the one it has. Until
   then it keeps its last answer, and so does every path the app refuses meanwhile. With
   no last answer to keep, there's no new copy, and the last one stands. With Pilot Light,
-  the relay's copy for the person ends usually within half an hour of the connector first
-  finding the start page refused, and within 46 minutes at most, while the computer is
-  awake, its clock isn't set back and the relay takes its writes.
+  the relay's copy for the person usually ends within half an hour of the connector first
+  finding the start page refused, while the computer is awake, its clock isn't set back
+  and the relay takes its writes. The app failing its builds meanwhile, a large upload
+  already under way over a slow connection, and other removals queued ahead each stretch
+  that, and together they can take it past an hour.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
