@@ -643,6 +643,7 @@ type simRound struct {
 	from, to    time.Time
 	rel, back   time.Duration // back is sim.back as it ran: its real start is from plus back
 	first, last int
+	reqs        int // the relay's requests as its tick began (sim.requests), the from answered takes
 	// deferred is whether it sent revocations and empty starters alone, one of them its
 	// slot's first try by the waits as the plan began, which drops the round's jobs for the
 	// next (daemon.mailboxRound), and moved the slots judgePlan found it moved a copy out of
@@ -1494,7 +1495,21 @@ func (m *sim) realNow() time.Time { return m.clock.now().Add(m.back) }
 func (w simPut) real() time.Time { return w.clock.Add(w.back) }
 
 // waiting is whether the connector still waits out mailboxRetry after w's answer.
-func (m *sim) waiting(w simPut) bool { return m.realNow().Sub(w.clock.Add(w.back)) < mailboxRetry }
+func (m *sim) waiting(w simPut) bool { return m.waitingAt(w, m.realNow()) }
+
+// waitingAt is whether the connector still waited out mailboxRetry after w's answer at at,
+// in real time. The simulator's busy and stale answers carry no Retry-After, nor does a put
+// with no answer, so each wait is mailboxRetry from the put.
+func (m *sim) waitingAt(w simPut, at time.Time) bool { return at.Sub(w.real()) < mailboxRetry }
+
+// began is the real time the round answered follows began: the last round the loop ran, if
+// its requests began at from or later, or now with none since (a scene's from).
+func (m *sim) began(from int) time.Time {
+	if n := len(m.timed); n > 0 && m.timed[n-1].reqs >= from {
+		return m.timed[n-1].from.Add(m.timed[n-1].back)
+	}
+	return m.realNow()
+}
 
 // connectorReading is the connector's reading of the relay's clock now: the last Date
 // moved on by the boot clock since (relayNowLocked, as fakeRelay.dated models it), which a
@@ -2883,7 +2898,7 @@ func (m *sim) live(d time.Duration) {
 				m.d.pilot.box.mu.Unlock()
 				handedOn = !paceIn(failed, paceAt).Equal(paceIn(planned, m.plan.paceAt))
 			}
-			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, back: m.back, first: first, last: first + len(puts), deferred: deferred, tick: m.ticks, handedOn: handedOn, rebuild: m.plan.rebuilding})
+			m.timed = append(m.timed, simRound{from: was.Add(simTick), to: m.clock.now(), rel: m.back + m.skew, back: m.back, first: first, last: first + len(puts), reqs: from, deferred: deferred, tick: m.ticks, handedOn: handedOn, rebuild: m.plan.rebuilding})
 			m.pages.Lock()
 			m.roundsRun++
 			m.pages.Unlock()
@@ -4173,15 +4188,20 @@ func (m *sim) scan() {
 // answered checks the relay after a round it answered: every phone that lost the app and
 // had a copy holds its removed record, every copy is its phone's person's, and every phone
 // whose person the app keeps no copy holds off. A removal or off the relay answered busy or
-// stale, or never answered (see noAnswer), within mailboxRetry is exempt: it goes again
-// once that wait is over, a stale one a day further (the redesign doc's step 4), so one
-// whose seq was lost a day or more ahead waits a round for each day, since its seqs grow by
-// one jump a round (see bounded). So is a revocation a clearing index dropped (the rebuild
-// residual), which the record invariant bounds (see watch). A phone whose device is absent
-// from the app node's map is owed its off only by a round, whose requests began at from,
-// after the sweep that found it absent (see lack), and a busy, stale or unanswered off
-// counts as its removal would.
+// stale, or never answered (see noAnswer), within mailboxRetry of the round's start is
+// exempt: it goes again once that wait is over, but a round planned before then skips it
+// (boxRound.revoke) and may run to its cap and finish what it started, so the first round
+// to begin at or after the wait's end owes it by its end, as it goes there ahead of every
+// copy (the redesign doc's invariant 2 and Pacing, seed 9910182). The round's start dates
+// it as from dates a sweep against it (see absentAt). A stale one goes a day further (the
+// redesign doc's step 4), so one whose seq was lost a day or more ahead waits a round for
+// each day, since its seqs grow by one jump a round (see bounded). So is a revocation a
+// clearing index dropped (the rebuild residual), which the record invariant bounds (see
+// watch). A phone whose device is absent from the app node's map is owed its off only by a
+// round, whose requests began at from, after the sweep that found it absent (see lack), and
+// a busy, stale or unanswered off counts as its removal would.
 func (m *sim) answered(from int) {
+	began := m.began(from)
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		if _, dropped := m.dropped[slotOf(m.t, p.device)]; dropped {
@@ -4189,8 +4209,8 @@ func (m *sim) answered(from int) {
 		}
 		retrying := func(kind string) bool {
 			return slices.ContainsFunc(m.puts, func(w simPut) bool {
-				return w.kind == kind && m.waiting(w) && (w.mode == "busy" && w.slot == slotOf(m.t, p.device) || w.stale && w.slot == slotName(p.device))
-			}) || m.noAnswer(slotName(p.device), func(k string) bool { return k == kind })
+				return w.kind == kind && m.waitingAt(w, began) && (w.mode == "busy" && w.slot == slotOf(m.t, p.device) || w.stale && w.slot == slotName(p.device))
+			}) || m.noAnswer(slotName(p.device), began, func(k string) bool { return k == kind })
 		}
 		// A revocation of p's person, as the two cases below have it.
 		ofPerson := func(kind string) bool {
@@ -4202,23 +4222,23 @@ func (m *sim) answered(from int) {
 			m.fail("after a round the relay answered, two sweeps' maps lacked %s, but its slot holds %q (map)", p.dev.DeviceID, man.Kind)
 		case p.gone >= 0 && p.had && !m.offLate(p, from) && (!ok || man.Kind != mailbox.KindRemoved && !((m.revived[p.person] || p.cut) && man.Kind == mailbox.KindOff)) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			revokes := w.kind == mailbox.KindRemoved || p.cut && w.kind == mailbox.KindOff
-			return w.mode == "busy" && revokes && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
-				w.stale && revokes && w.slot == slotName(p.device) && m.waiting(w)
-		}) && !m.noAnswer(slotName(p.device), func(k string) bool { return k == mailbox.KindRemoved || p.cut && k == mailbox.KindOff }):
+			return w.mode == "busy" && revokes && w.slot == slotOf(m.t, p.device) && m.waitingAt(w, began) ||
+				w.stale && revokes && w.slot == slotName(p.device) && m.waitingAt(w, began)
+		}) && !m.noAnswer(slotName(p.device), began, func(k string) bool { return k == mailbox.KindRemoved || p.cut && k == mailbox.KindOff }):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		// A phone moved to another person after the ledger was lost gets no off, and keeps the
 		// old person's copy until the new person's lands (the redesign doc's residual for a
 		// damaged mailbox.json), so only a phone whose slot held a copy since the ledger started
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && ofPerson(w.kind) && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
-				w.stale && ofPerson(w.kind) && w.slot == slotName(p.device) && m.waiting(w)
-		}) && !m.noAnswer(slotName(p.device), ofPerson):
+			return w.mode == "busy" && ofPerson(w.kind) && w.slot == slotOf(m.t, p.device) && m.waitingAt(w, began) ||
+				w.stale && ofPerson(w.kind) && w.slot == slotName(p.device) && m.waitingAt(w, began)
+		}) && !m.noAnswer(slotName(p.device), began, ofPerson):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
 		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && ofPerson(w.kind) && w.slot == slotOf(m.t, p.device) && m.waiting(w) ||
-				w.stale && ofPerson(w.kind) && w.slot == slotName(p.device) && m.waiting(w)
-		}) && !m.noAnswer(slotName(p.device), ofPerson):
+			return w.mode == "busy" && ofPerson(w.kind) && w.slot == slotOf(m.t, p.device) && m.waitingAt(w, began) ||
+				w.stale && ofPerson(w.kind) && w.slot == slotName(p.device) && m.waitingAt(w, began)
+		}) && !m.noAnswer(slotName(p.device), began, ofPerson):
 			if kind, off := m.holdsOff(p); !off {
 				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
 			}
@@ -4270,15 +4290,16 @@ func (m *sim) restoredOwed(from int) {
 // down answers 503, its own failure, which waits for the loop's retry and no slot's, and a
 // copy's put with no answer is its job's wait. The slot's wait is in memory, so any start
 // since clears it (openMailbox's waits begin empty) and the revocation goes at its first
-// round. A slot keeps one wait, its last put's outcome, which holds back that kind alone
+// round. A put whose wait still ran at at counts (see waitingAt): answered and P3 pass the
+// round's start. A slot keeps one wait, its last put's outcome, which holds back that kind alone
 // (mailboxState.waiting), so only the slot's last put since the start counts, and kinds
 // names what the slot owes as the caller judges it. A plan that finds the slot owing
 // another kind or none drops the wait (mailboxPlan), as notePlan drops it from waits, so a
 // slot owed the same kind again goes at once.
-func (m *sim) noAnswer(slot string, kinds func(kind string) bool) bool {
+func (m *sim) noAnswer(slot string, at time.Time, kinds func(kind string) bool) bool {
 	for _, w := range slices.Backward(m.puts[m.startPuts:]) {
 		if w.slot == slot {
-			return w.mode == "cut" && revoking(w.kind) && kinds(w.kind) && m.waiting(w) && m.waits[slot] == w.kind
+			return w.mode == "cut" && revoking(w.kind) && kinds(w.kind) && m.waitingAt(w, at) && m.waits[slot] == w.kind
 		}
 	}
 	return false
@@ -4502,9 +4523,10 @@ func (m *sim) lostLedger() {
 // app holds no other person's copy; P2, none while the app keeps its person none; P3, a
 // phone that lost the app holds none, and applied removed if it took one. A copy from
 // before a restart without the ledger is left to its 30 days, and a revocation the relay
-// answered busy, or never answered (see noAnswer), within mailboxRetry goes again once
-// that wait is over.
+// answered busy, or never answered (see noAnswer), within mailboxRetry of the round's
+// start goes again in the first round to begin after that wait (see answered).
 func (m *sim) checkHeld(from int) {
+	began := m.began(from)
 	for _, p := range m.phones {
 		if m.orng.IntN(2) == 0 {
 			continue
@@ -4512,8 +4534,8 @@ func (m *sim) checkHeld(from int) {
 		m.read(p)
 		h, slot := m.heldOf(p), slotOf(m.t, p.device)
 		if h.old || slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.waiting(w)
-		}) || m.noAnswer(slot, m.owes(p)) {
+			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.waitingAt(w, began)
+		}) || m.noAnswer(slot, began, m.owes(p)) {
 			continue
 		}
 		switch {
@@ -4702,7 +4724,7 @@ func (m *sim) outlived(p *simPhone) string {
 		return "a gap (" + until.Add(-m.back).Format("15:04") + " on the computer's clock)"
 	case slices.ContainsFunc(m.puts, func(w simPut) bool { return w.mode == "busy" && w.slot == slot && m.waiting(w) }):
 		return "a busy answer's retry wait"
-	case m.noAnswer(slot, owes):
+	case m.noAnswer(slot, m.realNow(), owes):
 		return "an unanswered revocation's retry wait"
 	}
 	return ""
