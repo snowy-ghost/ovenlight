@@ -143,7 +143,7 @@ func (m *sim) serve(a *copyApp) http.HandlerFunc {
 			m.pages.Unlock()
 			m.mu.Lock()
 			now := m.clock.now()
-			m.asked = append(m.asked, simAsked{clock: now, real: now.Add(m.back), write: write})
+			m.asked = append(m.asked, simAsked{real: now.Add(m.back), write: write})
 			m.mu.Unlock()
 		}
 		m.pages.Lock()
@@ -203,15 +203,15 @@ type simSoon struct {
 }
 
 // simAsked is a request from a person's page that reached the app, which may poke the
-// mailbox (recordForCopy's pokeMailboxSoon), on the computer's clock and in real time,
-// which the boot clock moves with (see due). write is whether it pokes for certain: one
+// mailbox (recordForCopy's pokeMailboxSoon), in real time, which the boot clock moves with
+// (see due). write is whether it pokes for certain: one
 // other than a GET, HEAD or OPTIONS while Keep Warm isn't off, all scene.write's, which
 // fails its test on any answer but 200. The rest may be a first opening lately, which the
 // simulator can't tell from one that isn't (copies.Store.Opened), so none counts as a
 // write since a build, and each counts against the quiet minute (see wroteDue).
 type simAsked struct {
-	clock, real time.Time
-	write       bool
+	real  time.Time
+	write bool
 }
 
 // lacksOf is why the copies store may hold no start page of p's for its person (see lacks).
@@ -455,7 +455,6 @@ type sim struct {
 	prevGuest    *simLast                     // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time                    // its since then
 	firstLast    time.Time                    // and its device's last build's end, in real time (see builtInPace)
-	firstDue     time.Time                    // zero, or for soon's slot the relay's clock as the pace's first round began (see wroteDue)
 	soon         *simSoon                     // a slot the write arm lets go in the pace though its last copy came in the tick before it, judged in a pace with no first (see wroteDue)
 	asked        []simAsked                   // the app's requests from people's pages, under mu (see serve)
 	ends         map[int]time.Time            // by round (see simPut.round), real time at the watch after it: as it ended
@@ -3275,7 +3274,7 @@ func (m *sim) lastCopy(s *simSlot) (last, lastR time.Time) {
 }
 
 // wroteDue is the relay's clock as the pace's first round began, when mayCopy's write arm
-// (mailbox.go 376 to 377) lets s's copy go in it though its last copy isn't a pace old:
+// (mailbox.go 378 to 379) lets s's copy go in it though its last copy isn't a pace old:
 // that copy wasn't early (see early), a write reached the app since its build, and no
 // request of anyone's reached the app in the mailboxAfterWrite before the round's boot.
 // Zero when it doesn't, or with no round begun in the pace yet. A write is since the build
@@ -5063,13 +5062,13 @@ func (m *sim) watch() {
 		// One due inside it is owed the link's room from that round on: the device builds once its last build is a pace old
 		// (mailboxState.mayCopy), so no round before could send its copy.
 		// With no first slot, soon's is judged, due as the pace's first round began (see wroteDue).
-		m.firstDue = time.Time{}
+		var firstDue time.Time
 		if n := m.soon; m.first == nil && n != nil {
-			m.first, m.firstAt, m.firstLast, m.firstDue = n.s, n.since, n.last, n.at
+			m.first, m.firstAt, m.firstLast, firstDue = n.s, n.since, n.last, n.at
 		}
 		due := m.relayAt(m.due(m.firstLast).Add(simTick))
-		if !m.firstDue.IsZero() {
-			due = m.firstDue
+		if !firstDue.IsZero() {
+			due = firstDue
 		}
 		owed := m.paceAt
 		if due.After(owed) {
@@ -5290,8 +5289,10 @@ func (m *sim) watch() {
 		}
 		if !last.After(m.paceAt.Add(-simTick)) {
 			m.first, m.firstAt, m.firstLast = s, s.since, lastR
-		} else if due := m.wroteDue(s); m.soon == nil && !due.IsZero() {
-			m.soon = &simSoon{s: s, since: s.since, last: lastR, at: due}
+		} else if m.soon == nil {
+			if due := m.wroteDue(s); !due.IsZero() {
+				m.soon = &simSoon{s: s, since: s.since, last: lastR, at: due}
+			}
 		}
 	}
 	// Trusting the day (invariant 5): after a day that ran short, a stale slot lands within
