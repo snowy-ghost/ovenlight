@@ -9,7 +9,6 @@
    "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790881565346,\"made\":\"2026-09-29T00:52:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:fef55fe0e1\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"0d5add868b819611715cf0b91864ec931b2e6073578e6de5df18b9ad50b19bbe\",\"size\":97,\"chunk\":\"1openkROfOA8X8XsCm3mGA\",\"key\":\"FJYaTJeUYqP6CmM6IJERJPxVxuS1HN1hDAuZvZQVcw8=\"},{\"path\":\"/home\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"0d5add868b819611715cf0b91864ec931b2e6073578e6de5df18b9ad50b19bbe\",\"size\":97,\"chunk\":\"1openkROfOA8X8XsCm3mGA\",\"key\":\"FJYaTJeUYqP6CmM6IJERJPxVxuS1HN1hDAuZvZQVcw8=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
    "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790881565392,\"made\":\"2026-09-29T02:52:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:fef55fe0e1\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"4619791dae9dadb886ac0a8cf3f3be79b1319c02566dc1c05bee653e3e42b5bf\",\"size\":98,\"chunk\":\"o5Jhr6eqdkHBX4lt8sjDDQ\",\"key\":\"0NpRUXbfHMb5nVi/yGYd5ZkERHf0FmP82A9IzxRONUU=\"},{\"path\":\"/home\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"4619791dae9dadb886ac0a8cf3f3be79b1319c02566dc1c05bee653e3e42b5bf\",\"size\":98,\"chunk\":\"o5Jhr6eqdkHBX4lt8sjDDQ\",\"key\":\"0NpRUXbfHMb5nVi/yGYd5ZkERHf0FmP82A9IzxRONUU=\"}],\"pad\":\"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
    "{\"version\":1,\"kind\":\"copy\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790881565444,\"made\":\"2026-09-29T02:52:06Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"G1\",\"userId\":\"guest:fef55fe0e1\",\"app\":\"coach\",\"appName\":\"Interview Coach\",\"owner\":\"Alex\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3ea647a959396b90fbaaff3317ac5b79b9d35c2b0ceaf2bb565f8450ea35abac\",\"size\":162,\"chunk\":\"eESFV8MSyNDi6cgGmWrNUw\",\"key\":\"pm7d6M2zeL9BWFGU9nSnm5pVRgTP2/8a4gP8b4fOz8g=\"},{\"path\":\"/home\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"3ea647a959396b90fbaaff3317ac5b79b9d35c2b0ceaf2bb565f8450ea35abac\",\"size\":162,\"chunk\":\"eESFV8MSyNDi6cgGmWrNUw\",\"key\":\"pm7d6M2zeL9BWFGU9nSnm5pVRgTP2/8a4gP8b4fOz8g=\"},{\"path\":\"/js/2.js\",\"status\":200,\"headers\":{\"Content-Type\":\"text/javascript\"},\"body\":\"9c41c2a4697b71aec2a33e9ba3203b92a658ceade5455fdd2f728fc42287851a\",\"size\":7,\"chunk\":\"R64qGqVmP16Ggsr1e80ong\",\"key\":\"pibb3AMnrnSjnYgZOLHQsFbnWLFGq42u4Hly6NAwpiw=\"},{\"path\":\"/js/3.js\",\"status\":200,\"headers\":{\"Content-Type\":\"text/javascript\"},\"body\":\"85579950c7fefd8849b55416bb903248cf8e3e3f5f3a8c5cd5d639c4e06414b4\",\"size\":7,\"chunk\":\"GNfVMxWJps352YC59QZtrA\",\"key\":\"lnTK9Km/gce99OHeN84U+IvCbaLLE4mZExtjigs9tHM=\"}]}",
-   "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790881565475,\"made\":\"2026-09-29T03:48:08Z\",\"whoami\":{\"userId\":\"guest:fef55fe0e1\"},\"entries\":[]}",
    "{\"version\":1,\"kind\":\"off\",\"host\":\"coach-2.tail1.ts.net\",\"seq\":1790881565475,\"made\":\"2026-09-29T03:43:08Z\",\"whoami\":{\"userId\":\"guest:fef55fe0e1\"},\"entries\":[]}"
   ],
   "bodies": {
@@ -652,7 +651,7 @@
    {
     "now": "2026-09-29T07:15:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -663,7 +662,7 @@
    {
     "now": "2026-09-29T07:15:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -674,7 +673,7 @@
    {
     "now": "2026-09-29T07:16:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -685,7 +684,7 @@
    {
     "now": "2026-09-29T07:16:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -696,7 +695,7 @@
    {
     "now": "2026-09-29T07:16:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -707,7 +706,7 @@
    {
     "now": "2026-09-29T07:17:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -718,7 +717,7 @@
    {
     "now": "2026-09-29T07:47:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -729,7 +728,7 @@
    {
     "now": "2026-09-29T07:49:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -740,7 +739,7 @@
    {
     "now": "2026-09-29T07:53:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -751,7 +750,7 @@
    {
     "now": "2026-09-29T08:19:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -762,7 +761,7 @@
    {
     "now": "2026-09-29T08:49:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
@@ -773,7 +772,7 @@
    {
     "now": "2026-09-29T09:47:09.123456789Z",
     "kind": "read",
-    "manifest": 5,
+    "manifest": 4,
     "branch": "off kept for a seq taken",
     "held": {
      "whoami": "guest:fef55fe0e1",
