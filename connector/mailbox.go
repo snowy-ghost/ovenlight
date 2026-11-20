@@ -392,7 +392,6 @@ type boxTarget struct {
 	job     *job               // a copy's or starter's
 	changed bool               // whether it differs from what the relay was confirmed to hold
 	seq     int64              // a changed one's, written ahead, and a revocation's or empty starter's, saved before its PUT (see send)
-	reused  bool               // a lane item's seq is the one its slot saved for this same record: a stale answer at it means it landed
 	added   []string           // the bodies writeAhead added to its slot
 	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
 	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
@@ -1595,7 +1594,7 @@ func (r *boxRound) writeAhead() {
 			slot := f.Slots[t.key]
 			kept := slot.RecipientOnly()
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
-			// Another record now: a stale answer at RevSeq says nothing of the next revocation.
+			// Another record now, whose seq passes RevSeq: the next revocation draws its own.
 			slot.RevSeq, slot.RevSum = 0, ""
 			slot.Paths = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(slot.Paths), t.paths()...)))) // the relay may hold either copy
 			slot.For, slot.Hold = t.to, t.expires
@@ -1937,14 +1936,16 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return known && writes(t) <= p.box.writes.Left, known
 	}
 	queue := slices.Concat(revocations, placeholders, due)
-	// Every seq is saved before its PUT, so a start never hands out one that went: a seq
-	// a lane item reuses then names no other record at its slot. Each lane item's is saved
-	// with its sum, so a resend goes under the same seq, and a revocation's slot is marked
-	// Revoked with no Sum: a lost answer or a crash before settle leaves a ledger that knows
-	// the relay may hold it, so a start sends it again rather than match the record it last
-	// confirmed there. Best effort for a lane item: one goes even while the save fails. A
-	// copy or starter whose seq is drawn here doesn't, and its job waits as one writeAhead
-	// can't save does (the redesign doc's step 4).
+	// Every seq is saved before its PUT, so a start never hands out one that went while
+	// saves worked. Each lane item's is saved with its sum, so a resend goes under the same
+	// seq, and a revocation's slot is marked Revoked with no Sum: a lost answer or a crash
+	// before settle leaves a ledger that knows the relay may hold it, so a start sends it
+	// again rather than match the record it last confirmed there. Best effort for a lane
+	// item: one goes even while the save fails, so a start from the last save can hand its
+	// seq to another record, as a backup put back can a seq a copy went under since: a stale
+	// answer, even at the item's own seq, is never read as its landing (see put). A copy or
+	// starter whose seq is drawn here doesn't, and its job waits as one writeAhead can't
+	// save does (the redesign doc's step 4).
 	r.marked = map[string][2]mailbox.Slot{}
 	if len(queue) > 0 {
 		var drawn []*boxTarget
@@ -1964,8 +1965,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				if sum := t.sum(); slot.RevSum != sum || slot.RevSeq == 0 {
 					slot.RevSeq, slot.RevSum = p.box.nextSeq(slot.Seq, r.now), sum
 					f.Seq = max(f.Seq, slot.RevSeq)
-				} else {
-					t.reused = true
 				}
 				t.seq = slot.RevSeq
 				if t.revocation() {
@@ -2101,9 +2100,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale {
 				went = true
-				// The relay holds a later seq than the connector noted, one a restart or an
-				// unsaved ledger lost: it goes again at once past the one the relay names, or a
-				// day ahead when it names none in reach, a day more each round refused.
+				// The relay holds this seq or a later one, under a record a restart, an unsaved
+				// ledger or a backup put back lost, or under this one, landed with its answer
+				// lost: it goes again at once past the one the relay names, or a day ahead when
+				// it names none in reach, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
 				r.overtake(t, err)
 				seq, sum := t.seq, t.sum()
@@ -2221,14 +2221,16 @@ func (r *boxRound) overtake(t *boxTarget, err error) {
 	} else {
 		r.jump()
 	}
-	t.seq, t.reused = box.nextSeq(t.seq, r.now), false
+	t.seq = box.nextSeq(t.seq, r.now)
 }
 
 // put sends the manifest or starter under the seq saved for it (see writeAhead and send),
 // and notes what the slot now holds: a revocation owes its phone a wake carrying
-// the record, until it goes (see wake). A resend under a seq saved for this same record
-// that the relay answers stale at that seq landed before, with its answer lost: it's noted
-// as landing now.
+// the record, until it goes (see wake). Only a stored answer is a landing. A stale one says
+// the relay holds some record under that seq or a later one, never which: one that landed
+// with its answer lost, or another that went under the same seq while the ledger couldn't
+// save it, or after the backup it was put back from. So it goes again past the seq named
+// (see send), one more write when it was its own.
 func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	slot := r.rec.Slots[t.key]
 	seq := t.seq
@@ -2260,23 +2262,15 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 			t.sent = false // it never went
 			return err
 		}
-		var e *push.Error
-		if !(errors.As(err, &e) && e.Code == push.CodeStale && t.reused && e.Seq == seq) {
-			if errors.As(err, &e) && e.WroteNothing() {
-				t.sent = false // the relay still holds what it held
-				if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) {
-					r.charge(t)
-				}
-			} else if t.job != nil {
-				r.pace(t, false) // no answer, or one in doubt: it may have landed
+		if e := (*push.Error)(nil); errors.As(err, &e) && e.WroteNothing() {
+			t.sent = false // the relay still holds what it held
+			if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) {
+				r.charge(t)
 			}
-			return err
+		} else if t.job != nil {
+			r.pace(t, false) // no answer, or one in doubt: it may have landed
 		}
-		// Sent before under this seq with its answer lost: the relay holds this record. Reading
-		// it as landed leaves the ledger, the relay and the phone where that first answer
-		// arriving would have, but for a later Sent, Turn and Owed and a wake carrying this
-		// round's made: so RevSeq clears at every write that takes the slot to another record
-		// (the redesign doc's step 4).
+		return err
 	}
 	t.landed = true
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Turn: r.turn, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
