@@ -4901,27 +4901,12 @@ func slotName(dv device) string {
 	return push.BoxManifest + "/" + seal.SlotName(raw)
 }
 
-// carries is whether a wake's record is the one the relay holds at the phone's slot, or
-// that record sealed again with another made: a revocation the relay answered stale at the
-// seq it went under before had landed then, and its wake carries the resend's made, which
-// a clock set back between can put before the first's (the redesign doc's step 4).
+// carries is whether a wake's record is the very object the relay holds at the phone's
+// slot. A wake goes only at a heard landing, with the object that landed (boxRound.put), and
+// no stale answer is a landing, so the same record sealed again, or with another made, is
+// another write.
 func (m *sim) carries(p *simPhone, record string) bool {
-	held := m.relay.object(slotOf(m.t, p.device))
-	if record == base64.StdEncoding.EncodeToString(held) {
-		return true
-	}
-	open := func(sealed []byte) (man mailbox.Manifest, ok bool) {
-		plain, err := seal.OpenManifest(p.priv, sealed)
-		return man, err == nil && json.Unmarshal(plain, &man) == nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(record)
-	got, ok := open(raw)
-	want, opened := open(held)
-	if err != nil || !ok || !opened {
-		return false
-	}
-	got.Made = want.Made
-	return reflect.DeepEqual(got, want)
+	return record == base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))
 }
 
 func (m *sim) openAs(p *simPhone, sealed []byte) (mailbox.Manifest, bool) {
@@ -9162,9 +9147,9 @@ func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
 	}
 }
 
-// carries takes a wake's record as the one the relay holds when it is that record or the
-// same one sealed again with another made, earlier or later, as a revocation the relay
-// answered stale at the seq it went under before carries it: never another record.
+// carries takes a wake's record as the one the relay holds only when it is that very
+// object: the same record sealed again, or with another made, earlier or later, is another
+// write, and so is another record.
 func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
 	m := newSim(t, 1)
 	m.skew = 0
@@ -9198,10 +9183,13 @@ func TestMailboxSimulatorWakeCarriesOnlyTheHeldRecord(t *testing.T) {
 		name string
 		man  mailbox.Manifest
 		want bool
-	}{{"sealed again", held, true}, {"made later", later, true}, {"made earlier", earlier, true}, {"another record", other, false}} {
+	}{{"sealed again", held, false}, {"made later", later, false}, {"made earlier", earlier, false}, {"another record", other, false}} {
 		if got := m.carries(g, record(c.man)); got != c.want {
 			t.Errorf("%s: carries %v, want %v", c.name, got, c.want)
 		}
+	}
+	if !m.carries(g, base64.StdEncoding.EncodeToString(m.relay.object(slotName(g.device)))) {
+		t.Error("the held object: carries false, want true")
 	}
 }
 
