@@ -10132,3 +10132,71 @@ func TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersAcrossALedgerLoss(t *
 		t.Fatalf("setup: the owner's and the guest's copies didn't both land: %v", m.did)
 	}
 }
+
+// The seqs lead the clock after an index the relay holds days ahead, and Keep Warm leaves
+// guests out while mailbox.json can't be saved, so the guest's off lands unsaved. The guest
+// is removed while the relay answers busy, and a start reads the last save, which holds the
+// guest's copy: the removal draws the seq the off went under, and its first try is answered
+// busy too (seed 9741813). When the relay answers again, it answers the removal stale at that
+// seq. That answer is no landing: the removal goes again past it and lands, so the guest's
+// slot holds removed. A connector that reads the stale answer as its resend's landing books
+// removed while the relay keeps off, and answered reds. One road stays open: when the save
+// holds a revocation that a different one, landed unsaved, went over, and the saved one is
+// wanted again, its Sum matches the save's, so nothing goes.
+func TestMailboxSimulatorAStaleAnswerAtARemovalsOwnSeqIsNoLanding(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.note("the relay's index seq is days ahead")
+	seq := max(m.d.pilot.box.seq, m.clock.now().UnixMilli()) + (49 * time.Hour).Milliseconds()
+	m.relay.mu.Lock()
+	m.relay.indexed[m.d.pilot.connectorID()] = seq
+	m.relay.mu.Unlock()
+	m.write("coach")
+	m.live(10 * time.Minute)
+	slot := slotName(g.device)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy || m.d.pilot.box.seq < m.clock.now().Add(24*time.Hour).UnixMilli() {
+		t.Fatalf("setup: the guest's slot holds %q, the seqs at %d against the clock's %d: %v", man.Kind, m.d.pilot.box.seq, m.clock.now().UnixMilli(), m.did)
+	}
+	m.disk("mailbox.json")
+	puts := len(m.puts)
+	m.setKeepWarm(keepWarmOwner)
+	m.live(2 * time.Minute)
+	offs := m.landedFor(g, mailbox.KindOff, puts)
+	if len(offs) != 1 || !offs[0].unsaved {
+		t.Fatalf("setup: %d offs landed, want one unsaved: %v", len(offs), m.did)
+	}
+	m.relay.mu.Lock()
+	off := m.relay.seqs[slot]
+	m.relay.mu.Unlock()
+	m.setRelay("busy")
+	m.drop(g)
+	m.live(2 * time.Minute)
+	m.restart(false, true)
+	m.disk("mailbox.json")
+	puts = len(m.puts)
+	m.live(mailboxRetry + 2*time.Minute)
+	busy := slices.IndexFunc(m.puts[puts:], func(w simPut) bool { return w.slot == slot && w.kind == mailbox.KindRemoved && w.busy })
+	if rec := m.d.pilot.box.ledger.Read().Slots[slot]; busy < 0 || rec.RevSeq != off {
+		t.Fatalf("setup: the removal went busy %v under %d after the start, want the off's %d: %v", busy >= 0, rec.RevSeq, off, m.did)
+	}
+	m.setRelay("")
+	puts = len(m.puts)
+	m.live(mailboxRetry + 2*time.Minute)
+	if !slices.ContainsFunc(m.puts[puts:], func(w simPut) bool { return w.slot == slot && w.kind == mailbox.KindRemoved && w.stale && w.equal }) {
+		t.Fatalf("setup: the relay never answered the removal stale at the off's seq: %v", m.did)
+	}
+	// An owner's phone past the stale answer's wait, whose copy brings a round the relay
+	// answers, which answered judges.
+	m.live(mailboxRetry)
+	m.newOwnerPhone()
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindRemoved {
+		t.Errorf("the guest's slot holds %q, want removed: %v", man.Kind, m.did)
+	}
+}
