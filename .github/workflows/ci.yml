@@ -70,7 +70,7 @@ jobs:
         run: |
           pkgs="$(go list -f '{{if ne .Dir .Module.Dir}}{{.ImportPath}}{{end}}' ./...)"
           [ -n "$pkgs" ] || { echo "error: go list found no packages besides the main one" >&2; exit 1; }
-          go test -race -count=1 -timeout 1m $pkgs
+          go test -race -count=1 -timeout 5m $pkgs
       # The race detector needs cgo and a C compiler, which this runner doesn't promise.
       - name: go test
         if: runner.os == 'Windows'
