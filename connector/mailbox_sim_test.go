@@ -3216,9 +3216,10 @@ func (m *sim) ranksAhead(s *simSlot, key string, w simPut) bool {
 //	   while the slot was owed ended for it or on a write the relay failed, back to back
 //	   within that pace, whoever's bodies it carried (see jammed), but a capped round begun
 //	   at or past t0 with guests' copies alone counts for no owner's slot, since owners sort
-//	   first and the owner's copy had its turn in it (see guestsFilled), or (c) invariant 4's
-//	   count has the pace's share spent and the slot's class floor taken by another copy,
-//	   with each write charged as store charges it (see excused and byAnswer).
+//	   first, so an owner's copy that sent nothing in it was held at its turn or wasn't due
+//	   (see guestsFilled), or (c) invariant 4's count has the pace's share spent and the
+//	   slot's class floor taken by another copy, with each write charged as store charges it
+//	   (see excused and byAnswer).
 //	L2 (invariant 2): its consecutive dry paces, counted from the later of t0 and its last
 //	   wet pace, stay at or under n, the bounded wait's n. It takes no excuse, and counts no
 //	   pace jammed ahead of the slot: (b) by rounds that ended for it, with every counted
