@@ -4,8 +4,9 @@ import XCTest
 /// Each store Ovenlight reads as it starts, with hostile values written straight into it: the
 /// load returns, the hostile record goes or is reset while the rest stay, the work that reads it
 /// at launch runs, and a save heals the store. A trap ends the test process, which fails the run.
-/// Each case ends inside `bound`. Every store swept is listed in launch-sweep-census.txt, which
-/// the seeded-launch script reads too.
+/// Each case's work takes under `bound` of its thread's CPU time, which a loaded computer doesn't
+/// stretch as it stretches the wall clock. Every store swept is listed in launch-sweep-census.txt,
+/// which the seeded-launch script reads too.
 @MainActor
 final class LaunchSweepTests: XCTestCase {
     private static let bound: TimeInterval = 10
@@ -34,10 +35,11 @@ final class LaunchSweepTests: XCTestCase {
 
     private static let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
 
-    /// One case, named in any failure, which ends inside the bound.
+    /// One case, named in any failure, whose work ends inside the bound. The work is synchronous,
+    /// so the calling thread's CPU time is all of it.
     private func timed<T>(_ label: String, _ work: () throws -> T) rethrows -> T {
-        let start = Date.now
-        defer { XCTAssertLessThan(Date.now.timeIntervalSince(start), Self.bound, "\(label) took too long") }
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        defer { XCTAssertLessThan(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9, Self.bound, "\(label) took too long") }
         return try work()
     }
 

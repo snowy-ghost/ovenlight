@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.io.RandomAccessFile
+import java.lang.management.ManagementFactory
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
@@ -26,8 +27,10 @@ import org.junit.rules.TemporaryFolder
 /**
  * Each store Ovenlight reads as it starts, with hostile values written straight into it: the load
  * returns, the hostile record goes or is reset while the rest stay, the work that reads it at
- * launch runs, and a save heals the store. Each case ends inside [BOUND_MS]. Every store swept
- * is listed in launch-sweep-census.txt, which android/e2e/seeded-launch.sh reads too.
+ * launch runs, and a save heals the store. Each case's work takes under [BOUND_MS] of its
+ * thread's CPU time, which a loaded computer doesn't stretch as it stretches the wall clock.
+ * Every store swept is listed in launch-sweep-census.txt, which android/e2e/seeded-launch.sh
+ * reads too.
  */
 class LaunchSweepTests {
     @get:Rule
@@ -38,15 +41,16 @@ class LaunchSweepTests {
     private val keys by lazy { PushKeys(File(temp.root, "push-keys.json"), seal, sealing) }
     private val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
 
-    /** One case, named in any failure: nothing escapes it, and it ends inside the bound. */
+    /** One case, named in any failure: nothing escapes it, and its work ends inside the bound. */
     private inline fun <T> case(label: String, work: () -> T): T {
-        val start = System.nanoTime()
+        val threads = ManagementFactory.getThreadMXBean()
+        val start = threads.currentThreadCpuTime
         val result = try {
             work()
         } catch (e: Throwable) {
             throw AssertionError("$label: $e", e)
         }
-        assertTrue("$label took too long", (System.nanoTime() - start) / 1_000_000 < BOUND_MS)
+        assertTrue("$label took too long", (threads.currentThreadCpuTime - start) / 1_000_000 < BOUND_MS)
         return result
     }
 
@@ -247,7 +251,7 @@ class LaunchSweepTests {
         for ((since, drops) in listOf(Long.MIN_VALUE to true, -1L to true, Long.MAX_VALUE to false, ms - 60_000 to false, ms - NodePins.HOLD to true, 0L to true)) {
             keys.key(chores.host, owner = true, create = true)!!
             val preferences = MemoryStore().apply { putString(PushRegistration.PINS_KEY, """{"${chores.host}":{"id":"n1","absentSince":$since}}""") }
-            val push = PushRegistration(keys, preferences, nodes(), CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() }, now = { now })
+            val push = PushRegistration(keys, preferences, nodes(), CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() }, now = { now }, io = Dispatchers.Unconfined)
             val wiped = mutableListOf<String>()
             case("a pin absent since $since") { push.followNodes(status, listOf(chores), { app, rekey -> wiped += app.host; rekey() }) }
             assertEquals("a pin absent since $since", if (drops) listOf(chores.host) else emptyList(), wiped)

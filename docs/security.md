@@ -390,9 +390,9 @@ refused, and `ovenlight guests --move` and the phone show
 `nothing moved: <name>'s Keep Warm paths for <slug> can't be deleted on this computer: <error>`.
 With Pilot Light the next mailbox round the relay takes wipes the copies this phone held
 as the old person, whatever the pace or the clocks. The connector sends a wipe again
-until the relay takes it. While the relay answers busy or not at all, it waits 5 minutes
-between tries, or longer when the relay asks for that. The holds after a refusal, or once
-the day's room for revocations is spent, are under `GET /v1/pilot-light` in
+until the relay takes it. While the relay answers busy or not at all, it waits at least 5
+minutes between tries, more when the relay asks for that. The holds after a refusal, or
+once the day's room for revocations is spent, are under `GET /v1/pilot-light` in
 [protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
 ledger after sending the copies, or this move takes the phone back to the person an
 earlier move took it from and this computer restarted between the two while it couldn't
@@ -402,8 +402,10 @@ as soon as it next reaches this computer at the app's saved address and learns i
 someone else, even one on screen or while the app can't make the new person's. A phone
 moved twice, or moved while the mailbox holds a wipe naming its last person (Keep Warm
 turned off and on again, say), still holds a wipe naming someone else until the mailbox
-takes the one naming the new person: seconds after the move, or 5 minutes or more while
-the relay is busy (after the restart above, until the new person's copy lands). If it
+takes the one naming the new person: usually seconds after the move, or about 20 minutes
+when a large upload is already under way over a slow connection, or 5 minutes or more
+while the relay is busy. After the restart above, it holds that wipe until the new
+person's copy lands. If it
 reaches this computer meanwhile as the new person and fetches that person's copy
 directly, that wipe deletes the copy once. The move's own wipe can do the same if the
 phone fetched the copy before the wipe was made, or within a minute after (longer while
@@ -440,7 +442,8 @@ tailnet's devices:
   them or you run `revoke`. Once a read holds the device again, its copies and
   notifications go again. A node that isn't running, or a read that fails, changes
   nothing. So a policy change that keeps a guest's device from an app turns their copy
-  off too, within about 6 minutes, until the policy lets it back;
+  off too, usually within about 6 minutes (about half an hour when a large upload is
+  already under way over a slow connection), until the policy lets it back;
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
 - a group link is canceled once more unclaimed guest devices joined after it was made
@@ -822,8 +825,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   as none. If the relay hasn't taken it about 10 seconds after the connector sends it,
   the link goes without `sign`. The name stays this computer's until its hold ends (see
   Retention). Once the invite closes or goes to someone else, or Keep Warm turns off, the
-  connector puts an empty starter in the starter's place the next time it reaches the
-  relay. Someone who relays a link carrying the connector's `sign` can replace it with a
+  connector puts an empty starter in the starter's place at the next mailbox round.
+  Someone who relays a link carrying the connector's `sign` can replace it with a
   key of their own, but they can't write at its name, so that only keeps the starter
   away. A made-up `host` gets no starter either: a phone opens a starter only for a host
   among its tailnet peers, and a guest's tag reaches only the owner's app nodes. A guest
