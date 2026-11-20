@@ -805,7 +805,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	for _, i := range idx {
 		devices = append(devices, d.sh.st.Guests[i].DeviceID)
 	}
-	d.sh.st.removeGuests(idx, removedByOwner, time.Now())
+	d.sh.st.removeGuests(idx, removedByOwner, d.sh.now())
 	for _, i := range idx {
 		res.Removed = append(res.Removed, d.sh.st.Guests[i])
 	}
@@ -997,7 +997,7 @@ func (d *daemon) retireUnpublished() bool {
 	}
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	canceled, removed := d.sh.st.retireUnpublished(apps, time.Now())
+	canceled, removed := d.sh.st.retireUnpublished(apps, d.sh.now())
 	if len(canceled)+len(removed) == 0 {
 		return false
 	}

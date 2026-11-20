@@ -88,6 +88,15 @@ type fakeRelay struct {
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
 	// answer is lost on its way back.
 	lose bool
+	// A box GET is answered as the relay's fetchObject does (relay src/index.ts): 404 to
+	// any User-Agent but exactly Ovenlight, for a missing object and for a starter in held,
+	// as the purge holds one, and the stored bytes otherwise. It goes by refuse and
+	// refuseRead alone, and is kept in reads, by name, never in requests. refuseRead, when
+	// set, answers each read it returns an error for with that error, or cuts the
+	// connection for errCut, as when the read fails or its answer is lost.
+	held       map[string]bool
+	refuseRead func(name string) *push.Error
+	reads      []string
 	// storeThen, when set, has each box PUT it answers an error for land, then answers that
 	// error, as the relay's may after its store took the object: a 5xx other than busy,
 	// since busy means the box wrote nothing.
@@ -101,13 +110,15 @@ type fakeRelay struct {
 	spent func(path string) bool
 	// writes is the purchase's writes a day, by the UTC day of date, or 100,000 unset: each
 	// box PUT spends one, those past it are 429 until the day ends but for the 1,000 kept
-	// for revocations, and each answers how many are left and the day, as the relay does.
+	// for revocations (keep, when set), and each answers how many are left and the day, as
+	// the relay does.
 	// wrote is what each day spent, kept what it spent past its writes, and writers the
 	// connectors that wrote in it, which each answer counts as the purchase's computers.
 	// refunds is the writes each day gave back, a box PUT refused stale or busy before
 	// storing or whose reservation threw, at most fakeRefunds a day and only while that day
 	// is the relay's today (relay src/purchase.ts, refundWrite).
 	writes  int
+	keep    int
 	wrote   map[time.Time]int
 	kept    map[time.Time]int
 	refunds map[time.Time]int
@@ -206,6 +217,28 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		json.Unmarshal(raw, &body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && r.Method == http.MethodGet {
+			f.reads = append(f.reads, name)
+			e := f.refuse
+			if f.refuseRead != nil && e == nil {
+				e = f.refuseRead(name)
+			}
+			if e == errCut {
+				panic(http.ErrAbortHandler)
+			}
+			object, ok := f.box[name]
+			if e == nil && (r.Header.Get("User-Agent") != "Ovenlight" || !ok || f.held[name]) {
+				e = &push.Error{Status: http.StatusNotFound, Code: "not_found"}
+			}
+			if e != nil {
+				w.WriteHeader(e.Status)
+				json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(object)
+			return
+		}
 		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq"), r.Header.Get("Ovenlight-Expires"), r.Header.Get("Ovenlight-Connector")})
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
@@ -232,7 +265,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				f.refunds = map[time.Time]int{}
 			}
 			past := f.wrote[day] >= writes || f.spent != nil && f.spent(r.URL.Path)
-			if past && (!keptFor(r, raw, body) || f.kept[day] >= 1_000) {
+			if past && (!keptFor(r, raw, body) || f.kept[day] >= cmp.Or(f.keep, 1_000)) {
 				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(admitted)}
 			} else {
 				f.wrote[day]++
@@ -471,6 +504,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
+		if r.Method == http.MethodGet {
+			return // a read's Date dates nothing for the connector (see push.Relay.Get)
+		}
 		f.mu.Lock()
 		f.delivered++
 		put := strings.HasPrefix(r.URL.Path, "/v1/box/") && r.Method == http.MethodPut
