@@ -3163,8 +3163,8 @@ func (m *sim) ranksAhead(s *simSlot, key string, w simPut) bool {
 //
 //	L1 (invariant 1): every pace owed is wet, unless (a) a jump, a step back or a pace the
 //	   clock drifted back into skips it, as the walk's do (short days, failing modes and
-//	   the failing slot end since or are skipped as before), or t0 falls within a tick of
-//	   its end, so no tick could serve it, (b) every round run in it
+//	   the failing slot end since or are skipped as before), or t0 is at or past its end,
+//	   or since falls within a tick of it, so no tick could serve it, (b) every round run in it
 //	   while the slot was owed ended for it or on a write the relay failed, back to back
 //	   within that pace, whoever's bodies it carried (see jammed), or (c) invariant 4's
 //	   count has the pace's share spent and the slot's class floor taken by another copy,
