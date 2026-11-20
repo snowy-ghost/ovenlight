@@ -18212,6 +18212,36 @@ func TestMailboxAnAgedCopysOffGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) 
 	}
 }
 
+// Lee's phone registering while push.json can't be saved is answered 500, but registered
+// in memory all the same, so it takes its copy: the removal or off its slot then owes goes
+// at the next tick, as for any registration.
+func TestMailboxARegistrationAnswered500HasItsSlotsRevocationAtTheNextTick(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		owe  func(o *offsScene, lee string)
+	}{
+		{mailbox.KindRemoved, func(o *offsScene, lee string) { o.remove(lee) }},
+		{mailbox.KindOff, func(o *offsScene, _ string) { o.keepWarm("coach", keepWarmOwner) }},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			o := newOffsScene(t)
+			lee := o.guest("coach", "Lee", leeDev)
+			t.Cleanup(o.unsavable("push.json"))
+			p := &phone{device: newDevice(t, "d4"), app: "coach", name: "Lee"}
+			if rec := o.send("coach", leeDev, http.MethodPost, pushPath, p.body(true)); rec.Code != http.StatusInternalServerError {
+				t.Fatalf("setup: registering with push.json unsavable: %d", rec.Code)
+			}
+			o.send("coach", leeDev, http.MethodGet, "/", "")
+			o.live(mailboxPace)
+			if got, _ := o.slotHolds(p); got != mailbox.KindCopy {
+				t.Fatalf("setup: the phone answered 500 has no copy: its slot holds %q", got)
+			}
+			c.owe(o, lee)
+			o.lands(p, c.kind, "its slot came to owe "+c.kind)
+		})
+	}
+}
+
 // chunksOf is the body object names a manifest's entries name.
 func chunksOf(m mailbox.Manifest) []string {
 	var out []string
