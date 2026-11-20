@@ -360,7 +360,7 @@ What a copy keeps:
   finding the start page refused, while the computer is awake, its clock isn't set back
   and the relay takes its writes. The app failing its builds meanwhile, a large upload
   already under way over a slow connection, and other removals queued ahead each stretch
-  that, and together they can take it past an hour.
+  that, past an hour at the worst.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
