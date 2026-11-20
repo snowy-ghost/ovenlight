@@ -17987,6 +17987,33 @@ var undoneCauses = []struct {
 			}
 		})
 	}},
+	{"a round the cap stopped at a write", func(o *offsScene) {
+		// The round's first body takes it past its cap on the scene's clock, so store refuses
+		// every write after it but that copy's manifest: the other phone's copy doesn't go.
+		was := roundTimeout
+		roundTimeout = time.Second
+		defer func() { roundTimeout = was }()
+		alex, kim := slotOf(o.t, o.alex.device), slotOf(o.t, o.kim.device)
+		before, bodies := o.putsTo(alex)+o.putsTo(kim), 0
+		o.relay.mu.Lock()
+		o.relay.putHook = func(name, _ string, _ []byte) {
+			if strings.HasPrefix(name, push.BoxBody+"/") {
+				o.relay.mu.Lock()
+				bodies++
+				o.relay.mu.Unlock()
+				o.clock.add(roundTimeout)
+			}
+		}
+		o.relay.mu.Unlock()
+		o.writeRound()
+		o.relay.mu.Lock()
+		o.relay.putHook = nil
+		went := bodies
+		o.relay.mu.Unlock()
+		if manifests := o.putsTo(alex) + o.putsTo(kim) - before; went != 1 || manifests > 1 {
+			o.t.Fatalf("setup: past the round's cap, %d bodies and %d manifests went, want one body and at most its copy's manifest", went, manifests)
+		}
+	}},
 }
 
 // leeLeaves has a guest, Lee, take coach's copy on a phone, then be removed in a round
