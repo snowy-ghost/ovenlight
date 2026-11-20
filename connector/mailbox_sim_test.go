@@ -295,8 +295,8 @@ type sim struct {
 	heldAgain  map[string]int
 	// keepOffs is the keep's offs owed, by slot, each with the relay's seq there when noted,
 	// under tmu (see noteKeepOffs). It alone excuses an off sent again after its answer was
-	// lost and refused stale at the seq the relay holds, once a round has ended uncopied's
-	// excuse (TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns reds without it, and so
+	// lost, refused stale at the seq the relay holds and sent past it, once a round has ended
+	// uncopied's excuse (TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns reds without it, and so
 	// does the battery's map-keep-off-unnoted).
 	keepOffs map[string]int64
 	// marked is the slots the ledger held Revoked or an off at as desire last read it, before
@@ -8494,13 +8494,7 @@ func TestMailboxSimulatorKeepOffLandsAfterKeepWarmReturns(t *testing.T) {
 			}
 			m.setRelay("")
 			m.live(mailboxRetry + time.Minute)
-			offs := m.landedFor(g, mailbox.KindOff, puts)
-			for _, w := range m.puts[puts:] {
-				if w.who == g.dev.DeviceID && w.kind == mailbox.KindOff && w.stale && w.equal {
-					offs = append(offs, w) // it landed while the answers were lost, and the resend says so
-				}
-			}
-			if len(offs) == 0 {
+			if len(m.landedFor(g, mailbox.KindOff, puts)) == 0 {
 				t.Fatalf("setup: the keep's off never landed once the relay answered: %v", m.did)
 			}
 			m.tmu.Lock()
