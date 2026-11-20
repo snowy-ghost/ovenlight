@@ -48,10 +48,10 @@ the phone is online, at home or away.
 
 Your computer is the server. The app and its data stay on it and off the public internet.
 The one exception is what you send through [Pilot
-Light](https://ovenlight.app/support#pilot-light) if you subscribe, which is sealed so
-only the phones it's meant for can open it (or, for a starter copy, anyone holding its
-invite link). Your apps open live while it's on and awake, and as a read-only copy while
-it's asleep or off. It can be your laptop or a computer at home that stays on. If you
+Light](https://ovenlight.app/support#pilot-light), which is encrypted on your computer so
+only the phones it's meant for can open it (or, for a starter copy, anyone with its invite
+link). Your apps open live while the computer is on and awake, and as a read-only copy
+while it's asleep or off. It can be your laptop or a computer at home that stays on. If you
 can't keep one at home, [a cloud server you rent](#where-your-apps-run) works too. You
 install Ovenlight's connector on it and sign up for a Tailscale account, which is free for
 personal use. The people you share with only install Ovenlight on their phone. They don't
@@ -81,17 +81,18 @@ Once your computer is [set up](#get-started) and your agent
   with your name.
 - **Share one app, not your computer.** A friend's phone reaches only the apps you shared
   with it, and none of your other devices. When you stop sharing, their access ends at
-  once, and the app and its data leave their phone the next time Ovenlight connects.
+  once, and Ovenlight deletes the app and its data from their phone the next time it
+  connects.
 - **There's nothing to deploy and no login to build.** The app stays on your computer and
-  off the public internet. Ovenlight's connector, a program that runs beside it, gives it
-  an HTTPS address in your Tailscale network and tells it who is calling. Any web app that
-  serves plain HTTP on `127.0.0.1` can sit behind it, whether AI built it or not.
+  off the public internet. Ovenlight's connector, a program that runs beside the app, gives
+  it an HTTPS address in your Tailscale network and tells it who is calling. Any web app
+  that serves plain HTTP on `127.0.0.1` works, whether AI built it or not.
 - **Your coding agent does the publishing.** Through the connector's MCP server, your agent
   can publish the app, check it, read its logs and read the notes and screenshots people
-  send from inside it. Inviting people is up to you: Ovenlight doesn't give your agent a
-  way to do it.
+  send from inside it. You invite people yourself. Ovenlight gives your agent no tool for
+  that.
 - **It opens like an app.** Each app opens full screen from its own icon, in a launcher
-  that works like your phone's home screen, and keeps its storage apart from the others.
+  that works like your phone's home screen, and has its own storage.
   Unlock Ovenlight once, with Face&nbsp;ID or your fingerprint, and they all open.
 - **It's private and open source.** There's no Ovenlight account, and no ads or tracking
   code. Phones reach your computer over a Tailscale connection built into Ovenlight, so
@@ -107,8 +108,9 @@ Once your computer is [set up](#get-started) and your agent
   With Ovenlight they get one app with its own icon and nothing to set up, and Ovenlight
   drafts the rules for you to approve.
 - **A tunnel or an open port** works in any browser, on any phone, but puts the app on the
-  public internet, where the app or the tunnel has to keep strangers out. Ovenlight keeps
-  the app off the public internet and turns away anyone you didn't invite.
+  public internet, where the app or the tunnel has to keep strangers out. With Ovenlight,
+  only devices in your tailnet can reach the app, and the connector turns away anyone you
+  didn't invite.
 - **A hosting service** keeps the app up while your computer is off, but puts the app on
   the public internet. Ovenlight keeps it off the public internet, whether it runs on your
   own computer or a [cloud server you rent](#where-your-apps-run). Either way, that
@@ -132,7 +134,7 @@ flowchart LR
   your Tailscale network (your tailnet), with an HTTPS address, and passes each request on
   to the app at `127.0.0.1` with headers that say who is calling. It also manages your
   guests and serves the MCP tools your coding agent uses.
-- **The iPhone app** (in [`Ovenlight/`](Ovenlight)) carries its own Tailscale node, built
+- **The iPhone app** (in [`Ovenlight/`](Ovenlight)) has its own Tailscale node, built
   with TailscaleKit. It finds the apps you publish and opens them.
 - **The Android app** (in [`android/`](android)) does the same, with a Tailscale node built
   from Tailscale's tsnet.
@@ -144,13 +146,13 @@ When you share an app, your friend's phone joins your tailnet as a guest device.
 
 - **Your laptop** is where to start. Your apps work while it's plugged in and awake, and
   once you change [one setting](docs/connector.md#a-laptop-with-its-lid-closed), they stay
-  up with the lid closed. [Get started](#get-started) sets up the rest.
+  up with the lid closed. To set it up, follow [Get started](#get-started).
 - **A computer at home,** such as a Mac mini, a spare PC or an old laptop, can stay on so
   your apps open any time. Your data stays in your house.
-  [docs/always-on.md](docs/always-on.md#at-home) sets it up.
+  To set one up, see [docs/always-on.md](docs/always-on.md#at-home).
 - **A cloud server you rent** works if you can't keep one at home. It's the provider's
-  computer, so your apps and their data sit on its disk, and its terms apply.
-  [docs/always-on.md](docs/always-on.md#rented-in-the-cloud) sets it up.
+  computer, so your apps and their data are stored on its disk, and its terms apply. To
+  set one up, see [docs/always-on.md](docs/always-on.md#rented-in-the-cloud).
 
 ## What you need
 
@@ -185,7 +187,7 @@ on [your own server](docs/always-on.md).
 
 Claude Code or Codex can do these steps for you and put a starter app on your phone. Paste
 [the setup prompt](docs/connector.md#let-your-coding-agent-do-it) into your agent, and it
-asks you only for the ones that are yours, such as signing in to Tailscale.
+asks you only for the steps that need you, such as signing in to Tailscale.
 
 ### 1. Turn on HTTPS certificates
 
@@ -310,7 +312,7 @@ doctor` checks the setup and gives a fix for each problem it finds, and `ovenlig
 lists every command ([docs/connector.md](docs/connector.md#commands) explains each).
 
 To have the connector start the app and keep it running, stop your own copy (Ctrl-C in its
-terminal, never `pkill` by name). Then, in the app's folder, give `publish` the command
+terminal). Then, in the app's folder, give `publish` the command
 that starts it:
 
 ```sh
@@ -334,9 +336,9 @@ their own. If one doesn't, run `ovenlight doctor` on the computer, and see
 
 The connector is also an MCP server, so your coding agent (Claude Code, Codex and others
 that support local MCP servers) can follow Ovenlight's building guide, publish your app, check it, restart
-it, read its logs and read the feedback people send. Through the MCP tools and the CLI, what
-guests write in feedback, the page each piece of feedback came from and what apps print come
-marked as untrusted text. Connect the agent on the computer
+it, read its logs and read the feedback people send. The MCP tools and the CLI mark guests'
+feedback, the page it was sent from and what apps print as untrusted text. Connect the
+agent on the computer
 that runs the connector, then ask it to put an app on your phone. If you build on your
 laptop and run your apps on a Linux server of your own,
 [set up the server](docs/always-on.md#choose-your-setup) and give your agent the note in
@@ -453,7 +455,7 @@ access at once. Know the limits first:
 - **Sharing needs a Tailscale admin's credential.** It edits your tailnet's access rules and
   deletes devices, so its API access token must come from the tailnet's
   [Owner or an Admin](https://tailscale.com/kb/1138/user-roles). A token lasts at most 90
-  days. An OAuth client can't take its place ([why](docs/security.md#the-api-credential)).
+  days. An OAuth client doesn't work for this ([why](docs/security.md#the-api-credential)).
 - **Everything on that computer is trusted.** Anything that runs as you there, including
   your apps and coding agents, can read every app's data and that admin credential. The
   computer's other accounts can reach every app directly and claim to be anyone.
@@ -474,18 +476,17 @@ If your team needs more, write to team@snowyghost.com.
   calling and refuses anyone you didn't invite to that app, including other people in your
   tailnet.
 - **You approve the policy change.** `publish --shareable` shows it to you first. It
-  narrows an allow-everything rule so guests don't inherit it, stops when it can't change
-  the policy safely, and rolls the change back if the policy doesn't read back as written
-  or your app nodes stop seeing your devices.
-- **Invite keys never reach ovenlight.app.** The key rides in the part of the link after
-  `#`, which browsers never send to a server, and the connector keeps only its hash.
+  narrows an allow-everything rule so guests don't inherit it, and stops when it can't
+  change the policy safely. If the saved policy doesn't match what it wrote, or your app
+  nodes stop seeing your devices, it rolls the change back.
+- **Invite keys never reach ovenlight.app.** The key is in the part of the link after `#`,
+  which browsers never send to a server, and the connector stores only its hash.
 - **Apps can trust who is calling**, as long as they follow the
   [app contract](docs/app-contract.md): the connector removes any identity headers a
   caller sends and sets its own from Tailscale.
-- **Releases are signed.** The connector installs only an update signed with a release key
-  built into it, never on the download server's word
-  ([how updates work](docs/security.md#updates)). You can check a download against the
-  same signed index, with the keys listed in this repository
+- **Releases are signed.** The connector installs only updates signed with a release key
+  built into it ([how updates work](docs/security.md#updates)). You can check a download
+  against the same signed index, with the keys listed in this repository
   ([how to verify](docs/connector.md#check-a-download-first)). Its Windows program and
   scripts are signed by Snowy Ghost LLC.
 
@@ -504,12 +505,11 @@ a lost phone, a stolen computer or a compromised app. To report a vulnerability,
 Any web app that serves plain HTTP on `127.0.0.1` works, whatever it's written in, and it
 doesn't need a login of its own: the connector tells the app who is calling with headers such as
 `Ovenlight-User-Id` and `Ovenlight-Role`. A web manifest gives the app its icon and color
-in Ovenlight. From version 1.1.0, on iPhone and Android, Ovenlight opens a read-only copy
-of what you last saw while the app's computer is asleep or offline, and guests get theirs
-once you allow it ([Keep Warm](docs/app-contract.md#keep-warm-copies)), with a
-connector 1.2.0 or later ([it updates itself](docs/connector.md#update)). From Ovenlight
-1.1.0 with connector 1.2.0 or later, an app can also take links and text that people share
-into it from other apps on their phone
+in Ovenlight. Two features need Ovenlight 1.1.0 and connector 1.2.0 or later
+([it updates itself](docs/connector.md#update)). While the app's computer is asleep or
+offline, Ovenlight opens a read-only copy of what you last saw, and guests get copies too
+once you allow it ([Keep Warm](docs/app-contract.md#keep-warm-copies)). An app can also
+accept links and text that people share into it from other apps on their phone
 ([Receive a share](docs/building-apps.md#receive-a-share)). Signing in through Google or
 another OAuth provider doesn't work inside Ovenlight
 ([why](docs/building-apps.md#dont-build-these)), and neither do
@@ -549,8 +549,8 @@ and the connector include third-party code under their own licenses, listed in e
 `THIRD_PARTY_NOTICES.txt` and in the app under Settings, Acknowledgements.
 
 Snowy Ghost LLC also licenses two things under [MIT-0](https://spdx.org/licenses/MIT-0.html),
-in every version, so apps built from them carry no conditions from us: the starter app
-that `ovenlight new` writes (`connector/starter`), and the code samples in
+in every version, so you can build apps from them with no conditions from us: the starter
+app that `ovenlight new` writes (`connector/starter`), and the code samples in
 [docs/building-apps.md](docs/building-apps.md), which `ovenlight guide` prints. The App
 Store badge in `site/images` is Apple's artwork, used under Apple's terms, and the Google Play
 badge is Google's, used under Google's.

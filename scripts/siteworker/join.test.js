@@ -59,7 +59,7 @@ test("a name with no visible character is missing, so Someone, the slug or no na
 test("a trial's link says the app runs on a 7-day trial server, and others keep the usual line", () => {
   const trial = "#app=notes&control=https%3A%2F%2Fa.ts.net&host=h&invite=i&key=k&name=Notes&owner=Riley&to=Kim&trial=1&v=1";
   assert.equal(page("ovenlight.app", iPhone, trial)("about").textContent,
-    "Notes runs on a 7-day trial server. Ovenlight opens it full screen on your phone, behind its lock. There's no account to create.");
+    "Notes runs on a 7-day trial server. Ovenlight opens it full screen, behind your phone's lock. There's no account to create.");
   assert.equal(page("ovenlight.app", iPhone)("about").textContent, "Ovenlight opens apps friends run on their own computers.");
   const group = "#app=a&control=c&group=1&host=h&invite=i&key=k&name=Notes&owner=Riley&trial=1&v=2";
   assert.equal(page("ovenlight.app", iPhone, group)("about").textContent, "Ovenlight opens apps friends run on their own computers.");

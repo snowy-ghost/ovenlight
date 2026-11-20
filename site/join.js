@@ -83,7 +83,7 @@
       guest = isGroup ? "" : label(params.get("to"));
       // A trial's share link adds trial=1, which anyone can add to a link: it changes the
       // words only, and they promise nothing a faked link could misuse.
-      if (!isGroup && params.get("trial") === "1") aboutText = app + " runs on a 7-day trial server. Ovenlight opens it full screen on your phone, behind its lock. There's no account to create.";
+      if (!isGroup && params.get("trial") === "1") aboutText = app + " runs on a 7-day trial server. Ovenlight opens it full screen, behind your phone's lock. There's no account to create.";
       // Rebuilt from the parsed fields, so a "#" or anything else in a crafted link stays
       // inside a field's value. On Android, an intent: link names Ovenlight's package, since
       // any app can claim the ovenlight: scheme, and carries the fields in its fragment,
@@ -112,7 +112,7 @@
     invitee.textContent = "This invite is for " + guest + ".";
     invitee.hidden = !guest;
     document.getElementById("once").textContent = isInvite && isGroup
-      ? "This group link works for up to 10 phones for 3 days, each person typing their own name, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere."
+      ? "This group link works for up to 10 phones for 3 days, so open it as soon as you can. You'll type your own name when you join. If it runs out, ask for a new one. This page doesn't send your invite anywhere."
       : "The invite expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere.";
   }
   render();

@@ -25,7 +25,7 @@
     else: "Make an app for my friend and me on my Ovenlight trial server (read its guide first) that ",
   };
   // What's private, said once on the page.
-  var PRIVATE = "Ovenlight connects Claude to your trial server through Tailscale Funnel, which gives it one address on the public internet. Its tools work only after the one-time sign-in, and they work only on your trial server.";
+  var PRIVATE = "Ovenlight connects Claude to your trial server through Tailscale Funnel, which gives it one address on the public internet. Its tools work only after the one-time sign-in, and only on your trial server.";
 
   function claude(pathAndQuery) {
     return onAndroid
