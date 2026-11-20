@@ -156,7 +156,9 @@ type stamp struct {
 }
 
 // doubt is the digests of a lane slot's tries under seq that got no answer, or one in
-// doubt, so the relay may have stored any of them.
+// doubt, so the relay may have stored any of them. A new seq starts it over and a landing
+// drops it, so all a run leaves behind is doubtsKept digests for a slot that never lands
+// again in it.
 type doubt struct {
 	seq  int64
 	sums [][32]byte
@@ -1961,11 +1963,6 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	if len(queue) > 0 {
 		var drawn []*boxTarget
 		if err := p.box.ledger.Edit(func(f *mailbox.Record) {
-			for key, d := range p.box.doubted {
-				if f.Slots[key].RevSeq != d.seq {
-					delete(p.box.doubted, key) // landed, gone past or left
-				}
-			}
 			for _, t := range queue {
 				slot, ok := f.Slots[t.key]
 				if lane := t.revocation() || t.placeholder(); !lane || !ok {
@@ -2119,8 +2116,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			if relayCode(err) == push.CodeStale {
 				went = true
-				// Not its own landing (see put): it moves past the one the relay names, or a
-				// day ahead when it names none in reach, a day more each round refused.
+				// Not booked as its landing (see put): it moves past the one the relay names,
+				// or a day ahead when it names none in reach, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds this seq or a later one: %v", t.app, err)
 				r.overtake(t, err)
 				seq, sum := t.seq, t.sum()
@@ -2311,9 +2308,11 @@ func (r *boxRound) doubt(t *boxTarget, seq int64, object []byte) {
 
 // heldOwn reads back the object a stale answer naming t's own seq says the relay holds,
 // and books it as t's landing when its bytes are a try of t's in doubt under that seq: the
-// relay stored that try and lost its answer, so it's charged as the write it was. A read
-// that fails, finds nothing or finds other bytes, and one past the round's cap, is no
-// landing. The read takes nothing from the day's writes or the pace.
+// relay stored that try and lost its answer. A read that fails, finds nothing or finds
+// other bytes, and one past the round's cap, is no landing. Neither the read nor the
+// booking takes anything from the day's writes or the pace: the relay counted the try as it
+// stored it, and the next answered write's count says so, where a charge here would leave
+// the count one below the relay's, which nothing corrects.
 func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
 	p := r.d.pilot
 	d := p.box.doubted[t.key]
@@ -2328,15 +2327,6 @@ func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
 	log.Printf("[%s] Pilot Light: the mailbox holds the %s record at %s that this computer sent, its answer lost", t.app, t.man.Kind, t.key)
 	t.sent = true
 	r.land(t, t.seq, held)
-	now, dated := p.relayReading(p.now())
-	if dated {
-		p.box.mu.Lock()
-		zero := p.box.chargeLocked(now, r.proof)
-		p.box.mu.Unlock()
-		if zero || !r.settles {
-			p.box.saveWrites()
-		}
-	}
 	return true
 }
 
@@ -2344,6 +2334,7 @@ func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
 func (r *boxRound) land(t *boxTarget, seq int64, object []byte) {
 	slot := r.rec.Slots[t.key]
 	t.landed = true
+	delete(r.d.pilot.box.doubted, t.key)
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Paths: t.paths(), Seq: seq, Sent: r.now, Turn: r.turn, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now     // its month starts again, whatever it owed before
@@ -2518,8 +2509,9 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		zero := false
 		if !charged(err) {
 			p.box.writes.PaceRefused++
-		} else {
-			zero = p.box.chargeLocked(now, r.proof)
+		} else if p.box.knowsLocked(now, r.proof) {
+			zero = p.box.writes.Left == 1
+			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
 		p.box.mu.Unlock()
 		if zero {
@@ -2585,18 +2577,6 @@ func (b *mailboxState) nowLocked(now mailbox.RelayTime) mailbox.RelayTime {
 		return at
 	}
 	return now
-}
-
-// chargeLocked counts one write the relay charged but didn't answer with what's left, when
-// the writes left are its word at now (see knowsLocked), and returns whether that spent the
-// last. b.mu is held.
-func (b *mailboxState) chargeLocked(now mailbox.RelayTime, proof string) (zero bool) {
-	if !b.knowsLocked(now, proof) {
-		return false
-	}
-	zero = b.writes.Left == 1
-	b.writes.Left = max(b.writes.Left-1, 0)
-	return zero
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day

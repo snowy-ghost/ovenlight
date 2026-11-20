@@ -17060,6 +17060,13 @@ func (u *revScene) left() int {
 	return box.writes.Left
 }
 
+// relayLeft is the day's writes the relay has left.
+func (u *revScene) relayLeft() int {
+	u.s.relay.mu.Lock()
+	defer u.s.relay.mu.Unlock()
+	return cmp.Or(u.s.relay.writes, 100_000) - u.s.relay.wrote[u.s.clock.now().UTC().Truncate(24*time.Hour)]
+}
+
 // reads is how many times the relay was asked for slot's object.
 func (u *revScene) reads(slot string) int {
 	u.s.relay.mu.Lock()
@@ -17438,9 +17445,10 @@ func TestMailboxACrashBeforeARevocationsPUT(t *testing.T) {
 // resend under the same seq is answered stale naming it. No restart sits between the tries,
 // so the connector reads Sam's slot back, as a phone does, by its m/ name, and finds the
 // bytes of the off's first try: that's its landing, booked with no second write, the stale
-// counted in the pace once and the first try's write charged, one wake carrying the bytes
-// the relay holds, and nothing more after. From a relay that names none, it goes again a
-// day ahead. Answered stale at the very seq a first try took, it goes past it, as
+// counted in the pace once, one wake carrying the bytes the relay holds, and nothing more
+// after. The booking charges nothing, so the connector's count of the writes left may read
+// one above the relay's until the next answered write sets it. From a relay that names
+// none, it goes again a day ahead. Answered stale at the very seq a first try took, it goes past it, as
 // it does past any seq named within 30 days of the clock, and never below one already
 // taken; past that, a day ahead.
 func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
@@ -17503,10 +17511,7 @@ func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
 				if got := u.mem(u.slot); n != 1 || u.reads(u.slot) != 1 || kind != mailbox.KindOff || seq != named || got.Seq != seq || got.RevSeq != 0 || got.Sum == "" {
 					t.Errorf("%d PUTs and %d reads, the relay holds %s at seq %d (was %d), the ledger %+v", n, u.reads(u.slot), kind, seq, named, got)
 				}
-				s.relay.mu.Lock()
-				relayLeft := cmp.Or(s.relay.writes, 100_000) - s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
-				s.relay.mu.Unlock()
-				if u.wrote() != wrote || u.left() != relayLeft || staleTries != 1 {
+				if relayLeft := u.relayLeft(); u.wrote() != wrote || u.left() < relayLeft || u.left() > relayLeft+1 || staleTries != 1 {
 					t.Errorf("booking the first try, the relay wrote %d (was %d) and has %d left, the connector reckons %d left and %d stale tries in the pace", u.wrote(), wrote, relayLeft, u.left(), staleTries)
 				}
 				s.live(time.Hour)
@@ -17515,6 +17520,11 @@ func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
 				} else {
 					u.tablet.want = mailbox.KindOff
 					s.isRecord(u.tablet, wakes[0])
+				}
+				s.write("coach")
+				s.live(mailboxPace)
+				if u.left() != u.relayLeft() {
+					t.Errorf("after the owner's copy was answered, the connector reckons %d writes left, the relay %d", u.left(), u.relayLeft())
 				}
 			case "resend, none named":
 				if n != 2 || kind != mailbox.KindOff || seq < now+day {
@@ -17548,6 +17558,52 @@ func (u *revScene) losing(on bool) {
 func (u *revScene) landed(slot string) bool {
 	got := u.mem(slot)
 	return got.Seq == u.seq(slot) && got.RevSeq == 0 && got.Sum != ""
+}
+
+// The off's first try lands with a 500, so its write isn't counted, and the owner's copy is
+// answered while the off's resends break before the relay takes them: that answer's count
+// of the writes left takes in the off's write. The next resend is answered stale, the read
+// back books the off, and the connector's count stays the relay's, charging that write no
+// second time.
+func TestMailboxABookedStaleLeavesTheCountToTheRelay(t *testing.T) {
+	u := newRevScene(t)
+	s := u.s
+	s.keepWarm("coach", keepWarmOwner)
+	once := false
+	s.relay.mu.Lock()
+	s.relay.storeThen = func(name string) *push.Error {
+		if name != u.slot || once {
+			return nil
+		}
+		once = true
+		return &push.Error{Status: http.StatusInternalServerError}
+	}
+	s.relay.mu.Unlock()
+	s.round(mailboxPace)
+	s.relay.mu.Lock()
+	s.relay.storeThen = nil
+	s.relay.mu.Unlock()
+	if got := u.mem(u.slot); !once || u.kind(u.slot) != mailbox.KindOff || got.RevSeq != u.seq(u.slot) {
+		t.Fatalf("setup: the off's first try (answered 500 %v), the relay holds %s at seq %d, the ledger %+v", once, u.kind(u.slot), u.seq(u.slot), got)
+	}
+	owner := s.putsTo(u.oslot)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == u.slot {
+			return errCut
+		}
+		return nil
+	})
+	s.write("coach")
+	s.live(mailboxPace)
+	s.refusePut(nil)
+	if s.putsTo(u.oslot) == owner || u.left() != u.relayLeft() || u.landed(u.slot) {
+		t.Fatalf("setup: %d PUTs of the owner's copy, the connector reckons %d left, the relay %d, Sam's slot landed %v", s.putsTo(u.oslot)-owner, u.left(), u.relayLeft(), u.landed(u.slot))
+	}
+	s.clock.add(mailboxRetry)
+	s.round(time.Minute)
+	if !u.landed(u.slot) || u.reads(u.slot) != 1 || u.left() != u.relayLeft() {
+		t.Errorf("after the resend, Sam's slot landed %v after %d reads, the connector reckons %d left, the relay %d", u.landed(u.slot), u.reads(u.slot), u.left(), u.relayLeft())
+	}
 }
 
 // The off's first try lands with its answer lost, and its resend under that seq is answered
@@ -17758,18 +17814,19 @@ func TestMailboxAnEmptyStartersStaleIsReadByItsName(t *testing.T) {
 	}
 }
 
-// Scaled down from a day the relay stores every box PUT and loses each success's answer
-// for hours, with the day's writes spent and the room kept for revocations one more than
-// the guests removed: each removal costs one stored write, is read back and booked at its
-// next round, so no revocation is answered 429.
-func TestMailboxRevocationsDrainWhileEveryAnswerIsLost(t *testing.T) {
+// Scaled down from a day the relay stores every box PUT and loses the answer to each it
+// stores, for hours, with the day's writes spent and the room kept for revocations one
+// more than the guests removed: each removal costs one stored write, is read back and
+// booked at its next round, so the kept room outlasts them and no revocation is answered
+// 429.
+func TestMailboxRevocationsFitTheKeptRoomWhileStoredAnswersAreLost(t *testing.T) {
 	names := []string{"Sam", "Kim", "Lee", "Ana", "Bo"}
 	s, _, phones, people := shortDay(t, 0, names...)
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	s.relay.mu.Lock()
-	s.relay.keep = len(names) + 1
-	s.relay.lose = true
 	kept := s.relay.kept[day]
+	s.relay.keep = kept + len(names) + 1
+	s.relay.lose = true
 	s.relay.mu.Unlock()
 	var slots []string
 	puts := map[string]int{}

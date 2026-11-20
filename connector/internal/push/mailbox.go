@@ -65,7 +65,7 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 // Get reads one manifest or starter back as a phone does, by kind and name, with no proof:
 // the relay answers only `User-Agent: Ovenlight`. It reads at most the relay's cap on such
 // an object, and returns nil with no error when the relay holds none (a 404, as for a
-// starter it holds back).
+// starter it holds back). Its answer dates nothing and sets no hold, since it goes past do.
 func (r *Relay) Get(ctx context.Context, kind, name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout(0)) // a small PUT's
 	defer cancel()
