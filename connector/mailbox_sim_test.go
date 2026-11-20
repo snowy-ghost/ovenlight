@@ -10017,6 +10017,68 @@ func TestMailboxSimulatorAnOwnersCutCopyWaitsOutItsPaceBesideAGuests(t *testing.
 	}
 }
 
+// Three owner phones and a guest's on a slow link, with a share of 3 for each pace to the
+// day's end. The round before a pace's end sends one owner's copy and moves the other two
+// past it, and then the first owner and the guest both open a new script, so the round after
+// has a body the first owner's copy and the guest's both name. Send puts the owners' copies
+// first, so the body goes with the first owner's, and the next-round rule classes it by the
+// copy it went with (see spentBefore). A connector that holds the moved owners' copies in the
+// round after while the share has room sends the body with the guest's copy instead, and the
+// rule counts it as the guest's write: the moved copy's share isn't spent, so invariant 1
+// reds.
+func TestMailboxSimulatorAMovedOwnersCopyGetsNoPassFromABodyAGuestsCopyCarried(t *testing.T) {
+	m := newSim(t, 2)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.newOwnerPhone()
+	m.live(simTick)
+	m.newOwnerPhone()
+	m.live(simTick)
+	m.write("coach")
+	m.live(simTick)
+	m.newOwnerPhone()
+	m.live(simTick)
+	g := m.guest()
+	m.live(simTick)
+	a := m.phones[0]
+	m.live(25 * time.Minute)
+	pace := m.relayNow().Truncate(mailboxPace).Add(mailboxPace)
+	end := pace.Add(mailboxPace)
+	for m.relayNow().Before(pace.Add(-5 * simTick)) {
+		m.live(simTick)
+	}
+	m.write("coach")
+	m.live(2 * simTick)
+	m.write("coach")
+	m.live(simTick)
+	day := end.UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 3*int(day.Add(24*time.Hour).Sub(end)/mailboxPace)
+	m.relay.mu.Unlock()
+	m.slow = 150 * time.Second
+	for m.relayNow().Before(end) {
+		m.write("coach")
+		m.live(simTick)
+	}
+	ak, gk := slotOf(t, a.device), slotOf(t, g.device)
+	if n := m.next; n == nil || n.s != m.slots[ak] {
+		t.Fatalf("setup: the round before the pace's end moved no copy of the first owner's past it: %v", m.did)
+	}
+	m.opened(a, 1)
+	m.opens(g)
+	m.send("coach", g.dev, http.MethodGet, fmt.Sprintf("/js/%d.js", m.apps["coach"].scripts.Load()), "")
+	from := len(m.puts)
+	m.live(simTick)
+	m.writeTo(end.Add(mailboxPace + 2*simTick))
+	if !slices.ContainsFunc(m.puts[from:], func(w simPut) bool {
+		return w.kind == "body" && slices.Contains(w.namers, ak) && slices.Contains(w.namers, gk)
+	}) {
+		t.Fatalf("setup: no body both the first owner's copy and the guest's name went after the moving round: %v", m.did)
+	}
+}
+
 // The connector starts again without mailbox.json while the guest's long copy of
 // TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersLonger waits behind the owner's, two
 // rounds after the owner's copy first has bodies on the relay (see partUp). The rebuild's
