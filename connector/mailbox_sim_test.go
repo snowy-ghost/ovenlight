@@ -75,7 +75,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), grng: rand.New(rand.NewPCG(uint64(seed), 11)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tries: map[[32]byte]int64{}, grng: rand.New(rand.NewPCG(uint64(seed), 11)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -416,6 +416,8 @@ type sim struct {
 	unsettled    map[string]bool              // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
 	unlearned    map[string]bool              // the slots whose last landing the connector never learned: after it, or answered lost
+	tries        map[[32]byte]int64           // each revocation's and empty starter's try since the connector's last start, by its object's sum, to its seq (see book)
+	booking      int                          // the puts book has read
 	dropped      map[string]int               // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
 	bodiless     map[string]int64             // by slot, the relay's seq for the copy manifest an index kept there without its bodies (see gate)
 	behind       map[string]simBehind         // by slot, what its phone is owed for convergence, and for how long (see converge)
@@ -592,6 +594,8 @@ type simPut struct {
 	lost                  bool      // refused for a seq the relay held from before a ledger lost it
 	reached               time.Time // the pace the connector's ledger had begun as it went, once the relay's clock had read it, or zero
 	again                 bool      // the at-once resend of a manifest the relay just refused stale
+	seq                   int64     // its manifest's or starter's seq
+	booked                bool      // a revocation's or empty starter's stale answer at its own seq that the connector took as its landing (see book)
 	copy                  int       // the copy it is a write of (see copyID)
 	round                 int       // the indexes put before it: a round's index goes first, so its puts share one (-1 while the ledger rebuilds, when none does)
 	// pos is its place among the relay's requests, and turn the place of its round's index
@@ -2653,6 +2657,7 @@ func (m *sim) restart(lost, crash bool) {
 	}
 	m.scan()
 	clear(m.tried) // the connector keeps its copies' tries in memory alone (send's order)
+	clear(m.tries) // and its revocations' in doubt (boxRound.doubt)
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
 	m.mu.Unlock()
@@ -2932,6 +2937,9 @@ func (m *sim) live(d time.Duration) {
 		planned := m.turnLocked(false).at.Add(simTick) // the plan's reading, a tick on, as the clock moves before it
 		m.relay.mu.Unlock()
 		round := m.tick(simTick)
+		m.mu.Lock()
+		m.book("")
+		m.mu.Unlock()
 		// While the relay is down or cut every request fails, so a round that made one left
 		// something undone and restamped box.undone, past any poke before it.
 		failed := round && m.requests() > from && (m.mode == "down" || m.mode == "cut")
@@ -3791,6 +3799,7 @@ const simEmpty = "empty starter"
 func (m *sim) put(name, proof string, object []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.book(name)
 	m.relay.mu.Lock()
 	delete(m.unbacked, name) // written ahead, so the ledger names it now
 	m.relay.mu.Unlock()
@@ -3881,7 +3890,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			defer m.relay.mu.Unlock()
 			held := m.relay.seqs[name]
 			w.lost = seq <= held && held == m.lostSeqs[name]
-			w.equal = seq == held
+			w.equal, w.seq = seq == held, seq
 			return seq <= held
 		}
 		job := false // a copy, or a starter with entries
@@ -3934,9 +3943,13 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.kind = simEmpty
 		}
 		// Every stale answer, a revocation's or empty starter's at its own seq too, sends it
-		// again at once past the seq named (boxRound.overtake).
+		// again at once past the seq named (boxRound.overtake), but one booked as its landing
+		// (see book).
 		if m.retry = ""; w.stale {
 			m.retry = name
+		}
+		if revoking(w.kind) && w.seq > 0 {
+			m.tries[sha256.Sum256(object)] = w.seq
 		}
 		// The kept-room oracle's structural half, in every mode, excusing nothing: a copy or a
 		// job's starter goes padded past the KiB the relay may let into the room it keeps for
@@ -4715,9 +4728,40 @@ func (m *sim) resent(saved mailbox.Record) map[string]string {
 	return resends
 }
 
-// landed is whether the relay stored w and the connector heard so.
+// landed is whether the relay stored w and the connector heard so, or booked it so.
 func (w simPut) landed() bool {
-	return w.stored() && w.mode != "lose"
+	return w.stored() && w.mode != "lose" || w.booked
+}
+
+// book reads from what the connector did whether the last put, a revocation's or empty
+// starter's answered stale at its own seq, is its landing (boxRound.heldOwn): when the next
+// request, a put to next or none once next is "", isn't its resend. A booking holds only
+// when the relay held one of this start's tries under that seq, and the read that came
+// between was answered with those bytes. m.mu is held.
+func (m *sim) book(next string) {
+	if m.booking >= len(m.puts) {
+		m.booking = len(m.puts)
+		return
+	}
+	m.booking = len(m.puts)
+	w := &m.puts[len(m.puts)-1]
+	read := simRead{fault: "none"}
+	m.relay.mu.Lock()
+	resent := next == w.slot && len(m.relay.requests) == w.pos+1
+	for i := len(m.reads) - 1; i >= 0 && m.reads[i].pos > w.pos; i-- {
+		if r := m.reads[i]; r.name == w.slot && r.pos == w.pos+1 {
+			read = r
+			break
+		}
+	}
+	m.relay.mu.Unlock()
+	if resent || !w.counts || w.refused || w.busy || !w.stale || !w.equal || !revoking(w.kind) {
+		return
+	}
+	w.booked, m.retry = true, ""
+	if read.fault != "answered" || m.tries[read.sum] != w.seq {
+		m.fail("slot %s: the connector took the relay's stale answer to its %s at seq %d as its landing, read back %s, no try of this start's under that seq (read-back booking)", w.slot, w.kind, w.seq, read.fault)
+	}
 }
 
 // stored is whether the relay took the write, its answer heard or lost.
@@ -5161,9 +5205,9 @@ func (m *sim) watch() {
 	}
 	for i, w := range m.puts[m.watched:] {
 		n := m.watched + i + 1
-		if w.slot != "" && w.counts && !w.refused && !w.busy && !w.stale {
+		if w.slot != "" && w.counts && !w.refused && !w.busy && (!w.stale || w.booked) {
 			m.ordered(w, now)
-			m.unlearned[w.slot] = w.mode == "lose"
+			m.unlearned[w.slot] = w.mode == "lose" && !w.booked
 			delete(m.dropped, w.slot)
 		}
 		// One before the pace's end counted for the pace before (above).
@@ -5722,7 +5766,7 @@ func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
 	lost := last.lost
 	if w.kind != mailbox.KindOff && w.kind != mailbox.KindRemoved {
-		m.lasts[w.slot] = simLast{round: w.round, turn: w.turn, lost: w.mode == "lose"} // a revocation's landing leaves the slot's Turn
+		m.lasts[w.slot] = simLast{round: w.round, turn: w.turn, lost: w.mode == "lose" && !w.booked} // a revocation's landing leaves the slot's Turn
 	}
 	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 {
 		return
@@ -5783,14 +5827,15 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 		return false
 	}
 	// Each removal that lands drops the calls from before its round, a later one's too. A
-	// stale answer is no landing, even at the removal's own seq: it goes again past it.
+	// stale answer is no landing, even at the removal's own seq, but one booked as it (see
+	// book): it goes again past it.
 	// An off or a copy that landed after the backup a whole-folder restore put back is one
 	// the restored ledger never saw, so it reads the slot removed when the backup did: when
 	// the removal the walk reaches next went before that backup.
 	var begun uint64
 	skipped := -1 // the start of the earliest window an off or a copy was skipped in
 	for i, w := range slices.Backward(m.puts) {
-		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale {
+		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !w.booked {
 			continue
 		}
 		if from := m.restoredFrom(i); w.kind != mailbox.KindRemoved && from >= 0 {
