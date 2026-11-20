@@ -3046,10 +3046,8 @@ func (m *sim) cutBetween(r simRound) bool {
 // it was from one that needed only its manifest (TestMailboxSimulatorPastTheCapAManifestOnlyCopyWaits).
 // And a round the cap ended on a body the relay stored, the last write naming its
 // slot before that slot's manifest, carried the manifest too: every body that copy needed
-// was on the relay, so store let it past the cap. That holds only for the copy whose own
-// write the body was, which a body no other slot names surely is: one two copies share may
-// have been the other's, leaving this one a manifest-only copy that waits. A start before
-// the manifest forgets the round and judges none.
+// was on the relay, so store let it past the cap. A start before the manifest forgets the
+// round and judges none.
 func (m *sim) capCheck() {
 	for _, r := range m.timed[m.capRead:] {
 		puts := m.puts[r.first:r.last]
@@ -3086,8 +3084,11 @@ func (m *sim) capCheck() {
 			if !slices.ContainsFunc(m.puts[r.first:r.last], func(o simPut) bool { return names(o, w.slot) }) {
 				continue
 			}
+			// A shared last body reads as the write of each copy that names it. The copy that
+			// owned it sends its manifest next, so a capped round ends on that body only when
+			// that manifest was held, and the slot named may be another phone's.
 			b := m.puts[r.last-1]
-			if b.kind == "body" && slices.Equal(b.namers, []string{w.slot}) && b.stored() && !b.cut && m.capped(r) && !slices.ContainsFunc(m.restarts, func(x simRestart) bool { return x.puts >= r.last && x.puts <= at }) {
+			if b.kind == "body" && slices.Contains(b.namers, w.slot) && b.stored() && !b.cut && m.capped(r) && !slices.ContainsFunc(m.restarts, func(x simRestart) bool { return x.puts >= r.last && x.puts <= at }) {
 				m.fail("round from %s: the cap ended it on a body of the copy at %s that the relay stored, its last write before the manifest, which went only in the round from %s", r.from.UTC().Format("15:04:05"), w.slot, m.timed[i].from.UTC().Format("15:04:05"))
 			}
 			break
