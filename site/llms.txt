@@ -13,8 +13,8 @@ The person who runs the apps needs all of these. The people they share with only
 Ovenlight on their phone.
 
 - A computer that stays on and awake while the apps are used: a Mac with macOS 13 or
-  later that stays logged in, a Linux computer with systemd (such as Ubuntu), or a Windows 11
-  PC. A laptop sleeps when its lid closes until the person changes one setting
+  later (logged in to its desktop), a Linux computer with systemd (such as Ubuntu), or a
+  Windows 11 PC. A laptop sleeps when its lid closes until the person changes one setting
   (https://ovenlight.app/docs/connector.md#a-laptop-with-its-lid-closed). Windows sleeps
   when idle by default, so on Windows the person sets sleep to Never in Settings, under
   System > Power (Power & battery on a laptop). A person with only a laptop can run their
