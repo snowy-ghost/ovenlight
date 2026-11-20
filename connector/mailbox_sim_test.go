@@ -3224,22 +3224,20 @@ func (m *sim) lastCopy(s *simSlot) (last, lastR time.Time) {
 }
 
 // goneLong marks each slot that a capped round since the last watch held a fresh put for
-// long, its paces judged from that round's, unless its copy's manifest landed in that same
-// round: the copy fit in one. A slot whose since was zero then, as its phone still read the
-// copy before as current, is marked as watch sets its since (see longSince).
+// long, its paces judged from that round's. A slot whose since was zero then, as its phone
+// still read the copy before as current, is marked as watch sets its since (see longSince).
 func (m *sim) goneLong() {
 	for _, r := range m.timed[m.longed:] {
 		if !m.capped(r) {
 			continue
 		}
-		puts := m.puts[r.first:r.last]
-		for _, w := range puts {
+		for _, w := range m.puts[r.first:r.last] {
 			keys := w.namers
 			if w.kind != "body" {
 				keys = []string{w.slot}
 			}
 			for _, k := range keys {
-				if s := m.slots[k]; s != nil && !s.since.IsZero() && !m.isLong(s) && fresh(w, k) && !slices.ContainsFunc(puts, func(v simPut) bool { return v.kind == mailbox.KindCopy && v.slot == k && v.stored() }) {
+				if s := m.slots[k]; s != nil && !s.since.IsZero() && !m.isLong(s) && fresh(w, k) {
 					m.markLong(s, r)
 				}
 			}
