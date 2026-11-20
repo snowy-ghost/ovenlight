@@ -7500,18 +7500,24 @@ func TestMailboxSimulatorRevocationResentUnderAnOvertakenSeq(t *testing.T) {
 	m.relay.mu.Unlock()
 	m.live(2*mailboxRetry + 2*time.Minute)
 	m.relay.mu.Lock()
-	overtaken := m.relay.seqs[slotB]
 	var sent []string
-	again := 0
 	for _, c := range m.relay.requests[puts:] {
 		if c.Path == "/v1/box/"+slotB {
 			sent = append(sent, c.Seq)
-			if c.Seq == strconv.FormatInt(overtaken, 10) {
-				again++
-			}
 		}
 	}
 	m.relay.mu.Unlock()
+	// The overtake's resend is B's second PUT. Its next round's stale answer sends it past
+	// that seq too, so the relay's own seq there moves on.
+	overtaken, again := int64(0), 0
+	for _, seq := range sent[min(len(sent), 1):] {
+		if overtaken == 0 {
+			overtaken, _ = strconv.ParseInt(seq, 10, 64)
+		}
+		if seq == strconv.FormatInt(overtaken, 10) {
+			again++
+		}
+	}
 	if overtaken <= held || overtaken < revA+(25*time.Hour).Milliseconds() {
 		t.Fatalf("setup: B's removal was overtaken to %d, want past its copy's %d and more than a day past A's %d: %v", overtaken, held, revA, m.did)
 	}
