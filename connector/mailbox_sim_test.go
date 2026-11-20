@@ -5729,15 +5729,15 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 	if p.person != "" || !holdsKey(regs, p.key) {
 		return false
 	}
-	// Each removal that lands drops the calls from before its round, a later one's too, and
-	// a resend answered stale at its own seq lands as the original did (see simPut.equal).
+	// Each removal that lands drops the calls from before its round, a later one's too. A
+	// stale answer is no landing, even at the removal's own seq: it goes again past it.
 	// An off or a copy that landed after the backup a whole-folder restore put back is one
 	// the restored ledger never saw, so it reads the slot removed when the backup did: when
 	// the removal the walk reaches next went before that backup.
 	var begun uint64
 	skipped := -1 // the start of the earliest window an off or a copy was skipped in
 	for i, w := range slices.Backward(m.puts) {
-		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !(w.equal && w.kind == mailbox.KindRemoved) {
+		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale {
 			continue
 		}
 		if from := m.restoredFrom(i); w.kind != mailbox.KindRemoved && from >= 0 {
@@ -5747,7 +5747,7 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 		if w.kind != mailbox.KindRemoved || skipped >= 0 && i >= skipped {
 			return false
 		}
-		if begun = max(begun, w.calls); w.unheld && !w.stale {
+		if begun = max(begun, w.calls); w.unheld {
 			return m.called[p.key] <= max(begun, m.startCall)
 		}
 	}
