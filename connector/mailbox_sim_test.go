@@ -77,7 +77,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
+		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -398,6 +398,7 @@ type sim struct {
 	backDay                    int64
 	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
 	newProof     map[int]bool
+	rebuildProbe map[int]bool                 // the copies that went as the probe of a start, not in restarts, that found the ledger rebuilding
 	probing      bool                         // whether the round now running sent a probe
 	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
 	overstated   bool                         // whether the connector reads more writes left than the relay counts, after a lost answer or a start from a ledger the simulator's crash before a settle or failed save left behind, until an answer says what's left
@@ -3982,6 +3983,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	if !revoking(w.kind) && (!knows || rebuild) && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy], m.probeGuessed = true, true, false, day, true, guessed
 		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
+		m.rebuildProbe[w.copy] = m.rebuildProbe[w.copy] || rebuild && !slices.ContainsFunc(m.restarts, func(x simRestart) bool { return x.puts == m.startPuts })
 		// A probe on a day read off the relay's is the residual's, and counts toward none of the day's.
 		if guessed {
 			m.guessed[day]++
@@ -5882,7 +5884,8 @@ func (m *sim) paceStats(dating paceDating) (map[time.Time]*paceStat, []time.Time
 		} else if cut && a.After(at) {
 			continue
 		}
-		if m.newProof[w.copy] {
+		// A rebuild's probe goes whatever the pace spent: the redesign doc's residual "A restart's first copy while the ledger rebuilds".
+		if m.newProof[w.copy] || m.rebuildProbe[w.copy] {
 			continue
 		}
 		if m.probeIDs[w.copy] {
