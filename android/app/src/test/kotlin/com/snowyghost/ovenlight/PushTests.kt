@@ -189,7 +189,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps, readInFull)
+        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps, readInFull, io = Dispatchers.Unconfined)
     }
 
     @Test
@@ -401,7 +401,7 @@ class PushTests {
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler))
         val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
         var answer = FetchResponse(200, """{"notifies":true}""".toByteArray())
         val removals = mutableListOf<String>()
@@ -561,7 +561,7 @@ class PushTests {
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
         val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) }, io = StandardTestDispatcher(testScheduler))
         val key = keys.key(app.host, owner = true, create = true)!!
         nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
         val order = mutableListOf<String>()
@@ -593,7 +593,7 @@ class PushTests {
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
         val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) }, io = StandardTestDispatcher(testScheduler))
         val key = keys.key(app.host, owner = true, create = true)!!
         nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
         val order = mutableListOf<String>()
@@ -746,7 +746,7 @@ class PushTests {
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
         val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) }, io = StandardTestDispatcher(testScheduler))
         val key = keys.key(app.host, owner = true, create = true)!!
         nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
         val order = mutableListOf<String>()
@@ -1507,7 +1507,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler))
         val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -1798,7 +1798,7 @@ class PushTests {
         )
         val refused = PushKeys(File(temp.root, "refused.json"), refusing, sealing)
         assertNull(refused.key(app.host, owner = true, create = true))
-        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }).due(app))
+        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, io = Dispatchers.Unconfined).due(app))
         // Its folder is a file.
         val unwritable = PushKeys(File(temp.newFile("taken"), "keys.json"), KeySeal.random(), sealing)
         assertNull(unwritable.key(app.host, owner = true, create = true))
@@ -1818,7 +1818,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() })
+        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, io = Dispatchers.Unconfined)
         folder.setWritable(false)
         try {
             push.forget(chores, apps = emptyList())
@@ -2586,7 +2586,7 @@ class PushTests {
         )
         val clock = PinClock()
         val preferences = MemoryStore()
-        val push = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now })
+        val push = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }, now = { clock.now }, io = StandardTestDispatcher(testScheduler))
         val polled = CompletableDeferred<Unit>()
         nodes.onStatus = { _, status ->
             push.followNodes(status, listOf(chores), clock.wipe)

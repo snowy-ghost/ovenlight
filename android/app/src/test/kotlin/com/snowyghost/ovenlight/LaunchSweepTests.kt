@@ -251,7 +251,7 @@ class LaunchSweepTests {
         for ((since, drops) in listOf(Long.MIN_VALUE to true, -1L to true, Long.MAX_VALUE to false, ms - 60_000 to false, ms - NodePins.HOLD to true, 0L to true)) {
             keys.key(chores.host, owner = true, create = true)!!
             val preferences = MemoryStore().apply { putString(PushRegistration.PINS_KEY, """{"${chores.host}":{"id":"n1","absentSince":$since}}""") }
-            val push = PushRegistration(keys, preferences, nodes(), CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() }, now = { now })
+            val push = PushRegistration(keys, preferences, nodes(), CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() }, now = { now }, io = Dispatchers.Unconfined)
             val wiped = mutableListOf<String>()
             case("a pin absent since $since") { push.followNodes(status, listOf(chores), { app, rekey -> wiped += app.host; rekey() }) }
             assertEquals("a pin absent since $since", if (drops) listOf(chores.host) else emptyList(), wiped)
