@@ -4855,7 +4855,17 @@ func (m *sim) settle() {
 	// connector's seqs, which the index passes a day a round (the redesign doc's step 5,
 	// whose rate TestMailboxAnIndexDaysAheadLandsADayARound holds, since rounds before the
 	// quiet hour count against no bound).
-	for end := m.clock.now().Add(25 * time.Hour); m.d.pilot.box.ledger.Read().Rebuilding != nil || m.indexAhead(); m.live(mailboxRetry) {
+	// A stop the loop drew itself (see cut) leaves its restart's work to come, which gives
+	// every job a reason: the loop runs on until a pace and a tick pass with no round (item
+	// 51, seed 9741436).
+	restarts, rounds, still := len(m.restarts), m.rounds, m.clock.now()
+	draining := func() bool {
+		if m.rounds != rounds {
+			rounds, still = m.rounds, m.clock.now()
+		}
+		return len(m.restarts) > restarts && m.clock.now().Sub(still) <= mailboxPace+simTick
+	}
+	for end := m.clock.now().Add(25 * time.Hour); m.d.pilot.box.ledger.Read().Rebuilding != nil || m.indexAhead() || draining(); m.live(mailboxRetry) {
 		if !m.clock.now().Before(end) {
 			var never []string
 			if m.d.pilot.box.ledger.Read().Rebuilding != nil {
@@ -4863,6 +4873,9 @@ func (m *sim) settle() {
 			}
 			if m.indexAhead() {
 				never = append(never, "the relay still holds an index more than a day past the connector's seqs")
+			}
+			if draining() {
+				never = append(never, "the rounds after a stop it drew never ended")
 			}
 			m.fail("25 hours after failures stopped, the loop never converged: %s", strings.Join(never, ", and "))
 			break
@@ -9237,6 +9250,14 @@ func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
 	if !cut {
 		t.Error("no seed's probe in settle's first hour drew a cut")
 	}
+}
+
+// Seed 9741436's settle draws its own stop in the convergence loop's last round, a minute
+// before the quiet hour, and the restart's work goes one copy a pace from there. The loop
+// runs on until that work has settled, so the quiet hour opens with none of it left (item
+// 51, see settle).
+func TestMailboxSimulatorConvergesPastItsOwnStop(t *testing.T) {
+	newSim(t, 9741436).run()
 }
 
 // carries takes a wake's record as the one the relay holds when it is that record or the
