@@ -17882,8 +17882,17 @@ func TestMailboxAnAgedCopysOffGoesAtTheNextTickAfterAnUndoneRound(t *testing.T) 
 	for _, c := range undoneCauses {
 		t.Run(c.name, func(t *testing.T) {
 			o := newOffsScene(t)
+			// The month passes when aged is set. The store's clock is set here, before the
+			// undone round, since a build that round leaves running reads it as it ends.
+			var aged atomic.Bool
+			o.d.node("coach").copies.Now = func() time.Time {
+				if aged.Load() {
+					return o.clock.now().Add(31 * 24 * time.Hour)
+				}
+				return o.clock.now()
+			}
 			o.undoes(func() { c.undo(o) })
-			o.d.node("coach").copies.Now = func() time.Time { return o.clock.now().Add(31 * 24 * time.Hour) }
+			aged.Store(true)
 			o.sync()
 			o.lands(o.kim, mailbox.KindOff, "Kim's copy aged")
 		})

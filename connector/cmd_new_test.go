@@ -334,8 +334,9 @@ func runStarter(t *testing.T, env ...string) int {
 		if !ok {
 			t.Fatal("the starter didn't start")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the starter didn't start in 10 seconds")
+	// A minute, since node's first start on a fresh Windows runner can take more than ten seconds.
+	case <-time.After(time.Minute):
+		t.Fatal("the starter didn't start in a minute")
 	}
 	return port
 }
