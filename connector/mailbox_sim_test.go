@@ -672,7 +672,7 @@ type simSlot struct {
 	long             bool
 	longAt, t0, next time.Time
 	dry, n           int
-	unstaleN         int // len(m.puts) as since last went from set to zero other than by a landing (see unstale)
+	longN            int // the first put a long mark may date from: its last landing's or unstale's, kept across a restart (see longSince)
 	waits            map[time.Time]time.Duration
 	covered          time.Duration
 }
@@ -3046,8 +3046,10 @@ func (m *sim) cutBetween(r simRound) bool {
 // it was from one that needed only its manifest (TestMailboxSimulatorPastTheCapAManifestOnlyCopyWaits).
 // And a round the cap ended on a body the relay stored, the last write naming its
 // slot before that slot's manifest, carried the manifest too: every body that copy needed
-// was on the relay, so store let it past the cap. A start before the manifest forgets the
-// round and judges none.
+// was on the relay, so store let it past the cap. That holds only for the copy whose own
+// write the body was, which a body no other slot names surely is: one two copies share may
+// have been the other's, leaving this one a manifest-only copy that waits. A start before
+// the manifest forgets the round and judges none.
 func (m *sim) capCheck() {
 	for _, r := range m.timed[m.capRead:] {
 		puts := m.puts[r.first:r.last]
@@ -3085,7 +3087,7 @@ func (m *sim) capCheck() {
 				continue
 			}
 			b := m.puts[r.last-1]
-			if b.kind == "body" && slices.Contains(b.namers, w.slot) && b.stored() && !b.cut && m.capped(r) && !slices.ContainsFunc(m.restarts, func(x simRestart) bool { return x.puts >= r.last && x.puts <= at }) {
+			if b.kind == "body" && slices.Equal(b.namers, []string{w.slot}) && b.stored() && !b.cut && m.capped(r) && !slices.ContainsFunc(m.restarts, func(x simRestart) bool { return x.puts >= r.last && x.puts <= at }) {
 				m.fail("round from %s: the cap ended it on a body of the copy at %s that the relay stored, its last write before the manifest, which went only in the round from %s", r.from.UTC().Format("15:04:05"), w.slot, m.timed[i].from.UTC().Format("15:04:05"))
 			}
 			break
@@ -3221,20 +3223,22 @@ func (m *sim) lastCopy(s *simSlot) (last, lastR time.Time) {
 }
 
 // goneLong marks each slot that a capped round since the last watch held a fresh put for
-// long, its paces judged from that round's. A slot whose since was zero then, as its phone
-// still read the copy before as current, is marked as watch sets its since (see longSince).
+// long, its paces judged from that round's, unless its copy's manifest landed in that same
+// round: the copy fit in one. A slot whose since was zero then, as its phone still read the
+// copy before as current, is marked as watch sets its since (see longSince).
 func (m *sim) goneLong() {
 	for _, r := range m.timed[m.longed:] {
 		if !m.capped(r) {
 			continue
 		}
-		for _, w := range m.puts[r.first:r.last] {
+		puts := m.puts[r.first:r.last]
+		for _, w := range puts {
 			keys := w.namers
 			if w.kind != "body" {
 				keys = []string{w.slot}
 			}
 			for _, k := range keys {
-				if s := m.slots[k]; s != nil && !s.since.IsZero() && !m.isLong(s) && fresh(w, k) {
+				if s := m.slots[k]; s != nil && !s.since.IsZero() && !m.isLong(s) && fresh(w, k) && !slices.ContainsFunc(puts, func(v simPut) bool { return v.kind == mailbox.KindCopy && v.slot == k && v.stored() }) {
 					m.markLong(s, r)
 				}
 			}
@@ -3247,9 +3251,8 @@ func (m *sim) goneLong() {
 // held a fresh put for it since its last landing and since it last stopped being stale (see
 // unstale): goneLong read that round while s's since was zero.
 func (m *sim) longSince(s *simSlot, key string) {
-	from := max(s.landedN, s.unstaleN)
 	for _, r := range m.timed[:m.longed] {
-		if r.first < from || !m.capped(r) {
+		if r.first < s.longN || !m.capped(r) {
 			continue
 		}
 		if slices.ContainsFunc(m.puts[r.first:r.last], func(w simPut) bool { return fresh(w, key) }) {
@@ -3271,7 +3274,7 @@ func (m *sim) markLong(s *simSlot, r simRound) {
 // unstale ends s's since other than by a landing, for longSince.
 func (m *sim) unstale(s *simSlot) {
 	if !s.since.IsZero() {
-		s.since, s.unstaleN = time.Time{}, len(m.puts)
+		s.since, s.longN = time.Time{}, len(m.puts)
 	}
 }
 
@@ -3378,8 +3381,8 @@ func (m *sim) excused(s *simSlot, key string, at, start time.Time) string {
 
 // progress judges long s's paces that are over by now, by L1 and L2. A jump or a step back
 // judges none across it, nor the pace it comes to, and a pace the clock drifted back into
-// is skipped, as is one owed less than a tick, which no round could serve (invariant 1 owes
-// a pace from the device's due a tick on, see due).
+// is skipped, as is one that ends by t0, which is already the device's due a tick on (see
+// markLong), or within a tick of s going stale: invariant 1 owes neither (see due).
 func (m *sim) progress(s *simSlot, n int, now time.Time, skip bool) {
 	key, pace := m.keyOf(s), now.Truncate(mailboxPace)
 	if skip {
@@ -3392,7 +3395,7 @@ func (m *sim) progress(s *simSlot, n int, now time.Time, skip bool) {
 		if s.t0.After(at) {
 			start = s.t0
 		}
-		if start.Add(simTick).After(end) || m.reentries[at] {
+		if !start.Before(end) || s.since.Add(simTick).After(end) || m.reentries[at] {
 			continue
 		}
 		if m.wetIn(key, at, end) {
@@ -3414,10 +3417,11 @@ func (m *sim) progress(s *simSlot, n int, now time.Time, skip bool) {
 	maps.DeleteFunc(s.waits, func(at time.Time, _ time.Duration) bool { return at.Before(s.next) })
 }
 
-// rebuildIn labels an L1 or L2 red whose pace from at to end held a rebuild round (see
-// simRound.rebuild). Neither the walk nor the progress rule credits a hand-on in such a
-// round, so a pace whose only rounds are such hand-ons reds: a false red in the class
-// rebuild-round-unexcused, never a hidden fault. The label changes no verdict.
+// rebuildIn labels a red of L1, L2 or the walk's invariants 1 and 2 whose span from at to
+// end, the pace or the wait it judges, held a rebuild round (see simRound.rebuild). Neither
+// the walk nor the progress rule credits a hand-on in such a round, so a pace whose only
+// rounds are such hand-ons reds: a false red in the class rebuild-round-unexcused, never a
+// hidden fault. The label changes no verdict.
 func (m *sim) rebuildIn(at, end time.Time) string {
 	if slices.ContainsFunc(m.timed, func(r simRound) bool {
 		return r.rebuild && r.to.Add(r.rel).After(at) && r.from.Add(r.rel).Before(end)
@@ -4886,8 +4890,8 @@ func (m *sim) watch() {
 			if r, ok := m.movedOut[key]; ok {
 				m.next = &simNext{s: s, key: key, since: s.since, round: r, at: len(m.puts), restarts: len(m.restarts), pace: m.paceAt}
 			} else {
-				m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
-					paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
+				m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace (invariant 1)%s",
+					paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"), m.rebuildIn(m.paceAt, end))
 			}
 		}
 		// The connector stays in the pace it had reached (nowLocked), so the one the clock
@@ -4954,7 +4958,7 @@ func (m *sim) watch() {
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
 			}
 		}
-		s.landed, s.landedR, s.landedN, s.since = w.at, w.clock.Add(w.back), n, time.Time{}
+		s.landed, s.landedR, s.landedN, s.since, s.longN = w.at, w.clock.Add(w.back), n, time.Time{}, max(s.longN, n)
 		delete(m.unsettled, w.slot)
 	}
 	m.watched, m.paces = len(m.puts), maps.Clone(m.d.pilot.box.paced)
@@ -5032,8 +5036,8 @@ func (m *sim) watch() {
 		if m.short.IsZero() && !again && n.restarts == len(m.restarts) && n.s.since.Equal(n.since) && !slices.ContainsFunc(m.puts[n.at:], func(w simPut) bool {
 			return w.kind == mailbox.KindCopy && w.who == n.s.who && w.counts && !w.refused && !w.busy && !w.stale
 		}) {
-			m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace or in the round after the one that moved it past its end (invariant 1)",
-				paceName(n.pace), n.s.who, n.since.UTC().Format("15:04:05"))
+			m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace or in the round after the one that moved it past its end (invariant 1)%s",
+				paceName(n.pace), n.s.who, n.since.UTC().Format("15:04:05"), m.rebuildIn(n.pace, now))
 		}
 	}
 	if !m.short.IsZero() {
@@ -5066,7 +5070,7 @@ func (m *sim) watch() {
 		// A wait the link had no room for counts none of the paces (see saturated). A long
 		// copy's paces go by the progress rule instead, judged above.
 		if from, to := m.saturated(s); !m.isLong(s) && !now.Before(s.since.Add(to.Sub(from)).Truncate(mailboxPace).Add(time.Duration(n+1)*mailboxPace)) {
-			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
+			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)%s", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n, m.rebuildIn(s.since, now))
 			s.since = now
 		}
 		// Invariant 1 judges a slot stale as the pace began: one seen at a watch in the pace's
