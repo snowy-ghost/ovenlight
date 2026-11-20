@@ -3478,10 +3478,42 @@ func (m *sim) excused(s *simSlot, key string, at, start time.Time) string {
 		return "the link jammed"
 	}
 	stats, _ := m.paceStats(byAnswer)
-	if st := stats[at]; st != nil && st.writes >= share(at, st.left) && slices.ContainsFunc(st.took[s.guest], func(k string) bool { return k != key }) {
+	if st := stats[at]; st != nil && st.spent(at, s, key, func(int) bool { return false }) {
 		return "the share spent"
 	}
 	return ""
+}
+
+// spent is whether st, the pace from at, spent its share without the puts skip names, with
+// s's class floor taken by another slot's copy (L1's c, and the next-round rule).
+func (st *paceStat) spent(at time.Time, s *simSlot, key string, skip func(i int) bool) bool {
+	n := st.writes
+	for _, i := range st.puts {
+		if skip(i) {
+			n--
+		}
+	}
+	return n >= share(at, st.left) && slices.ContainsFunc(st.took[s.guest], func(k string) bool { return k != key })
+}
+
+// spentBefore is whether the share of the pace after n's was spent before its slot's turn in
+// the round after the move, as L1's c counts it, leaving out that round's puts of a class send
+// orders after the slot's: guests' copies after owners', starters after both, a body with the
+// first class that names it. The order within the slot's class goes unjudged.
+func (m *sim) spentBefore(n *simNext) bool {
+	class := func(k string) int {
+		if o := m.slots[k]; o != nil {
+			return map[bool]int{false: 0, true: 1}[o.guest]
+		}
+		return 2 // a starter's, or none
+	}
+	at := n.pace.Add(mailboxPace)
+	stats, _ := m.paceStats(byAnswer)
+	st := stats[at]
+	return st != nil && st.spent(at, n.s, n.key, func(i int) bool {
+		w := m.puts[i]
+		return w.round == n.round+1 && !slices.ContainsFunc(append([]string{w.slot}, w.namers...), func(k string) bool { return class(k) <= class(n.key) })
+	})
 }
 
 // guestsFilled is whether round r counts for nothing in L1's excuse (b) for s's copy at
@@ -5160,13 +5192,14 @@ func (m *sim) watch() {
 	}
 	// A first slot moved past the pace's end takes its copy in the next round, the first watch
 	// after one ran, unless it stopped being stale and free to take one, the day ran short, the
-	// round moved it again, or the connector started again, which forgets the plan (invariant 1).
+	// round moved it again, the connector started again, which forgets the plan, or the next
+	// pace's share went before its turn (see spentBefore) (invariant 1).
 	if n := m.next; n != nil && m.indexes() > n.round {
 		m.next = nil
 		_, again := m.movedOut[n.key]
 		if m.short.IsZero() && !again && n.restarts == len(m.restarts) && n.s.since.Equal(n.since) && !slices.ContainsFunc(m.puts[n.at:], func(w simPut) bool {
 			return w.kind == mailbox.KindCopy && w.who == n.s.who && w.counts && !w.refused && !w.busy && !w.stale
-		}) {
+		}) && !m.spentBefore(n) {
 			m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace or in the round after the one that moved it past its end (invariant 1)%s",
 				paceName(n.pace), n.s.who, n.since.UTC().Format("15:04:05"), m.rebuildIn(n.pace, now))
 		}
@@ -5763,6 +5796,7 @@ type paceStat struct {
 	of                        map[int]int // each copy's writes in the pace
 	probe                     int         // the pace's first probe copy, or -1
 	took                      map[bool][]string
+	puts                      []int // the puts it charged, by index in sim.puts
 }
 
 // paceDating is which pace paceStats charges a write to whose answer came in a pace after
@@ -5899,6 +5933,7 @@ func (m *sim) paceStats(dating paceDating) (map[time.Time]*paceStat, []time.Time
 			s.left = w.word
 		}
 		s.writes++
+		s.puts = append(s.puts, i)
 		s.of[w.copy]++
 		s.most = max(s.most, s.of[w.copy])
 		if guests[w.copy] {
