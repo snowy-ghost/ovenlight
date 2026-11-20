@@ -808,13 +808,13 @@ somewhere that isn't the owner's, so it is sealed like a message.
   computer or with the mailbox's next copy, so while the computer is asleep it stays gone
   until the computer wakes. A relay that holds back an `off` and everything after it for
   that phone, then serves the `off` later, can do the same, once for each `off` held
-  back. When the relay's answer to a `removed` or an `off` is lost, the relay can refuse
-  the resend, naming its sequence number as one it already holds. This computer then
-  reads back the object there and counts the record as landed only when the bytes are
-  exactly what this computer sent under that number since it last started. Otherwise it
-  sends the record again under a higher number, so an `off` that had landed lands again
-  and can delete a copy fetched directly since, once. A removed guest keeps what their
-  phone already had, at most 30 days by its clock,
+  back. When the relay's answer to a `removed`, an `off` or an empty starter is lost, the
+  relay can refuse the resend, naming its sequence number as one it already holds. This
+  computer then reads back the object there and counts it as landed only when the bytes
+  are exactly what this computer sent under that number since it last started. Otherwise
+  this computer sends it again under a higher number, so an `off` that had landed lands
+  again and can delete a copy fetched directly since, once. A removed guest keeps what
+  their phone already had, at most 30 days by its clock,
   and can't open answers made later. Answers that are equal share a chunk name across
   people, so a removed guest can still ask the relay whether an answer their phone once
   held is still in someone's copy, and learn when a shared page changes, though nothing
