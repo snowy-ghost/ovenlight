@@ -584,7 +584,7 @@ type simPut struct {
 	counts, refused, kept bool
 	sealed                int       // the object's bytes
 	stale                 bool      // refused for its seq
-	equal                 bool      // refused stale for the very seq the relay holds: a resend of one that landed (see send)
+	equal                 bool      // refused stale for the very seq the relay holds, which says nothing of whose record it is (see boxRound.put)
 	busy                  bool      // answered busy: landed nothing, said nothing of the day
 	lost                  bool      // refused for a seq the relay held from before a ledger lost it
 	reached               time.Time // the pace the connector's ledger had begun as it went, once the relay's clock had read it, or zero
@@ -3878,9 +3878,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
 		}
-		// A revocation's or empty starter's resend answered stale at its own seq landed
-		// before, so nothing goes again (see send).
-		if m.retry = ""; w.stale && !(w.equal && revoking(w.kind)) {
+		// Every stale answer, a revocation's or empty starter's at its own seq too, sends it
+		// again at once past the seq named (boxRound.overtake).
+		if m.retry = ""; w.stale {
 			m.retry = name
 		}
 		// The kept-room oracle's structural half, in every mode, excusing nothing: a copy or a
