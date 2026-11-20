@@ -761,7 +761,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   answered the phone's registration. Its requests name only `Ovenlight` as their user
   agent, with no build, OS version or language of the phone's. This computer fetches too,
   only to check whether a `removed`, an `off` or an empty starter of its own landed when
-  the relay's answer to it was lost (see Removal, below).
+  its write was not confirmed (see Removal, below).
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy, and one the relay holds
@@ -808,13 +808,13 @@ somewhere that isn't the owner's, so it is sealed like a message.
   computer or with the mailbox's next copy, so while the computer is asleep it stays gone
   until the computer wakes. A relay that holds back an `off` and everything after it for
   that phone, then serves the `off` later, can do the same, once for each `off` held
-  back. When the relay's answer to a `removed`, an `off` or an empty starter is lost, the
-  relay can refuse the resend, naming its sequence number as one it already holds. This
-  computer then reads back the object there and counts it as landed only when the bytes
-  are exactly what this computer sent under that number since it last started. Otherwise
-  this computer sends it again under a higher number, so an `off` that had landed lands
-  again and can delete a copy fetched directly since, once. A removed guest keeps what
-  their phone already had, at most 30 days by its clock,
+  back. When the write of a `removed`, an `off` or an empty starter isn't confirmed, the
+  relay can refuse the resend, naming its sequence number as one it already holds. If
+  this computer made that write since it last started, it reads back the object there and
+  counts the write as landed only when the bytes are exactly what it sent. Otherwise this
+  computer sends it again under a higher number, so an `off` that had landed lands again
+  and can delete a copy fetched directly since, once. A removed guest keeps what their
+  phone already had, at most 30 days by its clock,
   and can't open answers made later. Answers that are equal share a chunk name across
   people, so a removed guest can still ask the relay whether an answer their phone once
   held is still in someone's copy, and learn when a shared page changes, though nothing
