@@ -10451,9 +10451,52 @@ func TestMailboxSimulatorAStaleAnswerAtARemovalsOwnSeqIsNoLanding(t *testing.T) 
 	}
 }
 
-// A guest is removed while the relay stores every write and loses its answer, four tries
-// running, then answers. Each try after the first is answered stale at the seq the last went
-// under and goes again past it: a charged write whose answer is lost, which the cost property
+// A guest is removed while the relay stores every write and loses its answer, but answers
+// its reads. The first try is stored, and the next, a retry on, is answered stale at the seq
+// the first went under: the connector reads the slot back, finds the try it sent and books
+// it as the removal's landing. That is one stored write, the one the cost property counts,
+// one wake at the booking, and nothing more to the slot.
+func TestMailboxSimulatorARemovalWhoseAnswerIsLostIsBookedAtItsReadBack(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindCopy {
+		t.Fatalf("setup: the guest's slot holds %q, want a copy: %v", man.Kind, m.did)
+	}
+	slot, wakes, puts := slotName(g.device), len(m.wakes[g.token]), len(m.puts)
+	removals := func() []simPut {
+		return slices.DeleteFunc(slices.Clone(m.puts[puts:]), func(w simPut) bool { return w.slot != slot || w.kind != mailbox.KindRemoved })
+	}
+	m.setRelay("lose")
+	m.relay.mu.Lock()
+	m.readsLost = false
+	m.relay.mu.Unlock()
+	m.drop(g)
+	m.live(mailboxRetry + 2*time.Minute)
+	if w := removals(); len(w) != 2 || !w[0].stored() || w[0].landed() || !w[1].booked || w[1].at.Sub(w[0].at) < mailboxRetry {
+		t.Fatalf("setup: the removal went %d times, want a stored try whose answer was lost, then a stale answer a retry on booked as its landing: %v", len(w), m.did)
+	}
+	if n := len(m.landedFor(g, mailbox.KindRemoved, puts)); n != 1 {
+		t.Errorf("the removal landed %d times, want once, at its booking: %v", n, m.did)
+	}
+	if n := len(m.wakes[g.token]) - wakes; n != 1 {
+		t.Errorf("%d wakes went for the removal, want one at its booking", n)
+	}
+	m.setRelay("")
+	m.live(time.Hour)
+	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindRemoved || len(removals()) != 2 {
+		t.Errorf("the guest's slot holds %q, want removed, with %d more PUTs to it after the booking: %v", man.Kind, len(removals())-2, m.did)
+	}
+}
+
+// A guest is removed while the relay stores every write and loses its answer, and loses the
+// answers to its reads too, four tries running, then answers. Each try after the first is
+// answered stale at the seq the last went under, reads nothing back and goes again past it: a charged write whose answer is lost, which the cost property
 // never counts. That is 12 charged writes an hour at a slot, or 24 once the day's refunds are
 // spent, since each round's stale then costs a write too, and the day's writes cap it. No wake
 // goes for the whole fault, only one when an answer is heard: the record sits on the relay all
