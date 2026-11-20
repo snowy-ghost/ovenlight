@@ -17307,9 +17307,8 @@ func TestMailboxAnUnsavedRevocationGap(t *testing.T) {
 // restarts from the save before it. Keep Warm returns to everyone before the copies store's
 // sweep, Sam's tablet fetches a copy at T1.5, and his slot takes another record: a copy
 // written ahead whose PUT never reaches the relay, or, once his tablet unregisters, no
-// Kind. The off wanted again at T2 follows that record, so it goes under a new seq, never
-// read as landed from the first's. (Swept, the copies store keeps Sam no copy, so the
-// off in doubt goes again first, and lands.)
+// Kind. The off wanted again at T2 follows that record, so it goes under a new seq. (Swept,
+// the copies store keeps Sam no copy, so the off in doubt goes again first, and lands.)
 func TestMailboxAnOffAgainAfterAnotherRecordGoesUnderANewSeq(t *testing.T) {
 	for _, through := range []string{"copy written ahead", "unnamed"} {
 		t.Run(through, func(t *testing.T) {
@@ -17531,11 +17530,11 @@ func TestMailboxAStaleAnswerNamesTheSeqToGoPast(t *testing.T) {
 // Seed 9741813's road: the seqs lead the clock, and an off lands at Sam's slot while
 // mailbox.json can't be saved. The connector starts again from the save before it, Sam is
 // removed, and with the index answered 429 the removal draws the seq the off went under.
-// Its first try is answered busy, or its answer is lost, and its resend meets the relay's
-// stale naming that seq. A stale answer says the relay holds some record under that seq,
-// never which: the removal goes past it and lands.
+// Its first try is answered busy, or gets no answer and isn't stored, and its resend meets
+// the relay's stale naming that seq. A stale answer says the relay holds some record under
+// that seq, never which: the removal goes past it and lands.
 func TestMailboxARemovalAtAnUnsavedOffsSeqGoesPastIt(t *testing.T) {
-	for _, first := range []string{"busy", "answer lost"} {
+	for _, first := range []string{"busy", "no answer"} {
 		t.Run(first, func(t *testing.T) {
 			u := newRevScene(t)
 			s := u.s
@@ -17603,8 +17602,8 @@ func TestMailboxARemovalAtAnUnsavedOffsSeqGoesPastIt(t *testing.T) {
 // The restored ledger's twin (the redesign doc's residuals): the seqs lead the clock, a
 // backup of the state folder is taken, and a changed copy lands at Sam's slot. The folder
 // is put back from the backup, and Keep Warm turns owner-only: with the index answered 429,
-// the off draws the seq the copy went under, and its first answer is lost. Its resend meets
-// the relay's stale naming that seq, goes past it and lands.
+// the off draws the seq the copy went under, and its first try gets no answer and isn't
+// stored. Its resend meets the relay's stale naming that seq, goes past it and lands.
 func TestMailboxAnOffAfterARestoredLedgerGoesPastTheCopysSeq(t *testing.T) {
 	u := newRevScene(t)
 	s := u.s
