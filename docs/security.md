@@ -759,7 +759,9 @@ somewhere that isn't the owner's, so it is sealed like a message.
   which can tie one guest's phone to several owners, as its push token already can. A
   phone fetches only for apps whose computer has Pilot Light, as its connector last
   answered the phone's registration. Its requests name only `Ovenlight` as their user
-  agent, with no build, OS version or language of the phone's.
+  agent, with no build, OS version or language of the phone's. This computer fetches too,
+  only to check whether a `removed`, an `off` or an empty starter of its own landed when
+  the relay's answer to it was lost (see Removal, below).
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy, and one the relay holds
@@ -786,9 +788,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   that phone nothing through the mailbox since, or when a restore from an older backup,
   or a crash while this computer couldn't save to disk, took away what called for an
   `off` the relay hadn't yet taken, and the phone held no registration with this computer
-  then. After a restore from an older backup, an `off` can miss the phone too: when the
-  relay's reply to it is lost, this computer can take the relay's refusal of the resend
-  as the `off` having landed. A restore from a backup taken before an app began refusing
+  then. A restore from a backup taken before an app began refusing
   a person's start page has the connector find that refusal again, and the 10 minutes
   after which it ends their copy start over
   ([app-contract.md](app-contract.md#keep-warm-copies)). Until the `off` goes again, that
@@ -808,7 +808,13 @@ somewhere that isn't the owner's, so it is sealed like a message.
   computer or with the mailbox's next copy, so while the computer is asleep it stays gone
   until the computer wakes. A relay that holds back an `off` and everything after it for
   that phone, then serves the `off` later, can do the same, once for each `off` held
-  back. A removed guest keeps what their phone already had, at most 30 days by its clock,
+  back. When the relay's answer to a `removed` or an `off` is lost, the relay can refuse
+  the resend, naming its sequence number as one it already holds. This computer then
+  reads back the object there and counts the record as landed only when the bytes are
+  exactly what this computer sent under that number since it last started. Otherwise it
+  sends the record again under a higher number, so an `off` that had landed lands again
+  and can delete a copy fetched directly since, once. A removed guest keeps what their
+  phone already had, at most 30 days by its clock,
   and can't open answers made later. Answers that are equal share a chunk name across
   people, so a removed guest can still ask the relay whether an answer their phone once
   held is still in someone's copy, and learn when a shared page changes, though nothing
