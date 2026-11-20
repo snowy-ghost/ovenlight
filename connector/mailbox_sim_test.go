@@ -912,6 +912,10 @@ func (m *sim) namedBy(name string) []string {
 				out = append(out, p.dev.DeviceID)
 			}
 		}
+		// A denied phone's tries go under its slot's name (see put), so it is one of them too.
+		if m.denied[key] != nil && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
 	}
 	return out
 }
@@ -10149,6 +10153,81 @@ func TestMailboxSimulatorAMovedOwnersCopyGetsNoPassFromABodyAGuestsCopyCarried(t
 		return w.kind == "body" && slices.Contains(w.namers, ak) && slices.Contains(w.namers, gk)
 	}) {
 		t.Fatalf("setup: no body both the first owner's copy and the guest's name went after the moving round: %v", m.did)
+	}
+}
+
+// Three guests' phones take their first copies a round apart. The first then joins the
+// second's person and takes a new key while push.json can't be saved, so the connector
+// answers it 500 and copies to its new slot unfollowed (see newKey). The second opens a new
+// script, and in the next pace, whose share is 3, the denied slot goes first, never tried,
+// with the new body and its manifest. That body is the second guest's copy's too, which is
+// held to the next pace and goes there ahead of the third's, by their phones' own tries. A
+// body the denied slot put is no try of the followed phone's whose slot also names it: which
+// copy it went with is unknown until that phone's next write (item 47's fourth place, seed
+// 9700589).
+func TestMailboxSimulatorADeniedSlotsBodyIsNoFollowedGuestsTry(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	z := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	y := m.guest()
+	m.live(2 * time.Minute)
+	x := m.guest()
+	m.live(2 * time.Minute)
+	pace := m.relayNow().Truncate(mailboxPace).Add(mailboxPace)
+	for m.relayNow().Before(pace.Add(-simTick)) {
+		m.live(simTick)
+	}
+	if _, err := m.d.moveDevice(z.dev.DeviceID, guestRef{Person: y.person}); err != nil {
+		t.Fatal(err)
+	}
+	m.moved[m.personOf(z)], m.moved[m.personOf(y)] = true, true
+	z.person = y.person
+	m.disk("push.json")
+	m.newKey(z)
+	m.disk("push.json")
+	m.mu.Lock()
+	denied := slices.Collect(maps.Keys(m.denied))
+	m.mu.Unlock()
+	if len(denied) != 1 {
+		t.Fatalf("setup: %d slots denied, want the new key's: %v", len(denied), m.did)
+	}
+	m.opened(y, 1)
+	day := pace.UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 3*int(day.Add(24*time.Hour).Sub(pace)/mailboxPace)
+	m.relay.mu.Unlock()
+	from := len(m.puts)
+	m.live(pace.Add(mailboxPace + 2*simTick).Sub(m.relayNow()))
+	yk := slotOf(t, y.device)
+	together := func(from int) bool {
+		ys, xs := m.landedFor(y, mailbox.KindCopy, from), m.landedFor(x, mailbox.KindCopy, from)
+		return len(ys) == 1 && len(xs) == 1 && ys[0].round == xs[0].round
+	}
+	if !slices.ContainsFunc(m.puts[from:], func(w simPut) bool {
+		return w.kind == "body" && slices.Contains(w.namers, yk) && slices.Contains(w.namers, denied[0]) && w.clock.Before(pace.Add(mailboxPace))
+	}) || !together(from) {
+		t.Fatalf("setup: no body the denied slot and the second guest's both name went in the first pace, or the second and third guests' copies didn't land in one round in the next: %v", m.did)
+	}
+	// A pace later the second guest opens another script and the app is written, so the
+	// second and third guests' copies go in one round with both tries known, and the second's
+	// has the more bodies. A connector that ranks them by Turn alone sends the third's first,
+	// and the scene reds.
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.live(mailboxPace)
+	m.opened(y, 2)
+	m.write("coach")
+	from = len(m.puts)
+	m.live(2 * simTick)
+	if !together(from) {
+		t.Fatalf("setup: the second and third guests' next copies didn't land in one round: %v", m.did)
 	}
 }
 
