@@ -3514,7 +3514,8 @@ func (st *paceStat) spent(at time.Time, s *simSlot, key string, skip func(i int)
 // spentBefore is whether the share of the pace after n's was spent before its slot's turn in
 // the round after the move, as L1's c counts it, leaving out that round's puts of a class send
 // orders after the slot's: guests' copies after owners', starters after both, a body with the
-// first class that names it. The order within the slot's class goes unjudged.
+// copy it went with, or with the first class that names it when no manifest of its copy
+// followed in the round. The order within the slot's class goes unjudged.
 func (m *sim) spentBefore(n *simNext) bool {
 	class := func(k string) int {
 		if o := m.slots[k]; o != nil {
@@ -3527,7 +3528,15 @@ func (m *sim) spentBefore(n *simNext) bool {
 	st := stats[at]
 	return st != nil && st.spent(at, n.s, n.key, func(i int) bool {
 		w := m.puts[i]
-		return w.round == n.round+1 && !slices.ContainsFunc(append([]string{w.slot}, w.namers...), func(k string) bool { return class(k) <= class(n.key) })
+		keys := append([]string{w.slot}, w.namers...)
+		if w.kind == "body" {
+			if j := slices.IndexFunc(m.puts[i+1:], func(v simPut) bool {
+				return v.round == w.round && v.copy == w.copy && (v.kind == mailbox.KindCopy || v.kind == mailbox.KindStarter)
+			}); j >= 0 {
+				keys = []string{m.puts[i+1+j].slot}
+			}
+		}
+		return w.round == n.round+1 && !slices.ContainsFunc(keys, func(k string) bool { return class(k) <= class(n.key) })
 	})
 }
 
