@@ -3312,22 +3312,43 @@ final class PilotLightActivationTests: XCTestCase {
                        ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications from your apps had no server to deliver them.", "Sam waited 2 hours to join."])
     }
 
-    /// Missed This Week leaves out an app that missed nothing, and has no heading before any
-    /// computer has said.
+    private func missedStatus(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
+        .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": apps])))
+    }
+
+    /// Missed This Week leaves out an app that missed nothing and has no line for the agent
+    /// (Pilot Light is on), and has no heading before any computer has said.
     func testMissedThisWeekLeavesOutAppsThatMissedNothing() throws {
-        func status(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
-            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": apps])))
-        }
-        XCTAssertNil(PilotLightComputers.missed([:]))
-        XCTAssertNil(PilotLightComputers.missed(["a": .tooOld]), "no computer has counted")
-        XCTAssertEqual(PilotLightComputers.missed(["a": try status([["slug": "budget"], ["slug": "chores"]])])?.count, 0, "nothing missed anywhere")
+        XCTAssertNil(PilotLightComputers.missed([:], covered: true))
+        XCTAssertNil(PilotLightComputers.missed(["a": .tooOld], covered: true), "no computer has counted")
+        XCTAssertEqual(PilotLightComputers.missed(["a": try missedStatus([["slug": "budget"], ["slug": "chores"]])], covered: true)?.count, 0,
+                       "nothing missed anywhere")
         let missed = try XCTUnwrap(PilotLightComputers.missed([
-            "a": try status([["slug": "budget"], ["slug": "chores", "refused": 4]]),
-            "b": try status([["slug": "recipes", "missing": 1]]),
+            "a": try missedStatus([["slug": "budget"], ["slug": "chores", "refused": 4]]),
+            "b": try missedStatus([["slug": "recipes", "missing": 1]]),
             "c": .tooOld,
-        ]))
+        ], covered: true))
         XCTAssertEqual(missed.map(\.id), ["a/chores", "b/recipes"])
         XCTAssertEqual(missed.map(\.lines), [["4 notifications from your apps had no server to deliver them."], ["Opened once with no saved copy."]])
+        XCTAssertEqual(missed.map(\.offersAgentLine), [false, false])
+    }
+
+    /// An app that missed nothing keeps its row while the line for the agent is offered for it:
+    /// "Sent no notifications this week." under its name, then the button. "Nothing missed this
+    /// week." shows once, above the rows, only when no row has missed lines.
+    func testAnAppThatSentNoNotificationsKeepsItsAgentLine() throws {
+        XCTAssertEqual(PilotLightCopy.sentNone, "Sent no notifications this week.")
+        let missed = try XCTUnwrap(PilotLightComputers.missed([
+            "a": try missedStatus([["slug": "budget"], ["slug": "chores", "refused": 4]]),
+            "b": try missedStatus([["slug": "recipes", "missing": 2]]),
+        ], covered: false))
+        XCTAssertEqual(missed.map(\.id), ["a/budget", "a/chores", "b/recipes"])
+        XCTAssertEqual(missed.map(\.lines), [[], ["4 notifications from your apps had no server to deliver them."], ["Opened 2 times with no saved copy."]])
+        XCTAssertEqual(missed.map(\.offersAgentLine), [true, false, true])
+        XCTAssertFalse(missed.allSatisfy(\.lines.isEmpty), "a row has missed lines: no Nothing missed")
+        let quiet = try XCTUnwrap(PilotLightComputers.missed(["a": try missedStatus([["slug": "budget"], ["slug": "chores"]])], covered: false))
+        XCTAssertEqual(quiet.map(\.id), ["a/budget", "a/chores"])
+        XCTAssertTrue(quiet.allSatisfy(\.lines.isEmpty), "Nothing missed shows once, above both")
     }
 
     private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {

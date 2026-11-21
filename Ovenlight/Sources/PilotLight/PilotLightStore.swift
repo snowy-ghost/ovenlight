@@ -1198,17 +1198,17 @@ struct PilotLightComputers: View {
                         EmptyView()
                     }
                 }
-                if let missed = Self.missed(computers) {
+                if let missed = Self.missed(computers, covered: covered) {
                     Text(PilotLightCopy.missedHeading)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 6)
-                    if missed.isEmpty {
+                    if missed.allSatisfy(\.lines.isEmpty) {
                         Text(PilotLightCopy.nothingMissed).foregroundStyle(Color.secondaryText)
                     }
                     ForEach(missed) { row in
                         PilotLightAppRow(name: Self.name(of: row.counts.slug, on: row.host, apps: apps), lines: row.lines,
-                                         offersAgentLine: PilotLightAppRow.offersAgentLine(row.counts, covered: covered))
+                                         offersAgentLine: row.offersAgentLine)
                     }
                 }
             }
@@ -1223,25 +1223,27 @@ struct PilotLightComputers: View {
         }
     }
 
-    /// An app that missed something this week, on the computer whose connector is `host`.
+    /// An app under Missed This Week, on the computer whose connector is `host`.
     struct Missed: Identifiable {
         let host: String
         let counts: PilotLightStatus.AppCounts
         let lines: [String]
+        let offersAgentLine: Bool
         var id: String { host + "/" + counts.slug }
     }
 
-    /// Under Missed This Week, by computer: each app that missed something, and none that
-    /// missed nothing. Nil until a computer has said, so the heading waits for an answer.
-    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+    /// Under Missed This Week, by computer: each app that missed something or has the line for
+    /// the owner's agent, and none that has neither. Nil until a computer has said, so the
+    /// heading waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [Missed]? {
         let statuses = computers.keys.sorted().compactMap { host -> (String, PilotLightStatus)? in
             if case .status(let status) = computers[host] { (host, status) } else { nil }
         }
         guard !statuses.isEmpty else { return nil }
         return statuses.flatMap { host, status in
             status.apps.compactMap { counts in
-                let lines = PilotLightCopy.missedLines(counts)
-                return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
+                let lines = PilotLightCopy.missedLines(counts), offers = PilotLightAppRow.offersAgentLine(counts, covered: covered)
+                return lines.isEmpty && !offers ? nil : Missed(host: host, counts: counts, lines: lines, offersAgentLine: offers)
             }
         }
     }
@@ -1322,7 +1324,8 @@ struct PilotLightComputers: View {
 
 struct PilotLightAppRow: View {
     let name: String
-    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`).
+    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`): with none, it says
+    /// it sent no notifications, above the line for the agent.
     let lines: [String]
     let offersAgentLine: Bool
     @State private var copied = false
@@ -1336,7 +1339,7 @@ struct PilotLightAppRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array((lines.isEmpty ? [PilotLightCopy.sentNone] : lines).enumerated()), id: \.offset) { _, line in
                 Text(line).foregroundStyle(Color.secondaryText)
             }
             if offersAgentLine {
@@ -1520,6 +1523,7 @@ enum PilotLightCopy {
 
     static let missedHeading = "Missed This Week"
     static let nothingMissed = "Nothing missed this week."
+    static let sentNone = "Sent no notifications this week."
 
     /// What the app missed over the week, a sentence for each count: none when it missed nothing.
     static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
