@@ -1285,13 +1285,13 @@ object PilotLightCopy {
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
-    const val SUBHEAD = "Our servers deliver for your computer, even while it sleeps."
+    const val SUBHEAD = "Our servers send your apps’ notifications and keep copies for when it sleeps."
     /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
         "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
-        "Invites open right away" to "Someone you invite by name sees a copy of the app while your computer sleeps, until it wakes and they can join.",
+        "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
         "Notifications from your apps" to "Your apps can notify you and the people you share them with, up to 15 phones for each computer.",
-        "Know when your computer can’t be reached" to "Set quiet hours for the alert. On a laptop that sleeps when closed, it starts off.",
+        "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
     )
     const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     const val SUBSCRIBE = "Subscribe"

@@ -1903,6 +1903,21 @@ class PilotLightTests {
         }
     }
 
+    /** The pitch's words, as the iPhone's. */
+    @Test
+    fun testThePitchSaysWhatPilotLightDoes() {
+        assertEquals("Our servers send your apps’ notifications and keep copies for when it sleeps.", PilotLightCopy.SUBHEAD)
+        assertEquals(
+            listOf(
+                "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
+                "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
+                "Notifications from your apps" to "Your apps can notify you and the people you share them with, up to 15 phones for each computer.",
+                "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
+            ),
+            PilotLightCopy.pitch,
+        )
+    }
+
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
     @Test
     fun testAProductWithNoOfferIsNotSoldNotBlank() {
