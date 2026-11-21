@@ -337,7 +337,7 @@ enum ConnectionCopy {
 /// thing, within what the mark may change (`InviteLink.trial`).
 enum TrialWords {
     /// The holder's own invite, with no `to`.
-    static let joinTitle = "Join your trial server?"
+    static let joinTitle = "Join Your Trial Server?"
     static let joinDetail = "It’s yours for 7 days."
     /// A friend's, under `ConnectionCopy.joinTitle`.
     static func friendDetail(owner: String, app: String) -> String {

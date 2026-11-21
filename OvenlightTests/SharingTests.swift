@@ -3470,7 +3470,7 @@ final class GuestCopyTests: XCTestCase {
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may
     /// change (`InviteLink.trial`).
     func testTheTrialWordsAreExact() {
-        XCTAssertEqual(TrialWords.joinTitle, "Join your trial server?")
+        XCTAssertEqual(TrialWords.joinTitle, "Join Your Trial Server?")
         XCTAssertEqual(TrialWords.joinDetail, "It\u{2019}s yours for 7 days.")
         XCTAssertEqual(TrialWords.friendDetail(owner: "Riley", app: "Notes"), "Riley shared Notes with you. It runs on a 7-day trial server.")
         XCTAssertEqual(TrialWords.friendDetail(owner: "Trial holder", app: "Notes"),

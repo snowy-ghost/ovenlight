@@ -513,7 +513,7 @@ struct SharingAppView: View {
                                     }
                             }
                         } header: {
-                            FormHeader { Text("Open Invites") }
+                            FormHeader { Text("Active Invites") }
                         } footer: {
                             FormFooter {
                                 Text("Swipe to cancel an invite no one has used.")

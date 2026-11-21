@@ -152,7 +152,7 @@ extension ShareHandoff {
 
 /// The words a share's picker and its failures use.
 enum ShareCopy {
-    static let empty = "None of your apps takes this yet."
+    static let empty = "None of your apps accepts this yet."
     static let ownGroup = "Your computers"
     static let sharedGroup = "Shared with You"
     static let dontSend = "Don’t Send"
