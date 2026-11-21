@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -166,8 +167,10 @@ exit 0
 		}
 		if script == "install.sh" {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			if err := installEnding(lines[max(0, len(lines)-4):], `ovenlight`); err != "" {
-				t.Errorf("install.sh %s:\n%s", err, out)
+			last := lines[max(0, len(lines)-4):]
+			cmd := strings.TrimSuffix(strings.TrimPrefix(last[1], "  "), " welcome")
+			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) {
+				t.Errorf("install.sh doesn't end with the welcome app and a starter:\n%s", out)
 			}
 		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
@@ -503,45 +506,28 @@ func writeExec(t *testing.T, path, body string) {
 	}
 }
 
-// installEnding is what's wrong with the last four lines an installer prints, which offer
-// the welcome app, then a starter of your own, each with the installer's command for
-// ovenlight, which ends with tail. It is "" when they're right.
-func installEnding(lines []string, tail string) string {
-	want := []string{"next, try a welcome app on your phone (it adds one device to your Tailscale network):", " welcome",
-		"or start your own app:", ` new "My App" --dir ~/src`}
-	if len(lines) != len(want) {
-		return fmt.Sprintf("printed %d lines, want %d", len(lines), len(want))
-	}
-	for i, line := range lines {
-		if i%2 == 0 && line != want[i] {
-			return fmt.Sprintf("line %d of the last four is %q, want %q", i+1, line, want[i])
-		}
-		if i%2 == 1 && (!strings.HasPrefix(line, "  ") || !strings.HasSuffix(line, tail+want[i])) {
-			return fmt.Sprintf("line %d of the last four is %q, want the command ending %q", i+1, line, tail+want[i])
-		}
-	}
-	return ""
+// installNext are the last lines install.sh prints, with cmd, its command for ovenlight:
+// the welcome app, then a starter of your own.
+func installNext(cmd string) []string {
+	return []string{"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
+		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
 }
 
-// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd, which
-// PowerShell fills in. Without PowerShell here, its lines are read as written.
+// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd.
 func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 	b, err := os.ReadFile("install.ps1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), "\n")
-	quoted := regexp.MustCompile("^Write-Output (?:'((?:[^']|'')*)'|\"((?:[^\"`]|`.)*)\")$")
-	var lines []string
-	for _, line := range src[max(0, len(src)-4):] {
-		m := quoted.FindStringSubmatch(line)
-		if m == nil {
-			t.Fatalf("install.ps1 ends with %q, not a Write-Output of one string", line)
-		}
-		lines = append(lines, strings.ReplaceAll(m[1], "''", "'")+regexp.MustCompile("`(.)").ReplaceAllString(m[2], "$1"))
+	want := []string{
+		`Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'`,
+		`Write-Output "  $cmd welcome"`,
+		`Write-Output 'or start your own app:'`,
+		"Write-Output \"  $cmd new `\"My App`\" --dir ~/src\"",
 	}
-	if err := installEnding(lines, "$cmd"); err != "" {
-		t.Errorf("install.ps1 %s", err)
+	src := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) {
+		t.Errorf("install.ps1 ends with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
