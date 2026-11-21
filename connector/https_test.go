@@ -323,18 +323,35 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 	}
 }
 
+// personAtBrowser stands in for a person at a terminal on a computer with a browser:
+// ownerWatching says yes, and each link the browser is asked to open goes into the list
+// it returns, after which then, when set, runs with it.
+func personAtBrowser(t *testing.T, then func(link string)) *[]string {
+	t.Helper()
+	wasWatching, wasBrowser := ownerWatching, startBrowser
+	t.Cleanup(func() { ownerWatching, startBrowser = wasWatching, wasBrowser })
+	ownerWatching = func() bool { return true }
+	opened := &[]string{}
+	startBrowser = func(_ string, args ...string) error {
+		link := args[len(args)-1]
+		*opened = append(*opened, link)
+		if then != nil {
+			then(link)
+		}
+		return nil
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
+	return opened
+}
+
 // Publish waits only for a person. Run by an agent, whose shell may hand back output only
 // when publish ends, it prints nothing new and waits for nothing, so the login link comes
 // back at once as before. In a terminal it waits for the sign-in and shows the HTTPS link.
 func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	shortWaits(t, 2*time.Second)
-	wasWatching, wasBrowser := ownerWatching, startBrowser
-	t.Cleanup(func() { ownerWatching, startBrowser = wasWatching, wasBrowser })
-	var opened []string
-	startBrowser = func(_ string, args ...string) error { opened = append(opened, args[len(args)-1]); return nil }
-	t.Setenv("SSH_CONNECTION", "")
-	t.Setenv("SSH_TTY", "")
-	t.Setenv("DISPLAY", ":0")
+	opened := personAtBrowser(t, nil)
 	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
 		return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
 	})
@@ -378,8 +395,8 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	}()
 	var signIn, httpsWaited bool
 	out, _, _ := captureOutput(t, func() error { signIn, httpsWaited = waitForOwner(p, res); return nil })
-	if !slices.Equal(opened, []string{login, consentURL}) { // a person's publish opens each link, an agent's none
-		t.Errorf("opened %q", opened)
+	if !slices.Equal(*opened, []string{login, consentURL}) { // a person's publish opens each link, an agent's none
+		t.Errorf("opened %q", *opened)
 	}
 	if !signIn || !httpsWaited || res.State != "running" ||
 		!strings.Contains(out, "\nLog this app's node in to your tailnet (one time):\n  "+login+"\nWaiting for you to sign in...\n") ||

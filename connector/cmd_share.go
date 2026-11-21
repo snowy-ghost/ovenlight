@@ -242,6 +242,9 @@ func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped b
 	stored := false
 	if needToken {
 		fmt.Printf("Sharing needs a Tailscale API access token, so Ovenlight can make invites and change your tailnet policy for your guests. Make one on this page:\n  %s\n", consoleKeys)
+		if ownerWatching() { // as publish opens its links; auth set only prints this one
+			openBrowser(consoleKeys)
+		}
 		if err := shareSteps.token(p); err != nil {
 			return false, false, err
 		}

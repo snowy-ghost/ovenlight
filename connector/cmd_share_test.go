@@ -212,6 +212,41 @@ func TestShareStopsAtNo(t *testing.T) {
 	}
 }
 
+// Asking for a token, share opens the Keys page for a person, once, before the prompt, and
+// prints it either way. auth set only prints it.
+func TestShareOpensTheKeysPage(t *testing.T) {
+	for _, watching := range []bool{true, false} {
+		d, f, state, steps := shareFixture(t, true, "")
+		os.Remove(credentialsPath(d.configPath))
+		personAtBrowser(t, func(link string) { *steps = append(*steps, link) })
+		ownerWatching = func() bool { return watching }
+		shareSteps.token = func(p *paths) error {
+			*steps = append(*steps, "token")
+			return tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials())
+		}
+		out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+		want := map[bool]string{true: consoleKeys + ",token", false: "token"}[watching]
+		if err != nil || strings.Join(*steps, ",") != want || !strings.Contains(out, "\n  "+consoleKeys+"\n") {
+			t.Errorf("watching %v: %v, steps %v\n%s%s", watching, err, *steps, out, errOut)
+		}
+		if !watching {
+			continue
+		}
+		os.Remove(credentialsPath(d.configPath))
+		r, w, _ := os.Pipe()
+		w.WriteString(f.Token + "\n")
+		w.Close()
+		os.Stdin = r
+		*steps = nil
+		out, errOut, err = captureOutput(t, func() error {
+			return cmdAuth([]string{"set", "--config", d.configPath, "--state", state, "--api-url", f.URL()})
+		})
+		if err != nil || len(*steps) != 0 {
+			t.Errorf("auth set: %v, opened %v\n%s%s", err, *steps, out, errOut)
+		}
+	}
+}
+
 // wasShareSteps are the real steps, which shareFixture replaces.
 var wasShareSteps = shareSteps
 

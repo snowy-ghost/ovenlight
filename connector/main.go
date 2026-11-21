@@ -701,9 +701,10 @@ func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
 	}
 }
 
-// ownerWatching reports whether a person runs publish: its input and output are both a
-// terminal. A coding agent's shell often hands back output only when the command ends, so
-// publish waits only for a person. Tests stub it.
+// ownerWatching reports whether a person runs publish, or share: its input and output are
+// both a terminal. A coding agent's shell often hands back output only when the command
+// ends, so publish waits, and either opens a link in the browser, only for a person. Tests
+// stub it.
 var ownerWatching = func() bool { return fromTerminal() && term.IsTerminal(int(os.Stdout.Fd())) }
 
 // waitForOwner waits, when a person runs publish, for a new node's owner to sign in and
