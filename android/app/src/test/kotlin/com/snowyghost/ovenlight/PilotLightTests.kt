@@ -1903,6 +1903,16 @@ class PilotLightTests {
         }
     }
 
+    /** The monthly plan's free month, from Play's free-month offer, reads as free first, then the monthly price. */
+    @Test
+    fun testAMonthlyPlanWithTheFreeMonthOfferSaysSo() {
+        val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
+        val monthlyTrial = PilotLightPlans.Offer("monthly", "free-month", "month-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
+        val plan = PilotLightPlans.from(listOf(monthly, monthlyTrial)).single()
+        assertEquals(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), plan)
+        assertEquals("Free for 1 month, then $4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plan))
+    }
+
     /** The pitch's words, as the iPhone's. */
     @Test
     fun testThePitchSaysWhatPilotLightDoes() {
