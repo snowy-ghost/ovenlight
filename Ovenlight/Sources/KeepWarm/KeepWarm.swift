@@ -242,7 +242,7 @@ final class KeepWarmSession {
     /// one older than a day (section 3 of the counts, `CopyMisses`). From the copy's stamp,
     /// which `hasCopy` reads first: no copy is kept without the start page.
     func miss(now: Date = .now) -> CopyMisses.Kind? {
-        guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return .none }
+        guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return CopyMisses.Kind.none }
         return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
     }
 

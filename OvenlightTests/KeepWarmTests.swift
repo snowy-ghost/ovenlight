@@ -5248,6 +5248,19 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(found, "taken for no copy")
     }
 
+    /// An opening where the copy would step in counts for the owner: none to show, or one
+    /// older than a day. A fresh copy counts nothing.
+    func testAnOpeningCountsNoCopyOrAnOldOne() throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-miss-test") { nil }))
+        let made = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-11T14:02:07Z"))
+        XCTAssertEqual(session.miss(now: made), CopyMisses.Kind.none, "no copy counted nothing")
+        try saveCopy(recipeBox, in: CopyStore.shared, id: app.dataStoreID, fetched: made)
+        XCTAssertNil(session.miss(now: made + 60))
+        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60), CopyMisses.Kind.old)
+    }
+
     /// An app renamed while its view waits in the pool: its copy names it as it's named now.
     func testACopyNamesItsAppAsItsNamedNow() async throws {
         try await waitOutTheLaunchSweep()
