@@ -101,6 +101,9 @@ extension NameProblemLabel where Otherwise == EmptyView {
 
 /// The words for group invites and moving a device, on the owner's sharing screens.
 enum SharingCopy {
+    /// What makes an app shareable on its computer. It asks there who the app is for, which the
+    /// phone doesn't know, so it names no one.
+    static func shareCommand(_ slug: String) -> String { "ovenlight share \(slug)" }
     static let inviteGroup = "Invite a Group"
     static let groupName = "Group name"
     static let groupNamePrompt = "Family chat"

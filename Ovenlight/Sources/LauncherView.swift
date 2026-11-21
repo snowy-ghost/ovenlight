@@ -152,11 +152,10 @@ struct LauncherView: View {
                 case .available:
                     Button { if let info { router.present(.invite(info.machine, info.app)) } } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                 case .notShareable:
-                    Button {} label: {
+                    Button { if let info { router.present(.shareSetUp(appName: app.name, slug: info.app.slug)) } } label: {
                         Label("Share…", systemImage: "square.and.arrow.up")
-                        if let info { Text(AppMenuPlan.notShareableDetail(slug: info.app.slug)) }
+                        Text(AppMenuPlan.notShareableDetail)
                     }
-                    .disabled(true)
                 case .hidden:
                     EmptyView()
                 }

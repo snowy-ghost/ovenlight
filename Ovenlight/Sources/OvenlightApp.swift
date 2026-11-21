@@ -427,6 +427,8 @@ enum RootSheet: Identifiable {
     case pilotLight
     case invite(OwnerSharing.Machine, AdminApp)
     case people(machineID: String, slug: String)
+    /// Share for an app that isn't shareable yet: the command that sets it up.
+    case shareSetUp(appName: String, slug: String)
     /// Where a share goes (`Router.shareItem`).
     case share
     /// Where the setup starts on a computer, and what the phone sees of it.
@@ -443,6 +445,7 @@ enum RootSheet: Identifiable {
         case .pilotLight: "pilot light"
         case .invite(let machine, let app): "invite \(machine.id) \(app.slug)"
         case .people(let machineID, let slug): "people \(machineID) \(slug)"
+        case .shareSetUp(_, let slug): "share set up \(slug)"
         case .share: "share"
         case .setUpComputer: "set up computer"
         }
@@ -700,6 +703,8 @@ struct RootView: View {
             InviteComposer(machine: machine, app: app)
         case .people(let machineID, let slug):
             AppPeopleSheet(machineID: machineID, slug: slug)
+        case .shareSetUp(let appName, let slug):
+            ShareSetUpSheet(appName: appName, slug: slug)
         case .share:
             if let item = router.shareItem { SharePicker(item: item) }
         case .setUpComputer:

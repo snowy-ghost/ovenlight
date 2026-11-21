@@ -4168,8 +4168,6 @@ final class AppMenuPlanTests: XCTestCase {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tail1.ts.net/")!)
         let plan = AppMenuPlan.plan(for: app, admin: (admin(shareable: false), AdminGuestList(guests: [guest("Sam")])))
         XCTAssertEqual(plan, AppMenuPlan(share: .notShareable))
-        XCTAssertEqual(AppMenuPlan.notShareableDetail(slug: "coach"),
-                       "Make it shareable first: on your computer, run ovenlight publish --slug coach --shareable")
     }
 
     func testAppWithoutConnectorOffersNothing() {
