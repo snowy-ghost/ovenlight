@@ -942,17 +942,21 @@ struct PilotLightView: View {
         Group {
             if store.offer(purchasing: purchasing) == .status {
                 ScrollView {
-                    // A subscriber's computers come first, then what Pilot Light does.
                     VStack(spacing: 16) {
-                        VStack(spacing: 4) {
-                            Text(PilotLightCopy.isOn).font(.headline)
-                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
+                        ForEach(Self.order(covered: true), id: \.self) { part in
+                            switch part {
+                            case .status:
+                                VStack(spacing: 4) {
+                                    Text(PilotLightCopy.isOn).font(.headline)
+                                    Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
+                                }
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                                notificationsOff
+                            case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
+                            case .pitch: PilotLightPitch()
+                            }
                         }
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        notificationsOff
-                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
-                        PilotLightPitch()
                         footnote
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
@@ -1011,20 +1015,23 @@ struct PilotLightView: View {
             .padding(.horizontal, 24)
     }
 
-    /// Above the plans: what Pilot Light does, then the owner's computers and what they missed,
-    /// a subscriber's computers first; then the terms.
+    enum Part { case status, computers, pitch }
+
+    /// The screen's parts above the footnote, in order: a subscriber's status and computers come
+    /// before what Pilot Light does, and after it for anyone else.
+    static func order(covered: Bool) -> [Part] { covered ? [.status, .computers, .pitch] : [.pitch, .computers, .status] }
+
+    /// Above the plans: the parts in `order`, the status being what the purchase says; then the terms.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             let covered = store.shownCoverage != .none
             VStack(spacing: 16) {
-                if covered {
-                    purchaseLines
-                    PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
-                }
-                PilotLightPitch()
-                if !covered {
-                    PilotLightComputers(computers: store.computers, apps: registry.apps, covered: false)
-                    purchaseLines
+                ForEach(Self.order(covered: covered), id: \.self) { part in
+                    switch part {
+                    case .status: purchaseLines
+                    case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
+                    case .pitch: PilotLightPitch()
+                    }
                 }
                 footnote
                 // Terms and Privacy, as App Review asks of a subscription, where the store would

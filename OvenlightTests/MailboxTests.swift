@@ -3333,6 +3333,13 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "a pause that's over")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
     }
+
+    /// A subscriber sees that Pilot Light is on and their computers before what it does; anyone
+    /// else sees what it does first.
+    func testASubscriberSeesStatusBeforeThePitch() {
+        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .pitch])
+        XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
+    }
 }
 
 /// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
