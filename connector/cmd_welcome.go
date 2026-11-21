@@ -33,10 +33,11 @@ const (
 )
 
 // The lines `ovenlight welcome` adds to publish's own: before them when the app is
-// published already, and after them how to remove it, with the command to run.
+// published already, and after them how to remove it, with the command to run (see
+// welcomeRemove).
 const (
 	welcomeAgainLine  = "Welcome is already published. Running this again is safe, and shows where it stands:"
-	welcomeRemoveLine = "\nDone with it? Run %s unpublish %s, then touch and hold Welcome in Ovenlight and remove it. " +
+	welcomeRemoveLine = "\nDone with it? Run %s, then touch and hold Welcome in Ovenlight and remove it. " +
 		"Tailscale's Machines page lists %s as offline until you remove it there.\n"
 )
 
@@ -90,10 +91,16 @@ func cmdWelcome(args []string) error {
 		"--port", strconv.Itoa(port), "--run", run, "--dir", state})
 	if cfg, cfgErr := LoadConfig(p.config); cfgErr == nil {
 		if _, ok := cfg.Find(welcomeSlug); ok {
-			fmt.Printf(welcomeRemoveLine, ovenlightCommand()+pathFlags(p), welcomeSlug, welcomeSlug)
+			fmt.Print(welcomeRemove(p))
 		}
 	}
 	return err
+}
+
+// welcomeRemove is the line on removing the welcome app, with the unpublish command to paste,
+// its path flags after the subcommand as every command takes them.
+func welcomeRemove(p *paths) string {
+	return fmt.Sprintf(welcomeRemoveLine, ovenlightCommand()+" unpublish "+welcomeSlug+pathFlags(p), welcomeSlug)
 }
 
 // welcomeBinary is the binary the welcome app's command runs: this one, by the path the

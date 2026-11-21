@@ -6,7 +6,8 @@
 package main
 
 import (
-	"fmt"
+	"bytes"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 	if err != nil || len(*opened) != 1 || (*opened)[0] != welcomeLogin || strings.Count(out, welcomeLogin) != 1 {
 		t.Fatalf("welcome: %v, opened %q\n%s%s", err, *opened, out, stderr)
 	}
-	remove := fmt.Sprintf(welcomeRemoveLine, ovenlightCommand()+pathFlags(p), welcomeSlug, welcomeSlug)
+	remove := welcomeRemove(p)
 	at := -1
 	for _, line := range []string{`Published Welcome as "ovenlight-welcome"`,
 		"\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\nWaiting for you to sign in...\n",
@@ -89,8 +90,40 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	out, stderr, err := welcome(t, p)
 	took := time.Since(began)
 	end := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n" +
-		fmt.Sprintf(welcomeRemoveLine, ovenlightCommand()+pathFlags(p), welcomeSlug, welcomeSlug)
+		welcomeRemove(p)
 	if err != nil || took > 15*time.Second || len(*opened) != 0 || !strings.HasSuffix(out, end) || strings.Count(out, welcomeLogin) != 1 || strings.Contains(out, "Waiting") {
 		t.Errorf("welcome: %v after %v, opened %q\n%s%s", err, took, *opened, out, stderr)
+	}
+}
+
+// The line on removing the welcome app, run as printed with the test's own paths, unpublishes
+// it: the paths come after the subcommand, where every command takes them.
+func TestWelcomeRemoveLineUnpublishes(t *testing.T) {
+	_, p := welcomeDaemon(t, false)
+	shortWaits(t, 30*time.Second)
+	ownerWatching = func() bool { return false }
+	out, stderr, err := welcome(t, p)
+	if err != nil || !strings.HasSuffix(out, welcomeRemove(p)) || !strings.Contains(welcomeRemove(p), " --state ") {
+		t.Fatalf("welcome: %v\n%s%s", err, out, stderr)
+	}
+	_, line, _ := strings.Cut(out[strings.LastIndex(out, "\nDone with it? "):], "Run ")
+	line, _, _ = strings.Cut(line, ", then touch and hold Welcome")
+	rest, ok := strings.CutPrefix(line, ovenlightCommand()+" ")
+	if !ok {
+		t.Fatalf("%q doesn't start with %s", line, ovenlightCommand())
+	}
+	words, err := exec.Command("/bin/sh", "-c", `printf '%s\0' `+rest).Output() // as a shell splits it
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(bytes.TrimSuffix(words, []byte{0})), "\x00")
+	if args[0] != "unpublish" {
+		t.Fatalf("%s: unknown command %q", line, args[0])
+	}
+	if out, stderr, err := captureOutput(t, func() error { return cmdUnpublish(args[1:]) }); err != nil {
+		t.Fatalf("%s: %v\n%s%s", line, err, out, stderr)
+	}
+	if cfg, err := LoadConfig(p.config); err != nil || len(cfg.Apps) != 1 || cfg.Apps[0].Slug == welcomeSlug {
+		t.Errorf("after %s, the apps are %+v, %v", line, cfg, err)
 	}
 }
