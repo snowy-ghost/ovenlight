@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -29,8 +30,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +51,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -286,19 +288,22 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
 }
 
 /**
- * One step: its number, or a check once the phone sees it done, then its words and what they
- * lead to. TalkBack reads the step, its words and its state as one element, and a button in it
- * on its own.
+ * One step: its number, or a check once the phone sees it done, on its first line, then its words
+ * and what they lead to, in a list item's type and colors. TalkBack reads the step, its words and
+ * its state as one element, and a button in it on its own.
  */
 @Composable
 private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean = false, below: @Composable ColumnScope.() -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
-    ListItem(
-        headlineContent = { Text(words, Modifier.semantics { if (live) liveRegion = LiveRegionMode.Polite }) },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = below)
-        },
-        leadingContent = {
+    val type = MaterialTheme.typography
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { if (done) stateDescription = SetUpComputer.done }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Centered on the words' first line at any text size, so it never floats beside a wrapped step.
+        val firstLine = with(LocalDensity.current) { type.bodyLarge.lineHeight.toDp() }
+        Box(Modifier.heightIn(min = firstLine), contentAlignment = Alignment.Center) {
             // Read as "Step 2", checked or not: the row's state says done.
             val badge = Modifier.size(28.dp).background(if (done) colors.primary else colors.surfaceContainerHighest, CircleShape)
                 .clearAndSetSemantics { text = AnnotatedString(SetUpComputer.step(number)) }
@@ -306,13 +311,17 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
                 if (done) {
                     Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(18.dp), tint = colors.onPrimary)
                 } else {
-                    Text("$number", style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+                    Text("$number", style = type.labelLarge, color = colors.onSurface)
                 }
             }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.semantics(mergeDescendants = true) { if (done) stateDescription = SetUpComputer.done },
-    )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(words, Modifier.semantics { if (live) liveRegion = LiveRegionMode.Polite }, style = type.bodyLarge, color = colors.onSurface)
+            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant, LocalTextStyle provides type.bodyMedium) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = below)
+            }
+        }
+    }
 }
 
 @Composable
