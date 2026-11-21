@@ -249,11 +249,14 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                         if (restored != problem) Footer(problem)
                         TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
                     }
-                    state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                    else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
+                    else -> Unit
                 }
             }
+            // By what Pilot Light does, above the plans.
             Footer(PilotLightCopy.FOOTNOTE)
+            if (!state.active && !state.pending && !state.onHold && state.plansProblem == null) {
+                if (state.plans == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) else Plans(state.plans) { plan -> state.buy(plan, activity) }
+            }
             Column(Modifier.padding(horizontal = 4.dp)) {
                 if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.

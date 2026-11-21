@@ -98,7 +98,7 @@ class PilotLightScreenTests {
 
     /**
      * The offer lists what Pilot Light does, then the computers and what they missed this week,
-     * then the plans with the footnote under them.
+     * then the footnote and the plans.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
@@ -110,9 +110,9 @@ class PilotLightScreenTests {
             }
         }
         inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE) }
-        fun top(text: String) = composeRule.onNodeWithText(text).getBoundsInRoot().top
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
         assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
-        assertTrue(top(PilotLightCopy.TRY_FREE) < top(PilotLightCopy.FOOTNOTE))
+        assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
         assertTrue("nothing missed stays above them", top("recipes") < top(PilotLightCopy.TRY_FREE))
