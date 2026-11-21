@@ -211,25 +211,89 @@ final class PullHomeTests: XCTestCase {
     /// saved apps, so this launches it once first if need be.
     @MainActor
     private func seed(port: UInt16) throws {
-        let files = FileManager.default
-        func container() throws -> URL? {
-            let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
-            return try files.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
-                let metadata = NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
-                return metadata?["MCMMetadataIdentifier"] as? String == "com.snowyghost.ovenlight"
-            }
-        }
-        if try container() == nil {
-            app.launch()
-            app.terminate()
-        }
-        let saved = try XCTUnwrap(try container(), "Ovenlight isn't installed")
-            .appendingPathComponent("Library/Application Support/Ovenlight")
-        try files.createDirectory(at: saved, withIntermediateDirectories: true)
-        let apps: [[String: Any]] = [[
+        try saveApps([[
             "id": UUID().uuidString, "name": appName, "startURL": "http://localhost:\(port)/",
             "dataStoreID": UUID().uuidString, "discovered": false, "isNew": false,
-        ]]
-        try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+        ]], for: app)
+    }
+}
+
+/// Writes the launcher's apps into Ovenlight's container, beside this runner's own in the
+/// simulator. xcodebuild installs Ovenlight at its first launch, which then finds no saved
+/// apps, so this launches it once first if need be.
+@MainActor
+private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws {
+    let files = FileManager.default
+    func container() throws -> URL? {
+        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        return try files.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
+            let metadata = NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
+            return metadata?["MCMMetadataIdentifier"] as? String == "com.snowyghost.ovenlight"
+        }
+    }
+    if try container() == nil {
+        app.launch()
+        app.terminate()
+    }
+    let saved = try XCTUnwrap(try container(), "Ovenlight isn't installed")
+        .appendingPathComponent("Library/Application Support/Ovenlight")
+    try files.createDirectory(at: saved, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+}
+
+/// Set Up My Computer from the welcome screen, end to end: below Join with Invite, it opens the
+/// sheet, whose Copy puts the start page on the pasteboard, and Close comes back to the welcome
+/// screen as it was.
+final class SetUpComputerUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        try await MainActor.run {
+            app = XCUIApplication()
+            // No apps and owner mode off: the welcome screen.
+            try saveApps([], for: app)
+            app.launchArguments = ["-ownTailnetEnabled", "NO"]
+        }
+    }
+
+    override func tearDown() async throws {
+        await MainActor.run { app?.terminate() }
+    }
+
+    @MainActor
+    func testSetUpMyComputerOpensFromTheWelcomeAndCloses() throws {
+        app.launch()
+        let title = app.staticTexts["Welcome to Ovenlight"]
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        // A new install's ask to send notifications can come first.
+        for _ in 0..<20 where !title.exists {
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() }
+            _ = title.waitForExistence(timeout: 0.5)
+        }
+        XCTAssert(title.exists, "the welcome screen didn't show")
+        let join = app.buttons["Join with Invite"], setUp = app.buttons["Set Up My Computer"]
+        XCTAssertLessThan(join.frame.minY, app.buttons["Use My Own Computers"].frame.minY)
+        XCTAssertLessThan(join.frame.minY, setUp.frame.minY, "Join with Invite isn't first")
+
+        setUp.tap()
+        XCTAssert(app.staticTexts["Set Up Your Computer"].waitForExistence(timeout: 5), "the sheet didn't open")
+        app.buttons["Copy Address"].tap()
+        XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy didn't say so")
+        app.buttons["Close"].tap()
+        XCTAssert(title.waitForExistence(timeout: 5), "Close didn't come back to the welcome screen")
+        XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
+
+        // What Copy put there, pasted inside Ovenlight, which asks nothing of the person.
+        join.tap()
+        let field = app.textFields["Invite Link"]
+        XCTAssert(field.waitForExistence(timeout: 5), "the invite sheet didn't open")
+        field.tap()
+        field.tap()
+        // The field's edit menu, not the sheet's Paste button, which takes only an invite.
+        let paste = app.menuItems["Paste"]
+        XCTAssert(paste.waitForExistence(timeout: 5), "no Paste in the field's menu")
+        paste.tap()
+        XCTAssertEqual(field.value as? String, "https://ovenlight.app/start")
     }
 }

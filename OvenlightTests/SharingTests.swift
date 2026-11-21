@@ -4170,6 +4170,15 @@ final class AppMenuPlanTests: XCTestCase {
         XCTAssertEqual(plan, AppMenuPlan(share: .notShareable))
     }
 
+    /// Share stays in the menu, enabled, and opens the one command that starts sharing on its
+    /// computer, which asks there who the app is for.
+    func testAnAppThatIsntShareableNamesTheShareCommand() {
+        let app = WebApp(name: "Budget", startURL: URL(string: "https://budget.tail1.ts.net/")!)
+        XCTAssertEqual(AppMenuPlan.plan(for: app, admin: (admin(shareable: false), AdminGuestList())).share, .notShareable)
+        XCTAssertEqual(AppMenuPlan.notShareableDetail, "Not shared yet. Set it up on your computer.")
+        XCTAssertEqual(SharingCopy.shareCommand("budget"), "ovenlight share budget")
+    }
+
     func testAppWithoutConnectorOffersNothing() {
         let app = WebApp(name: "Example", startURL: URL(string: "https://example.com/")!)
         XCTAssertEqual(AppMenuPlan.plan(for: app, admin: nil), AppMenuPlan())

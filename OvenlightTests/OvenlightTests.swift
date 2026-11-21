@@ -4619,6 +4619,56 @@ final class RatingPromptTests: XCTestCase {
     }
 }
 
+/// The Set Up My Computer sheet, from the welcome screen and the owner's empty launcher.
+final class SetUpComputerTests: XCTestCase {
+    private let found = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+
+    private var shared: WebApp {
+        var app = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        app.membershipID = "m1"
+        app.sharedBy = "Riley"
+        return app
+    }
+
+    func testSetUpStatusFollowsTheOwnerNodeAndItsApps() {
+        let login = URL(string: "https://login.tailscale.com/a/abc123")!
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: false, state: .idle, apps: []), .useOwnComputers)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .needsLogin(login), apps: []), .signIn(login))
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .awaitingApproval, apps: []), .approve)
+        for state: NodeState in [.idle, .starting, .connecting, .retrying(attempt: 2), .failed("Can’t connect.")] {
+            XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: state, apps: []), .connecting, "\(state)")
+        }
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: []), .waiting)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [found]), .arrived(found))
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .retrying(attempt: 1), apps: [found]), .arrived(found),
+                       "a computer that stops answering doesn't take the arrival back")
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .needsLogin(login), apps: [found]), .signIn(login),
+                       "a sign-in asked for again is the step to take")
+        let byHand = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail0000.ts.net/")!)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [byHand]), .waiting, "only an app found on the computer arrives")
+        XCTAssertEqual(SetUpComputerSheet.arrived("Chores"), "Chores is on your phone")
+    }
+
+    func testSharedAppsAloneKeepSetUpWaiting() {
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared]), .waiting)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared, found]), .arrived(found))
+    }
+
+    /// The footer shows until the owner has an app of their own, beside apps someone shared.
+    func testTheEmptyOwnerLauncherOffersSetUp() {
+        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
+        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: []))
+        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: [shared]), "a guest who turns owner sees it")
+        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: true, apps: [shared, found]))
+        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: false, apps: [shared]), "a guest's launcher")
+        XCTAssertEqual(Grid.emptyFooter(lockedOut: false), "Your apps show up here once your computer is set up.")
+    }
+
+    func testTheSetUpAddressIsTheStartPage() {
+        XCTAssertEqual(AppLinks.setUp, URL(string: "https://ovenlight.app/start"))
+    }
+}
+
 final class LauncherWelcomeTests: XCTestCase {
     func testTheWelcomeScreenPointsToTheSetup() {
         XCTAssertEqual(LauncherWelcome.makerLead, "Want to make your own apps?")
