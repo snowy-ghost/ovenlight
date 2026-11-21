@@ -9357,6 +9357,45 @@ func TestMailboxSimulatorRevivedGuestsOffStandsForTheirRemoved(t *testing.T) {
 	newSim(t, 9790683).run()
 }
 
+// P3 takes an off as a phone's removed only for a person a restore brought back: a guest's
+// phone that lost the app with an off as the last record it took, and no removed, reds
+// "took no removed" unless m.revived names its person (item 56).
+func TestMailboxSimulatorP3TakesAnOffOnlyForARevivedPerson(t *testing.T) {
+	for _, revived := range []bool{false, true} {
+		t.Run(map[bool]string{false: "not revived", true: "revived"}[revived], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			m.read(g)
+			m.setKeepWarm(keepWarmOff)
+			m.live(mailboxRetry)
+			m.read(g)
+			if h := m.heldOf(g); !h.took || h.removed || h.person != "" || !h.off {
+				t.Fatalf("setup: the phone holds %+v, want an off as the last record it took: %v", *h, m.did)
+			}
+			m.tmu.Lock()
+			g.gone = m.requests()
+			m.tmu.Unlock()
+			m.revived[g.person] = revived
+			if !revived {
+				m.expected = fmt.Sprintf("after a round the relay answered, %s lost the app but took no removed (P3)", g.dev.DeviceID)
+			}
+			// checkHeld reads each phone half the time.
+			for i := 0; i < 40 && (revived || m.expected != ""); i++ {
+				m.checkHeld(m.requests())
+			}
+			if m.expected != "" {
+				t.Errorf("P3 never red: %s: %v", m.expected, m.did)
+			}
+		})
+	}
+}
+
 // carries takes a wake's record as the one the relay holds only when it is that very
 // object: the same record sealed again, or with another made, earlier or later, is another
 // write, and so is another record.
