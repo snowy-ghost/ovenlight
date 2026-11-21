@@ -419,6 +419,8 @@ final class TapAndVoiceOverTests: XCTestCase {
             let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
             XCTAssertGreaterThan(pill.height, 0, "\(state)")
         }
+        XCTAssertNil(TailnetStatusPill.failure(.failed("Can’t connect."), offline: true), "a failure said under Offline")
+        XCTAssertEqual(TailnetStatusPill.failure(.failed("Can’t connect."), offline: false), "Can’t connect.")
     }
 
     /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.
