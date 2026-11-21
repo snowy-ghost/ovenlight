@@ -52,11 +52,17 @@ struct AppIconView: View {
     var size: CGFloat = 64
     @Environment(\.self) private var environment
 
-    /// The monogram's letter on a theme color: dark on a light one, as the top bar's marks are.
+    /// The monogram's letter on a theme color: white, unless the gradient's top, its palest, is
+    /// too pale for white to reach 3:1 there, the bar for text this large. Then dark.
     static let darkLetter = Color.black.opacity(0.7)
     static func letter(on base: Color, in environment: EnvironmentValues) -> Color {
-        base.isLight(in: environment) ? darkLetter : .white
+        let top = topColor(base).resolve(in: environment)
+        let luminance = 0.2126 * top.linearRed + 0.7152 * top.linearGreen + 0.0722 * top.linearBlue
+        return 1.05 / (luminance + 0.05) >= 3 ? .white : darkLetter
     }
+
+    /// The top of the monogram's gradient, which runs from this down to the theme color.
+    static func topColor(_ base: Color) -> Color { base.mix(with: .white, by: 0.18) }
 
     var body: some View {
         let shape = Design.iconShape(size: size)
@@ -66,7 +72,7 @@ struct AppIconView: View {
             } else {
                 let base = Color(hex: app.themeColorHex) ?? .ember
                 ZStack {
-                    LinearGradient(colors: [base.mix(with: .white, by: 0.18), base],
+                    LinearGradient(colors: [Self.topColor(base), base],
                                    startPoint: .top, endPoint: .bottom)
                     Text(String(app.name.prefix(1)).uppercased())
                         .font(.system(size: size * 0.5, weight: .semibold, design: .serif))

@@ -134,6 +134,7 @@ final class FooterContrastTests: XCTestCase {
         let environment = EnvironmentValues()
         XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#FFD60A")), in: environment), AppIconView.darkLetter)
         XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#1C3D5A")), in: environment), .white)
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#E91E63")), in: environment), .white, "white reads at 3:1 on it")
     }
 
     private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
