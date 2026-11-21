@@ -317,7 +317,12 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
 
 @Composable
 private fun StepButton(label: String, prominent: Boolean = false, action: () -> Unit) =
-    if (prominent) Button(onClick = action) { Text(label) } else FilledTonalButton(onClick = action) { Text(label) }
+    if (prominent) {
+        // Open {name}, the arrival's main action: as wide and tall as Send above it, within the step.
+        Button(onClick = action, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
+    } else {
+        FilledTonalButton(onClick = action) { Text(label) }
+    }
 
 /**
  * Share, for an app that isn't shareable yet: the one command that starts sharing on its
