@@ -264,7 +264,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                     StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
                 }
             }
-            // The line is a polite live region, so TalkBack says the app arriving while the screen
+            // The row is a polite live region, so TalkBack says the app arriving while the screen
             // shows. Under the lock the screen isn't composed, and one composed with the app already
             // there (after an unlock, a rotation or process death) has nothing to say.
             val arrivesHere = remember { status !is SetUpStatus.Arrived }
@@ -297,7 +297,10 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { if (done) stateDescription = SetUpComputer.done }
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            if (done) stateDescription = SetUpComputer.done
+            if (live) liveRegion = LiveRegionMode.Polite
+        }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -316,7 +319,7 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(words, Modifier.semantics { if (live) liveRegion = LiveRegionMode.Polite }, style = type.bodyLarge, color = colors.onSurface)
+            Text(words, style = type.bodyLarge, color = colors.onSurface)
             CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant, LocalTextStyle provides type.bodyMedium) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = below)
             }

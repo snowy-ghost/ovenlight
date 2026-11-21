@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -153,10 +154,12 @@ class SetUpComputerTests {
         state = state.copy(ownerState = NodeState.Ready)
         node(SetUpComputer.signedIn).assertIsDisplayed()
 
-        // The arrival line changes in place, a polite live region, so TalkBack says it.
+        // The arrival changes the row in place, and the row's own merged node is a polite live
+        // region, so TalkBack says it whatever merges up from inside.
         state = state.copy(apps = listOf(shared, found))
-        composeRule.onNodeWithText("Chores is on your phone", useUnmergedTree = true)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        row("Chores is on your phone").assert(polite)
+        composeRule.onNode(polite, useUnmergedTree = true).assert(hasAnyDescendant(hasText("Chores is on your phone")))
         node("Open Chores").performClick()
         assertEquals(listOf(found), opened)
     }
@@ -231,19 +234,19 @@ class SetUpComputerTests {
         assertEquals(2, stopped)
     }
 
-    /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its line is no live region. */
+    /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its row is no live region. */
     @Test
     fun testTheArrivalIsntSaidWhileLocked() {
         val lock = LockManager(MemoryStore(), hasSavedData = { false }, now = { 0L })
         var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready))
         composeRule.setContent { Looked(Look.Light) { LockGate(lock, onUnlock = {}) { SetUpComputerScreen(state, onClose = {}) } } }
         val live = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
-        composeRule.onNodeWithText(SetUpComputer.publishStep, useUnmergedTree = true).assert(live)
+        row(SetUpComputer.publishStep).assert(live)
         composeRule.runOnIdle { lock.lock() }
         state = state.copy(apps = listOf(found))
         composeRule.onNodeWithText(SetUpComputer.arrived("Chores"), useUnmergedTree = true).assertDoesNotExist()
         runBlocking { lock.unlock(object : Authenticator { override suspend fun authenticate() = Authenticator.Result.Success }) }
-        composeRule.onNodeWithText(SetUpComputer.arrived("Chores"), useUnmergedTree = true).assertIsDisplayed().assert(!live)
+        row(SetUpComputer.arrived("Chores")).assertIsDisplayed().assert(!live)
     }
 
     /** At twice the text size the address shrinks to fit its line rather than breaking or running off. */
