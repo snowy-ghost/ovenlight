@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -10,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -42,8 +44,15 @@ class AndroidNotices(private val context: Context) : Notices {
 
     override fun channels(): Set<String> = manager.notificationChannels.map { it.id }.toSet()
 
-    override fun makeChannel(id: String, name: String) {
-        manager.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH))
+    override fun makeChannel(id: String, channel: PushChannel) {
+        // Again for a group already there renames it, as again for a channel does its name and line.
+        manager.createNotificationChannelGroup(NotificationChannelGroup(channel.group, PushChannels.groups.getValue(channel.group)))
+        manager.createNotificationChannel(
+            NotificationChannel(id, channel.name, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = channel.description
+                group = channel.group
+            },
+        )
     }
 
     override fun removeChannel(id: String) = manager.deleteNotificationChannel(id)
@@ -56,6 +65,7 @@ class AndroidNotices(private val context: Context) : Notices {
         }
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(lightOven.ember.toArgb())
             .setContentTitle(shown.title)
             .setContentText(shown.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(shown.body))

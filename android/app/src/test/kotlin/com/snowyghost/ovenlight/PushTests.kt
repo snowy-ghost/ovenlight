@@ -85,8 +85,8 @@ internal class FakeNotices : Notices {
 
     override fun channels() = made.keys.toSet()
 
-    override fun makeChannel(id: String, name: String) {
-        made[id] = name
+    override fun makeChannel(id: String, channel: PushChannel) {
+        made[id] = channel.name
     }
 
     override fun removeChannel(id: String) {
@@ -1644,8 +1644,25 @@ class PushTests {
         val own = WebApp("Recipes", URI("https://recipes.tailabc123.ts.net/"), discovered = true)
         val riley = WebApp("Recipes", URI("https://recipes.taildef456.ts.net/"), membershipID = "m1", sharedBy = "Riley")
         val channels = PushChannels.of(listOf(own, riley))
-        assertEquals("Recipes", channels[PushChannels.app(own.host)])
-        assertEquals("Riley’s Recipes", channels[PushChannels.app(riley.host)])
+        assertEquals("Recipes", channels[PushChannels.app(own.host)]?.name)
+        assertEquals("Riley’s Recipes", channels[PushChannels.app(riley.host)]?.name)
+    }
+
+    /** Android only: the apps' channels sit in an Apps group and Ovenlight's own in an Ovenlight group, each with its line. */
+    @Test
+    fun testEachChannelSitsInItsGroupWithItsLine() {
+        val own = WebApp("Recipes", URI("https://recipes.tailabc123.ts.net/"), discovered = true)
+        val riley = WebApp("Recipes", URI("https://recipes.taildef456.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        assertEquals(
+            mapOf(
+                PushChannels.app(own.host) to PushChannel("Recipes", "Notifications from Recipes", PushChannels.APPS_GROUP),
+                PushChannels.app(riley.host) to PushChannel("Riley’s Recipes", "Notifications from Riley’s Recipes", PushChannels.APPS_GROUP),
+                PushChannels.COMPUTERS to PushChannel("Sleep alert", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP),
+                PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "Pilot Light’s test notification", PushChannels.OVENLIGHT_GROUP),
+            ),
+            PushChannels.of(listOf(own, riley)),
+        )
+        assertEquals(mapOf("apps" to "Apps", "ovenlight" to "Ovenlight"), PushChannels.groups)
     }
 
     /** Two apps' messages with the same ID each show: one never replaces the other, or comes quietly as seen before. */
@@ -4078,6 +4095,25 @@ class NotificationTapTests {
         assertNotEquals(shown.getValue(tags[0]), shown.getValue(tags[1]))
         for (tag in tags) assertEquals("sealed $tag", shadowOf(shown.getValue(tag)).savedIntent.getStringExtra(AndroidNotices.SEALED))
         for (tag in tags) assertEquals("and its node", "node $tag", AndroidNotices.node(shadowOf(shown.getValue(tag)).savedIntent))
+    }
+
+    /** Android only: a channel made again takes its new name, line and group, and a notification shows in the ember. */
+    @Test
+    fun testChannelsTakeTheirGroupAndNotificationsTheEmber() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // As a phone from before groups has it.
+        manager.createNotificationChannel(android.app.NotificationChannel(PushChannels.COMPUTERS, "Computer asleep or offline", NotificationManager.IMPORTANCE_HIGH))
+        val notices = AndroidNotices(context)
+        notices.makeChannel(PushChannels.COMPUTERS, PushChannel("Sleep alert", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP))
+        val channel = manager.getNotificationChannel(PushChannels.COMPUTERS)
+        assertEquals("Sleep alert", channel.name)
+        assertEquals("When a computer you leave on can’t be reached, and when it’s back", channel.description)
+        assertEquals(PushChannels.OVENLIGHT_GROUP, channel.group)
+        assertEquals("Ovenlight", manager.getNotificationChannelGroup(PushChannels.OVENLIGHT_GROUP).name)
+        notices.post(PushChannels.COMPUTERS, "down 1", PushPresentation("Mac mini can’t be reached", "", "It may be asleep.", "h", quiet = false), null, null)
+        assertEquals(0xFFA8400C.toInt(), manager.activeNotifications.single().notification.color)
     }
 
     /** Another app's intent whose extras don't unparcel, as Android 10 to 12 read them all at once, opens nothing and doesn't crash Ovenlight. */

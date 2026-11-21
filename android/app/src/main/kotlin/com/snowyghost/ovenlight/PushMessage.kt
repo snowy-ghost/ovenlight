@@ -227,7 +227,14 @@ object PushCopy {
     }
 
     /** The sleep alert's channel, in Android's settings. */
-    const val COMPUTERS_CHANNEL = "Computer asleep or offline"
+    const val COMPUTERS_CHANNEL = "Sleep alert"
+    const val COMPUTERS_CHANNEL_LINE = "When a computer you leave on can’t be reached, and when it’s back"
+    const val PILOT_LIGHT_CHANNEL_LINE = "Pilot Light’s test notification"
+    fun appChannelLine(app: String) = "Notifications from $app"
+
+    /** The two groups the channels sit in, in Android's settings. */
+    const val APPS_GROUP = "Apps"
+    const val OVENLIGHT_GROUP = "Ovenlight"
 
     /** Before Android's question, once a computer has something to send this phone (see AppModel.notificationPrompt). */
     fun prompt(owner: String?, app: String): String =
@@ -238,11 +245,18 @@ object PushCopy {
         }
 }
 
+/** A notification channel as Android's settings list it: its name, its one line, and the group it sits in. */
+data class PushChannel(val name: String, val description: String, val group: String)
+
 /** Pilot Light's notification channels: one for each app with a connector, named after it, and one for the sleep alert. */
 object PushChannels {
     const val COMPUTERS = "computers"
     const val PILOT_LIGHT = "pilot-light"
     private const val APP = "app:"
+    /** The groups' IDs: the apps' channels, and Ovenlight's own. */
+    const val APPS_GROUP = "apps"
+    const val OVENLIGHT_GROUP = "ovenlight"
+    val groups = mapOf(APPS_GROUP to PushCopy.APPS_GROUP, OVENLIGHT_GROUP to PushCopy.OVENLIGHT_GROUP)
 
     fun app(host: String) = APP + Discovery.normalizedHost(host)
 
@@ -250,10 +264,15 @@ object PushChannels {
      * The channels [apps] want, by ID, with their names: a shared app's names whose it is, as its
      * tile does. The sleep alert's and Pilot Light's own only on an owner's phone.
      */
-    fun of(apps: List<WebApp>): Map<String, String> {
+    fun of(apps: List<WebApp>): Map<String, PushChannel> {
         val connected = apps.filter { it.hasConnector }
-        val channels = connected.associate { app(it.host) to if (it.isShared && it.sharedBy != null) "${it.sharedBy}’s ${it.name}" else it.name }
-        return if (connected.any { !it.isShared }) channels + (COMPUTERS to PushCopy.COMPUTERS_CHANNEL) + (PILOT_LIGHT to PilotLightCopy.CHANNEL) else channels
+        val channels = connected.associate {
+            val name = if (it.isShared && it.sharedBy != null) "${it.sharedBy}’s ${it.name}" else it.name
+            app(it.host) to PushChannel(name, PushCopy.appChannelLine(name), APPS_GROUP)
+        }
+        if (connected.none { !it.isShared }) return channels
+        return channels + (COMPUTERS to PushChannel(PushCopy.COMPUTERS_CHANNEL, PushCopy.COMPUTERS_CHANNEL_LINE, OVENLIGHT_GROUP)) +
+            (PILOT_LIGHT to PushChannel(PilotLightCopy.CHANNEL, PushCopy.PILOT_LIGHT_CHANNEL_LINE, OVENLIGHT_GROUP))
     }
 }
 
@@ -268,8 +287,8 @@ interface Notices {
     /** Every channel Ovenlight made, by ID. */
     fun channels(): Set<String>
 
-    /** Makes the channel, or renames it. */
-    fun makeChannel(id: String, name: String)
+    /** Makes the channel, or renames it, with its line and group. */
+    fun makeChannel(id: String, channel: PushChannel)
 
     fun removeChannel(id: String)
 
