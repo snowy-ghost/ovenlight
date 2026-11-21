@@ -129,6 +129,13 @@ final class NewAppDotTests: XCTestCase {
 /// A form's footers and warnings read at 4.5:1 on the warm paper in light mode.
 @MainActor
 final class FooterContrastTests: XCTestCase {
+    /// An app icon's monogram is dark on a light theme color and white on a dark one.
+    func testAMonogramIsDarkOnALightThemeColor() throws {
+        let environment = EnvironmentValues()
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#FFD60A")), in: environment), AppIconView.darkLetter)
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#1C3D5A")), in: environment), .white)
+    }
+
     private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
         func lin(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)

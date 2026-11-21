@@ -50,6 +50,13 @@ struct AppIconView: View {
     let app: WebApp
     let image: UIImage?
     var size: CGFloat = 64
+    @Environment(\.self) private var environment
+
+    /// The monogram's letter on a theme color: dark on a light one, as the top bar's marks are.
+    static let darkLetter = Color.black.opacity(0.7)
+    static func letter(on base: Color, in environment: EnvironmentValues) -> Color {
+        base.isLight(in: environment) ? darkLetter : .white
+    }
 
     var body: some View {
         let shape = Design.iconShape(size: size)
@@ -63,7 +70,7 @@ struct AppIconView: View {
                                    startPoint: .top, endPoint: .bottom)
                     Text(String(app.name.prefix(1)).uppercased())
                         .font(.system(size: size * 0.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Self.letter(on: base, in: environment))
                 }
             }
         }
