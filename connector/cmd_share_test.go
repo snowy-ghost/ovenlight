@@ -50,7 +50,7 @@ func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapites
 func realToken(f *tsapitest.Fake, steps *[]string) func(*paths) error {
 	return func(p *paths) error {
 		*steps = append(*steps, "token")
-		return storeToken(p, f.URL(), "Paste it here, which won't be shown: ")
+		return storeToken(p, f.URL(), "Paste it here (it won't be shown): ")
 	}
 }
 

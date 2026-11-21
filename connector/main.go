@@ -47,7 +47,7 @@ Usage:
   ovenlight update off|on                         stop installing updates, or start again (it checks daily either way)
   ovenlight update now --index <file>             install the release a canary index names, at once (testing a release)
 
-Sharing (an app's first share sets it up: a Tailscale API access token, then a yes to a policy change):
+Sharing (share sets it up: a Tailscale API access token the first time, then a yes to each app's policy change):
   ovenlight auth set                              reads the secret from stdin
   ovenlight auth status [--check]
   ovenlight auth remove

@@ -207,7 +207,7 @@ var shareSteps = struct {
 	token     func(p *paths) error
 	shareable func(p *paths, slug, owner, label string) error
 }{
-	token: func(p *paths) error { return storeToken(p, "", "Paste it here, which won't be shown: ") },
+	token: func(p *paths) error { return storeToken(p, "", "Paste it here (it won't be shown): ") },
 	shareable: func(p *paths, slug, owner, label string) error {
 		return publish([]string{"--config", p.config, "--state", p.state, "--slug", slug, "--shareable", "--owner", owner, "--owner-label", label}, false)
 	},
