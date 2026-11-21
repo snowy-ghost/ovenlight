@@ -470,13 +470,16 @@ class SharingViewTests {
             machines.value = listOf(machine.copy(apps = listOf(club.copy(keepWarm = who), budget)))
             composeRule.waitForIdle()
         }
-        val nudge = "With Pilot Light, a guest you invite by name can open a starter copy of Book Club on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val nudge = "Only you keep a saved copy of Book Club for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val starter = "With Pilot Light, someone you invite by name sees a copy of Book Club while your computer sleeps, until they can join."
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()
+        text(starter).assertIsDisplayed()
         for (who in listOf("off", null)) {
             keepWarm(who)
             composeRule.onNodeWithText(nudge).assertDoesNotExist()
+            composeRule.onNodeWithText(starter).assertDoesNotExist()
         }
         keepWarm("everyone")
         text("Guests’ phones keep a saved copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()

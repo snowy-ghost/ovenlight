@@ -1396,7 +1396,7 @@ object PilotLightCopy {
     }
 
     fun cardWaited(guest: String, app: String) =
-        "$guest tapped your invite to $app while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
+        "$guest tapped your invite to $app while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
 
     fun cardRefused(app: String, count: Int) = if (count == 1) {
         "$app tried to send 1 notification this week. With Pilot Light, it would have arrived."
@@ -1405,8 +1405,8 @@ object PilotLightCopy {
     }
 
     fun cardMissed(app: String, count: Int) =
-        "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer was asleep, " +
-            "with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+        "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
+            "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
 
     /** A factual line of what the app missed over the week. */
     fun counts(counts: PilotLightStatus.AppCounts): String {
