@@ -494,15 +494,15 @@ extension ConnectionCopy {
 
     /// `appDown` when the computer answers and the app on it is what doesn't.
     static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
-        let seeing = { (what: String) in "you’re seeing a saved copy of \(what) from \(copyTime(made, now: now)). You can look around, but changes won’t save until" }
+        let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes won’t save until"
         if offline {
-            return "This \(device) is offline, so \(seeing(app)) you’re back online."
+            return "This \(device) is offline, so \(seeing) you’re back online."
         }
         if appDown {
-            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing("it")) it’s back."
+            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing) it’s back."
         }
         let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) can’t be reached, so \(seeing(app)) it’s back."
+        return "\(whose) can’t be reached, so \(seeing) it’s back."
     }
 }
 
