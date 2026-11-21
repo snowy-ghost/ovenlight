@@ -109,8 +109,9 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
             }
         }
-        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE) }
+        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
         fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue("the phones line right under the footnote", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.PHONES) && top(PilotLightCopy.PHONES) < top(PilotLightCopy.TRY_FREE))
         assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
         assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
         counts.value = PilotLightStatus.AppCounts("recipes")

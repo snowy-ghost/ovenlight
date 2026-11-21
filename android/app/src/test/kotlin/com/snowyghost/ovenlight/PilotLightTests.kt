@@ -1898,7 +1898,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -1911,11 +1911,12 @@ class PilotLightTests {
             listOf(
                 "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
                 "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
-                "Notifications from your apps" to "Your apps can notify you and the people you share them with, up to 15 phones for each computer.",
+                "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
                 "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
             ),
             PilotLightCopy.pitch,
         )
+        assertEquals("Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
     }
 
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
@@ -2131,7 +2132,7 @@ class PilotLightTests {
             listOf(
                 "Opened once with no saved copy.",
                 "Opened once with an old copy.",
-                "1 notification wasn’t sent.",
+                "1 notification from your apps had no server to deliver it.",
                 "Sam waited 2 hours to join.",
                 "Opened once by people it keeps no copy for.",
                 "Its copies are too large to send through Pilot Light.",
@@ -2139,7 +2140,7 @@ class PilotLightTests {
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
         )
         assertEquals(
-            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications weren’t sent.", "Opened 2 times by people it keeps no copy for."),
+            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications from your apps had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 4, missing = 3, old = 3, copiesOff = 2)),
         )
         assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))

@@ -1290,10 +1290,12 @@ object PilotLightCopy {
     val pitch = listOf(
         "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
         "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
-        "Notifications from your apps" to "Your apps can notify you and the people you share them with, up to 15 phones for each computer.",
+        "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
         "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
     )
     const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
+    /** Small print under [FOOTNOTE]. */
+    const val PHONES = "Each computer’s notifications reach up to 15 different phones in any 30 days."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
@@ -1418,7 +1420,7 @@ object PilotLightCopy {
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
             if (counts.old > 0) add(opened(counts.old, "with an old copy"))
-            if (counts.refused > 0) add(notifications(counts.refused, "sent"))
+            if (counts.refused > 0) add(if (counts.refused == 1) "1 notification from your apps had no server to deliver it." else "${counts.refused} notifications from your apps had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")
             if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for"))
