@@ -1069,6 +1069,19 @@ final class MembershipTests: XCTestCase {
         XCTAssertNotNil(claim("Echo Board", "echo-board.taildef456.ts.net"), "the starter it ended in memory is saved")
         XCTAssertEqual(saved().map(\.isStarter), [false])
     }
+
+    /// A guest's node goes once nothing else holds it, as when its membership is removed:
+    /// what it's wired to call holds no reference to it.
+    func testAGuestNodeGoesOnceNothingHoldsIt() {
+        _ = GuestManager.shared
+        weak var gone: MembershipNode?
+        do {
+            let node = MembershipNode(id: "wired-node-test-\(UUID().uuidString)") { nil }
+            NodeManager.shared.configureGuest(node)
+            gone = node
+        }
+        XCTAssertNil(gone, "its wiring keeps it")
+    }
 }
 
 final class GuestCleanupTests: XCTestCase {

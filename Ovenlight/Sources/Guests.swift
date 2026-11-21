@@ -436,7 +436,7 @@ final class GuestManager: ObservableObject {
             log.notice("\(id, privacy: .private(mask: .hash)): \(hosts.sorted().joined(separator: ", "), privacy: .private(mask: .hash)) left the peers")
             accessEnded(for: gone)
         }
-        node.onLoginLost = { [weak self] in
+        node.onLoginLost = { [weak self, weak node] in
             // The owner removed this iPhone: only once it had joined, since a first join
             // passes through NeedsLogin briefly. The node asks only after it held a moment.
             guard let self, let membership = store[id], membership.joined else { return }
