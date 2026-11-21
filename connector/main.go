@@ -56,6 +56,7 @@ Sharing (an app's first share sets it up: a Tailscale API access token, then a y
   ovenlight setup-sharing --rollback              restore the policy saved before the last change
   ovenlight setup-sharing --remove <slug>         take an unshared app's tags out of the policy
   ovenlight share <slug> [--to "<Name>"]          invite link and QR code (without --to, it asks who it's for)
+  ovenlight share <slug> ... --owner <login> [--owner-label <name>]   a first share that can't tell who owns the apps
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
   ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)

@@ -105,6 +105,8 @@ func cmdShare(args []string) error {
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
 	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining as whoever types their name")
+	owner := fs.String("owner", "", "with no owner recorded: your Tailscale login (default: the user who owns the app nodes)")
+	label := fs.String("owner-label", "", `with no owner recorded: how guests see you, for example "Sam"`)
 	pos, err := parseArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -143,7 +145,7 @@ func cmdShare(args []string) error {
 		fmt.Print("Who is the invite for? Type their name: ")
 		*to = readLine(os.Stdin)
 	}
-	for _, v := range []string{*to, *person, *group} {
+	for _, v := range []string{*to, *person, *group, *owner, *label} {
 		// A token pasted at the wrong prompt or flag would be saved and shown as a name.
 		if strings.HasPrefix(strings.TrimSpace(v), "tskey-") {
 			return errors.New("That looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one.")
@@ -154,7 +156,7 @@ func cmdShare(args []string) error {
 			return err
 		}
 	}
-	setUp, err := setUpSharing(p, pos[0])
+	setUp, err := setUpSharing(p, pos[0], *owner, *label)
 	if err != nil || setUp == shareStopped {
 		return err
 	}
@@ -214,21 +216,25 @@ const (
 // without its Keep Warm question (the line after the invite says how). Tests replace them.
 var shareSteps = struct {
 	token     func(p *paths) error
-	shareable func(p *paths, slug string) error
+	shareable func(p *paths, slug, owner, label string) error
 }{
 	token: func(p *paths) error { return storeToken(p, "", "Paste it here, which won't be shown: ") },
-	shareable: func(p *paths, slug string) error {
-		return publish([]string{"--config", p.config, "--state", p.state, "--slug", slug, "--shareable"}, false)
+	shareable: func(p *paths, slug, owner, label string) error {
+		return publish([]string{"--config", p.config, "--state", p.state, "--slug", slug, "--shareable", "--owner", owner, "--owner-label", label}, false)
 	},
 }
 
 // setUpSharing sets sharing up for a published app before its first invite: it stores an
 // API access token when none is stored, then makes the app shareable when it isn't. It
 // adds no step of its own, so stopping part-way leaves what the separate commands leave.
-func setUpSharing(p *paths, slug string) (int, error) {
+// owner and label record the first owner, as publish's --owner and --owner-label do.
+func setUpSharing(p *paths, slug, owner, label string) (int, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return shareReady, err
+	}
+	if (owner != "" || label != "") && cfg.Owner != "" { // publish's rule, before any question
+		return shareReady, errors.New("--owner and --owner-label record the first owner; `ovenlight setup-sharing --owner` changes a recorded one")
 	}
 	app, ok := cfg.Find(slug)
 	_, credErr := loadCredentials(p.config)
@@ -258,7 +264,7 @@ func setUpSharing(p *paths, slug string) (int, error) {
 	}
 	if !app.Shareable {
 		fmt.Println()
-		if err := shareSteps.shareable(p, slug); err != nil {
+		if err := shareSteps.shareable(p, slug, owner, label); err != nil {
 			kept()
 			return shareReady, err
 		}

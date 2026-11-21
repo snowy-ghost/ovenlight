@@ -35,7 +35,7 @@ func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapites
 	t.Cleanup(func() { r.Close() })
 	steps := &[]string{}
 	shareSteps.token = func(*paths) error { t.Error("asked for a token"); return errors.New("no token step here") }
-	shareSteps.shareable = func(*paths, string) error {
+	shareSteps.shareable = func(*paths, string, string, string) error {
 		t.Error("made the app shareable")
 		return errors.New("no shareable step here")
 	}
@@ -51,8 +51,8 @@ func realToken(f *tsapitest.Fake, steps *[]string) func(*paths) error {
 }
 
 // markShareable stands in for publish --shareable answered yes: the app is saved shareable.
-func markShareable(d *daemon, steps *[]string) func(*paths, string) error {
-	return func(p *paths, slug string) error {
+func markShareable(d *daemon, steps *[]string) func(*paths, string, string, string) error {
+	return func(p *paths, slug, _, _ string) error {
 		*steps = append(*steps, "shareable")
 		d.mu.Lock()
 		d.cfg.Apps[0].Shareable = true
@@ -187,9 +187,9 @@ func TestShareStopsAtNo(t *testing.T) {
 			}
 		}
 		// What publish --slug notes --shareable does, without its Keep Warm question.
-		shareSteps.shareable = func(p *paths, slug string) error {
+		shareSteps.shareable = func(p *paths, slug, owner, label string) error {
 			*steps = append(*steps, "shareable")
-			return wasShareSteps.shareable(p, slug)
+			return wasShareSteps.shareable(p, slug, owner, label)
 		}
 		policy := string(f.Policy)
 		out, errOut, err := captureOutput(t, func() error {
@@ -277,6 +277,26 @@ func TestShareRefusesAKeyAsAName(t *testing.T) {
 		if strings.Contains(out+errOut, "NOTTHETOKEN") || len(f.Keys) != 0 {
 			t.Errorf("%s: quoted the key, or made an invite", tc.flag)
 		}
+	}
+}
+
+// With no owner recorded, --owner and --owner-label reach the owner question publish
+// --shareable asks; once an owner is recorded, share refuses them first, as publish does.
+func TestShareTakesTheFirstOwner(t *testing.T) {
+	d, f, state, _ := shareFixture(t, true, "no\n")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	unshare(t, d)
+	if _, _, err := shareCLI(t, d, state, "--to", "Sam", "--owner", "bob@example.com"); err == nil || !strings.Contains(err.Error(), "setup-sharing --owner") {
+		t.Errorf("owner recorded: %v", err)
+	}
+	d.cfg.Owner, d.cfg.OwnerLabel = "", ""
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	shareSteps.shareable = wasShareSteps.shareable
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam", "--owner", "bob@example.com", "--owner-label", "Bobby")
+	if err != nil || !strings.Contains(out, `Owner: bob@example.com, guests see you as "Bobby". Type yes to record: `) || !strings.Contains(out, "No invite made.") {
+		t.Errorf("no owner recorded: %v\n%s%s", err, out, errOut)
 	}
 }
 
