@@ -1090,11 +1090,11 @@ final class KeepWarmTrustTests: XCTestCase {
         // The chrome says it in full, and its handle in short.
         let copy = CopyLabel(made: now, owner: "Riley", looking: false, notSaved: false, now: now)
         XCTAssertEqual(copy.text, ConnectionCopy.copyFrom(now, now: now))
-        XCTAssertTrue(copy.tag.hasPrefix("Copy "))
+        XCTAssertTrue(copy.tag.hasPrefix("Saved "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
-        XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Copy " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
+        XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
                        "the handle gives an older copy's day without its year")
     }
 
@@ -1115,7 +1115,7 @@ final class KeepWarmTrustTests: XCTestCase {
     @MainActor
     func testTheTagKeepsToTheHandlesStrip() {
         let cantReach = CopyLabel(cantReach: nil, looking: false)
-        for (tag, symbol) in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
+        for (tag, symbol) in ["Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
                 + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol)] {
             let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))

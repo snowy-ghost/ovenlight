@@ -448,7 +448,7 @@ extension ConnectionCopy {
 
     /// The same, short enough for the chrome's handle: the time, or the day without its year.
     static func copyTag(_ made: Date, now: Date = .now) -> String {
-        "Copy \(copyTime(made, now: now, year: false))"
+        "Saved \(copyTime(made, now: now, year: false))"
     }
 
     /// Under a tile's preview, when the tile's badge says it opens as its copy.

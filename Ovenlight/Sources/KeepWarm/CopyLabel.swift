@@ -80,11 +80,23 @@ struct CopyTag: View {
 
     var body: some View {
         Label(tag, systemImage: symbol)
+            .labelStyle(TagLabelStyle())
             .font(.caption2.weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .frame(height: 20)
             .ovenlightGlass(in: Capsule())
             .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+}
+
+/// The tag's symbol and words, 6 points apart rather than a label's usual 8, so the widest tag
+/// keeps to the strip.
+private struct TagLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+            configuration.title
+        }
     }
 }
