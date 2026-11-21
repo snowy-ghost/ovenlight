@@ -639,7 +639,7 @@ func cmdSetupSharing(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nNext: make an app shareable, then invite someone:\n  ovenlight publish --slug <app> --shareable\n  ovenlight share <app> --to \"Name\"\n")
+	fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
 	return nil
 }
 

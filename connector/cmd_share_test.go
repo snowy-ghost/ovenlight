@@ -1,0 +1,271 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
+)
+
+// shareFixture is the test daemon serving the CLI, with its config saved where share reads
+// it and the app node in the fake tailnet, so a token for it passes auth set's check. In
+// a terminal or not, with input as given. steps records which setup steps ran; a step a
+// test doesn't replace fails it.
+func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapitest.Fake, string, *[]string) {
+	t.Helper()
+	d, f := testDaemon(t)
+	f.Devices = []tsapi.Device{{ID: "3", NodeID: "ncoach", Name: "coach.tail1.ts.net", Hostname: "coach", Tags: []string{"tag:ovenlight-app-coach"}, Authorized: true}}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	wasTerminal, wasSteps, wasStdin := fromTerminal, shareSteps, os.Stdin
+	t.Cleanup(func() { fromTerminal, shareSteps, os.Stdin = wasTerminal, wasSteps, wasStdin })
+	fromTerminal = func() bool { return terminal }
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(input)
+	w.Close()
+	os.Stdin = r
+	t.Cleanup(func() { r.Close() })
+	steps := &[]string{}
+	shareSteps.token = func(*paths) error { t.Error("asked for a token"); return errors.New("no token step here") }
+	shareSteps.shareable = func(*paths, string) error {
+		t.Error("made the app shareable")
+		return errors.New("no shareable step here")
+	}
+	return d, f, state, steps
+}
+
+// realToken is auth set's own step against the fake API.
+func realToken(f *tsapitest.Fake, steps *[]string) func(*paths) error {
+	return func(p *paths) error {
+		*steps = append(*steps, "token")
+		return storeToken(p, f.URL(), "Paste it here, which won't be shown: ")
+	}
+}
+
+// markShareable stands in for publish --shareable answered yes: the app is saved shareable.
+func markShareable(d *daemon, steps *[]string) func(*paths, string) error {
+	return func(p *paths, slug string) error {
+		*steps = append(*steps, "shareable")
+		d.mu.Lock()
+		d.cfg.Apps[0].Shareable = true
+		d.mu.Unlock()
+		return UpdateConfig(p.config, func(c *Config) error {
+			app, _ := c.Find(slug)
+			app.Shareable = true
+			c.Upsert(app)
+			return nil
+		})
+	}
+}
+
+func unshare(t *testing.T, d *daemon) {
+	t.Helper()
+	d.mu.Lock()
+	d.cfg.Apps[0].Shareable = false
+	d.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func shareCLI(t *testing.T, d *daemon, state string, args ...string) (string, string, error) {
+	t.Helper()
+	return captureOutput(t, func() error {
+		return cmdShare(append([]string{"coach", "--config", d.configPath, "--state", state}, args...))
+	})
+}
+
+// The first share, with no token and an app that isn't shareable, asks who it's for, asks
+// for the token and stores it as auth set does, makes the app shareable, then prints the
+// invite and how to let guests' phones keep a copy. The token is in no output.
+func TestShareSetsUpSharingFirst(t *testing.T) {
+	d, f, state, steps := shareFixture(t, true, "Sam\n")
+	os.Remove(credentialsPath(d.configPath))
+	unshare(t, d)
+	// The token follows the name on standard input, as a person types one, then the other.
+	r, w, _ := os.Pipe()
+	w.WriteString("Sam\n" + f.Token + "\n")
+	w.Close()
+	os.Stdin = r
+	shareSteps.token, shareSteps.shareable = realToken(f, steps), markShareable(d, steps)
+
+	out, errOut, err := shareCLI(t, d, state)
+	if err != nil {
+		t.Fatalf("share: %v\n%s%s", err, out, errOut)
+	}
+	if strings.Join(*steps, ",") != "token,shareable" {
+		t.Errorf("steps %v", *steps)
+	}
+	for _, want := range []string{"Who is the invite for? Type their name: ", "Sharing needs a Tailscale API access token", "\n  " + consoleKeys + "\n",
+		"Saved the API access token", "Invite ", "can open Interview Coach",
+		"\nOnly your phones keep a copy of Interview Coach for when this computer can't be reached. To let your guests' phones keep one too: ovenlight publish --slug coach --keep-warm everyone\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "Saved the API") > strings.Index(out, "Invite ") {
+		t.Errorf("the invite came before the setup:\n%s", out)
+	}
+	if strings.Contains(out+errOut, f.Token) {
+		t.Error("the token is in the output")
+	}
+	if creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath)); err != nil || creds.Token != f.Token {
+		t.Errorf("stored: %v", err)
+	}
+	if len(f.Keys) != 1 {
+		t.Errorf("%d keys minted", len(f.Keys))
+	}
+}
+
+// With a token stored, a share of an app that isn't shareable makes it shareable, asks for
+// no token, and prints the invite.
+func TestShareMakesTheAppShareable(t *testing.T) {
+	d, f, state, steps := shareFixture(t, true, "")
+	unshare(t, d)
+	shareSteps.shareable = markShareable(d, steps)
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err != nil || strings.Join(*steps, ",") != "shareable" || !strings.Contains(out, "can open Interview Coach") || len(f.Keys) != 1 {
+		t.Fatalf("share: %v, steps %v\n%s%s", err, *steps, out, errOut)
+	}
+	if strings.Contains(out, "Sharing needs") || strings.Contains(out, "Who is the invite for") || strings.Contains(out, "Keep Warm:") ||
+		!strings.Contains(out, "\nOnly your phones keep a copy of Interview Coach") {
+		t.Errorf("asked for more than it needed, or not the Keep Warm line for a newly shareable app:\n%s", out)
+	}
+}
+
+// A shareable app with no token stored asks only for the token, and keeps the Keep Warm
+// line every invite gets.
+func TestShareStoresAMissingToken(t *testing.T) {
+	d, f, state, steps := shareFixture(t, true, "")
+	os.Remove(credentialsPath(d.configPath))
+	r, w, _ := os.Pipe()
+	w.WriteString(f.Token + "\n")
+	w.Close()
+	os.Stdin = r
+	shareSteps.token = realToken(f, steps)
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err != nil || strings.Join(*steps, ",") != "token" || !strings.Contains(out, "can open Interview Coach") || len(f.Keys) != 1 {
+		t.Fatalf("share: %v, steps %v\n%s%s", err, *steps, out, errOut)
+	}
+	if !strings.Contains(out, "Keep Warm: only your phone keeps a copy") || strings.Contains(out, "Only your phones") || strings.Contains(out+errOut, f.Token) {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+// With sharing set up, share asks nothing and says nothing new: the invite first.
+func TestShareSetUpAsksNothing(t *testing.T) {
+	d, f, state, _ := shareFixture(t, true, "")
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err != nil || !strings.HasPrefix(out, "Invite ") || len(f.Keys) != 1 || !strings.Contains(out, "Keep Warm: only your phone keeps a copy") {
+		t.Fatalf("share: %v\n%s%s", err, out, errOut)
+	}
+}
+
+// A no at the policy change leaves the policy, the config and the tailnet's keys as they
+// were, makes no invite and says so. A token stored a step earlier stays, and it says that.
+func TestShareStopsAtNo(t *testing.T) {
+	for _, pasted := range []bool{false, true} {
+		d, f, state, steps := shareFixture(t, true, "no\n")
+		f.Devices = nil // no node for coach that this state folder doesn't know
+		addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+		if err := d.cfg.Save(d.configPath); err != nil {
+			t.Fatal(err)
+		}
+		if pasted {
+			os.Remove(credentialsPath(d.configPath))
+			shareSteps.token = func(p *paths) error {
+				*steps = append(*steps, "token")
+				return tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials())
+			}
+		}
+		// What publish --slug notes --shareable does, without its Keep Warm question.
+		shareSteps.shareable = func(p *paths, slug string) error {
+			*steps = append(*steps, "shareable")
+			return wasShareSteps.shareable(p, slug)
+		}
+		policy := string(f.Policy)
+		out, errOut, err := captureOutput(t, func() error {
+			return cmdShare([]string{"notes", "--to", "Sam", "--config", d.configPath, "--state", state})
+		})
+		if err != nil || !strings.Contains(out, "Nothing changed.") || !strings.Contains(out, "No invite made.") {
+			t.Fatalf("pasted %v: %v, steps %v\n%s%s", pasted, err, *steps, out, errOut)
+		}
+		if kept := strings.Contains(out, "The API access token you pasted stays stored"); kept != pasted {
+			t.Errorf("pasted %v: says the token stays: %v\n%s", pasted, kept, out)
+		}
+		cfg, _ := LoadConfig(d.configPath)
+		if app, _ := cfg.Find("notes"); app.Shareable || string(f.Policy) != policy || len(f.PolicyWrites) != 0 || len(f.Keys) != 0 {
+			t.Errorf("pasted %v: shareable %v, policy writes %d, keys %d", pasted, app.Shareable, len(f.PolicyWrites), len(f.Keys))
+		}
+	}
+}
+
+// wasShareSteps are the real steps, which shareFixture replaces.
+var wasShareSteps = shareSteps
+
+// A wrong token gets a plain error that doesn't quote it, and nothing is stored or changed.
+func TestShareRefusesABadToken(t *testing.T) {
+	const bad = "tskey-api-kWrong1-NOTTHETOKEN" // gitleaks:allow (a made-up test value)
+	d, f, state, steps := shareFixture(t, true, bad+"\n")
+	os.Remove(credentialsPath(d.configPath))
+	unshare(t, d)
+	shareSteps.token = realToken(f, steps)
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err == nil || !strings.HasPrefix(err.Error(), "not saved: ") || strings.Join(*steps, ",") != "token" {
+		t.Fatalf("share: %v, steps %v", err, *steps)
+	}
+	if strings.Contains(out+errOut+err.Error(), "NOTTHETOKEN") {
+		t.Error("the token is in the output")
+	}
+	if _, err := os.Stat(credentialsPath(d.configPath)); !errors.Is(err, os.ErrNotExist) || len(f.Keys) != 0 || len(f.PolicyWrites) != 0 {
+		t.Errorf("stored or changed something: %v", err)
+	}
+}
+
+// Without a terminal, as an agent or a script runs it, share fails at once, whatever is
+// set up: no question, no setup step, nothing stored. A name left out isn't asked for.
+func TestShareWithoutATerminalAsksNothing(t *testing.T) {
+	for name, tc := range map[string]struct{ token, shareable bool }{
+		"nothing set up":   {false, false},
+		"not shareable":    {true, false},
+		"everything there": {true, true},
+	} {
+		for _, args := range [][]string{{"--to", "Sam"}, nil} {
+			d, f, state, _ := shareFixture(t, false, "Sam\ntskey-api-kUnread1-UNREAD\n") // gitleaks:allow (a made-up test value)
+			if !tc.token {
+				os.Remove(credentialsPath(d.configPath))
+			}
+			if !tc.shareable {
+				unshare(t, d)
+			}
+			out, _, err := shareCLI(t, d, state, args...)
+			if err == nil || err.Error() != "share grants access, so a person has to run it in a terminal" || out != "" {
+				t.Errorf("%s %v: %v\n%s", name, args, err, out)
+			}
+			_, credErr := os.Stat(credentialsPath(d.configPath))
+			if errors.Is(credErr, os.ErrNotExist) == tc.token || len(f.Keys) != 0 {
+				t.Errorf("%s %v: credential %v, keys %d", name, args, credErr, len(f.Keys))
+			}
+		}
+	}
+}
+
+// A name typed empty or as an option is refused before any setup.
+func TestShareRefusesATypedNameFirst(t *testing.T) {
+	for _, typed := range []string{"\n", "--group\n"} {
+		d, _, state, _ := shareFixture(t, true, typed)
+		os.Remove(credentialsPath(d.configPath))
+		unshare(t, d)
+		if _, _, err := shareCLI(t, d, state); err == nil {
+			t.Errorf("%q: no error", typed)
+		}
+	}
+}
