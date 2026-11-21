@@ -167,9 +167,9 @@ exit 0
 		}
 		if script == "install.sh" {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			last := lines[max(0, len(lines)-5):]
-			cmd := strings.TrimSuffix(strings.TrimPrefix(last[2], "  "), " welcome")
-			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) {
+			last := lines[max(0, len(lines)-4):]
+			cmd := strings.TrimSuffix(strings.TrimPrefix(last[1], "  "), " welcome")
+			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) || strings.Contains(string(out), consoleDNS) {
 				t.Errorf("install.sh doesn't end with its next steps:\n%s", out)
 			}
 		}
@@ -507,10 +507,10 @@ func writeExec(t *testing.T, path, body string) {
 }
 
 // installNext are the last lines install.sh prints, with cmd, its command for ovenlight:
-// the tailnet's settings to check, the welcome app, then a starter of your own.
+// the welcome app, then a starter of your own. The first publish turns HTTPS on, so no line
+// sends the person to the admin console for it.
 func installNext(cmd string) []string {
-	return []string{"first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren't on: https://console.tailscale.com/admin/dns",
-		"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
+	return []string{"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
 		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
 }
 
@@ -521,14 +521,13 @@ func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`Write-Output 'first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren''t on: https://console.tailscale.com/admin/dns'`,
 		`Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'`,
 		`Write-Output "  $cmd welcome"`,
 		`Write-Output 'or start your own app:'`,
 		"Write-Output \"  $cmd new `\"My App`\" --dir ~/src\"",
 	}
 	src := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) {
+	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) || strings.Contains(string(b), consoleDNS) {
 		t.Errorf("install.ps1 ends with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
