@@ -156,12 +156,9 @@ func cmdShare(args []string) error {
 			return err
 		}
 	}
-	setUp, err := setUpSharing(p, pos[0], *owner, *label)
-	if err != nil || setUp == shareStopped {
+	madeShareable, stopped, err := setUpSharing(p, pos[0], *owner, *label)
+	if err != nil || stopped {
 		return err
-	}
-	if setUp != shareReady {
-		fmt.Println()
 	}
 	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share", Slug: pos[0], guestRef: guestRef{To: *to, Person: *person, Existing: *existing}, Review: *review, Group: *group}, time.Minute)
 	if err != nil {
@@ -177,7 +174,7 @@ func cmdShare(args []string) error {
 	if cfg, err := LoadConfig(p.config); err == nil {
 		if app, ok := cfg.Find(pos[0]); ok {
 			line := keepWarmShareLine(app, reply.Share.Link)
-			if setUp == shareMadeShareable && cmp.Or(app.KeepWarm, keepWarmOwner) == keepWarmOwner {
+			if madeShareable && cmp.Or(app.KeepWarm, keepWarmOwner) == keepWarmOwner {
 				// In place of the Keep Warm question publish --shareable asks.
 				line = fmt.Sprintf("Only your phones keep a copy of %s for when this computer can't be reached. "+
 					"To let your guests' phones keep one too: ovenlight publish --slug %s --keep-warm everyone", app.Name, app.Slug)
@@ -203,14 +200,6 @@ func readLine(in io.Reader) string {
 	return strings.TrimSpace(string(line))
 }
 
-// What setUpSharing did.
-const (
-	shareReady         = iota // sharing was set up for the app already, or it isn't published
-	shareTokenStored          // it stored a token for an app that was shareable already
-	shareMadeShareable        // it made the app shareable, storing a token first if none was
-	shareStopped              // the person said no part-way
-)
-
 // shareSteps are the setup steps share runs, in a terminal, for an app whose sharing
 // isn't set up: what auth set does, and what publish --slug <slug> --shareable does,
 // without its Keep Warm question (the line after the invite says how). Tests replace them.
@@ -227,33 +216,34 @@ var shareSteps = struct {
 // setUpSharing sets sharing up for a published app before its first invite: it stores an
 // API access token when none is stored, then makes the app shareable when it isn't. It
 // adds no step of its own, so stopping part-way leaves what the separate commands leave.
-// owner and label record the first owner, as publish's --owner and --owner-label do.
-func setUpSharing(p *paths, slug, owner, label string) (int, error) {
+// owner and label record the first owner, as publish's --owner and --owner-label do. It
+// reports whether it made the app shareable, and whether the person said no part-way.
+func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped bool, err error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
-		return shareReady, err
+		return false, false, err
 	}
 	if (owner != "" || label != "") && cfg.Owner != "" { // publish's rule, before any question
-		return shareReady, errors.New("--owner and --owner-label record the first owner; `ovenlight setup-sharing --owner` changes a recorded one")
+		return false, false, errors.New("--owner and --owner-label record the first owner; `ovenlight setup-sharing --owner` changes a recorded one")
 	}
 	app, ok := cfg.Find(slug)
 	_, credErr := loadCredentials(p.config)
 	needToken := errors.Is(credErr, tsapi.ErrNoCredentials)
 	if !ok || (!needToken && app.Shareable) {
-		return shareReady, nil // the connector's answer says what's wrong, as before
+		return false, false, nil // the connector's answer says what's wrong, as before
 	}
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
 	if err != nil {
-		return shareReady, daemonRequired(p, err) // before any question
+		return false, false, daemonRequired(p, err) // before any question
 	}
 	if needToken = needToken && !reply.Dev; !needToken && app.Shareable { // a development server needs none
-		return shareReady, nil
+		return false, false, nil
 	}
 	stored := false
 	if needToken {
 		fmt.Printf("Sharing needs a Tailscale API access token, so Ovenlight can make invites and change your tailnet policy for your guests. Make one on this page:\n  %s\n", consoleKeys)
 		if err := shareSteps.token(p); err != nil {
-			return shareReady, err
+			return false, false, err
 		}
 		stored = true
 	}
@@ -266,19 +256,20 @@ func setUpSharing(p *paths, slug, owner, label string) (int, error) {
 		fmt.Println()
 		if err := shareSteps.shareable(p, slug, owner, label); err != nil {
 			kept()
-			return shareReady, err
+			return false, false, err
 		}
 		if cfg, err = LoadConfig(p.config); err != nil {
-			return shareReady, err
+			return false, false, err
 		}
 		if app, _ := cfg.Find(slug); !app.Shareable {
 			fmt.Println("No invite made.")
 			kept()
-			return shareStopped, nil
+			return false, true, nil
 		}
-		return shareMadeShareable, nil
+		madeShareable = true
 	}
-	return shareTokenStored, nil
+	fmt.Println() // between the setup and the invite
+	return madeShareable, false, nil
 }
 
 // printLockLine says, when the app's node finds Tailnet Lock on, that each phone joining
