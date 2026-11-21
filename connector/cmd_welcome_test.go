@@ -57,6 +57,14 @@ func TestWelcomeServesItsFilesOnly(t *testing.T) {
 	if rec := get(http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST /: %d, want 405", rec.Code)
 	}
+	for _, path := range []string{"/", "/apple-touch-icon.png"} {
+		if rec := get(http.MethodHead, path); rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Length") == "" {
+			t.Errorf("HEAD %s: %d with %d bytes and Content-Length %q, want 200, no body and the length", path, rec.Code, rec.Body.Len(), rec.Header().Get("Content-Length"))
+		}
+	}
+	if rec := get(http.MethodHead, "/x"); rec.Code != http.StatusNotFound {
+		t.Errorf("HEAD /x: %d, want 404", rec.Code)
+	}
 }
 
 // The page is all the app's own: no outside URL, no form, no storage, and no request but
