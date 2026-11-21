@@ -266,6 +266,15 @@ class LauncherViewTests {
         assertEquals(listOf(recipes), opened)
     }
 
+    /** With the phone offline, an offline tile tells TalkBack the phone is offline, not that its computer can't be reached. A copy's tile still names its copy. */
+    @Test
+    fun testAnOfflinePhonesTilesSayThePhoneIsOffline() {
+        val made = Instant.now().minusSeconds(60)
+        show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
+        assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
+        assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Saved copy from "))
+    }
+
     /** A confirmation's message, the warning about what the step does, scrolls when the largest text leaves it too little room. */
     @Test
     @Config(qualifiers = "w700dp-h240dp-land")

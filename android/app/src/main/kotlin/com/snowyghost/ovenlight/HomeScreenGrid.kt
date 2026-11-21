@@ -246,6 +246,8 @@ fun HomeScreenGrid(
     modifier: Modifier = Modifier,
     /** A screen or an open app covers the grid: an open menu goes, or it would stay on top. */
     covered: Boolean = false,
+    /** The phone has no network: an offline tile says so, not that its computer can't be reached. */
+    phoneOffline: Boolean = false,
     header: @Composable ColumnScope.() -> Unit = {},
     menu: @Composable ColumnScope.(app: WebApp, close: () -> Unit) -> Unit,
 ) {
@@ -420,7 +422,7 @@ fun HomeScreenGrid(
                     val openLabel = stringResource(R.string.open)
                     val menuLabel = stringResource(R.string.launcher_show_menu)
                     val newLabel = stringResource(R.string.launcher_new)
-                    val offlineLabel = stringResource(R.string.launcher_offline)
+                    val offlineLabel = if (phoneOffline) ConnectionCopy.offline else stringResource(R.string.launcher_offline)
                     val hours24 = hours24()
                     order.forEachIndexed { index, app ->
                         key(app.id) {

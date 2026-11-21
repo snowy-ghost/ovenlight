@@ -317,7 +317,7 @@ fun LauncherView(state: LauncherState) {
                         apps = state.apps, ownerEnabled = state.ownerEnabled, lockedOut = state.ownerLockedOut, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
                         addApp = { state.present(RootSheet.AddApp) }, openLink = state.openLink,
-                        modifier = Modifier.weight(1f), covered = state.covered,
+                        modifier = Modifier.weight(1f), covered = state.covered, phoneOffline = state.phoneOffline,
                         header = {
                             TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
                             PendingInvitesBanner(
