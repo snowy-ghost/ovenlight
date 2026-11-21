@@ -555,9 +555,13 @@ val ConnectionCopy.copyTitle get() = "This is a saved copy"
 /** What tapping the pill's copy label does, for TalkBack. */
 val ConnectionCopy.aboutCopy get() = "Show what this copy is"
 
-/** The time a copy was made today, on the phone's 12 or 24-hour clock ([hours24]), the day this year, or the day and year before that. */
+/**
+ * The time a copy was made today, on the phone's 12 or 24-hour clock ([hours24]), "yesterday" with the time,
+ * the day this year, or the day and year before that.
+ */
 fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24: Boolean): String = when {
     sameDay(made, now) -> time(made, hours24)
+    sameDay(made.atZone(ZoneId.systemDefault()).plusDays(1).toInstant(), now) -> "yesterday, ${time(made, hours24)}"
     made.atZone(ZoneId.systemDefault()).year == now.atZone(ZoneId.systemDefault()).year -> day(made, "MMMd")
     else -> day(made, "yMMMd")
 }

@@ -1292,6 +1292,19 @@ class KeepWarmTests {
         assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
     }
 
+    /** A copy from the day before says "yesterday" with its time, and one from before that its day. */
+    @Test
+    fun testACopyFromYesterdaySaysYesterdayAndItsTime() {
+        val now = Instant.ofEpochSecond(1_791_727_327).atZone(ZoneId.systemDefault()).withHour(8).withMinute(5).toInstant()
+        val lastNight = now.atZone(ZoneId.systemDefault()).minusDays(1).withHour(21).withMinute(47).toInstant()
+        assertEquals("Saved copy from yesterday, 9:47 PM", ConnectionCopy.copyFrom(lastNight, now, hours24 = false))
+        assertEquals("Showing a saved copy from yesterday, 21:47", ConnectionCopy.showingCopy(lastNight, now, hours24 = true))
+        assertTrue(ConnectionCopy.copyDetail("Echo Board", "Sam", lastNight, now, hours24 = false).contains("a saved copy of Echo Board from yesterday, 9:47 PM."))
+        val twoDaysAgo = now.atZone(ZoneId.systemDefault()).minusDays(2).toInstant()
+        assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains("yesterday"))
+        assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains(":"))
+    }
+
     // One app's session
 
     private lateinit var shared: CopyStore
