@@ -222,7 +222,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                         Cover.Placeholder -> LaunchPlaceholder(app, icon)
                         // A refused app has no way in that Try again could find.
                         is Cover.CantReach -> LoadErrorView(
-                            R.drawable.ic_wifi_off, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                            R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
                         )
                         Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
                         is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
