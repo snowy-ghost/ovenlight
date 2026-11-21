@@ -601,11 +601,12 @@ private fun time(at: Instant, hours24: Boolean): String = clockTime(at.atZone(Zo
 
 /**
  * "4:30 PM", or on a phone set to 24-hour time, "16:30": how every English line shows a time.
- * ROOT keeps the digits Western on a phone set to another script's, as the words around them are English.
+ * ROOT keeps the digits Western on a phone set to another script's, as the words around them are
+ * English. A no-break space holds AM or PM to its time at the end of a line.
  */
 fun clockTime(time: LocalTime, hours24: Boolean): String =
     if (hours24) "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
-    else "%d:%02d %s".format(Locale.ROOT, (time.hour + 11) % 12 + 1, time.minute, if (time.hour < 12) "AM" else "PM")
+    else "%d:%02d\u00A0%s".format(Locale.ROOT, (time.hour + 11) % 12 + 1, time.minute, if (time.hour < 12) "AM" else "PM")
 
 /** Whether the phone's clock is set to 24 hours, which copy times follow, as the status bar does. */
 @Composable

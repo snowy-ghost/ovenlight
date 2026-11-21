@@ -1255,6 +1255,17 @@ class KeepWarmTests {
         assertFalse(KeepWarm.isAvailable(WebApp(name = "Elsewhere", startURL = URI("https://recipes.example.com/"), discovered = true)))
     }
 
+    /** A time never wraps with AM or PM alone on the next line: every sentence, tag, menu line and dialog takes it from clockTime. */
+    @Test
+    fun testATimeNeverBreaksBeforeAmOrPm() {
+        for (hour in 0..23) {
+            val time = clockTime(java.time.LocalTime.of(hour, 12), hours24 = false)
+            assertFalse(time, time.contains(' '))
+            assertTrue(time, Regex("""\d{1,2}:12\u00A0[AP]M""").matches(time))
+        }
+        assertEquals("2:12\u00A0PM", clockTime(java.time.LocalTime.of(14, 12), hours24 = false))
+    }
+
     @Test
     fun testTheLabelSaysWhen() {
         val now = Instant.ofEpochSecond(1_791_727_327)
@@ -1262,13 +1273,13 @@ class KeepWarmTests {
         val afternoon = now.atZone(ZoneId.systemDefault()).withHour(15).withMinute(15).toInstant()
         val evening = afternoon.plusSeconds(3_600)
         assertEquals("Saved copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
-        assertEquals("Saved copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
-        assertEquals("the tile's menu says what a tap does", "Opens a saved copy from 3:15 PM", ConnectionCopy.opensCopy(afternoon, evening, hours24 = false))
+        assertEquals("Saved copy from 3:15\u00A0PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        assertEquals("the tile's menu says what a tap does", "Opens a saved copy from 3:15\u00A0PM", ConnectionCopy.opensCopy(afternoon, evening, hours24 = false))
         // The time sits in English words, so a phone set to Arabic keeps English's PM and Western digits.
         val before = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
-            assertEquals("Saved copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+            assertEquals("Saved copy from 3:15\u00A0PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
         } finally {
             java.util.Locale.setDefault(before)
         }
@@ -1298,9 +1309,9 @@ class KeepWarmTests {
     fun testACopyFromYesterdayNamesTheDay() {
         val now = Instant.ofEpochSecond(1_791_727_327).atZone(ZoneId.systemDefault()).withHour(8).withMinute(5).toInstant()
         val lastNight = now.atZone(ZoneId.systemDefault()).minusDays(1).withHour(21).withMinute(47).toInstant()
-        assertEquals("Saved copy from yesterday, 9:47 PM", ConnectionCopy.copyFrom(lastNight, now, hours24 = false))
+        assertEquals("Saved copy from yesterday, 9:47\u00A0PM", ConnectionCopy.copyFrom(lastNight, now, hours24 = false))
         assertEquals("Showing a saved copy from yesterday, 21:47", ConnectionCopy.showingCopy(lastNight, now, hours24 = true))
-        assertTrue(ConnectionCopy.copyDetail("Echo Board", "Sam", lastNight, now, hours24 = false).contains("a saved copy of Echo Board from yesterday, 9:47 PM."))
+        assertTrue(ConnectionCopy.copyDetail("Echo Board", "Sam", lastNight, now, hours24 = false).contains("a saved copy of Echo Board from yesterday, 9:47\u00A0PM."))
         val twoDaysAgo = now.atZone(ZoneId.systemDefault()).minusDays(2).toInstant()
         assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains("yesterday"))
         assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains(":"))

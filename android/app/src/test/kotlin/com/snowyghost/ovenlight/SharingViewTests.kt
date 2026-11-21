@@ -537,7 +537,7 @@ class SharingViewTests {
         val morning = ago(3).atZone(ZoneId.systemDefault()).withHour(9).withMinute(5).toInstant()
         val evening = morning.plusSeconds(10 * 3600)
         val day = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
-        val time = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)
+        val time = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm\u00A0a", Locale.US)
         val twice = machine.copy(
             guests = machine.guests.copy(
                 guests = machine.guests.guests + listOf(
@@ -724,7 +724,7 @@ class SharingViewTests {
         inDialog("Create").performClick()
         composeRule.waitForIdle()
         val line = textHolding("Works once. Expires")
-        assertTrue(line, Regex(""".*, at [0-9]{1,2}:[0-9]{2}( [AP]M)?\.""").matches(line))
+        assertTrue(line, Regex(""".*, at [0-9]{1,2}:[0-9]{2}(\u00A0[AP]M)?\.""").matches(line))
     }
 
     /** As with an invite's expiry, the time feedback was sent keeps Western digits. */
@@ -733,7 +733,7 @@ class SharingViewTests {
     fun testFeedbackTimesKeepWesternDigits() = inArabicDigits {
         show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
         val line = textHolding(" at ")
-        assertTrue(line, Regex("""[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2}( [AP]M)?""").matches(line))
+        assertTrue(line, Regex("""[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2}(\u00A0[AP]M)?""").matches(line))
     }
 
     /** Android only: an older connector, which lists no `can`, isn't offered a group invite. */
@@ -1458,7 +1458,7 @@ class SharingViewTests {
     fun testSameDayDevicesShowTheTimeOnThePhonesClock() {
         val at = java.time.ZonedDateTime.of(2026, 10, 14, 15, 42, 0, 0, java.time.ZoneId.of("UTC"))
         assertEquals("Oct 14, 2026", joinedWhen(at, withTime = false, hours24 = true))
-        assertEquals("Oct 14, 2026, 3:42 PM", joinedWhen(at, withTime = true, hours24 = false))
+        assertEquals("Oct 14, 2026, 3:42\u00A0PM", joinedWhen(at, withTime = true, hours24 = false))
         assertEquals("Oct 14, 2026, 15:42", joinedWhen(at, withTime = true, hours24 = true))
     }
 }

@@ -444,7 +444,7 @@ class PilotLightScreenTests {
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11 PM to 7 AM") }
+        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11\u00A0PM to 7\u00A0AM") }
         assertLacks("riley-mini")
         val pantry = "pantry-pc.tail1.ts.net"
         state = state.copy(
@@ -458,7 +458,7 @@ class PilotLightScreenTests {
         state = state.copy(computers = alerting(SleepAlert(on = false, quiet = QuietHours.NIGHT)))
         assertShows(PilotLightCopy.ALERT_OFF)
         state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours(java.time.LocalTime.of(22, 30), java.time.LocalTime.of(6, 0)))))
-        assertShows("Quiet 10:30 PM to 6 AM")
+        assertShows("Quiet 10:30\u00A0PM to 6\u00A0AM")
         state = state.copy(computers = alerting(null))
         assertLacks(PilotLightCopy.SLEEP_ALERT)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
@@ -597,7 +597,7 @@ class PilotLightScreenTests {
         val now = java.time.Instant.now()
         fun held(until: java.time.Instant) =
             decoded("""{"active": true, "mailboxHeldUntil": "$until", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
-        val paused = "The computer with Chores won’t send new copies until 7 PM. It has sent as many as Pilot Light takes for now."
+        val paused = "The computer with Chores won’t send new copies until 7\u00A0PM. It has sent as many as Pilot Light takes for now."
         var state by mutableStateOf(held(now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(java.time.Duration.ofDays(2))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         inEveryLook { assertShows(paused) }
@@ -651,7 +651,7 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         assertEquals(listOf("""{"quiet":{"from":"23:00","to":"07:00"}}"""), changes.map { (_, change) -> change.body.toString() })
-        inEveryLook { assertShows(PilotLightCopy.FROM, "11 PM", PilotLightCopy.TO, "7 AM") }
+        inEveryLook { assertShows(PilotLightCopy.FROM, "11\u00A0PM", PilotLightCopy.TO, "7\u00A0AM") }
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().performClick()
         assertEquals(
@@ -723,7 +723,7 @@ class PilotLightScreenTests {
             ),
         )
         openSheet()
-        inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11 PM") }
+        inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11\u00A0PM") }
         composeRule.onNodeWithText(PilotLightCopy.changeWhileOnline(computer)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
             composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()
