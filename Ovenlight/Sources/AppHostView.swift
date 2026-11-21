@@ -132,8 +132,7 @@ private struct AppPage: View {
                         .zIndex(1)
                     } else if !coordinator.pageShows && coordinator.loadError == nil {
                         if let failure = gateFailure {
-                            LoadErrorView(title: failure.title, message: failure.message,
-                                          symbol: coordinator.gate == .offline ? LoadErrorView.offlineSymbol : LoadErrorView.cantReachSymbol,
+                            LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
                                           close: onClose)
                                 .transition(.opacity)
@@ -299,16 +298,8 @@ private struct AppPage: View {
         return (appNode, action)
     }
 
-    /// Can't Reach or You're Offline, from the gate, before the page has loaded.
-    private var gateFailure: (title: String, message: String)? {
-        switch coordinator.gate {
-        case .unreachable:
-            (ConnectionCopy.cantReach(app.name),
-             isRefused ? ConnectionCopy.notOnThisAccount(app.name) : coordinator.cantReachDetail)
-        case .notConnected: (ConnectionCopy.cantReach(app.name), ConnectionCopy.notConnected)
-        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail)
-        default: nil
-        }
+    private var gateFailure: (title: String, message: String, symbol: String)? {
+        LoadErrorView.failure(for: coordinator.gate, app: app.name, refused: isRefused, cantReachDetail: coordinator.cantReachDetail)
     }
 
     /// One of the owner's apps on a tailnet the phone doesn't know: Try Again can't help.
@@ -316,7 +307,7 @@ private struct AppPage: View {
 
     private var coverStatus: String? {
         NodeActionOverlay.coverStatus(app: app.name, loadError: coordinator.loadError, nodeAction: nodeAction?.action,
-                                      gateFailure: gateFailure, pageShows: coordinator.pageShows)
+                                      gateFailure: gateFailure.map { ($0.title, $0.message) }, pageShows: coordinator.pageShows)
     }
 
     /// Whether the computer is what a note can't reach: from a copy, under failing calls or a failed
@@ -557,8 +548,9 @@ struct NodeActionOverlay: View {
 }
 
 /// Why an app couldn't open, in the join sheet's voice: a glyph, a display title, the detail,
-/// and Try Again when it can help. The glyph is Wi-Fi only when the phone is offline; anything
-/// else is the computer or its page, as the copy's label shows it.
+/// and Try Again when it can help. The glyph is Wi-Fi when the phone is offline or its own
+/// connection didn't come up; anything else is the computer or its page, as the copy's label
+/// shows it.
 struct LoadErrorView: View {
     static let cantReachSymbol = "desktopcomputer.trianglebadge.exclamationmark"
     static let offlineSymbol = "wifi.exclamationmark"
@@ -568,6 +560,19 @@ struct LoadErrorView: View {
     var symbol = LoadErrorView.cantReachSymbol
     let retry: (() -> Void)?
     let close: () -> Void
+
+    /// Can't Reach, Couldn't Connect or You're Offline, from the gate, before the page has
+    /// loaded, with its picture: Wi-Fi when it's the phone's own connection, else the computer.
+    static func failure(for gate: AppLoadGate, app: String, refused: Bool,
+                        cantReachDetail: String) -> (title: String, message: String, symbol: String)? {
+        switch gate {
+        case .unreachable:
+            (ConnectionCopy.cantReach(app), refused ? ConnectionCopy.notOnThisAccount(app) : cantReachDetail, LoadErrorView.cantReachSymbol)
+        case .notConnected: (ConnectionCopy.couldntConnect, ConnectionCopy.couldntConnectDetail, LoadErrorView.offlineSymbol)
+        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail, LoadErrorView.offlineSymbol)
+        default: nil
+        }
+    }
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.

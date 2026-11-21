@@ -4030,6 +4030,22 @@ final class AppHostViewTests: XCTestCase {
         XCTAssertNil(owner.stores[removed.id], "no view, no store, nothing attached to a node")
     }
 
+    /// When the phone's own connection never came up, the screen says Couldn't Connect over
+    /// Wi-Fi and points at the phone; the owner's and a guest's Can't Reach keep the computer.
+    func testAPhoneThatNeverConnectedSeesCouldntConnect() throws {
+        let failed = try XCTUnwrap(LoadErrorView.failure(for: .notConnected, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(failed.title, "Couldn’t Connect")
+        XCTAssertEqual(failed.message, "Check that your phone is online, then try again.")
+        XCTAssertEqual(failed.symbol, "wifi.exclamationmark")
+        CopyRules.assertNeutral(failed.message)
+        let unreachable = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(unreachable.title, ConnectionCopy.cantReach("Coach"))
+        XCTAssertEqual(unreachable.message, "asleep")
+        XCTAssertEqual(unreachable.symbol, LoadErrorView.cantReachSymbol)
+        XCTAssertEqual(LoadErrorView.failure(for: .offline, app: "Coach", refused: false, cantReachDetail: "asleep")?.symbol, "wifi.exclamationmark")
+        XCTAssertNil(LoadErrorView.failure(for: .ready, app: "Coach", refused: false, cantReachDetail: "asleep"))
+    }
+
     /// VoiceOver hears the node's screen as it comes up, before a first load as over a page.
     func testTheNodesScreenIsAnnouncedBeforeTheFirstLoad() {
         XCTAssertEqual(NodeActionOverlay.coverStatus(app: "Coach", loadError: nil, nodeAction: .signIn,

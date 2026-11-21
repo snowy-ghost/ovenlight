@@ -194,6 +194,9 @@ enum ConnectionCopy {
     static let stuck = "Ovenlight is stuck. Swipe up on it in the App Switcher, then open it again."
     /// Ovenlight's own connection never came up: the phone's network, not the computer.
     static let notConnected = "Ovenlight couldn’t connect. Check that you’re online, then try again."
+    /// The same, over an app that didn't open (`AppLoadGate.notConnected`).
+    static let couldntConnect = "Couldn’t Connect"
+    static let couldntConnectDetail = "Check that your phone is online, then try again."
 
     static func connecting(to app: String) -> String { "Connecting to \(app)…" }
     static func cantReach(_ app: String) -> String { "Can’t Reach \(app)" }
