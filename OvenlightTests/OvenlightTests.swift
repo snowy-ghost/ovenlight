@@ -4256,6 +4256,17 @@ final class ConnectionStateTests: XCTestCase {
 
     /// The first Connect card has a way back from Use My Own Computers: to an invite when the
     /// welcome screen is where it lands, else Not Now. Sign In Again has none.
+    /// Use a Different Account asks first when it would take the apps found on the owner's
+    /// computers, as Sign Out does. Apps added by hand and shared apps stay.
+    func testADifferentAccountAsksFirstWhenFoundAppsWouldGo() {
+        let url = URL(string: "https://recipes.tailabc123.ts.net/")!
+        var shared = WebApp(name: "Recipe Box", startURL: url, discovered: true)
+        shared.membershipID = "m1"
+        XCTAssertFalse(OwnerApprovalPrompt.asksFirst([]))
+        XCTAssertFalse(OwnerApprovalPrompt.asksFirst([shared, WebApp(name: "Notes", startURL: url)]))
+        XCTAssertTrue(OwnerApprovalPrompt.asksFirst([shared, WebApp(name: "Pantry", startURL: url, discovered: true)]))
+    }
+
     func testTheConnectCardHasAWayBack() {
         XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: true), "I Have an Invite Instead")
         XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: false), "Not Now")

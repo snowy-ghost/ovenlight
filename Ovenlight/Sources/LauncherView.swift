@@ -209,7 +209,7 @@ struct LauncherView: View {
               let label = TailnetBanner.wayBack(signedInBefore: node.owner.magicDNSSuffixSeen != nil, toWelcome: undoLandsOnWelcome)
         else { return nil }
         return (label, {
-            if registry.apps.contains(where: { !$0.isShared && $0.discovered }) { undoingOwner = true } else { undoOwner() }
+            if OwnerApprovalPrompt.asksFirst(registry.apps) { undoingOwner = true } else { undoOwner() }
         })
     }
 
@@ -311,6 +311,8 @@ struct OwnerApprovalPrompt: View {
 
     let approve: () -> Void
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @State private var confirming = false
 
     var body: some View {
         let name = Text(node.deviceName).bold()
@@ -334,14 +336,21 @@ struct OwnerApprovalPrompt: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             // Signed in with the wrong account, the way out: back to the Connect card.
-            Button { Task { await node.useDifferentAccount() } } label: {
+            Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
                 Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
             }
             .buttonStyle(.borderless)
         }
+        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
 
+    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
+
     static let differentAccount = "Use a Different Account"
+
+    /// Whether undoing the owner's sign-in asks first: the apps found on the owner's computers
+    /// would go with their data.
+    static func asksFirst(_ apps: [WebApp]) -> Bool { apps.contains { !$0.isShared && $0.discovered } }
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
