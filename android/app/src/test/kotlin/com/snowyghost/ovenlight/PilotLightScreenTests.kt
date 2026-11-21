@@ -272,6 +272,22 @@ class PilotLightScreenTests {
         }
     }
 
+    /** A subscriber who bought on this phone sees no store: no plans, no Subscribe, no Restore purchases, just as one a computer covers. */
+    @Test
+    fun testASubscriberWhoBoughtHereSeesNoStore() {
+        val boughtHere = PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly))
+        var state by mutableStateOf(boughtHere)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val store = arrayOf("Yearly", "Monthly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.RESTORE)
+        for (subscriber in listOf(boughtHere, boughtHere.copy(twoSubscriptions = true), boughtHere.copy(boughtHere = false))) {
+            state = subscriber
+            assertShows(PilotLightCopy.ON)
+            assertLacks(*store)
+        }
+        state = PilotLightScreenState(plans = listOf(yearly, monthly))
+        assertShows("Yearly", "Monthly", PilotLightCopy.TRY_FREE, PilotLightCopy.RESTORE)
+    }
+
     /** While this opening's reads of the computers are out, the plans show under the line that says so. */
     @Test
     fun testThePlansShowUnderTheLookingLine() {
