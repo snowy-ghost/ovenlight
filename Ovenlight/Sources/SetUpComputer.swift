@@ -63,9 +63,14 @@ struct ComputerHandoff: View {
     }
 
     private func copy() {
-        if let address { UIPasteboard.general.url = address } else { UIPasteboard.general.string = text }
+        Self.copy(text)
         copied = true
         AccessibilityNotification.Announcement("Copied").post()
+    }
+
+    /// An address goes as a link, which pastes as text too. Anything else goes as text.
+    static func copy(_ text: String, to pasteboard: UIPasteboard = .general) {
+        if text.hasPrefix("https://"), let url = URL(string: text) { pasteboard.url = url } else { pasteboard.string = text }
     }
 }
 

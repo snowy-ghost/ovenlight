@@ -219,8 +219,8 @@ final class PullHomeTests: XCTestCase {
 }
 
 /// Writes the launcher's apps into Ovenlight's container, beside this runner's own in the
-/// simulator. xcodebuild installs Ovenlight at its first launch, which then finds no saved
-/// apps, so this launches it once first if need be.
+/// simulator, with no guest memberships. xcodebuild installs Ovenlight at its first launch,
+/// which then finds no saved apps, so this launches it once first if need be.
 @MainActor
 private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws {
     let files = FileManager.default
@@ -239,11 +239,12 @@ private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws 
         .appendingPathComponent("Library/Application Support/Ovenlight")
     try files.createDirectory(at: saved, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+    try Data("[]".utf8).write(to: saved.appendingPathComponent("memberships.json"))
 }
 
 /// Set Up My Computer, end to end: from the welcome screen, below Join with Invite, the sheet
-/// opens, Copy puts the start page on the pasteboard, and Close comes back to the welcome screen
-/// as it was. With owner mode on, an app found while the sheet is open turns row 3 into Open.
+/// opens, Copy says it copied (what it puts there is a unit test's), and Close comes back to the
+/// welcome screen as it was. With owner mode on, an app found while the sheet is open turns row 3 into Open.
 final class SetUpComputerUITests: XCTestCase {
     private var app: XCUIApplication!
     private let ownerOn = ["-ownTailnetEnabled", "YES", "-controlURL", "http://127.0.0.1:9"]
@@ -302,18 +303,6 @@ final class SetUpComputerUITests: XCTestCase {
         app.buttons["Close"].tap()
         XCTAssert(title.waitForExistence(timeout: 5), "Close didn't come back to the welcome screen")
         XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
-
-        // What Copy put there, pasted inside Ovenlight, which asks nothing of the person.
-        join.tap()
-        let field = app.textFields["Invite Link"]
-        XCTAssert(field.waitForExistence(timeout: 5), "the invite sheet didn't open")
-        field.tap()
-        field.tap()
-        // The field's edit menu, not the sheet's Paste button, which takes only an invite.
-        let paste = app.menuItems["Paste"]
-        XCTAssert(paste.waitForExistence(timeout: 5), "no Paste in the field's menu")
-        paste.tap()
-        XCTAssertEqual(field.value as? String, "https://ovenlight.app/start")
     }
 
     /// The real moment: the sheet is open, signed in, when discovery finds Chores (DEBUG's

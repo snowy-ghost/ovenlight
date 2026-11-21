@@ -4696,6 +4696,17 @@ final class SetUpComputerTests: XCTestCase {
         XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "signed in, nothing published yet")
     }
 
+    /// Copy puts the start page there as a link, and the share command as text.
+    func testCopyPutsTheAddressOrTheCommandOnThePasteboard() {
+        let pasteboard = UIPasteboard(name: UIPasteboard.Name("SetUpComputerTests.\(UUID().uuidString)"), create: true)!
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        ComputerHandoff.copy(AppLinks.setUp.absoluteString, to: pasteboard)
+        XCTAssertEqual(pasteboard.url, URL(string: "https://ovenlight.app/start"))
+        ComputerHandoff.copy(SharingCopy.shareCommand("budget"), to: pasteboard)
+        XCTAssertEqual(pasteboard.string, "ovenlight share budget")
+        XCTAssertNil(pasteboard.url)
+    }
+
     func testTheSetUpAddressIsTheStartPage() {
         XCTAssertEqual(AppLinks.setUp, URL(string: "https://ovenlight.app/start"))
     }
