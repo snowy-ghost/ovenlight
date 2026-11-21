@@ -474,10 +474,15 @@ extension ConnectionCopy {
 
     static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 
-    /// The time today, else the day, with its year only if `year` and it isn't this one.
+    /// The time today. Else, in full (`year`), yesterday by name with its time, as it reads mid-sentence
+    /// ("yesterday, 9:47 PM"). Else the day, with its year only if `year` and it isn't this one.
     static func copyTime(_ made: Date, now: Date = .now, year: Bool = true) -> String {
         let calendar = Calendar.current
-        if calendar.isDate(made, inSameDayAs: now) { return made.formatted(date: .omitted, time: .shortened) }
+        let time = made.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(made, inSameDayAs: now) { return time }
+        if year, let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(made, inSameDayAs: yesterday) {
+            return "yesterday, \(time)"
+        }
         if !year || calendar.isDate(made, equalTo: now, toGranularity: .year) { return made.formatted(.dateTime.month(.abbreviated).day()) }
         return made.formatted(date: .abbreviated, time: .omitted)
     }

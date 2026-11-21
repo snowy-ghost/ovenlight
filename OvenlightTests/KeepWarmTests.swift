@@ -1063,6 +1063,16 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertFalse(KeepWarm.isAvailable(for: app))
     }
 
+    /// A copy from yesterday says so with its time, as it reads in a sentence; an older one gives
+    /// its day, and the handle's short tag keeps to the day.
+    func testACopyFromYesterdayNamesTheDay() throws {
+        let now = Date(timeIntervalSince1970: 1_791_727_327)
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        XCTAssertEqual(ConnectionCopy.copyTime(yesterday, now: now), "yesterday, " + yesterday.formatted(date: .omitted, time: .shortened))
+        XCTAssertFalse(ConnectionCopy.copyTag(yesterday, now: now).contains("yesterday"))
+        XCTAssertFalse(ConnectionCopy.copyTime(now.addingTimeInterval(-2 * 86_400), now: now).contains("yesterday"))
+    }
+
     func testTheLabelSaysWhen() {
         let now = Date(timeIntervalSince1970: 1_791_727_327)
         XCTAssertEqual(ConnectionCopy.copyFrom(now.addingTimeInterval(-60), now: now),
