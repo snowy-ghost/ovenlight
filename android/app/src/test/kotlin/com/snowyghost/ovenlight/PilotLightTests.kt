@@ -2078,14 +2078,14 @@ class PilotLightTests {
             PilotLightCopy.cardMissed("Chores", 3),
             PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld, "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
         )
-        assertEquals("Sam waited 10 minutes to join.", PilotLightCopy.counts(status("[$waited]").status.apps[0]))
+        assertEquals(listOf("Sam waited 10 minutes to join."), PilotLightCopy.counts(status("[$waited]").status.apps[0]))
     }
 
     /** A wait under a minute reads as such, not as "0 minutes". */
     @Test
     fun testAShortWaitIsLessThanAMinute() {
         val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":25,"at":"2026-10-23T18:30:00Z"}]}]""")
-        assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
+        assertEquals(listOf("Sam waited less than a minute to join."), PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
     /** A wait counts from 0 up to the connector's longest, 8 days, as the connector counts one, so no computer can send one the line can't say. */
@@ -2093,7 +2093,7 @@ class PilotLightTests {
     fun testAWaitPastTheLongestCountedReadsAsTheLongest() {
         for ((seconds, line) in listOf("9223372036854775807" to "Sam waited 8 days to join.", "-9223372036854775808" to "Sam waited less than a minute to join.")) {
             val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":$seconds,"at":"2026-10-23T18:30:00Z"}]}]""")
-            assertEquals(seconds, line, PilotLightCopy.counts(decoded.status.apps[0]))
+            assertEquals(seconds, listOf(line), PilotLightCopy.counts(decoded.status.apps[0]))
         }
     }
 
@@ -2103,9 +2103,31 @@ class PilotLightTests {
         fun held(count: Int) = PilotLightStatus.decode(
             """{"active":true,"apps":[{"slug":"chores","refused":0,"phoneLimit":$count,"waits":[],"missing":0,"old":0,"copiesOff":0}]}""".toByteArray(),
         ).apps[0]
-        assertEquals("3 notifications not delivered.", PilotLightCopy.counts(held(3)))
+        assertEquals(listOf("3 notifications weren’t delivered."), PilotLightCopy.counts(held(3)))
         assertFalse("the card is the offer, and buying doesn't lift the line", held(3).missed)
-        assertEquals("1 notification not delivered.", PilotLightCopy.counts(held(1)))
+        assertEquals(listOf("1 notification wasn’t delivered."), PilotLightCopy.counts(held(1)))
+    }
+
+    /** Each count of what an app missed is its own sentence, once or a number of times, and an app that missed nothing has none. */
+    @Test
+    fun testEachMissedCountIsItsOwnSentence() {
+        val waits = listOf(PilotLightStatus.AppCounts.Wait("Sam", 7200))
+        assertEquals(
+            listOf(
+                "Opened once with no saved copy.",
+                "Opened once with an old copy.",
+                "1 notification wasn’t sent.",
+                "Sam waited 2 hours to join.",
+                "Opened once by people it keeps no copy for.",
+                "Its copies are too large to send through Pilot Light.",
+            ),
+            PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
+        )
+        assertEquals(
+            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications weren’t sent.", "Opened 2 times by people it keeps no copy for."),
+            PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 4, missing = 3, old = 3, copiesOff = 2)),
+        )
+        assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))
     }
 
     /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */

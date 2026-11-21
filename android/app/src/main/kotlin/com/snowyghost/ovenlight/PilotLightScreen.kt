@@ -355,36 +355,47 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                             }
                         }
                     }
-                    for (counts in computer.status.apps) {
-                        val name = state.name(counts.slug, host)
-                        var copied by remember(host, counts.slug) { mutableStateOf(false) }
-                        // Back to Copy a line, so a second copy is announced again.
-                        LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
-                        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(name, style = MaterialTheme.typography.titleSmall)
-                            Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // What to ask the owner's agent for, while Pilot Light is off, unless
-                            // notifications from the app were refused this week, so it already sends them.
-                            if (!state.active && counts.refused == 0) {
-                                OutlinedButton(
-                                    onClick = {
-                                        context.getSystemService(ClipboardManager::class.java)
-                                            .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
-                                        copied = true
-                                    },
-                                    // Each app's button names its app; once copied, it reads Copied.
-                                    modifier = Modifier.semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(name) },
-                                ) {
-                                    Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
-                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
-                                }
+                }
+                null -> {}
+            }
+        }
+        // What each computer's apps missed, under one heading, leaving out the apps that missed nothing.
+        val missed = hosts.flatMap { host ->
+            (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty()
+                .map { Triple(host, it, PilotLightCopy.counts(it)) }.filter { it.third.isNotEmpty() }
+        }
+        if (hosts.any { state.computers[it] is PilotLightComputer.Status }) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(PilotLightCopy.MISSED, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                if (missed.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for ((host, counts, lines) in missed) {
+                    val name = state.name(counts.slug, host)
+                    var copied by remember(host, counts.slug) { mutableStateOf(false) }
+                    // Back to Copy a line, so a second copy is announced again.
+                    LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall)
+                        for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // What to ask the owner's agent for, while Pilot Light is off, unless
+                        // notifications from the app were refused this week, so it already sends them.
+                        if (!state.active && counts.refused == 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    context.getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
+                                    copied = true
+                                },
+                                // Each app's button names its app; once copied, it reads Copied.
+                                modifier = Modifier.semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(name) },
+                            ) {
+                                Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
+                                Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
                             }
                         }
                     }
                 }
-                null -> {}
             }
         }
     }

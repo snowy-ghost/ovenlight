@@ -69,7 +69,7 @@ class PilotLightScreenTests {
      */
     @Test
     fun testTheAgentLineIsOfferedOnlyWithoutPilotLight() {
-        val apps = listOf(PilotLightStatus.AppCounts("book-club"), PilotLightStatus.AppCounts("recipes", refused = 2))
+        val apps = listOf(PilotLightStatus.AppCounts("book-club", missing = 1), PilotLightStatus.AppCounts("recipes", refused = 2))
         val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps)))
         var active by mutableStateOf(false)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
@@ -115,7 +115,35 @@ class PilotLightScreenTests {
         assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
-        assertTrue("nothing missed stays above them", top("recipes") < top(PilotLightCopy.TRY_FREE))
+        assertTrue("nothing missed stays above them", top(PilotLightCopy.NOTHING_MISSED) < top(PilotLightCopy.TRY_FREE))
+    }
+
+    /**
+     * What was missed sits under one "Missed this week" heading, each count on its own line,
+     * leaving out the apps that missed nothing, and says so once when none did.
+     */
+    @Test
+    fun testOnlyAppsThatMissedSomethingAreListed() {
+        val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club")))
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        inEveryLook {
+            assertShows(PilotLightCopy.MISSED, "recipes", "Opened 3 times with no saved copy.", "Opened once with an old copy.")
+            assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
+        }
+        composeRule.onNodeWithText(PilotLightCopy.MISSED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.MISSED) < top("recipes"))
+        assertTrue("each count on its own line", top("Opened 3 times with no saved copy.") < top("Opened once with an old copy."))
+        apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
+        inEveryLook {
+            assertShows(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED)
+            assertLacks("recipes", "book-club", PilotLightCopy.COPY_LINE)
+        }
     }
 
     /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */

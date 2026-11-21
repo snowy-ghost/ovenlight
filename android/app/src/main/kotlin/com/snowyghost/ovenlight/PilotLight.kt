@@ -1405,19 +1405,25 @@ object PilotLightCopy {
         "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
             "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
 
-    /** A factual line of what the app missed over the week. */
-    fun counts(counts: PilotLightStatus.AppCounts): String {
-        fun times(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
-        val parts = mutableListOf<String>()
-        if (counts.refused > 0) parts += times(counts.refused, "notification not sent", "notifications not sent")
-        if (counts.phoneLimit > 0) parts += times(counts.phoneLimit, "notification not delivered", "notifications not delivered")
-        for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
-        if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
-        if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
-        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone the app keeps no copy for", "openings by people the app keeps no copy for")
-        if (counts.tooLarge) parts += "too large to send through Pilot Light"
-        if (parts.isEmpty()) return "Nothing missed this week."
-        return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
+    /** Above each app's [counts]. */
+    const val MISSED = "Missed this week"
+
+    /** Under [MISSED] when no app has any [counts]. */
+    const val NOTHING_MISSED = "Nothing missed this week."
+
+    /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
+    fun counts(counts: PilotLightStatus.AppCounts): List<String> {
+        fun opened(n: Int, how: String) = if (n == 1) "Opened once $how." else "Opened $n times $how."
+        fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
+        return buildList {
+            if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
+            if (counts.old > 0) add(opened(counts.old, "with an old copy"))
+            if (counts.refused > 0) add(notifications(counts.refused, "sent"))
+            if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
+            for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")
+            if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for"))
+            if (counts.tooLarge) add("Its copies are too large to send through Pilot Light.")
+        }
     }
 
     /** How long a guest waited, in its largest whole unit, as iOS formats one unit. */
