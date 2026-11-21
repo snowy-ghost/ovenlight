@@ -88,6 +88,8 @@ private struct AppPage: View {
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
+        let underBar = AppChrome.underBar(band: band, belowSafeArea: bandBelowSafeArea,
+                                          opaqueCover: coordinator.loadError != nil || (nodeAction == nil && !coordinator.pageShows))
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -158,7 +160,7 @@ private struct AppPage: View {
                 webView: webView,
                 isLoaded: coordinator.pageShows,
                 isCovered: coordinator.loadError != nil || nodeAction != nil,
-                header: band,
+                header: underBar,
                 actions: AppChromeActions(
                     home: onClose,
                     reload: { coordinator.reload() },
@@ -258,7 +260,7 @@ private struct AppPage: View {
             EdgeInsets(top: $0.safeAreaInsets.top, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing)
         } action: { safeArea = $0 }
         .statusBarHidden(false)
-        .background(StatusBarTone(over: band))
+        .background(StatusBarTone(over: underBar))
         // One already up as the page opens too, unless the reopen's own try takes it down
         // (`retriesOnReopen`): VoiceOver's first focus is the way home.
         .announcing(coverStatus, initially: !coordinator.retriesOnReopen)

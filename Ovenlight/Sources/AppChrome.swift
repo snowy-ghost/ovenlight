@@ -143,6 +143,18 @@ struct AppChrome: View {
     /// the page, so it never takes the handle's touches.
     static func tipTop(band: CGFloat) -> CGFloat { band + handleReach }
 
+    /// What the status bar and the handle's mark sit on: the band, or the opaque screen over the
+    /// page (Can't Open, Can't Reach, the connecting screen), whose background runs up under the
+    /// status bar where the band has no height of its own below it.
+    static func underBar(band: Color, belowSafeArea: CGFloat, opaqueCover: Bool) -> Color {
+        opaqueCover && belowSafeArea == 0 ? Color(.systemBackground) : band
+    }
+
+    /// The handle's mark on what it sits on (`underBar`).
+    static func mark(on color: Color, in environment: EnvironmentValues) -> Color {
+        color.isLight(in: environment) ? .black : .white
+    }
+
     static func isDue(_ status: Tips.Status) -> Bool {
         if case .available = status { true } else { false }
     }
@@ -293,7 +305,7 @@ private struct ChromeHandle: View {
                         // 3:1 or more against any band, at its worst a mid grey: the threshold
                         // where dark and light marks contrast equally.
                         Capsule()
-                            .fill((header.isLight(in: environment) ? Color.black : .white).opacity(0.7))
+                            .fill(AppChrome.mark(on: header, in: environment).opacity(0.7))
                             .frame(width: 36, height: 5)
                             .padding(.bottom, band == 0 ? 3 : 0)
                     }

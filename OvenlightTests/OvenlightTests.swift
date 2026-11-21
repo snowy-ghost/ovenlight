@@ -2235,6 +2235,26 @@ final class ChromeTipTests: XCTestCase {
         }
     }
 
+    /// Over Can't Reach, Can't Open or the connecting screen, whose background runs up under the
+    /// status bar, the handle's mark contrasts with that screen rather than the app's header, in
+    /// light and dark. Where the band has height of its own, the mark stays on the band.
+    @MainActor
+    func testTheHandlesMarkContrastsWithACover() throws {
+        var light = EnvironmentValues()
+        light.colorScheme = .light
+        var dark = EnvironmentValues()
+        dark.colorScheme = .dark
+        let darkHeader = try XCTUnwrap(Color(hex: "#1C3D5A")), lightHeader = try XCTUnwrap(Color(hex: "#FFD60A"))
+        func mark(_ header: Color, covered: Bool, band: CGFloat = 0, in environment: EnvironmentValues) -> Color {
+            AppChrome.mark(on: AppChrome.underBar(band: header, belowSafeArea: band, opaqueCover: covered), in: environment)
+        }
+        XCTAssertEqual(mark(darkHeader, covered: true, in: light), .black, "a dark header's app, over a cover in light mode")
+        XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
+        XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
+        XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
+        XCTAssertEqual(mark(darkHeader, covered: true, band: 40, in: light), .white, "the Duo's band holds the handle over a cover")
+    }
+
     func testTheTipSaysWhatTheHandleDoes() {
         XCTAssertEqual(ChromeTip().title, Text("Your Apps Are Up Here"))
         XCTAssertEqual(ChromeTip().message, Text("Tap here to switch apps or open this app’s menu."))
