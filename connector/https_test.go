@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -536,5 +537,29 @@ func TestHTTPSAsksAgainAfterANewLogin(t *testing.T) {
 	defer n.mu.Unlock()
 	if n.https != httpsOff || n.httpsURL != "" || n.httpsGap != httpsRetry {
 		t.Errorf("after the new login: %s %q, next ask in %v", n.https, n.httpsURL, n.httpsGap)
+	}
+}
+
+// The node notes what HTTPS waits for before it shows itself running, so no status read
+// shows a running node without it: when the node's state becomes Running, which it logs
+// while it holds n.mu, the ask is already under way.
+func TestHTTPSNotedBeforeRunning(t *testing.T) {
+	n, _, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.mu.Lock()
+	n.backend = "Starting"
+	https := "unlogged"
+	n.logf = func(format string, args ...any) { // called with n.mu held
+		if fmt.Sprintf(format, args...) == "node state Running" {
+			https = n.https
+		}
+	}
+	n.mu.Unlock()
+	n.noteStatus(running(false, true))
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if https != httpsAsking && https != httpsLink {
+		t.Errorf("HTTPS when the node showed itself running: %q", https)
 	}
 }

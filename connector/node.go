@@ -419,7 +419,13 @@ func (n *appNode) refreshStatus() bool {
 	} else if lock, err := n.lc.TailnetLockStatus(ctx); err == nil {
 		n.applyLock(lock)
 	}
-	n.noteHTTPS(st) // first, so status never shows the node running without what HTTPS waits for
+	return n.noteStatus(st)
+}
+
+// noteStatus records a read of the node's status, and reports whether it runs: what HTTPS
+// waits for first, so status never shows the node running without it.
+func (n *appNode) noteStatus(st *ipnstate.Status) bool {
+	n.noteHTTPS(st)
 	return n.applyStatus(st)
 }
 
