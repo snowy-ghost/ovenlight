@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -52,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -59,6 +61,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -67,16 +70,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -172,6 +171,14 @@ class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean 
     /** Whether the one-time tip about the handle is due. A trial app ([teachesHandle] false) never shows it, and leaves it due for the next app: nothing closes it then. */
     var tipDue by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
         private set
+
+    /** A touch on the page or Back put the tip away for this open: it stays due for the next. */
+    var tipAway by mutableStateOf(false)
+        private set
+
+    fun putTipAway() {
+        tipAway = true
+    }
 
     /** Off for the frame a feedback snapshot takes, so the page is all it shows. */
     var hiddenForSnapshot by mutableStateOf(false)
@@ -607,7 +614,7 @@ fun AppChrome(
     // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
     // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
     // show. The pill brought back another way takes it away, and it stays due.
-    val tipShows = controller.tipDue && isLoaded && !controller.isShown && !touchExploration && !tipWaits
+    val tipShows = controller.tipDue && !controller.tipAway && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
     if (controller.hiddenForSnapshot) return
@@ -633,42 +640,70 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            HandleTip(tipShows, close = controller::closeTip) { ChromeHandle(header, label) { controller.reveal() } }
+            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label) { controller.reveal() } }
         }
     }
 }
 
 /**
  * The one-time tip, pointing up at the tucked handle while it [shows]. Tapping the handle or Got
- * it ([close]) closes it for good; a touch anywhere else only puts it away, still due. It takes no
- * focus, so a tap on the handle reaches the handle.
+ * it ([close]) closes it for good; Back, or a touch on the page, puts it away for this open
+ * ([putAway]), still due. It sits in the chrome's own window rather than a popup, so a keyboard
+ * reaches Got it after the handle, and the tip takes no focus as it appears.
+ */
+@Composable
+private fun HandleTip(shows: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        handle()
+        AnimatedVisibility(shows, Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+            // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
+            // other surfaces, and Back puts it away before anything else, as the latest to ask.
+            CoversPage()
+            BackHandler(shows, putAway)
+            RichTip(close)
+        }
+    }
+}
+
+/**
+ * Material's rich tooltip, in its shape, colors, type roles and spacing (Tooltip.kt in material3
+ * 1.4.0), with its caret pointing up. RichTooltip itself draws only inside a TooltipBox's popup.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HandleTip(shows: Boolean, close: () -> Unit, handle: @Composable () -> Unit) {
-    val tip = rememberTooltipState(isPersistent = true)
-    LaunchedEffect(shows) { if (shows) tip.show() else tip.dismiss() }
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-        tooltip = {
-            // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's other surfaces.
-            CoversPage()
-            // Material's rich tooltip roles: the title leads on the stronger color.
-            val colors = MaterialTheme.colorScheme
-            RichTooltip(
-                title = { Text(stringResource(R.string.chrome_tip_title), style = MaterialTheme.typography.titleSmall) },
-                action = { TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) } },
-                caretShape = TooltipDefaults.caretShape(),
-                colors = TooltipDefaults.richTooltipColors(titleContentColor = colors.onSurface, contentColor = colors.onSurfaceVariant),
-            ) { Text(stringResource(R.string.chrome_tip_body), style = MaterialTheme.typography.bodyMedium) }
-        },
-        state = tip,
-        focusable = false,
-        enableUserInput = false,
-        hasAction = true,
-    ) {
-        handle()
+private fun RichTip(close: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = TooltipDefaults.richTooltipColors(titleContentColor = scheme.onSurface, contentColor = scheme.onSurfaceVariant)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(TooltipDefaults.caretSize).background(colors.containerColor, CaretUp))
+        Surface(
+            shape = TooltipDefaults.richTooltipContainerShape,
+            color = colors.containerColor,
+            shadowElevation = 3.dp,
+            modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(
+                    stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
+                    color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp).padding(bottom = 16.dp),
+                    color = colors.contentColor, style = MaterialTheme.typography.bodyMedium,
+                )
+                Box(Modifier.heightIn(min = 36.dp).padding(bottom = 8.dp)) {
+                    TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) }
+                }
+            }
+        }
     }
+}
+
+private val CaretUp = GenericShape { size, _ ->
+    moveTo(size.width / 2, 0f)
+    lineTo(size.width, size.height)
+    lineTo(0f, size.height)
+    close()
 }
 
 @Composable
@@ -850,6 +885,7 @@ private fun WatchPage(view: PageWebView, controller: ChromeController) {
         )
         view.setOnScrollChangeListener { _, _, y, _, oldY -> gestures.scrolled(oldY, y, SystemClock.uptimeMillis()) }
         view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) controller.putTipAway()
             gestures.touched(event.actionMasked, event.x, event.y, event.eventTime)
             false
         }

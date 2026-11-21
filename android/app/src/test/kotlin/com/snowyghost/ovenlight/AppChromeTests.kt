@@ -1,6 +1,19 @@
 package com.snowyghost.ovenlight
 
 import android.content.Context
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
@@ -240,6 +253,57 @@ class AppChromeTests {
         assertEquals(colors.onSurface, title.color)
         assertEquals(type.bodyMedium.fontSize, body.fontSize)
         assertEquals(colors.onSurfaceVariant, body.color)
+    }
+
+    /** A keyboard reaches Got it after the handle, and the tip takes no focus as it appears. */
+    @Test
+    fun testAKeyboardReachesGotIt() {
+        val store = MemoryStore()
+        lateinit var modes: InputModeManager
+        loaded = true
+        show(recipes, ChromeController(store)) { modes = LocalInputModeManager.current }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        composeRule.onNode(isFocused()).assertDoesNotExist()
+        // As a keyboard leaves it: in touch mode Compose offers no focus.
+        composeRule.runOnIdle { modes.requestInputMode(InputMode.Keyboard) }
+        composeRule.onNodeWithText("Got it").assertIsNotFocused()
+        node("Show app menu").performSemanticsAction(SemanticsActions.RequestFocus)
+        node("Show app menu").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Tab) }
+        composeRule.onNodeWithText("Got it").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+    }
+
+    /** Back puts the tip away for this open before Back does anything else; it stays due. */
+    @Test
+    fun testBackPutsTheTipAwayForThisOpen() {
+        val store = MemoryStore()
+        val controller = ChromeController(store)
+        lateinit var back: OnBackPressedDispatcher
+        var appBack = 0
+        loaded = true
+        show(recipes, controller) {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            BackHandler { appBack++ }
+        }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertEquals("the app's own Back waits", 0, appBack)
+        assertTrue(controller.tipDue)
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        // Away for this open: the bar coming and going doesn't bring it back.
+        controller.reveal(fromHandle = false)
+        controller.hide()
+        composeRule.waitForIdle()
+        assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        composeRule.runOnIdle { back.onBackPressed() }
+        assertEquals(1, appBack)
     }
 
     @Test

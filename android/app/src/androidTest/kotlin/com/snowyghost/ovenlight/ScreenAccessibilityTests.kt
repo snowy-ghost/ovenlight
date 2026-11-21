@@ -295,7 +295,7 @@ class ScreenAccessibilityTests {
     private fun Chrome(controller: ChromeController, touchExploration: Boolean = false) =
         AppChrome(recipes, icon = null, isLoaded = true, actions = chromeActions, controller = controller, header = MaterialTheme.colorScheme.background, touchExploration = touchExploration)
 
-    /** The tip over the loaded page, checked on its own root: the handle it points at is left out above. */
+    /** The tip over the loaded page, in the chrome's own window with the handle it points at. */
     @Test
     fun testTheHandlesTip() {
         val look = mutableStateOf(Look.Light)
