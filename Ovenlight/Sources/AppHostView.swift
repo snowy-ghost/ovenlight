@@ -169,7 +169,7 @@ private struct AppPage: View {
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
                     lock: { lock.lock() },
-                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else { aboutCalls = true } },
+                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else if callsLabel != nil { aboutCalls = true } },
                     notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 label: label,
@@ -223,7 +223,7 @@ private struct AppPage: View {
             if !Task.isCancelled { notSaved = false }
         }
         // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens. The
-        // way back is the coordinator's Live Again notice.
+        // way back is the coordinator's Live Again.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
         }
@@ -243,6 +243,7 @@ private struct AppPage: View {
             if !failing { aboutCalls = false }
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
+        .animation(.easeOut(duration: 0.25), value: coordinator.liveAgain)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
         .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
@@ -335,8 +336,7 @@ private struct AppPage: View {
         return CopyLabel(cantReach: app.sharedBy, looking: coordinator.calls.looking && network.isSatisfied)
     }
 
-    /// The chrome's label: the copy's, else the calls'.
-    private var label: CopyLabel? { copyLabel ?? callsLabel }
+    private var label: CopyLabel? { CopyLabel.shown(copy: copyLabel, calls: callsLabel, liveAgain: coordinator.liveAgain) }
 
     /// Share, for the owner's own apps the connector says are shareable.
     private var shareAction: (() -> Void)? {

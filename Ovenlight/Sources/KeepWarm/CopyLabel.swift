@@ -4,7 +4,8 @@ import SwiftUI
 /// made, or that Ovenlight is looking for the computer, or that a change wasn't saved. Or,
 /// over a live page, that its calls can't reach its computer. The capsule says it in full,
 /// and its handle in short, so it shows as one whether the capsule is out or tucked away,
-/// and nothing covers the app's own controls.
+/// and nothing covers the app's own controls. As either goes because the app is live again,
+/// Live Again shows in the same spot for a moment.
 struct CopyLabel: Equatable {
     var text: String
     var tag: String
@@ -21,6 +22,18 @@ struct CopyLabel: Equatable {
         case notSaved: (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
         default: (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
         }
+    }
+
+    private init(text: String, tag: String, symbol: String, hint: String) {
+        (self.text, self.tag, self.symbol, self.hint) = (text, tag, symbol, hint)
+    }
+
+    /// The app is live again, for the moment `WebCoordinator.liveAgain` lasts. Tapping it does nothing.
+    static let liveAgain = CopyLabel(text: ConnectionCopy.liveAgainTag, tag: ConnectionCopy.liveAgainTag, symbol: "checkmark.circle", hint: "")
+
+    /// The chrome's label: the copy's, else the calls', else Live Again while it lasts.
+    static func shown(copy: CopyLabel?, calls: CopyLabel?, liveAgain: Bool) -> CopyLabel? {
+        copy ?? calls ?? (liveAgain ? .liveAgain : nil)
     }
 
     /// A live page whose calls can't reach its computer, or whose Try Again is looking for it.

@@ -393,6 +393,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A brief message over the page, such as a download that failed; it goes by itself.
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
+    /// The live app just came back: for three seconds the chrome's label says Live Again
+    /// (`CopyLabel.liveAgain`).
+    @Published private(set) var liveAgain = false
+    private var liveAgainTask: Task<Void, Never>?
     /// The share sheet up, whichever page presented it, from presenting until it closes.
     private(set) static weak var sheet: ShareSheet?
     /// A sheet that never showed has had its one retry; the next trigger allows another,
@@ -1322,12 +1326,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if wasFailing { wentLive() }
     }
 
-    /// The live app came back: on screen, Live Again shows for a moment, as the copy's label or
-    /// Can't reach goes, and VoiceOver hears the app is live again.
+    /// The live app came back: on screen, Live Again takes the label's place for three seconds,
+    /// as the copy's label or Can't reach goes, and VoiceOver hears the app is live again.
     private func wentLive() {
         backLive += 1
         guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
-        show(notice: ConnectionCopy.liveAgainNotice, said: ConnectionCopy.liveAgain(app.name))
+        liveAgain = true
+        UIAccessibility.post(notification: .announcement, argument: ConnectionCopy.liveAgain(app.name))
+        liveAgainTask?.cancel()
+        liveAgainTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            self?.liveAgain = false
+        }
     }
 
     /// The look stops as the page leaves the screen or Ovenlight goes away (see
@@ -2163,9 +2173,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         show(notice: DownloadPolicy.failedNotice(name))
     }
 
-    private func show(notice text: String, said: String? = nil) {
+    private func show(notice text: String) {
         notice = text
-        UIAccessibility.post(notification: .announcement, argument: said ?? text)
+        UIAccessibility.post(notification: .announcement, argument: text)
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }

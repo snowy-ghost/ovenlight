@@ -1098,12 +1098,25 @@ final class KeepWarmTrustTests: XCTestCase {
                        "the handle gives an older copy's day without its year")
     }
 
+    /// As the app goes live again, Live Again takes the label's spot, and only while no copy's
+    /// label or Can't reach is there.
+    func testLiveAgainShowsInTheLabelsSpot() {
+        let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
+        let calls = CopyLabel(cantReach: nil, looking: false)
+        XCTAssertEqual(CopyLabel.shown(copy: nil, calls: nil, liveAgain: true), .liveAgain)
+        XCTAssertEqual(CopyLabel.liveAgain.text, "Live Again")
+        XCTAssertEqual(CopyLabel.liveAgain.tag, "Live Again")
+        XCTAssertNil(CopyLabel.shown(copy: nil, calls: nil, liveAgain: false))
+        XCTAssertEqual(CopyLabel.shown(copy: copy, calls: nil, liveAgain: true), copy)
+        XCTAssertEqual(CopyLabel.shown(copy: nil, calls: calls, liveAgain: true), calls)
+    }
+
     /// The handle's tag keeps to the strip the docs leave it, at any text size.
     @MainActor
     func testTheTagKeepsToTheHandlesStrip() {
         let cantReach = CopyLabel(cantReach: nil, looking: false)
         for (tag, symbol) in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
-                + [(cantReach.tag, cantReach.symbol)] {
+                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol)] {
             let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
             XCTAssertLessThanOrEqual(size.width, 120, tag)
@@ -4122,7 +4135,12 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.failing)
         XCTAssertNil(coordinator.calls.missedSince)
         XCTAssertEqual(coordinator.backLive, back + 1)
-        XCTAssertEqual(coordinator.notice, ConnectionCopy.liveAgainNotice, "back live, and nothing on screen said so")
+        XCTAssertTrue(coordinator.liveAgain, "back live, and nothing on screen said so")
+        XCTAssertNil(coordinator.notice, "said in the label's spot, with no notice at the bottom")
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertTrue(coordinator.liveAgain, "Live Again went before three seconds")
+        for _ in 0..<20 where coordinator.liveAgain { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.liveAgain, "Live Again stayed past three seconds")
 
         try await Task.sleep(for: .seconds(CallWatch.confirm))
         coordinator.called(reached: false)
