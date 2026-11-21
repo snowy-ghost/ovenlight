@@ -159,14 +159,27 @@ class PilotLightScreenTests {
         composeRule.runOnIdle { assertEquals(1, restored) }
     }
 
+    /**
+     * A subscriber's screen opens on its status: "Pilot Light is on" as a heading, then Manage
+     * subscription as a button, then the sleep alert and what was missed, then what it does.
+     * Nothing to buy or restore.
+     */
     @Test
     fun testAPlayPurchaseHereCanBeManaged() {
         var managed = 0
-        show(PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly), manage = { managed++ }))
+        val computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true), checkedIn = java.time.Instant.EPOCH, apps = listOf(PilotLightStatus.AppCounts("recipes", missing = 2)))))
+        show(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = false, plans = listOf(yearly, monthly), computers = computers, manage = { managed++ }))
         inEveryLook {
-            assertShows("Pilot Light is on.", PilotLightCopy.MANAGE)
-            assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")
+            assertShows("Pilot Light is on", PilotLightCopy.MANAGE, PilotLightCopy.TELL_US)
+            assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.RESTORE, "Yearly", "Monthly")
         }
+        composeRule.onNodeWithText(PilotLightCopy.ON).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNode(hasText(PilotLightCopy.MANAGE) and SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).assertExists()
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.ON) < top(PilotLightCopy.MANAGE))
+        assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.SLEEP_ALERT))
+        assertTrue(top(PilotLightCopy.SLEEP_ALERT) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
         composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
         assertEquals(1, managed)
     }
@@ -342,7 +355,7 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
         assertEquals(
             "lined up with the screen's other text buttons",
-            composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().getBoundsInRoot().left,
+            composeRule.onNodeWithText("Privacy policy").performScrollTo().getBoundsInRoot().left,
             composeRule.onNodeWithText("Open settings").performScrollTo().getBoundsInRoot().left,
         )
         composeRule.onNodeWithText("Open settings").performScrollTo().performClick()

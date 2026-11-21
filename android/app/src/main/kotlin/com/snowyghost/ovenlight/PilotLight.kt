@@ -1304,7 +1304,7 @@ object PilotLightCopy {
     const val RESTORE_FAILED = "Google Play couldn’t check your purchases. Try again in a moment."
     /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
     const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
-    const val ON = "Pilot Light is on."
+    const val ON = "Pilot Light is on"
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 

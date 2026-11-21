@@ -22,6 +22,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TimeInput
@@ -206,13 +207,19 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             // A subscriber's status and computers come first, then what Pilot Light does. A purchase still pending says so in its place.
             val subscribed = state.active && !state.pending
+            val canManage = state.boughtHere || state.boughtOnPlay || state.onHold
+            // Set not to renew: the one way to hear why, with no accounts.
+            val asksWhyLeaving = state.boughtHere && !state.willAutoRenew
             if (subscribed) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Footer(PilotLightCopy.ON)
+                    // Play's purchase never says which base plan it's on, so no plan line follows.
+                    Text(PilotLightCopy.ON, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
                     if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    if (canManage) FilledTonalButton(onClick = state.manage, modifier = Modifier.padding(start = 16.dp, top = 4.dp)) { Text(PilotLightCopy.MANAGE) }
+                    if (asksWhyLeaving) TextButton(onClick = { noEmailApp = state.tellUs() }, modifier = Modifier.padding(horizontal = 4.dp)) { Text(PilotLightCopy.TELL_US) }
                     // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
                     NotificationsBlocked(state, alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true })
                 }
@@ -258,18 +265,20 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 if (state.plans == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) else Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
-                if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
-                // Set not to renew: the one way to hear why, with no accounts.
-                if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
-                TextButton(onClick = {
-                    restored = null
-                    state.restore { restored = it }
-                }) { Text(PilotLightCopy.RESTORE) }
-                restored?.let {
-                    Text(
-                        it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+                // A subscriber has these by the status at the top, and nothing to restore.
+                if (!subscribed) {
+                    if (canManage) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
+                    if (asksWhyLeaving) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
+                    TextButton(onClick = {
+                        restored = null
+                        state.restore { restored = it }
+                    }) { Text(PilotLightCopy.RESTORE) }
+                    restored?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
