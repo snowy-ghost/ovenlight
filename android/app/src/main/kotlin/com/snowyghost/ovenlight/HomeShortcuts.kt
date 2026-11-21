@@ -83,7 +83,8 @@ object HomeShortcuts {
     private fun icon(context: Context, app: WebApp, image: Bitmap?): Bitmap {
         val bitmap = createBitmap(ICON_PIXELS, ICON_PIXELS)
         val canvas = Canvas(bitmap)
-        val base = (themeColor(app.themeColorHex) ?: lightOven.ember).toArgb()
+        val theme = themeColor(app.themeColorHex) ?: lightOven.ember
+        val base = theme.toArgb()
         val inset = (ICON_PIXELS - SHOWN_PIXELS) / 2
         val shown = Rect(inset, inset, inset + SHOWN_PIXELS, inset + SHOWN_PIXELS)
         if (image != null) {
@@ -101,7 +102,7 @@ object HomeShortcuts {
             fontVariationSettings = "'wght' 600, 'opsz' 36"
             textSize = SHOWN_PIXELS * 0.5f
             textAlign = Paint.Align.CENTER
-            color = android.graphics.Color.WHITE
+            color = monogramColor(theme).toArgb()
         }
         val middle = ICON_PIXELS / 2f - (text.ascent() + text.descent()) / 2
         canvas.drawText(app.name.graphemePrefix(1).uppercase(), ICON_PIXELS / 2f, middle, text)

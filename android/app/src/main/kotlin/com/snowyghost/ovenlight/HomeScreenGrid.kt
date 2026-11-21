@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -617,12 +618,21 @@ fun AppIconView(app: WebApp, image: Bitmap?, size: Dp, modifier: Modifier = Modi
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(base, Color.White, 0.18f), base))), contentAlignment = Alignment.Center) {
                 // Half the icon's size, which doesn't grow with the font size, so neither does this.
                 Text(
-                    app.name.graphemePrefix(1).uppercase(), color = Color.White, fontSize = monogram, fontWeight = FontWeight.SemiBold,
+                    app.name.graphemePrefix(1).uppercase(), color = monogramColor(base), fontSize = monogram, fontWeight = FontWeight.SemiBold,
                     fontFamily = if (size * 0.5f >= 18.dp) SerifDisplay else SerifText,
                 )
             }
         }
     }
+}
+
+/**
+ * A monogram's letter on [base]'s gradient: white, unless the gradient's top, its palest, is too
+ * pale for white to reach 3:1 there, the bar for text this large. Then the light scheme's dark text.
+ */
+fun monogramColor(base: Color): Color {
+    val top = lerp(base, Color.White, 0.18f)
+    return if (1.05f / (top.luminance() + 0.05f) >= 3f) Color.White else Color(0xFF1F1A16)
 }
 
 /** A web manifest's theme color (`#RGB` or `#RRGGBB`), or null for anything else, as iOS reads it. */

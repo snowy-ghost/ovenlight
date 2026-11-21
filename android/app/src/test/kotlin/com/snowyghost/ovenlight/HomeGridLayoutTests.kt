@@ -60,4 +60,13 @@ class HomeGridLayoutTests {
         assertEquals(3, proMax.slot(HomeGridLayout.Point(470.0, 2.0)))
         assertEquals(23, proMax.slot(HomeGridLayout.Point(470.0, proMax.tileCenter(20).y)))
     }
+
+    /** Android only: a monogram's letter stays white on the ember and a deep theme color, and turns dark on a pale one. */
+    @Test
+    fun testAMonogramOnAPaleThemeColorIsDark() {
+        assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(lightOven.ember))
+        assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#336699")!!))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#FFF59D")!!))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#ffffff")!!))
+    }
 }

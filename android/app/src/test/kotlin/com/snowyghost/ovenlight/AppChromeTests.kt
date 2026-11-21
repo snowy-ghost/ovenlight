@@ -159,7 +159,7 @@ class AppChromeTests {
         inEveryLook {
             assertShown(recipes)
             composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
-            composeRule.onNodeWithText("This bar tucks away while you use an app. Tap the handle at the top of the screen, or pull down at the top of the page, to bring it back.").assertIsDisplayed()
+            composeRule.onNodeWithText("Tap the handle to bring the controls back.").assertIsDisplayed()
         }
         // Loaded, the tip keeps it out.
         composeRule.waitForIdle()
