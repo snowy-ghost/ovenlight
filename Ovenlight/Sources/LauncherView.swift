@@ -97,11 +97,7 @@ struct LauncherView: View {
         .mailComposer($mail)
         .leaveConfirmation($leaving)
         // As Settings asks before its Stop Using My Own Computers.
-        .confirmationDialog("Stop Using Your Own Computers?", isPresented: $undoingOwner, titleVisibility: .visible) {
-            Button("Stop Using My Own Computers", role: .destructive) { undoOwner() }
-        } message: {
-            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
-        }
+        .ownerRemovalConfirmation($undoingOwner, signedIn: false) { undoOwner() }
         .alert("Rename App", isPresented: isPresent($renaming)) {
             TextField("Name", text: $renameText)
                 .submitLabel(.done)
@@ -866,12 +862,7 @@ struct SettingsView: View {
                         }
                     }
                     .ovenlightRows()
-                    .confirmationDialog(signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?",
-                                        isPresented: $confirming, titleVisibility: .visible) {
-                        Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive) { stopUsingMyOwnComputers() }
-                    } message: {
-                        Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
-                    }
+                    .ownerRemovalConfirmation($confirming, signedIn: signedIn) { stopUsingMyOwnComputers() }
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {

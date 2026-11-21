@@ -96,7 +96,7 @@ struct NameProblemLabel<Otherwise: View>: View {
 }
 
 extension NameProblemLabel where Otherwise == EmptyView {
-    init(name: String) { self.init(name: name) { EmptyView() } }
+    init(name: String, error: String? = nil) { self.init(name: name, error: error) { EmptyView() } }
 }
 
 /// The words for group invites and moving a device, on the owner's sharing screens.
