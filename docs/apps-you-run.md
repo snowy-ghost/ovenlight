@@ -36,8 +36,8 @@ tested with the connector's own proxy code and the app in Docker Engine on Linux
   every request.
 - **Sign in as you do now.** You open the app in Ovenlight and use its own login. Guests
   need accounts in the app too, unless it can sign them in by header (below).
-- **Share it like any app.** Make it shareable with `ovenlight publish --slug <slug>
-  --shareable`, then invite people with `ovenlight share` or from your phone
+- **Share it like any app.** Invite people with `ovenlight share <slug>`, which makes
+  the app shareable first, and after that from your phone too
   ([Share an app](connector.md#share-an-app)).
 - **Set the app up before you share it.** On a fresh install, whoever gets in first
   becomes its admin: Open WebUI makes its first account the admin, Grafana starts with

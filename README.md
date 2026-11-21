@@ -70,9 +70,8 @@ Once your computer is [set up](#get-started) and your agent
 >
 > **You:** Can Sam have it too?
 >
-> **Your agent:** That part's yours. In a terminal, store a Tailscale API access token with
-> `ovenlight auth set`, then run `ovenlight publish --slug chore-chart --shareable` and
-> answer its questions. Last, touch and hold Chore Chart in Ovenlight and choose Share.
+> **Your agent:** That part's yours. In a terminal, run `ovenlight share chore-chart` and
+> answer its questions. It gives you a link to send Sam.
 
 ## What you get
 
@@ -189,13 +188,7 @@ Claude Code or Codex can do these steps for you and put a starter app on your ph
 [the setup prompt](docs/connector.md#let-your-coding-agent-do-it) into your agent, and it
 asks you only for the steps that need you, such as signing in to Tailscale.
 
-### 1. Turn on HTTPS certificates
-
-In the Tailscale admin console, under [DNS](https://console.tailscale.com/admin/dns), turn
-on MagicDNS if it's off, then turn on HTTPS certificates. Each app gets its own HTTPS
-address in your tailnet, and Ovenlight opens apps only over HTTPS.
-
-### 2. Install the connector
+### 1. Install the connector
 
 On a Mac or Linux, run this in a terminal:
 
@@ -286,7 +279,7 @@ to 1.0.9 don't update themselves: run the install command above once.
 [docs/connector.md](docs/connector.md#update) has the details, and how to install a
 release by hand with its signature checked.
 
-### 3. Publish an app
+### 2. Publish an app
 
 Public certificate logs list each app's address with your tailnet's name in it, so pick
 app names you don't mind people seeing. Settle your tailnet's DNS name before you share
@@ -306,10 +299,15 @@ ovenlight publish --port 4317 --name "Recipe Box"
 
 Recipe Box becomes its own device in your tailnet, at
 `https://recipe-box.<your-tailnet>.ts.net/`. For each new app, `publish` prints a login
-link: open it and sign in with your Tailscale account. Once you store an API access token
-(see [Share an app](#share-an-app)), later apps sign in without a login link. `ovenlight
-doctor` checks the setup and gives a fix for each problem it finds, and `ovenlight help`
-lists every command ([docs/connector.md](docs/connector.md#commands) explains each).
+link: open it and sign in with your Tailscale account. Ovenlight opens apps only over
+HTTPS, so if your tailnet doesn't have HTTPS certificates on yet, `publish` then gives
+you a second link, Tailscale's page for turning them on: open it and agree. If no link
+comes and `ovenlight doctor` reports no certificate, turn on MagicDNS and HTTPS
+certificates in the admin console, under [DNS](https://console.tailscale.com/admin/dns).
+Once you store an API access token (see [Share an app](#share-an-app)), later apps sign
+in without a login link. `ovenlight doctor` checks the setup and gives a fix for each
+problem it finds, and `ovenlight help` lists every command
+([docs/connector.md](docs/connector.md#commands) explains each).
 
 To have the connector start the app and keep it running, stop your own copy (Ctrl-C in its
 terminal). Then, in the app's folder, give `publish` the command
@@ -320,9 +318,11 @@ ovenlight publish --port 4317 --name "Recipe Box" --run 'npm start'
 ```
 
 No app yet? `ovenlight new "Family List" --dir ~/src` writes a starter app (a shared list
-everyone can add to) and says how to run and publish it.
+everyone can add to) and says how to run and publish it. To see it work first,
+`ovenlight welcome` publishes a ready-made app that greets you by name on your phone. It
+adds one device to your tailnet, and `ovenlight unpublish ovenlight-welcome` stops it.
 
-### 4. Open it on your phone
+### 3. Open it on your phone
 
 In Ovenlight, choose Use My Own Computers, tap Connect and sign in with the same Tailscale
 account. If you've already joined someone else's app, Use My Own Computers is in Settings,
@@ -401,34 +401,23 @@ lists each MCP tool and its arguments.
 
 ## Share an app
 
-Your friend only installs Ovenlight on their phone. You need an API access token from the
-Tailscale admin console, under
-[Settings, Keys](https://console.tailscale.com/admin/settings/keys). Store it with
-`auth set`, which asks for it with input hidden:
-
-```sh
-ovenlight auth set
-```
-
-Then make the app shareable:
-
-```sh
-ovenlight publish --slug recipe-box --shareable
-```
-
-It asks you to confirm the owner, then shows the exact change it will make to your tailnet
-policy, and changes nothing until you type `yes`.
-
-To invite someone:
+Your friend only installs Ovenlight on their phone. To invite someone, run this in your
+own terminal:
 
 ```sh
 ovenlight share recipe-box --to "Sam"
 ```
 
+The first share sets sharing up. It asks for an API access token, which you create in the
+Tailscale admin console under
+[Settings, Keys](https://console.tailscale.com/admin/settings/keys) and paste with input
+hidden. Then it asks you to confirm the owner, shows the exact change it will make to your
+tailnet policy, and changes nothing until you type `yes`.
+
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
-days, and a group link works for up to 10 phones for 3 days. You can also share from your
-phone: touch and hold one of your apps, then choose Share.
+days, and a group link works for up to 10 phones for 3 days. Once an app is shareable,
+you can also share it from your phone: touch and hold it, then choose Share.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
 open invites. `ovenlight revoke Sam` removes Sam from every app at once. From inside the app, Sam can send you a note and a
@@ -475,9 +464,9 @@ If your team needs more, write to team@snowyghost.com.
   only the apps you shared with it, on port 443. The connector then checks which device is
   calling and refuses anyone you didn't invite to that app, including other people in your
   tailnet.
-- **You approve the policy change.** `publish --shareable` shows it to you first. It
-  narrows an allow-everything rule so guests don't inherit it, and stops when it can't
-  change the policy safely. If the saved policy doesn't match what it wrote, or your app
+- **You approve the policy change.** Sharing shows it to you first. It narrows an
+  allow-everything rule so guests don't inherit it, and stops when it can't change the
+  policy safely. If the saved policy doesn't match what it wrote, or your app
   nodes stop seeing your devices, it rolls the change back.
 - **Invite keys never reach ovenlight.app.** The key is in the part of the link after `#`,
   which browsers never send to a server, and the connector stores only its hash.
@@ -492,9 +481,8 @@ If your team needs more, write to team@snowyghost.com.
 
 Ovenlight can't protect you from anything running as you on the computer, such as a coding
 agent with a shell or one of your apps. It can do what you can, including reading the
-Tailscale API credential that `ovenlight auth set` stores there. The computer's other
-accounts can reach an app on `127.0.0.1` directly too, so they must belong to people you
-trust.
+Tailscale API credential that sharing stores there. The computer's other accounts can
+reach an app on `127.0.0.1` directly too, so they must belong to people you trust.
 [docs/security.md](docs/security.md) has the full threat model, and
 [what to do](docs/security.md#if-something-goes-wrong) about a leaked link or credential,
 a lost phone, a stolen computer or a compromised app. To report a vulnerability, see

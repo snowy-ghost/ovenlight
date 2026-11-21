@@ -38,8 +38,9 @@ is encrypted on your server so only the phones it's meant for can open it (or, f
 starter copy, anyone with its invite link).
 
 Either way, your laptop needs [Tailscale](https://tailscale.com/download), signed in with
-the account you use for Ovenlight, with MagicDNS and HTTPS certificates on (in the admin
-console, under [DNS](https://console.tailscale.com/admin/dns)).
+the account you use for Ovenlight, with MagicDNS on (in the admin console, under
+[DNS](https://console.tailscale.com/admin/dns)). The server's first app gives you a link
+that turns on HTTPS certificates, if they aren't on yet.
 
 ## At home
 
