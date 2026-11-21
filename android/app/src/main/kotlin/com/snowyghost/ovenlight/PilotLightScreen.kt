@@ -261,7 +261,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             }
             // By what Pilot Light does, above the plans.
             Footer(PilotLightCopy.FOOTNOTE)
-            Footer(PilotLightCopy.PHONES)
+            // Not beside a computer's warning that it reached the line, which says the same.
+            if (state.computers.values.none { it is PilotLightComputer.Status && PilotLightCopy.warnsOfPhoneLimit(it.status, Instant.now()) }) Footer(PilotLightCopy.PHONES)
             if (!state.active && !state.pending && !state.onHold && state.plansProblem == null) {
                 if (state.plans == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) else Plans(state.plans) { plan -> state.buy(plan, activity) }
             }

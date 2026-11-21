@@ -664,6 +664,28 @@ class PilotLightScreenTests {
     private val fullLine = "Notifications from the computer with Chores reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
         "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
 
+    /**
+     * A subscriber at the phone limit reads the line once: the footnote about it leaves while a
+     * computer's warning says it, and is back in every other state, the warnings ahead of it too.
+     */
+    @Test
+    fun testTheLimitFootnoteHidesWhileTheLimitWarningShows() {
+        val now = java.time.Instant.now()
+        var state by mutableStateOf(decoded("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}"""))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(fullLine, PilotLightCopy.FOOTNOTE) }
+        assertLacks(PilotLightCopy.PHONES)
+        state = decoded("""{"active": true, "apps": [{"slug": "chores"}]}""")
+        assertShows(PilotLightCopy.PHONES)
+        // A pause or a refused purchase is the warning on screen instead.
+        state = decoded("""{"active": true, "mailboxHeldUntil": "${now.plus(java.time.Duration.ofHours(3))}", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
+        assertLacks(fullLine)
+        assertShows(PilotLightCopy.PHONES)
+        state = decoded("""{"active": false, "refused": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}""").copy(active = false, plans = listOf(yearly))
+        assertLacks(fullLine)
+        assertShows(PilotLightCopy.PHONES)
+    }
+
     /** The relay's phone line held an app's notifications back: the computer's warning says why and how to make room, ahead of the sleep alert's. */
     @Test
     fun testAFullPhoneLineWarns() {
