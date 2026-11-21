@@ -14,8 +14,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -412,6 +414,25 @@ class AppChromeTests {
         assertTrue(placed(LABEL_TAG))
         assertFalse(placed(LABEL_FULL))
         node(long.text).assertIsDisplayed()
+        composeRule.checkAccessibility()
+    }
+
+    /** Back live from its copy, the handle's tag says so, and the pill's label offers nothing to tap. */
+    @Test
+    fun testComingBackLiveShowsLiveAgainInTheTag() {
+        var touch by mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = CopyLabel.liveAgain, touchExploration = touch,
+                )
+            }
+        }
+        node("Live again. Show app menu").assertIsDisplayed()
+        touch = true
+        composeRule.waitForIdle()
+        node("Live again").assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         composeRule.checkAccessibility()
     }
 

@@ -548,6 +548,8 @@ fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hour
 
 fun ConnectionCopy.liveAgain(app: String) = "$app is live again"
 
+val ConnectionCopy.liveAgainTag get() = "Live again"
+
 fun ConnectionCopy.feedbackWhenBack(owner: String?) = "When ${computer(owner)} is back"
 
 val ConnectionCopy.copyTitle get() = "This is a saved copy"

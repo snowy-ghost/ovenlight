@@ -48,7 +48,7 @@ import kotlinx.coroutines.delay
  * full, and the handle in short, so it shows as one whether the pill is out or tucked away,
  * and nothing covers the app's own controls.
  */
-data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String = ConnectionCopy.aboutCopy) {
+data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String? = ConnectionCopy.aboutCopy) {
     companion object {
         /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
         fun of(
@@ -65,6 +65,9 @@ data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon
             if (looking) CopyLabel(ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
             else CopyLabel(ConnectionCopy.cantReachComputer(owner), ConnectionCopy.cantReachTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
 
+        /** For a few seconds after a page comes back live from its copy. Nothing to tap: there's nothing to say past it. */
+        val liveAgain = CopyLabel(ConnectionCopy.liveAgainTag, ConnectionCopy.liveAgainTag, R.drawable.ic_check_circle, clickLabel = null)
+
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
         val copyIcon = R.drawable.ic_history
     }
@@ -77,7 +80,7 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
     Row(
         modifier
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label.clickLabel, onClick = onClick)
+            .then(label.clickLabel?.let { Modifier.clickable(role = Role.Button, onClickLabel = it, onClick = onClick) } ?: Modifier)
             .semantics { contentDescription = label.text }
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 14.dp),
