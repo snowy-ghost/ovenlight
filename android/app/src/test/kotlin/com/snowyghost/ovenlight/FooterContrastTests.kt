@@ -43,4 +43,14 @@ class FooterContrastTests {
             assertTrue("$words on the $where reads at $ratio:1", ratio >= 4.5)
         }
     }
+
+    /** The Pilot Light store's purchase button, a filled Button, sets its label in onPrimary on primary: 4.5:1 in dark mode and high contrast too, as in light. */
+    @Test
+    fun testTheStoresWhiteLabelReadsOnItsTintInDarkMode() {
+        for (dark in listOf(false, true)) for (highContrast in listOf(false, true)) {
+            val scheme = ovenColorScheme(dark, highContrast)
+            val ratio = contrast(scheme.onPrimary, scheme.primary)
+            assertTrue("dark $dark, high contrast $highContrast: $ratio:1", ratio >= 4.5)
+        }
+    }
 }
