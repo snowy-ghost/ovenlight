@@ -305,8 +305,11 @@ final class SetUpComputerUITests: XCTestCase {
         XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
     }
 
-    /// The real moment: the sheet is open, signed in, when discovery finds Chores (DEBUG's
-    /// `-arriveApp`, two seconds in, through the same merge).
+    /// The moment row 3 turns: the sheet is open when discovery finds Chores (DEBUG's `-arriveApp`,
+    /// two seconds in, through the same merge), and all three steps read as done. The node isn't
+    /// signed in, and can't be asked to: a sign-in or approval comes only as an answer from the
+    /// control server, and `ownerOn`'s address refuses every connection. So the node gets no
+    /// further than starting or failing, both of which an arrival ranks ahead of (`SetUpStatus.of`).
     @MainActor
     func testSetUpMyComputerShowsTheAppThatArrived() throws {
         let sheet = app.staticTexts["Set Up Your Computer"]
