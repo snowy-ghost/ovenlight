@@ -346,7 +346,7 @@ class LauncherViewTests {
 
     /** Before a sign-in, the Connect card undoes Use my own computers, and back on the welcome screen opens Join with invite. */
     @Test
-    fun testTheConnectCardHasAWayBackToTheWelcomeScreen() {
+    fun testTheConnectCardHasAWayBack() {
         val presented = mutableListOf<RootSheet>()
         var stopped = 0
         show(LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc123")), stopOwner = { stopped++ }, present = { presented += it }))
@@ -450,13 +450,20 @@ class LauncherViewTests {
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
-    /** With no network, the owner's node can't come up: the pill says the phone is offline, without a spinner. */
+    /** With no network the pill says the phone is offline, without a spinner, though the node still reads ready, a guest's launcher passes it idle, or a failure's Try again couldn't help. A stuck node still says so. */
     @Test
-    fun testThePillSaysOfflineWhenThePhoneIs() {
-        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting, phoneOffline = true))
-        composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
-        composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
-        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    fun testThePillSaysOfflineWhateverTheNodeLastSaid() {
+        var node by mutableStateOf<NodeState>(NodeState.Connecting)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = node, phoneOffline = true)) } }
+        for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Idle, NodeState.Failed(ConnectionCopy.couldNotStart))) {
+            node = state
+            composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
+            composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
+            composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+        }
+        node = NodeState.Failed(ConnectionCopy.stuck)
+        composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
     }
 
     @Test

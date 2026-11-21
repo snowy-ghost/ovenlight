@@ -428,9 +428,10 @@ private sealed interface Pill {
 }
 
 /**
- * Connecting, or You're offline while the phone has no network, or a failure with a retry, in a
- * small pill between the corner controls, fading from one to the next. Nothing when connected or
- * off; signing in and approval have a card instead. Ready and [lockedOut] isn't connected.
+ * Connecting, a failure with a retry, or You're offline while the phone has no network (over
+ * anything but a stuck node), in a small pill between the corner controls, fading from one to the
+ * next. Nothing when connected or off; signing in and approval have a card instead. Ready and
+ * [lockedOut] isn't connected.
  */
 @Composable
 private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline: Boolean, retry: () -> Unit) {
@@ -444,8 +445,11 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
             busyAWhile = true
         }
     }
+    // With no network the phone is what can't reach anything, whatever the node last said: a node
+    // that still reads ready, a failure Try again can't fix, or a guest's apps.
     val shown = when {
-        state.isBusy -> if (!busyAWhile) null else if (phoneOffline) Pill.Offline else Pill.Connecting
+        phoneOffline && !state.isStuck -> Pill.Offline
+        state.isBusy -> if (busyAWhile) Pill.Connecting else null
         state.isStuck -> Pill.Notice(ConnectionCopy.stuck)
         state is NodeState.Failed -> Pill.Failed(state.message)
         state == NodeState.Ready && lockedOut -> Pill.Notice(ConnectionCopy.lockedOut)
@@ -458,7 +462,7 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
     // A failure is said as it shows, as a sharing error is. Connecting, offline and locked out stay
     // quiet, as on the iPhone.
     AnimatedContent(
-        shown, Modifier.semantics { if (state is NodeState.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
+        shown, Modifier.semantics { if (shown is Pill.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
     ) { current ->
         when (current) {
             null -> Unit

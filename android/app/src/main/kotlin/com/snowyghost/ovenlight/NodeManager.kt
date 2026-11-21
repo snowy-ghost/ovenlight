@@ -1314,12 +1314,12 @@ class NodeManager(
 
         /**
          * Tiles only speak up when something is wrong: a computer that didn't answer the last
-         * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-         * shows that) or before the first probe. While the phone has no network, the last probe's
-         * answers are out of date, and no computer can be reached.
+         * probe, or wasn't online to be probed, or a phone with no network, which reaches none of
+         * them whatever the node last heard. Otherwise nothing before the node is ready (the
+         * launcher shows that) or before the first probe.
          */
         fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean = true): Boolean =
-            nodeState == NodeState.Ready && (!phoneOnline || answers != null && answers[Discovery.normalizedHost(host)] != true)
+            !phoneOnline || nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
 
         /**
          * The name the tailnet gave this node, which is the one it asked for ([hostName]) unless
