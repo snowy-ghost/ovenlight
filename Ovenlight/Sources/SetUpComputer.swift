@@ -186,7 +186,7 @@ struct SetUpComputerSheet: View {
                         .background(Circle().fill(Color.groupedRow))
                 }
             }
-            .accessibilityLabel("Step \(number)")
+            .accessibilityLabel(done ? "Step \(number), done" : "Step \(number)")
             VStack(alignment: .leading, spacing: 10) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
