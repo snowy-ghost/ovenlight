@@ -228,7 +228,7 @@ if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || ours "$(readlink "$link")"; then
 else
   echo "left $link alone (it isn't this install's link); run this one as $cmd"
 fi
-echo "  turn on MagicDNS and HTTPS certificates for your tailnet, if they aren't on: https://console.tailscale.com/admin/dns"
+echo "first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren't on: https://console.tailscale.com/admin/dns"
 echo "next, try a welcome app on your phone (it adds one device to your Tailscale network):"
 echo "  $cmd welcome"
 echo "or start your own app:"

@@ -167,10 +167,10 @@ exit 0
 		}
 		if script == "install.sh" {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			last := lines[max(0, len(lines)-4):]
-			cmd := strings.TrimSuffix(strings.TrimPrefix(last[1], "  "), " welcome")
+			last := lines[max(0, len(lines)-5):]
+			cmd := strings.TrimSuffix(strings.TrimPrefix(last[2], "  "), " welcome")
 			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) {
-				t.Errorf("install.sh doesn't end with the welcome app and a starter:\n%s", out)
+				t.Errorf("install.sh doesn't end with its next steps:\n%s", out)
 			}
 		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
@@ -507,9 +507,10 @@ func writeExec(t *testing.T, path, body string) {
 }
 
 // installNext are the last lines install.sh prints, with cmd, its command for ovenlight:
-// the welcome app, then a starter of your own.
+// the tailnet's settings to check, the welcome app, then a starter of your own.
 func installNext(cmd string) []string {
-	return []string{"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
+	return []string{"first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren't on: https://console.tailscale.com/admin/dns",
+		"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
 		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
 }
 
@@ -520,6 +521,7 @@ func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		`Write-Output 'first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren''t on: https://console.tailscale.com/admin/dns'`,
 		`Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'`,
 		`Write-Output "  $cmd welcome"`,
 		`Write-Output 'or start your own app:'`,
