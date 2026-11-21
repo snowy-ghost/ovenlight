@@ -26,7 +26,7 @@ class GuestCopyTests {
             ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             ConnectionCopy.notConnected, ConnectionCopy.notResponding("Echo", owner = "Riley"), ConnectionCopy.notResponding("Echo", owner = null),
             NodeState.Starting.summary(lockedOut = false), NodeMachine.next(NodeState.Ready, NodeEvent.Backend("Stopped", null)).summary(lockedOut = false),
-            LauncherWelcome.title, LauncherWelcome.message, LauncherWelcome.noInvite, LauncherWelcome.share,
+            LauncherWelcome.title, LauncherWelcome.inviteLeadIn, LauncherWelcome.ownAppsLeadIn, LauncherWelcome.setUpFooter, LauncherWelcome.share,
         )
         val report = MailDraft.problemReport(
             appName = "Echo", host = "echo.example.com", sharedBy = "Riley", connection = NodeState.Ready.summary(lockedOut = false),

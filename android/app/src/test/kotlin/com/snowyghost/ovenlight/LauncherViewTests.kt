@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -137,7 +138,12 @@ class LauncherViewTests {
         var enabled = false
         show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
-        composeRule.onNodeWithText(LauncherWelcome.message).assertIsDisplayed()
+        // Each button's own line sits over it.
+        val invite = composeRule.onNodeWithText("Got an invite?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val join = composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).getUnclippedBoundsInRoot()
+        val ownApps = composeRule.onNodeWithText("Made your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val own = composeRule.onNodeWithText("Use my own computers").getUnclippedBoundsInRoot()
+        assertTrue(invite.bottom <= join.top && join.bottom <= ownApps.top && ownApps.bottom <= own.top)
         composeRule.onNodeWithContentDescription("Lock Ovenlight").assertDoesNotExist()
         composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).performClick()
         assertTrue(presented.single() is RootSheet.Join)
@@ -151,7 +157,7 @@ class LauncherViewTests {
     @Test
     fun testTheWelcomeScreenPointsToTheSetup() {
         show(LauncherState())
-        composeRule.onNodeWithText("No invite? Your apps run on a computer. Set it up at ovenlight.app").assertIsDisplayed()
+        composeRule.onNodeWithText("Want to make your own apps? Set up your computer at ovenlight.app").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Share ovenlight.app").performClick()
         val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)

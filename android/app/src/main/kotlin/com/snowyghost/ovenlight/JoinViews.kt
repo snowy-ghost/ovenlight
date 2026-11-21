@@ -733,8 +733,11 @@ object InviteScanner {
 /** The launcher's first screen, before any app: anyone may see it, so it names no network. */
 object LauncherWelcome {
     const val title = "Welcome to Ovenlight"
-    const val message = "Open the invite a friend sent you, or connect the computers where your own apps run."
-    const val noInvite = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
+    /** Over Join with invite: whose button it is. */
+    const val inviteLeadIn = "Got an invite?"
+    /** Over Use my own computers, as above. */
+    const val ownAppsLeadIn = "Made your own apps?"
+    const val setUpFooter = "Want to make your own apps? Set up your computer at ovenlight.app"
     const val share = "Share ovenlight.app"
     const val setUp = "https://ovenlight.app"
 
@@ -759,14 +762,17 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
         // The join screen's column: at most 640 dp, less 28 dp a side.
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(10.dp))
-            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center)
+            // Each audience's line over its own button, so each sees at once which is theirs.
+            val leadIn = MaterialTheme.typography.bodyMedium
             Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.inviteLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
             // The column's width, as the join screen's primary button.
             Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.ownAppsLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             val link = LocalOvenColors.current.overLightLink
             TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
                 Text(stringResource(R.string.use_my_own_computers))
@@ -775,7 +781,7 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
             val context = LocalContext.current
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
+                    LauncherWelcome.setUpFooter, Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center,
                 )
                 IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
