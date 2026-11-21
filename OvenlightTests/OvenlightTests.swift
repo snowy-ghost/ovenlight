@@ -4573,7 +4573,7 @@ final class RatingPromptTests: XCTestCase {
 
 final class LauncherWelcomeTests: XCTestCase {
     func testTheWelcomeScreenPointsToTheSetup() {
-        XCTAssertEqual(LauncherWelcome.setup, "No invite? Your apps run on a computer. Set it up at ovenlight.app")
+        XCTAssertEqual(LauncherWelcome.setup, "Want to make your own apps? Set up your computer at ovenlight.app")
         XCTAssertEqual(LauncherWelcome.site, URL(string: "https://ovenlight.app"))
         XCTAssertEqual(LauncherWelcome.share, "Share ovenlight.app")
         CopyRules.assertNeutral(LauncherWelcome.setup)

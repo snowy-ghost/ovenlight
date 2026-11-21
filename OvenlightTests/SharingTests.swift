@@ -3406,7 +3406,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.signIn(toOpen: "Echo"), ConnectionCopy.cantOpen("Echo"), ConnectionCopy.pageFailed,
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             NodeState.starting.summary(lockedOut: false), NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary(lockedOut: false),
-            LauncherWelcome.title, LauncherWelcome.message,
+            LauncherWelcome.title, LauncherWelcome.guestLead, LauncherWelcome.ownerLead,
             TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",

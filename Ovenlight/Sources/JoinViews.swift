@@ -634,8 +634,10 @@ struct LauncherWelcome: View {
     let join: () -> Void
 
     static let title = "Welcome to Ovenlight"
-    static let message = "Open the invite a friend sent you, or connect the computers where your own apps run."
-    static let setup = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
+    // Each path says whose it is, just above its button.
+    static let guestLead = "Got an invite?"
+    static let ownerLead = "Made your own apps?"
+    static let setup = "Want to make your own apps? Set up your computer at ovenlight.app"
     static let site = URL(string: "https://ovenlight.app")!
     static let share = "Share ovenlight.app"
 
@@ -653,15 +655,15 @@ struct LauncherWelcome: View {
             Text(Self.title)
                 .font(.display(.title2))
                 .accessibilityAddTraits(.isHeader)
-            Text(Self.message)
-                .font(.subheadline)
-                .foregroundStyle(Color.overLight)
-            VStack(spacing: 14) {
+            VStack(spacing: 8) {
+                lead(Self.guestLead)
                 Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
+                lead(Self.ownerLead)
+                    .padding(.top, 14)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
                     .tint(Color.overLightLink)
             }
@@ -675,5 +677,11 @@ struct LauncherWelcome: View {
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)
+    }
+
+    private func lead(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Color.overLight)
     }
 }
