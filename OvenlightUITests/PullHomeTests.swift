@@ -241,37 +241,41 @@ private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws 
     try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
 }
 
-/// Set Up My Computer from the welcome screen, end to end: below Join with Invite, it opens the
-/// sheet, whose Copy puts the start page on the pasteboard, and Close comes back to the welcome
-/// screen as it was.
+/// Set Up My Computer, end to end: from the welcome screen, below Join with Invite, the sheet
+/// opens, Copy puts the start page on the pasteboard, and Close comes back to the welcome screen
+/// as it was. With owner mode on, an app found while the sheet is open turns row 3 into Open.
 final class SetUpComputerUITests: XCTestCase {
     private var app: XCUIApplication!
+    private let ownerOn = ["-ownTailnetEnabled", "YES", "-controlURL", "http://127.0.0.1:9"]
 
     override func setUp() async throws {
         continueAfterFailure = false
-        try await MainActor.run {
-            app = XCUIApplication()
-            // No apps and owner mode off: the welcome screen.
-            try saveApps([], for: app)
-            app.launchArguments = ["-ownTailnetEnabled", "NO"]
-        }
+        await MainActor.run { app = XCUIApplication() }
     }
 
     override func tearDown() async throws {
         await MainActor.run { app?.terminate() }
     }
 
+    /// Launches Ovenlight with no apps, past a new install's ask to send notifications, until
+    /// `shown` shows.
+    @MainActor
+    private func launch(_ arguments: [String], until shown: XCUIElement) throws {
+        try saveApps([], for: app)
+        app.launchArguments = arguments
+        app.launch()
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        for _ in 0..<20 where !shown.exists {
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() }
+            _ = shown.waitForExistence(timeout: 0.5)
+        }
+        XCTAssert(shown.exists, "\(shown) didn't show")
+    }
+
     @MainActor
     func testSetUpMyComputerOpensFromTheWelcomeAndCloses() throws {
-        app.launch()
         let title = app.staticTexts["Welcome to Ovenlight"]
-        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
-        // A new install's ask to send notifications can come first.
-        for _ in 0..<20 where !title.exists {
-            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() }
-            _ = title.waitForExistence(timeout: 0.5)
-        }
-        XCTAssert(title.exists, "the welcome screen didn't show")
+        try launch(["-ownTailnetEnabled", "NO"], until: title)
         let join = app.buttons["Join with Invite"], setUp = app.buttons["Set Up My Computer"]
         XCTAssertLessThan(join.frame.minY, app.buttons["Use My Own Computers"].frame.minY)
         XCTAssertLessThan(join.frame.minY, setUp.frame.minY, "Join with Invite isn't first")
@@ -295,5 +299,18 @@ final class SetUpComputerUITests: XCTestCase {
         XCTAssert(paste.waitForExistence(timeout: 5), "no Paste in the field's menu")
         paste.tap()
         XCTAssertEqual(field.value as? String, "https://ovenlight.app/start")
+    }
+
+    /// The real moment: the sheet is open, signed in, when discovery finds Chores (DEBUG's
+    /// `-arriveApp`, two seconds in, through the same merge).
+    @MainActor
+    func testSetUpMyComputerShowsTheAppThatArrived() throws {
+        let sheet = app.staticTexts["Set Up Your Computer"]
+        try launch(ownerOn + ["-setUpComputer", "YES", "-arriveApp", "Chores"], until: sheet)
+        let row = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Chores is on your phone")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
+        app.buttons["Open Chores"].tap()
+        XCTAssert(app.descendants(matching: .any)["Connecting to Chores…"].waitForExistence(timeout: 5), "Open Chores didn't open it")
+        XCTAssertFalse(sheet.exists, "the sheet stayed over the app")
     }
 }

@@ -517,6 +517,18 @@ struct RootView: View {
                let url = URL(string: "ovenlight://open?app=\(encoded)") {
                 router.handle(url)
             }
+            // Simulator testing: `-setUpComputer YES` opens Set Up My Computer, and
+            // `-arriveApp Chores` then finds that app on the owner's computer two seconds in, through
+            // the merge discovery uses, so the sheet sees it arrive.
+            if UserDefaults.standard.bool(forKey: "setUpComputer") { router.present(.setUpComputer) }
+            if let name = UserDefaults.standard.string(forKey: "arriveApp") {
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    let found = DiscoveredApp(host: "\(name.lowercased().filter(\.isLetter)).tail0000.ts.net",
+                                              manifest: OvenlightManifest(name: name, version: 1))
+                    await registry.mergeDiscovered([found])
+                }
+            }
             #endif
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
