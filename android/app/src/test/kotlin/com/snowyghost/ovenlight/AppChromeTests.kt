@@ -489,6 +489,8 @@ class AppChromeTests {
         assertTrue("Try again sits after OK", tryAgain.left > ok.left)
         composeRule.onNodeWithText("Try again").performClick()
         assertEquals(listOf("try again"), done)
+        composeRule.onNodeWithText("OK").performClick()
+        assertEquals(listOf("try again", "close"), done)
     }
 
     /** Nothing a guest sees in the chrome or Send feedback names the network. */
