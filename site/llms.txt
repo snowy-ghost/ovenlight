@@ -70,7 +70,7 @@ installed version. Read it before building or changing an app. The short version
   `ovenlight logs <slug>` shows its output, and `ovenlight feedback` shows notes and
   screenshots sent from the phone.
 - `ovenlight new "<App Name>" --dir ~/src` writes a starter app that already follows the
-  guide.
+  guide. `ovenlight welcome` publishes a ready-made first app with nothing to build.
 - When something doesn't work, `ovenlight doctor` and `ovenlight check <slug>` say what to
   fix. https://ovenlight.app/docs/connector.md#troubleshooting covers what they can't see.
 

@@ -15,9 +15,11 @@ Bash, `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"`).
 
 Starting from nothing? `ovenlight new "<App Name>" --dir ~/src`, in a shell (MCP has no
 tool for it), writes a small starter app that already follows this guide, and prints how
-to run and publish it. The starter app and the code samples in this guide are licensed by
-Snowy Ghost LLC under MIT-0 (https://spdx.org/licenses/MIT-0.html), so you can use them
-in any app with no conditions.
+to run and publish it. To show the person Ovenlight working before you build anything,
+`ovenlight welcome` publishes a ready-made app that greets them by name. It adds one
+device to their tailnet, so ask first. The starter app and the code samples in this
+guide are licensed by Snowy Ghost LLC under MIT-0 (https://spdx.org/licenses/MIT-0.html),
+so you can use them in any app with no conditions.
 
 ## Don't build these
 
@@ -637,13 +639,14 @@ tap. Don't work around them. Doctor marks the checks only the person can fix wit
   app's node lost its login), the person runs the command shown, too.
 - **A Tailscale account**, with MagicDNS and HTTPS Certificates turned on (admin console,
   DNS page).
-- **Store an API token**: the person runs `ovenlight auth set` in their own terminal and
-  pastes a token from the admin console (Settings, Keys) there, never to you. Sharing
-  needs it. Without it, the person opens the login link `publish` prints for each new
-  app (with it, only for the first one), and when doctor warns an app's node key will
-  expire, disables key expiry for it in the admin console (Machines). A token lasts at
-  most 90 days; when `ovenlight auth status --check` or doctor says it no longer works,
-  the person stores a new one.
+- **Store an API token**: the first `share` asks the person for one, or they run
+  `ovenlight auth set` in their own terminal. Either way they paste a token from the
+  admin console (Settings, Keys) there, never to you. Without it, the person opens the
+  login link `publish` prints for each new app (with it, only for the first one), and
+  when doctor warns an app's node key will expire, disables key expiry for it in the
+  admin console (Machines). A token lasts at most 90 days. When
+  `ovenlight auth status --check` or doctor says it no longer works, the person stores a
+  new one with `ovenlight auth set`.
 - **Give the app its start command** after a publish through MCP: they run the filled-in
   line from The loop, step 2, in a terminal.
 - **Allow a protected folder** when a Mac asks (see Keep it running); after Don't
@@ -655,7 +658,7 @@ tap. Don't work around them. Doctor marks the checks only the person can fix wit
 - **Change a shared app.** Once an app is shareable, the person changes its name, port,
   command or folder, or unpublishes it, in a terminal. Give them the command the error
   prints.
-- **Share.** Ovenlight gives you no tool to share an app or let anyone in. With the API
-  token stored, the person runs `ovenlight publish --slug <slug> --shareable` in their
-  own terminal and answers its questions, then touches and holds the app in Ovenlight and
-  chooses Share.
+- **Share.** Ovenlight gives you no tool to share an app or let anyone in, and `share`
+  refuses to run without a terminal. The person runs `ovenlight share <slug>` in their
+  own terminal and answers its questions. Once the app is shareable, they can also touch
+  and hold it in Ovenlight and choose Share.

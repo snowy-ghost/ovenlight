@@ -74,7 +74,9 @@ ovenlight new "Family List" --dir ~/src
 ```
 
 Run the `ovenlight publish` line it prints, and give the person the login link that
-`publish` prints (step 1 below). Then run `ovenlight doctor` and
+`publish` prints (step 1 below). The installer's last lines also offer
+`ovenlight welcome`. Skip it: the starter app shows the same, and it's what the person
+agreed to. Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
 
