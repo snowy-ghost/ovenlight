@@ -2522,6 +2522,46 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(running)
     }
 
+    /// Use a Different Account, from the approval wait, signs out as Sign Out does, with owner
+    /// mode kept on through it: the Connect card comes back, not the welcome screen, and the
+    /// owner's node starts afresh for the new sign-in.
+    func testUsingADifferentAccountSignsOutAndKeepsYourComputersOn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", "controlURL", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var during: (on: Bool, saved: Bool, pending: Bool)?
+        nodes.onOwnerForgotten = {
+            during = (nodes.ownerEnabled, defaults.bool(forKey: "ownTailnetEnabled"), defaults.bool(forKey: NodeManager.signOutPendingKey))
+        }
+        defaults.set("http://127.0.0.1:9", forKey: "controlURL")
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: true)
+
+        await nodes.useDifferentAccount()
+        XCTAssertEqual(during?.on, true, "the welcome screen showed during the Sign Out")
+        XCTAssertEqual(during?.saved, false, "a force quit now would bring back the old login")
+        XCTAssertEqual(during?.pending, true)
+        let running = nodes.owner.isRunning
+        XCTAssertTrue(nodes.ownerEnabled)
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the end of the Sign Out saves owner mode")
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+        nodes.onOwnerForgotten = {}
+        await nodes.disableOwner()
+        XCTAssertTrue(running, "the owner's node didn't start again for the new sign-in")
+    }
+
     /// Use My Own Computers tapped during a Sign Out that a force quit cut short: the launch
     /// that finishes the Sign Out turns it on, so the tap isn't lost.
     func testATapDuringASignOutAForceQuitCutShortIsKept() async throws {

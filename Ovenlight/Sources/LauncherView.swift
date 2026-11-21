@@ -292,8 +292,15 @@ struct OwnerApprovalPrompt: View {
             .buttonStyle(.ovenlightProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
+            // Signed in with the wrong account, the way out: back to the Connect card.
+            Button { Task { await node.useDifferentAccount() } } label: {
+                Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
+            }
+            .buttonStyle(.borderless)
         }
     }
+
+    static let differentAccount = "Use a Different Account"
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
