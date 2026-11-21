@@ -444,7 +444,7 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
                 card, container, back, connect, spoken = approveSpoken(deviceName),
             )
             is NodeActionOverlay.Action.Failed -> LauncherCard(
-                R.drawable.ic_wifi_off, action.message, null,
+                R.drawable.ic_warning, action.message, null,
                 stringResource(R.string.try_again).takeUnless { NodeState.Failed(action.message).isStuck }, card, container, back, retry,
             )
         }
