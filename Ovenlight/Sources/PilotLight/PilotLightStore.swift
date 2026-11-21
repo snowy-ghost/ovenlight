@@ -1257,7 +1257,7 @@ struct PilotLightComputers: View {
             let at = Calendar.current.dateComponents(in: timeZone, from: until)
             return PilotLightCopy.mailboxPaused(apps: apps, until: QuietHours.shown((at.hour ?? 0) * 60 + (at.minute ?? 0), locale: locale))
         }
-        if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(apps: apps) }
+        if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(status.computer, apps: apps) }
         if status.sleepPhoneLimit > 0 { return PilotLightCopy.sleepPastLine(status.computer, apps: apps, phones: status.sleepPhoneLimit) }
         return nil
     }
@@ -1487,9 +1487,10 @@ enum PilotLightCopy {
         "\(which(apps)) has a Pilot Light subscription that ended or couldn’t be confirmed."
     }
 
-    /// A computer whose apps' notifications the relay didn't deliver this week, to phones past its line.
-    static func phoneLineFull(apps: [String]) -> String {
-        "\(which(apps)) can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+    /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
+    /// its line, named mid-sentence as the sleep alert's warning names it.
+    static func phoneLineFull(_ computer: String?, apps: [String]) -> String {
+        "Notifications from \(Self.computer(computer, apps: apps)) reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
     }
 
     /// A computer whose sleep alert can't reach some of the owner's phones, past the relay's line.

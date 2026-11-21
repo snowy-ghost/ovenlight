@@ -3339,9 +3339,14 @@ final class PilotLightActivationTests: XCTestCase {
     /// A computer whose apps' notifications went undelivered past the relay's line warns of it,
     /// unless its purchase was refused, which comes first.
     func testAFullPhoneLineWarns() throws {
+        let rest = " It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
         XCTAssertNil(try warning(#"{"active":true,"apps":[{"slug":"chores"}]}"#))
         XCTAssertEqual(try warning(#"{"active":true,"apps":[{"slug":"chores"},{"slug":"recipes","phoneLimit":2}]}"#, apps: ["Chores", "Recipes"]),
-                       "The computer with Chores and Recipes can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps.")
+                       "Notifications from the computer with Chores and Recipes reach up to 15 different phones in any 30 days." + rest)
+        XCTAssertEqual(try warning(#"{"active":true,"computer":"Riley’s Mac","apps":[{"slug":"chores","phoneLimit":1}]}"#),
+                       "Notifications from Riley’s Mac reach up to 15 different phones in any 30 days." + rest)
+        XCTAssertEqual(try warning(#"{"active":true,"apps":[{"slug":"chores","phoneLimit":1}]}"#, apps: []),
+                       "Notifications from your computer reach up to 15 different phones in any 30 days." + rest)
         XCTAssertEqual(try warning(#"{"active":false,"refused":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#, apps: []),
                        "One of your computers has a Pilot Light subscription that ended or couldn’t be confirmed.")
     }
@@ -3357,7 +3362,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[]}"#, apps: []),
                        "The sleep alert for your computer can’t reach 3 of your phones." + line)
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[{"slug":"chores","phoneLimit":1}]}"#),
-                       PilotLightCopy.phoneLineFull(apps: ["Chores"]))
+                       PilotLightCopy.phoneLineFull(nil, apps: ["Chores"]))
     }
 
     /// A mailbox the relay paused for its writes says until when, in the phone's time, ahead
