@@ -82,7 +82,7 @@ enum SetUpStatus: Equatable {
     case signIn(URL)
     case approve
     /// Off, starting, connecting, retrying or failed: the node's summary says which, with
-    /// Reconnect while nothing is bringing it up.
+    /// Reconnect where Settings offers it.
     case connecting
     /// Signed in, with no app of the owner's found yet.
     case waiting
@@ -176,6 +176,9 @@ struct SetUpComputerSheet: View {
     /// As Settings and the Connect card's way back offer it: only while no account is signed in.
     static func offersStop(_ node: NodeManager) -> Bool { node.ownerHasNoAccount }
 
+    /// Settings' Reconnect, by Settings' rule, here under the sheet's cover.
+    static func offersReconnect(_ node: NodeManager) -> Bool { node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) }
+
     private func arrival(_ status: SetUpStatus) -> WebApp? {
         if case .arrived(let app) = status { return app }
         return nil
@@ -216,8 +219,7 @@ struct SetUpComputerSheet: View {
             rowButton("Open Machines Page") { router.present(.approve) }
         case .connecting:
             Text(node.summary).foregroundStyle(Color.secondaryText)
-            // Off, or failed, nothing brings the node up: Settings' Reconnect, here under the sheet's cover.
-            if node.state.isOff { rowButton("Reconnect") { Task { await node.owner.restart() } } }
+            if Self.offersReconnect(node) { rowButton("Reconnect") { Task { await node.owner.restart() } } }
         case .waiting, .arrived:
             Text("Signed in").foregroundStyle(Color.secondaryText)
         }
