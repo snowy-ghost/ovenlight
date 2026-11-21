@@ -3340,6 +3340,25 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .pitch])
         XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
     }
+
+    /// A subscriber who bought on this iPhone sees no store: no Upgrade, no plans, no Restore,
+    /// just as one a computer covers. The store stays up through a purchase it began.
+    func testASubscriberWhoBoughtHereSeesNoStore() {
+        XCTAssertFalse(PilotLightView.showsStore(.own(anotherSubscription: false), purchasing: false))
+        XCTAssertFalse(PilotLightView.showsStore(.own(anotherSubscription: true), purchasing: false))
+        XCTAssertFalse(PilotLightView.showsStore(.status, purchasing: false))
+        XCTAssertTrue(PilotLightView.showsStore(.plans(looking: false), purchasing: false))
+        XCTAssertTrue(PilotLightView.showsStore(.plans(looking: true), purchasing: false))
+        XCTAssertTrue(PilotLightView.showsStore(.own(anotherSubscription: false), purchasing: true), "the purchase's completion still runs")
+    }
+
+    /// The plan line names the plan and its price as the store gives it, and nothing for a
+    /// product it doesn't know.
+    func testThePlanLineNamesThePlanAndItsPrice() {
+        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.productIDs[0], price: "$39.99"), "Yearly plan, $39.99 a year")
+        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.productIDs[1], price: "$4.99"), "Monthly plan, $4.99 a month")
+        XCTAssertNil(PilotLightCopy.plan("com.snowyghost.ovenlight.pilotlight.weekly", price: "$1.99"))
+    }
 }
 
 /// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
@@ -3775,6 +3794,9 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(store.ended, [])
         XCTAssertEqual(store.proof, store.transaction.map { "apple:" + $0 }, "the signed transaction, named by its store")
         XCTAssertTrue(store.willAutoRenew)
+        let plan = try XCTUnwrap(store.plan, "the plan line's plan")
+        XCTAssertEqual(plan.id, product)
+        XCTAssertEqual(PilotLightCopy.plan(plan.id, price: plan.displayPrice), "Monthly plan, $4.99 a month")
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
         XCTAssertEqual((pending?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) },
@@ -3797,6 +3819,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         try session.expireSubscription(productIdentifier: product)
         try await refresh { !store.isActive }
         XCTAssertFalse(store.isActive)
+        XCTAssertNil(store.plan, "no purchase, no plan line")
         XCTAssertEqual(store.ended, [], "expired, not refunded")
 
         try session.refundTransaction(identifier: UInt(transaction.id))

@@ -23,6 +23,9 @@ final class PilotLightStore: ObservableObject {
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
+    /// The plan this iPhone's purchase is on, as the store sells it: nil until the store says,
+    /// and with no purchase.
+    @Published private(set) var plan: Product?
     /// A renewal that failed and may still go through (billing grace or retry): the screen
     /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
     /// purchase in billing retry, so Settings doesn't say On.
@@ -379,6 +382,9 @@ final class PilotLightStore: ObservableObject {
         transaction = latest?.jws
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
+        // Asked of the store again only as the plan changes, or until it answers.
+        let planID = latest?.transaction.productID
+        if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
     }
@@ -916,7 +922,8 @@ struct SleepAlert: Equatable {
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
-/// what Pilot Light does.
+/// what Pilot Light does. Once Pilot Light is on, where it stands and what it does, with no
+/// store.
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var node: NodeManager
@@ -940,19 +947,15 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            if store.offer(purchasing: purchasing) == .status {
+            let offer = store.offer(purchasing: purchasing)
+            if Self.showsStore(offer, purchasing: purchasing) {
+                subscriptionStore
+            } else {
                 ScrollView {
                     VStack(spacing: 16) {
                         ForEach(Self.order(covered: true), id: \.self) { part in
                             switch part {
-                            case .status:
-                                VStack(spacing: 4) {
-                                    Text(PilotLightCopy.isOn).font(.headline)
-                                    Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
-                                }
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-                                notificationsOff
+                            case .status: statusLines(offer)
                             case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                             case .pitch: PilotLightPitch()
                             }
@@ -960,14 +963,16 @@ struct PilotLightView: View {
                         footnote
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
-                        Button { Task { restored = nil; restored = await store.restore() } } label: {
-                            HStack(spacing: 8) {
-                                if store.restoring { ProgressView() }
-                                Text(PilotLightCopy.restore)
+                        if offer == .status {
+                            Button { Task { restored = nil; restored = await store.restore() } } label: {
+                                HStack(spacing: 8) {
+                                    if store.restoring { ProgressView() }
+                                    Text(PilotLightCopy.restore)
+                                }
                             }
+                            .buttonStyle(.bordered)
+                            .disabled(store.restoring)
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(store.restoring)
                         if let restored {
                             Text(restored)
                                 .font(.subheadline)
@@ -978,8 +983,6 @@ struct PilotLightView: View {
                     }
                 }
                 .announcing(restored)
-            } else {
-                subscriptionStore
             }
         }
         .navigationTitle("Pilot Light")
@@ -993,6 +996,49 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
+    }
+
+    /// The store, with its plans and purchase controls, shows only while nothing covers the
+    /// owner, and through a purchase it began, so the purchase's completion still runs.
+    /// Covered, the screen scrolls: by this iPhone's purchase, or by a computer's.
+    static func showsStore(_ offer: PilotLightStore.Offer, purchasing: Bool) -> Bool {
+        if case .plans = offer { return true }
+        return purchasing
+    }
+
+    /// Where the purchase stands, at the top of the covered screen: Pilot Light on, with the
+    /// plan and Manage Subscription for this iPhone's own purchase, or who manages it.
+    @ViewBuilder
+    private func statusLines(_ offer: PilotLightStore.Offer) -> some View {
+        VStack(spacing: 4) {
+            // Not in billing retry, where the relay takes no purchase.
+            if store.coverage != .none {
+                Text(PilotLightCopy.isOn).font(.headline)
+            }
+            if offer == .status {
+                Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
+            } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
+                Text(line).font(.subheadline).foregroundStyle(Color.secondaryText)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        if case .own(anotherSubscription: true) = offer {
+            ProblemLabel(PilotLightCopy.anotherSubscription)
+                .font(.subheadline)
+                .padding(.horizontal, 24)
+        }
+        if case .own = offer {
+            // The store has no control of its own for changing or cancelling a subscription.
+            Button(PilotLightCopy.manage) { managing = true }
+                .buttonStyle(.bordered)
+            // Set not to renew: the one way to hear why, with no accounts.
+            if !store.willAutoRenew {
+                Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        notificationsOff
     }
 
     /// Pilot Light on with notifications turned off for Ovenlight in iOS Settings: every
@@ -1069,7 +1115,7 @@ struct PilotLightView: View {
         }
     }
 
-    /// Where the purchase stands, and what to do about it.
+    /// Where a purchase not yet made stands: waiting for approval, or the read under way.
     @ViewBuilder
     private var purchaseLines: some View {
         if store.purchaseAwaitingApproval, store.shownCoverage == .none {
@@ -1077,27 +1123,10 @@ struct PilotLightView: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.secondaryText)
         }
-        switch store.offer(purchasing: purchasing) {
-        case .own(anotherSubscription: true):
-            ProblemLabel(PilotLightCopy.anotherSubscription)
-                .font(.subheadline)
-        case .plans(looking: true):
+        if case .plans(looking: true) = store.offer(purchasing: purchasing) {
             Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
                 .font(.subheadline)
                 .foregroundStyle(Color.secondaryText)
-        default:
-            EmptyView()
-        }
-        // The store has no control of its own for changing or cancelling a subscription.
-        if store.shownCoverage == .own {
-            Button(PilotLightCopy.manage) { managing = true }
-                .buttonStyle(.bordered)
-            notificationsOff
-        }
-        // Set not to renew: the one way to hear why, with no accounts.
-        if !store.willAutoRenew {
-            Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
-                .buttonStyle(.bordered)
         }
     }
 }
@@ -1337,6 +1366,15 @@ enum PilotLightCopy {
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
+    /// This iPhone's plan and its price, in the store's own words for the price: nil for a
+    /// product that isn't one of the two.
+    static func plan(_ productID: String, price: String) -> String? {
+        switch productID {
+        case PilotLightStore.productIDs[0]: "Yearly plan, \(price) a year"
+        case PilotLightStore.productIDs[1]: "Monthly plan, \(price) a month"
+        default: nil
+        }
+    }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let openSettings = "Open Settings"
     static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
