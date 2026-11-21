@@ -133,6 +133,7 @@ private struct AppPage: View {
                     } else if !coordinator.pageShows && coordinator.loadError == nil {
                         if let failure = gateFailure {
                             LoadErrorView(title: failure.title, message: failure.message,
+                                          symbol: coordinator.gate == .offline ? LoadErrorView.offlineSymbol : LoadErrorView.cantReachSymbol,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
                                           close: onClose)
                                 .transition(.opacity)
@@ -528,7 +529,7 @@ struct NodeActionOverlay: View {
             case .ownerApproval:
                 OwnerApprovalPrompt(approve: connect)
             case .failed(let message):
-                symbol("wifi.exclamationmark")
+                symbol("exclamationmark.triangle")
                 Text(message)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
@@ -559,10 +560,15 @@ struct NodeActionOverlay: View {
 }
 
 /// Why an app couldn't open, in the join sheet's voice: a glyph, a display title, the detail,
-/// and Try Again when it can help.
+/// and Try Again when it can help. The glyph is Wi-Fi only when the phone is offline; anything
+/// else is the computer or its page, as the copy's label shows it.
 struct LoadErrorView: View {
+    static let cantReachSymbol = "desktopcomputer.trianglebadge.exclamationmark"
+    static let offlineSymbol = "wifi.exclamationmark"
+
     let title: String
     let message: String
+    var symbol = LoadErrorView.cantReachSymbol
     let retry: (() -> Void)?
     let close: () -> Void
 
@@ -578,7 +584,7 @@ struct LoadErrorView: View {
 
     private var content: some View {
         VStack(spacing: 10) {
-            Image(systemName: "wifi.exclamationmark")
+            Image(systemName: symbol)
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 12)
