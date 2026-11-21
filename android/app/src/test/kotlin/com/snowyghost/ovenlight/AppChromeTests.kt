@@ -219,6 +219,13 @@ class AppChromeTests {
         assertTrue("closed for good", tapped.getBoolean(ChromeController.TIP_CLOSED_KEY))
     }
 
+    @Test
+    fun testTheTipSaysWhatTheHandleDoes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Your apps are up here", context.getString(R.string.chrome_tip_title))
+        assertEquals("Tap here to switch apps or open this app’s menu.", context.getString(R.string.chrome_tip_body))
+    }
+
     /** The pill pulled back while the tip shows takes the tip away and leaves it due: tucked again, it's back. */
     @Test
     fun testAPullTakesTheTipAwayAndLeavesItDue() {
