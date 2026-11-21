@@ -96,9 +96,6 @@ data class PilotLightStatus(
         /** The mailbox skips the app: its copies pass 64 MiB or would fill the mailbox past its 155,000 files. */
         val tooLarge: Boolean = false,
     ) {
-        /** Anything this week's counts say the app missed. */
-        val missedAnything get() = refused > 0 || phoneLimit > 0 || waits.isNotEmpty() || missing > 0 || old > 0 || copiesOff > 0 || tooLarge
-
         @Serializable
         data class Wait(val name: String, val seconds: Int) {
             companion object {
@@ -1438,8 +1435,7 @@ object PilotLightCopy {
     const val SLEEP_ALERT = "Sleep alert"
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
-    /** Till the relay takes the computer's first check-in, which comes every 5 minutes (heartbeatEvery, connector/pilot.go). */
-    const val ALERT_NOT_WATCHED = "On, starts within a few minutes"
+    const val ALERT_NOT_WATCHED = "On, not watching yet"
     const val ALERT_BLOCKED = "Off in Android’s settings"
     const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"

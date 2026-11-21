@@ -219,9 +219,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                     )
                 }
             }
-            // What the computers missed this week comes before the plans that would have caught it.
-            val missed = state.computers.values.any { computer -> (computer as? PilotLightComputer.Status)?.status?.apps?.any { it.missedAnything } == true }
-            if (missed) Computers(state, alertHost)
+            // The computers and what they missed this week come before the plans that would have caught it.
+            Computers(state, alertHost)
             if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
@@ -264,7 +263,6 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
-            if (!missed) Computers(state, alertHost)
         }
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }

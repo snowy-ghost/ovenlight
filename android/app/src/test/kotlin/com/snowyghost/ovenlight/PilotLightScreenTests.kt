@@ -96,8 +96,8 @@ class PilotLightScreenTests {
     }
 
     /**
-     * The offer lists what Pilot Light does, then the plans with the footnote under them. What
-     * the computers missed this week comes before the plans, and after them when nothing was missed.
+     * The offer lists what Pilot Light does, then the computers and what they missed this week,
+     * then the plans with the footnote under them.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
@@ -114,7 +114,7 @@ class PilotLightScreenTests {
         assertTrue(top(PilotLightCopy.TRY_FREE) < top(PilotLightCopy.FOOTNOTE))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
-        assertTrue("nothing missed goes after them", top("recipes") > top(PilotLightCopy.FOOTNOTE))
+        assertTrue("nothing missed stays above them", top("recipes") < top(PilotLightCopy.TRY_FREE))
     }
 
     /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
