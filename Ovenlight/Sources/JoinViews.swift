@@ -361,8 +361,9 @@ private struct JoinInviteView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.groupedRow, in: Capsule())
-            // Why Join waits.
-            NameProblemLabel(name: name).font(.footnote)
+            // Why Join waits: the name taken, while the field still holds it, which the detail
+            // above has said.
+            NameProblemLabel(name: name, error: takenName.map(ConnectionCopy.nameTakenField)).font(.footnote)
         }
         .padding(.top, 10)
     }
@@ -405,7 +406,7 @@ private struct JoinInviteView: View {
                 }
             case (.nameTaken, _):
                 primary("Join", action: join)
-                    .disabled(InviteLink.guestName(name) == nil)
+                    .disabled(InviteLink.guestName(name) == nil || takenName != nil)
                 Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
@@ -424,9 +425,12 @@ private struct JoinInviteView: View {
         .controlSize(.large)
     }
 
+    /// The taken name, while the field still holds it.
+    private var takenName: String? { guests.phase(for: invite)?.taken(by: InviteLink.guestName(name)) }
+
     private func join() {
         let typed = InviteLink.guestName(name)
-        guard !invite.isGroup || typed != nil else { return }
+        guard !invite.isGroup || (typed != nil && takenName == nil) else { return }
         if case .nameTaken = guests.phase(for: invite), let typed {
             Task { await guests.rename(invite, to: typed) }
         } else {

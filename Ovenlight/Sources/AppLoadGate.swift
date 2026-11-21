@@ -277,6 +277,8 @@ enum ConnectionCopy {
     static func nameTaken(_ name: String) -> String {
         "Someone already joined as \(name). Try another name, like adding a last initial."
     }
+    /// Under the name field while it still holds the taken name.
+    static func nameTakenField(_ name: String) -> String { "Someone already joined as \(name)" }
     static let chooseName = "Choose a Name"
     static func appAddress(_ host: String) -> String { "Address: \(host)" }
     /// On the join sheet, when the invite's owner has the name of one whose apps this phone has

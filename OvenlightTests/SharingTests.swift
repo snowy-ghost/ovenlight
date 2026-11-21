@@ -1351,6 +1351,18 @@ final class GuestCleanupTests: XCTestCase {
         }
     }
 
+    /// While the name field still holds a taken name, in any case, it says so under the field
+    /// and Join waits; another name clears it.
+    func testATakenNameMarksTheFieldUntilItChanges() {
+        let phase = JoinPhase.nameTaken("Annie")
+        XCTAssertEqual(phase.taken(by: InviteLink.guestName("  Annie ")), "Annie")
+        XCTAssertEqual(phase.taken(by: "annie"), "Annie", "the connector matches names regardless of case")
+        XCTAssertNil(phase.taken(by: "Annie B"))
+        XCTAssertNil(phase.taken(by: nil))
+        XCTAssertNil(JoinPhase.joining.taken(by: "Annie"))
+        XCTAssertEqual(ConnectionCopy.nameTakenField("Annie"), "Someone already joined as Annie")
+    }
+
     /// A group claim behind one whose name was taken waits for that one's rename, which carries
     /// it on, rather than failing as if the network were down.
     @MainActor
