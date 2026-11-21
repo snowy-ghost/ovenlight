@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.UiModeManager
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -43,7 +43,6 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -145,7 +144,9 @@ class LauncherViewTests {
         val join = composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).getUnclippedBoundsInRoot()
         val ownApps = composeRule.onNodeWithText("Made your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
         val own = composeRule.onNodeWithText("Use my own computers").getUnclippedBoundsInRoot()
-        assertTrue(invite.bottom <= join.top && join.bottom <= ownApps.top && ownApps.bottom <= own.top)
+        val maker = composeRule.onNodeWithText("Want to make your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val setUp = composeRule.onNodeWithText("Set up my computer").getUnclippedBoundsInRoot()
+        assertTrue(invite.bottom <= join.top && join.bottom <= ownApps.top && ownApps.bottom <= own.top && own.bottom <= maker.top && maker.bottom <= setUp.top)
         composeRule.onNodeWithContentDescription("Lock Ovenlight").assertDoesNotExist()
         composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).performClick()
         assertTrue(presented.single() is RootSheet.Join)
@@ -155,18 +156,16 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Add app").assertDoesNotExist()
     }
 
-    /** Someone with no invite learns where apps come from, and can send the setup page to that computer. */
+    /** Someone with no invite has a third line over its own button, which opens Set up my computer and turns nothing on. */
     @Test
     fun testTheWelcomeScreenPointsToTheSetup() {
-        show(LauncherState())
-        composeRule.onNodeWithText("Want to make your own apps? Set up your computer at ovenlight.app").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Share ovenlight.app").performClick()
-        val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
-        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
-        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
-        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
-        assertEquals(Intent.ACTION_SEND, send.action)
-        assertEquals("https://ovenlight.app", send.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals("Want to make your own apps?", LauncherWelcome.makerLeadIn)
+        val presented = mutableListOf<RootSheet>()
+        var enabled = false
+        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
+        assertFalse(enabled)
     }
 
     @Test
@@ -220,13 +219,12 @@ class LauncherViewTests {
     @Test
     fun testOwnersEmptyGrid() {
         val presented = mutableListOf<RootSheet>()
-        val links = mutableListOf<String>()
-        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }, openLink = { links += it }))
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
         composeRule.onNodeWithText("Add app").performClick()
-        assertEquals(listOf<RootSheet>(RootSheet.AddApp), presented)
-        composeRule.onNodeWithText("Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.").assertIsDisplayed().performFirstLinkClick()
-        assertEquals(listOf(AppLinks.ownComputersHelp), links)
+        composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
     }
 
     /**
@@ -241,15 +239,17 @@ class LauncherViewTests {
         var status by mutableStateOf(lockedOut)
         composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status)) } }
         composeRule.checkAccessibility()
-        val doctor = "Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer."
+        val doctor = "Your apps show up here once your computer is set up."
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
         composeRule.onNodeWithText(
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
         ).assertIsDisplayed()
         composeRule.onNodeWithText(doctor).assertDoesNotExist()
+        composeRule.onNodeWithText("Set up my computer").assertDoesNotExist()
         status = TailnetStatus.decode("""{"BackendState":"Running"}""")
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
         composeRule.onNodeWithText(doctor).assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").assertIsDisplayed()
     }
 
     @Test
@@ -688,15 +688,18 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Share").assertDoesNotExist()
     }
 
+    /** Share stays, enabled, and opens the command that starts sharing on the app's computer. */
     @Test
     fun testMenuSaysHowToMakeAnAppShareable() {
+        val presented = mutableListOf<RootSheet>()
         val unshared = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = false)
         val machine = OwnerSharing.Machine(recipes.host, listOf(unshared))
-        show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to unshared else null }))
+        show(LauncherState(apps = apps, present = { presented += it }, sharing = { if (it.id == recipes.id) machine to unshared else null }))
         tile("Recipe Box").performTouchInput { longClick() }
-        composeRule.onNodeWithText("Make it shareable first: on your computer, run ovenlight publish --slug recipe-box --shareable", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNode(hasText("Share") and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNodeWithText("Not shared yet. Set it up on your computer.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("People", substring = true).assertDoesNotExist()
+        composeRule.onNode(hasText("Share") and hasClickAction()).assertIsEnabled().performClick()
+        assertEquals(listOf<RootSheet>(RootSheet.ShareSetUp("Recipe Box", "recipe-box")), presented)
     }
 
     @Test

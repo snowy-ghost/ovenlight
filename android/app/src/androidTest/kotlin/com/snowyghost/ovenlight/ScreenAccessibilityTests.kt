@@ -90,6 +90,14 @@ class ScreenAccessibilityTests {
     fun testTheLauncherWelcome() = check { LauncherView(LauncherState()) }
 
     @Test
+    fun testSetUpMyComputerWithAnAppArrived() = check {
+        SetUpComputerScreen(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Ready), onClose = {})
+    }
+
+    @Test
+    fun testShareForAnAppThatIsntShareable() = check { ShareSetUpScreen("Recipe Box", "recipe-box", onClose = {}) }
+
+    @Test
     fun testTheLauncherGrid() = check {
         LauncherView(
             LauncherState(

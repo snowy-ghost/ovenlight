@@ -1,0 +1,256 @@
+package com.snowyghost.ovenlight
+
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Parcel
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.net.URI
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Set up my computer, from the welcome screen and the owner's empty launcher, and Share's screen for an app that isn't shareable. */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w412dp-h915dp")
+// Native graphics, which vector icons and text measurement need.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SetUpComputerTests {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val look = mutableStateOf(Look.Light)
+    private val found = WebApp(name = "Chores", startURL = URI("https://chores.tail0000.ts.net/"), discovered = true)
+    private val shared = WebApp(name = "Echo", startURL = URI("https://echo.taildef456.ts.net/"), discovered = true, membershipID = "m1", sharedBy = "Riley")
+
+    @Test
+    fun testSetUpStatusFollowsTheOwnerNodeAndItsApps() {
+        val login = URI("https://login.tailscale.com/a/abc123")
+        assertEquals(SetUpStatus.UseOwnComputers, SetUpStatus.of(ownerEnabled = false, NodeState.Idle, emptyList()))
+        assertEquals(SetUpStatus.SignIn(login), SetUpStatus.of(ownerEnabled = true, NodeState.NeedsLogin(login), emptyList()))
+        assertEquals(SetUpStatus.Approve, SetUpStatus.of(ownerEnabled = true, NodeState.AwaitingApproval, emptyList()))
+        for (state in listOf(NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(2), NodeState.Failed("Can’t connect."))) {
+            assertEquals("$state", SetUpStatus.Connecting, SetUpStatus.of(ownerEnabled = true, state, emptyList()))
+        }
+        assertEquals(SetUpStatus.Waiting, SetUpStatus.of(ownerEnabled = true, NodeState.Ready, emptyList()))
+        assertEquals(SetUpStatus.Arrived(found), SetUpStatus.of(ownerEnabled = true, NodeState.Ready, listOf(found)))
+        assertEquals(
+            "a computer that stops answering doesn't take the arrival back",
+            SetUpStatus.Arrived(found), SetUpStatus.of(ownerEnabled = true, NodeState.Retrying(1), listOf(found)),
+        )
+        assertEquals("a sign-in asked for again is the step to take", SetUpStatus.SignIn(login), SetUpStatus.of(ownerEnabled = true, NodeState.NeedsLogin(login), listOf(found)))
+        val byHand = WebApp(name = "Notes", startURL = URI("https://notes.tail0000.ts.net/"))
+        assertEquals("only an app found on the computer arrives", SetUpStatus.Waiting, SetUpStatus.of(ownerEnabled = true, NodeState.Ready, listOf(byHand)))
+        assertEquals("Chores is on your phone", SetUpComputer.arrived("Chores"))
+    }
+
+    @Test
+    fun testSharedAppsAloneKeepSetUpWaiting() {
+        assertEquals(SetUpStatus.Waiting, SetUpStatus.of(ownerEnabled = true, NodeState.Ready, listOf(shared)))
+        assertEquals(SetUpStatus.Arrived(found), SetUpStatus.of(ownerEnabled = true, NodeState.Ready, listOf(shared, found)))
+    }
+
+    /** The footer shows until the owner has an app of their own, beside apps someone shared. */
+    @Test
+    fun testTheEmptyOwnerLauncherOffersSetUp() {
+        assertTrue(HomeGridFooter.offersSetUp(ownerEnabled = true, emptyList()))
+        assertTrue("a guest who turns owner sees it", HomeGridFooter.offersSetUp(ownerEnabled = true, listOf(shared)))
+        assertFalse(HomeGridFooter.offersSetUp(ownerEnabled = true, listOf(shared, found)))
+        assertFalse("a guest's launcher", HomeGridFooter.offersSetUp(ownerEnabled = false, listOf(shared)))
+        assertEquals("Your apps show up here once your computer is set up.", HomeGridFooter.text(lockedOut = false))
+        assertEquals(ConnectionCopy.lockedOutDetail, HomeGridFooter.text(lockedOut = true))
+    }
+
+    @Test
+    fun testTheSetUpAddressIsTheStartPage() {
+        assertEquals("https://ovenlight.app/start", AppLinks.setUp)
+    }
+
+    private fun node(text: String) = composeRule.onNodeWithText(text).performScrollTo()
+
+    /** A step's row as TalkBack reads it: one element, found by its words. */
+    private fun row(words: String) = composeRule.onNode(hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+
+    private fun stateOf(words: String) = row(words).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+
+    private fun clip(): String? = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        .primaryClip?.getItemAt(0)?.text?.toString()
+
+    private fun layoutOf(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    /** Android: what each row shows and does as the owner's node goes from off to an app arriving, and the way back. */
+    @Test
+    fun testTheSetUpStepsFollowTheNode() {
+        val presented = mutableListOf<RootSheet>()
+        val opened = mutableListOf<WebApp>()
+        var enabled = 0
+        var stopped = 0
+        var state by mutableStateOf(LauncherState())
+        composeRule.setContent {
+            Looked(look.value) {
+                SetUpComputerScreen(
+                    state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }, stopOwner = { stopped += 1 }),
+                    onClose = {},
+                )
+            }
+        }
+        composeRule.inEveryLook(look) {
+            node(SetUpComputer.title).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            node(SetUpComputer.intro).assertIsDisplayed()
+            node("ovenlight.app/start").assertIsDisplayed()
+            node(SetUpComputer.publishWait).assertIsDisplayed()
+            composeRule.checkAccessibility()
+        }
+        // Each step reads as one element: its number, its words and its state.
+        assertEquals(listOf("Step 1", SetUpComputer.openStep), row(SetUpComputer.openStep).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
+        assertNull(stateOf(SetUpComputer.openStep))
+
+        // Owner mode off: the welcome's own action, and no way back to take.
+        node("Use my own computers").performClick()
+        assertEquals(1, enabled)
+        composeRule.onNodeWithText("Stop using my own computers").assertDoesNotExist()
+
+        val login = URI("https://login.tailscale.com/a/abc")
+        state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(login))
+        node("Sign in").performClick()
+        assertEquals(RootSheet.Login(login), presented.last())
+
+        state = state.copy(ownerState = NodeState.AwaitingApproval)
+        node(SetUpComputer.approve).assertIsDisplayed()
+        node("Open Machines page").performClick()
+        assertEquals(RootSheet.Approve, presented.last())
+
+        state = state.copy(ownerState = NodeState.Connecting)
+        node(NodeState.Connecting.summary(lockedOut = false)).assertIsDisplayed()
+        assertNull(stateOf(SetUpComputer.signInStep))
+
+        state = state.copy(ownerState = NodeState.Ready)
+        node(SetUpComputer.signedIn).assertIsDisplayed()
+        assertEquals(SetUpComputer.done, stateOf(SetUpComputer.signInStep))
+        assertNull(stateOf(SetUpComputer.publishStep))
+
+        // The arrival line changes in place, a polite live region, so TalkBack says it.
+        state = state.copy(apps = listOf(shared, found))
+        composeRule.onNodeWithText("Chores is on your phone", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertEquals(SetUpComputer.done, stateOf("Chores is on your phone"))
+        node("Open Chores").performClick()
+        assertEquals(listOf(found), opened)
+
+        // Found apps would go, so it asks first, in Settings' words; with none, it stops at once.
+        node("Stop using my own computers").performClick()
+        composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
+        composeRule.onNode(hasText("Stop using my own computers") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(1, stopped)
+        state = state.copy(apps = listOf(shared))
+        node("Stop using my own computers").performClick()
+        assertEquals(2, stopped)
+        composeRule.onNodeWithText("Stop using your own computers?").assertDoesNotExist()
+    }
+
+    /** At twice the text size the address shrinks to fit its line rather than breaking or running off. */
+    @Test
+    fun testTheAddressFitsAtTheLargestFont() {
+        composeRule.setContent { Looked(Look.LargeText) { SetUpComputerScreen(LauncherState(), onClose = {}) } }
+        val layout = layoutOf("ovenlight.app/start")
+        assertFalse("clipped", layout.hasVisualOverflow)
+        assertEquals(1, layout.lineCount)
+        node(SetUpComputer.publishWait).assertIsDisplayed()
+    }
+
+    @Test
+    fun testCopyAndSendHandTheAddressAcross() {
+        var closed = 0
+        composeRule.setContent { Looked(Look.Light) { SetUpComputerScreen(LauncherState(), onClose = { closed += 1 }) } }
+        node("Copy address").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppLinks.setUp, clip())
+        node("Send to my computer").performClick()
+        val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(AppLinks.setUp, send.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals("Set up Ovenlight", send.getStringExtra(Intent.EXTRA_SUBJECT))
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        assertEquals(1, closed)
+    }
+
+    /** Share for an app that isn't shareable: the one command, sent or copied exactly. */
+    @Test
+    fun testShareOpensTheCommandThatStartsSharing() {
+        composeRule.setContent { Looked(look.value) { ShareSetUpScreen("Budget", "budget", onClose = {}) } }
+        composeRule.inEveryLook(look) {
+            // The title is in the top bar, above the scroll.
+            composeRule.onNodeWithText("Share Budget").assertIsDisplayed()
+            node(SetUpComputer.shareBody("Budget")).assertIsDisplayed()
+            node("ovenlight share budget").assertIsDisplayed()
+            node(SetUpComputer.shareFoot).assertIsDisplayed()
+            composeRule.checkAccessibility()
+        }
+        node("Copy command").performClick()
+        composeRule.waitForIdle()
+        assertEquals("ovenlight share budget", clip())
+        node("Send to my computer").performClick()
+        val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("ovenlight share budget", send.getStringExtra(Intent.EXTRA_TEXT))
+        assertNull("a command has no subject", send.getStringExtra(Intent.EXTRA_SUBJECT))
+    }
+
+    /** Both screens come back after process death, through the parcel the system keeps; no other screen does. */
+    @Test
+    fun testTheScreensComeBackAfterProcessDeath() {
+        fun throughProcessDeath(sheet: RootSheet?): RootSheet? {
+            val state = Bundle().also { RootSheet.save(sheet, it) }
+            val parcel = Parcel.obtain()
+            try {
+                state.writeToParcel(parcel, 0)
+                parcel.setDataPosition(0)
+                return RootSheet.restored(Bundle.CREATOR.createFromParcel(parcel))
+            } finally {
+                parcel.recycle()
+            }
+        }
+        assertEquals(RootSheet.SetUpComputer, throughProcessDeath(RootSheet.SetUpComputer))
+        assertEquals(RootSheet.ShareSetUp("Budget", "budget"), throughProcessDeath(RootSheet.ShareSetUp("Budget", "budget")))
+        assertNull(throughProcessDeath(RootSheet.Join(JoinRequest())))
+        assertNull(throughProcessDeath(null))
+        assertNull(RootSheet.restored(null))
+    }
+}
