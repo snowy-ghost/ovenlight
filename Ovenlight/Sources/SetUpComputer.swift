@@ -8,7 +8,10 @@ struct ComputerHandoff: View {
     let text: String
     @State private var copied = false
 
-    private var address: URL? { text.hasPrefix("https://") ? URL(string: text) : nil }
+    private var address: URL? { Self.address(text) }
+
+    /// The text as a link when it is an https address, else nil: a command.
+    static func address(_ text: String) -> URL? { text.hasPrefix("https://") ? URL(string: text) : nil }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -70,7 +73,7 @@ struct ComputerHandoff: View {
 
     /// An address goes as a link, which pastes as text too. Anything else goes as text.
     static func copy(_ text: String, to pasteboard: UIPasteboard = .general) {
-        if text.hasPrefix("https://"), let url = URL(string: text) { pasteboard.url = url } else { pasteboard.string = text }
+        if let url = address(text) { pasteboard.url = url } else { pasteboard.string = text }
     }
 }
 
