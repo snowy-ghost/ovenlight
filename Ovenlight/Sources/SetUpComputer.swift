@@ -76,7 +76,8 @@ enum SetUpStatus: Equatable {
     case useOwnComputers
     case signIn(URL)
     case approve
-    /// Starting, connecting, retrying or failed: the node's summary says which.
+    /// Off, starting, connecting, retrying or failed: the node's summary says which, with
+    /// Reconnect while nothing is bringing it up.
     case connecting
     /// Signed in, with no app of the owner's found yet.
     case waiting
@@ -210,6 +211,8 @@ struct SetUpComputerSheet: View {
             rowButton("Open Machines Page") { router.present(.approve) }
         case .connecting:
             Text(node.summary).foregroundStyle(Color.secondaryText)
+            // Off, or failed, nothing brings the node up: Settings' Reconnect, here under the sheet's cover.
+            if node.state.isOff { rowButton("Reconnect") { Task { await node.owner.restart() } } }
         case .waiting, .arrived:
             Text("Signed in").foregroundStyle(Color.secondaryText)
         }
