@@ -403,20 +403,28 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.Approve), presented)
     }
 
-    /** Waiting for approval under the wrong account, the card signs out back to the Connect card, confirming first when found apps would go. */
+    /**
+     * Waiting for approval under the wrong account, the card signs out back to the Connect card,
+     * asking first when it would take the apps found on the owner's computers, as Sign out does.
+     * Apps added by hand and shared apps stay.
+     */
     @Test
-    fun testTheApprovalCardOffersADifferentAccount() {
+    fun testADifferentAccountAsksFirstWhenFoundAppsWouldGo() {
         var switched = 0
+        val byHand = WebApp(name = "Notes", startURL = URI("https://notes.tail1.ts.net/"))
         var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.AwaitingApproval, deviceName = "ovenlight-k2x9", useDifferentAccount = { switched++ }))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
         composeRule.onNodeWithText("Use a different account").performClick()
         assertEquals(1, switched)
-        state = state.copy(apps = listOf(recipes))
+        state = state.copy(apps = listOf(guide, byHand), memberships = listOf(membership()))
         composeRule.onNodeWithText("Use a different account").performClick()
-        assertEquals("only after the confirmation", 1, switched)
+        assertEquals(2, switched)
+        state = state.copy(apps = listOf(guide, byHand, recipes))
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals("only after the confirmation", 2, switched)
         composeRule.onNodeWithText("Sign out of your computers?").assertIsDisplayed()
         composeRule.onNode(hasText("Use a different account") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals(2, switched)
+        assertEquals(3, switched)
     }
 
     @Test
