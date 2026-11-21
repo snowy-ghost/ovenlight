@@ -1400,7 +1400,7 @@ enum PilotLightCopy {
     /// A computer whose mailbox the relay paused until `until`, for its writes: the relay asked
     /// for a pause, or the day's room for copies is spent (`rate_limited` either way).
     static func mailboxPaused(apps: [String], until: String) -> String {
-        "\(which(apps)) won’t send new copies until \(until), since it reached Pilot Light’s limit for copies."
+        "\(which(apps)) won’t send new copies until \(until). It has sent as many as Pilot Light takes for now."
     }
 
     static func cardWaited(guest: String, app: String) -> String {
