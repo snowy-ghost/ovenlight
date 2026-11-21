@@ -150,6 +150,9 @@ sealed class JoinPhase {
         is NameTaken -> ConnectionCopy.nameTakenTitle
         Joining, Claiming, is Joined -> null
     }
+
+    /** The taken name, while [typed] (a [InviteLink.guestName]) is still it by the connector's rule ([GuestPerson.sameName]). */
+    fun taken(typed: String?): String? = (this as? NameTaken)?.name?.takeIf { typed != null && GuestPerson.sameName(typed, it) }
 }
 
 /** The connector's names for an app: its answer to `POST /__ovenlight/claim`, and to `GET /__ovenlight/whoami` too. */

@@ -49,6 +49,20 @@ class GuestCleanupTests {
         }
     }
 
+    /** While the name field still holds a taken name, in any case, it says so under the field and Join waits; another name clears it. */
+    @Test
+    fun testATakenNameMarksTheFieldUntilItChanges() {
+        val phase = JoinPhase.NameTaken("Annie")
+        assertEquals("Annie", phase.taken(InviteLink.guestName("  Annie ")))
+        assertEquals("the connector matches names regardless of case", "Annie", phase.taken("annie"))
+        assertEquals("and by its own rule, as the connector will refuse it", "Straße", JoinPhase.NameTaken("Straße").taken("STRAẞE"))
+        assertNull("ı is no i to the connector", JoinPhase.NameTaken("Annie").taken("Annıe"))
+        assertNull(phase.taken("Annie B"))
+        assertNull(phase.taken(null))
+        assertNull(JoinPhase.Joining.taken("Annie"))
+        assertEquals("Someone already joined as Annie", ConnectionCopy.nameTakenField("Annie"))
+    }
+
     /**
      * An invite borrows a name when its owner has the name of someone whose apps the phone has,
      * compared without case, while those apps come from another network.

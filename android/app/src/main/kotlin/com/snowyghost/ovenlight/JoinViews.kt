@@ -402,8 +402,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
         TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
     }
     val typed = InviteLink.guestName(name.text.toString())
-    // The taken name, while the field still holds it: the connector matches names regardless of case.
-    val taken = (phase as? JoinPhase.NameTaken)?.name?.takeIf { typed.equals(it, ignoreCase = true) }
+    // The taken name, while the field still holds it, as the connector compares names.
+    val taken = phase?.taken(typed)
     val join = {
         when {
             invite.isGroup && (typed == null || taken != null) -> Unit
