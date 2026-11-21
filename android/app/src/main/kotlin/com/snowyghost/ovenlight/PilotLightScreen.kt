@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -206,8 +207,21 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
+                Text(PilotLightCopy.SUBHEAD, style = MaterialTheme.typography.bodyLarge)
             }
+            Column {
+                PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
+                    ListItem(
+                        headlineContent = { Text(title) },
+                        supportingContent = { Text(detail) },
+                        leadingContent = { Icon(painterResource(icon), contentDescription = null, tint = primary) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+            }
+            // What the computers missed this week comes before the plans that would have caught it.
+            val missed = state.computers.values.any { computer -> (computer as? PilotLightComputer.Status)?.status?.apps?.any { it.missedAnything } == true }
+            if (missed) Computers(state, alertHost)
             if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
@@ -233,6 +247,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
+            Footer(PilotLightCopy.FOOTNOTE)
             Column(Modifier.padding(horizontal = 4.dp)) {
                 if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.
@@ -249,7 +264,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
-            Computers(state, alertHost)
+            if (!missed) Computers(state, alertHost)
         }
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
@@ -262,6 +277,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
         )
     }
 }
+
+/** Beside [PilotLightCopy.pitch]'s rows, in order. */
+private val pitchIcons = listOf(R.drawable.ic_history, R.drawable.ic_person_add, R.drawable.ic_notifications, R.drawable.ic_computer)
 
 /** Play's plans, the first chosen, with what each costs and Subscribe. */
 @Composable

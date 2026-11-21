@@ -1898,7 +1898,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }

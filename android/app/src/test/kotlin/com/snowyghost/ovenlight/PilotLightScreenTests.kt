@@ -95,6 +95,28 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.COPY_LINE)
     }
 
+    /**
+     * The offer lists what Pilot Light does, then the plans with the footnote under them. What
+     * the computers missed this week comes before the plans, and after them when nothing was missed.
+     */
+    @Test
+    fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
+        val counts = mutableStateOf(PilotLightStatus.AppCounts("recipes", missing = 2))
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(counts.value))))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE) }
+        fun top(text: String) = composeRule.onNodeWithText(text).getBoundsInRoot().top
+        assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
+        assertTrue(top(PilotLightCopy.TRY_FREE) < top(PilotLightCopy.FOOTNOTE))
+        counts.value = PilotLightStatus.AppCounts("recipes")
+        composeRule.waitForIdle()
+        assertTrue("nothing missed goes after them", top("recipes") > top(PilotLightCopy.FOOTNOTE))
+    }
+
     /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
     @Test
     fun testComingBackToTheScreenAsksPlayAgain() {

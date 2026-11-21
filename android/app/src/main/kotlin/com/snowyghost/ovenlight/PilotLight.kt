@@ -96,6 +96,9 @@ data class PilotLightStatus(
         /** The mailbox skips the app: its copies pass 64 MiB or would fill the mailbox past its 155,000 files. */
         val tooLarge: Boolean = false,
     ) {
+        /** Anything this week's counts say the app missed. */
+        val missedAnything get() = refused > 0 || phoneLimit > 0 || waits.isNotEmpty() || missing > 0 || old > 0 || copiesOff > 0 || tooLarge
+
         @Serializable
         data class Wait(val name: String, val seconds: Int) {
             companion object {
@@ -1285,13 +1288,15 @@ object PilotLightCopy {
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
+    const val SUBHEAD = "Our servers deliver for your computer, even while it sleeps."
+    /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
-        "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
-        "Hear when your computer can’t be reached.",
-        "Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.",
-        "Sealed on your computer, so nobody in between can read them.",
-        "Keeps Ovenlight open source.",
+        "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
+        "Invites open right away" to "Someone you invite by name sees a copy of the app while your computer sleeps, until it wakes and they can join.",
+        "Notifications from your apps" to "Your apps can notify you and the people you share them with, up to 15 phones for each computer.",
+        "Know when your computer can’t be reached" to "Set quiet hours for the alert. On a laptop that sleeps when closed, it starts off.",
     )
+    const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
