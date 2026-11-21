@@ -1554,16 +1554,16 @@ struct PilotLightPitch: View {
     }
 
     static let headline = "When your computer sleeps, Pilot Light stays lit."
-    static let subhead = "Our servers deliver for your computer, even while it sleeps."
+    static let subhead = "Our servers send your apps’ notifications and keep copies for when it sleeps."
     static let rows = [
         Row(symbol: "moon.zzz", title: "Your apps open with the latest",
             detail: "While your computer sleeps, your phone still shows what changed before it fell asleep."),
         Row(symbol: "envelope.open", title: "Invites open right away",
-            detail: "Someone you invite by name sees a copy of the app while your computer sleeps, until it wakes and they can join."),
+            detail: "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes."),
         Row(symbol: "app.badge", title: "Notifications from your apps",
             detail: "Your apps can notify you and the people you share them with, up to 15 phones for each computer."),
         Row(symbol: "bell.badge", title: "Know when your computer can’t be reached",
-            detail: "Set quiet hours for the alert. On a laptop that sleeps when closed, it starts off."),
+            detail: "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed."),
     ]
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
 
