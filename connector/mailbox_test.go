@@ -17906,29 +17906,27 @@ func TestMailboxARemovalAtAnUnsavedOffsSeqGoesPastIt(t *testing.T) {
 				}
 				return nil
 			})
-			once := false
+			var once atomic.Bool
 			if first == "busy" {
 				s.relay.mu.Lock()
 				s.relay.refuseAdmitted = func(name string) *push.Error {
-					if name != u.slot || once {
+					if name != u.slot || !once.CompareAndSwap(false, true) {
 						return nil
 					}
-					once = true
 					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 				}
 				s.relay.mu.Unlock()
 			} else {
 				s.refusePut(func(name string, _ []byte) *push.Error {
-					if name != u.slot || once {
+					if name != u.slot || !once.CompareAndSwap(false, true) {
 						return nil
 					}
-					once = true
 					return errCut
 				})
 			}
 			s.round(time.Minute)
-			if got := u.mem(u.slot); !once || got.RevSeq != off || u.kind(u.slot) != mailbox.KindOff {
-				t.Fatalf("setup: the removal's first try (refused %v) under seq %d, the off's %d, the relay holding %s", once, got.RevSeq, off, u.kind(u.slot))
+			if got := u.mem(u.slot); !once.Load() || got.RevSeq != off || u.kind(u.slot) != mailbox.KindOff {
+				t.Fatalf("setup: the removal's first try (refused %v) under seq %d, the off's %d, the relay holding %s", once.Load(), got.RevSeq, off, u.kind(u.slot))
 			}
 			s.refuseFor(nil)
 			s.refusePut(nil)
@@ -17983,18 +17981,17 @@ func TestMailboxAnOffAfterARestoredLedgerGoesPastTheCopysSeq(t *testing.T) {
 		}
 		return nil
 	})
-	cut := false
+	var cut atomic.Bool
 	s.refusePut(func(name string, _ []byte) *push.Error {
-		if name == u.slot && !cut {
-			cut = true
+		if name == u.slot && cut.CompareAndSwap(false, true) {
 			return errCut
 		}
 		return nil
 	})
 	s.keepWarm("coach", keepWarmOwner)
 	s.round(time.Minute)
-	if got := u.mem(u.slot); !cut || got.RevSeq != copied {
-		t.Fatalf("setup: the off's first try (cut %v) under seq %d, the copy's %d", cut, got.RevSeq, copied)
+	if got := u.mem(u.slot); !cut.Load() || got.RevSeq != copied {
+		t.Fatalf("setup: the off's first try (cut %v) under seq %d, the copy's %d", cut.Load(), got.RevSeq, copied)
 	}
 	s.refuseFor(nil)
 	s.refusePut(nil)
