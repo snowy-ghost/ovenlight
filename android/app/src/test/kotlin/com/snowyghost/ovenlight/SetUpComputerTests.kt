@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -121,15 +122,10 @@ class SetUpComputerTests {
         val presented = mutableListOf<RootSheet>()
         val opened = mutableListOf<WebApp>()
         var enabled = 0
-        var retried = 0
-        var noAccount by mutableStateOf(false)
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(
-                    state.copy(present = { presented += it }, open = { opened += it }, retry = { retried += 1 }, enableOwner = { enabled += 1 }),
-                    hasNoAccount = noAccount, onClose = {},
-                )
+                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }), onClose = {})
             }
         }
         composeRule.inEveryLook(look) {
@@ -139,18 +135,11 @@ class SetUpComputerTests {
             node(SetUpComputer.publishWait).assertIsDisplayed()
             composeRule.checkAccessibility()
         }
-        // Each step reads as one element: its number, its words and its state.
-        assertEquals(listOf("Step 1", SetUpComputer.openStep), row(SetUpComputer.openStep).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
-        assertNull(stateOf(SetUpComputer.openStep))
-
-        // Owner mode off: the welcome's own action, and nothing to reconnect.
         node("Use my own computers").performClick()
         assertEquals(1, enabled)
-        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
 
         val login = URI("https://login.tailscale.com/a/abc")
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(login))
-        noAccount = true
         node("Sign in").performClick()
         assertEquals(RootSheet.Login(login), presented.last())
 
@@ -159,56 +148,77 @@ class SetUpComputerTests {
         node("Open Machines page").performClick()
         assertEquals(RootSheet.Approve, presented.last())
 
-        // Reconnect where Settings offers it, in its words, since the screen covers the launcher's
-        // pill: on the way in, only at Off, where nothing else brings the node up.
         state = state.copy(ownerState = NodeState.Connecting)
         node(NodeState.Connecting.summary(lockedOut = false)).assertIsDisplayed()
-        assertNull(stateOf(SetUpComputer.signInStep))
-        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
-        state = state.copy(ownerState = NodeState.Idle)
-        node(NodeState.Idle.summary(lockedOut = false)).assertIsDisplayed()
-        node("Reconnect").performClick()
-        assertEquals(1, retried)
-        // Signed in, at connecting or retrying too.
-        noAccount = false
-        state = state.copy(ownerState = NodeState.Retrying(1))
-        node("Reconnect").performClick()
-        assertEquals(2, retried)
-
         state = state.copy(ownerState = NodeState.Ready)
         node(SetUpComputer.signedIn).assertIsDisplayed()
-        node("Reconnect").assertIsDisplayed()
-        assertEquals(SetUpComputer.done, stateOf(SetUpComputer.signInStep))
-        assertNull(stateOf(SetUpComputer.publishStep))
-        assertNull("before an arrival, nothing on the phone says the address was opened", stateOf(SetUpComputer.openStep))
 
         // The arrival line changes in place, a polite live region, so TalkBack says it.
         state = state.copy(apps = listOf(shared, found))
         composeRule.onNodeWithText("Chores is on your phone", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        assertEquals(SetUpComputer.done, stateOf("Chores is on your phone"))
-        // An app can't arrive before the address was opened, so the first step reads done too.
-        assertEquals(SetUpComputer.done, stateOf(SetUpComputer.openStep))
-        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
         node("Open Chores").performClick()
         assertEquals(listOf(found), opened)
     }
 
     /**
-     * Stop using my own computers shows at the foot only before a sign-in, as Settings and the
-     * Connect card's way back decide, asking first when found apps would go. A signed-in owner
-     * signs out in Settings, which confirms, rather than with one tap here.
+     * Each step reads as one element, its number, its words and its state, and a step reads done
+     * once the phone sees it done. At an arrival all three do: an app can't arrive before the
+     * address was opened.
      */
     @Test
-    fun testSetUpOffersStopOnlyBeforeASignIn() {
+    fun testSetUpChecksTheStepsThePhoneSeesDone() {
+        var state by mutableStateOf(LauncherState())
+        composeRule.setContent { Looked(Look.Light) { SetUpComputerScreen(state, onClose = {}) } }
+        val steps = listOf(SetUpComputer.openStep, SetUpComputer.signInStep, SetUpComputer.publishStep)
+        assertEquals(listOf("Step 1", SetUpComputer.openStep), row(SetUpComputer.openStep).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
+        assertEquals(listOf(null, null, null), steps.map(::stateOf))
+        state = LauncherState(ownerEnabled = true, ownerState = NodeState.Connecting)
+        assertEquals(listOf(null, null, null), steps.map(::stateOf))
+        state = state.copy(ownerState = NodeState.Ready)
+        assertEquals(listOf(null, SetUpComputer.done, null), steps.map(::stateOf))
+        state = state.copy(apps = listOf(found))
+        val done = SetUpComputer.done
+        assertEquals(listOf(done, done, done), listOf(SetUpComputer.openStep, SetUpComputer.signInStep, SetUpComputer.arrived("Chores")).map(::stateOf))
+    }
+
+    /**
+     * Stop using my own computers shows at the foot only before a sign-in, as Settings and the
+     * Connect card's way back decide, asking first when found apps would go; a signed-in owner
+     * signs out in Settings, which confirms. Reconnect shows where Settings offers it, since the
+     * screen covers the launcher's pill, until an app arrives.
+     */
+    @Test
+    fun testSetUpOffersStopBeforeASignInAndReconnectAsSettingsDoes() {
         var stopped = 0
+        var retried = 0
         var noAccount by mutableStateOf(false)
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
-            Looked(Look.Light) { SetUpComputerScreen(state.copy(stopOwner = { stopped += 1 }), hasNoAccount = noAccount, onClose = {}) }
+            Looked(Look.Light) {
+                SetUpComputerScreen(state.copy(stopOwner = { stopped += 1 }, retry = { retried += 1 }), hasNoAccount = noAccount, onClose = {})
+            }
         }
         val stop = "Stop using my own computers"
-        composeRule.onNodeWithText(stop).assertDoesNotExist()
+        fun offers(text: String) = composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        assertFalse("owner mode off", offers(stop) || offers("Reconnect"))
+        // Off with no account, on the way in, signed in and connecting, signed in and off.
+        for ((case, offered) in listOf(
+            (NodeState.Idle to true) to (true to true),
+            (NodeState.Connecting to true) to (true to false),
+            (NodeState.Retrying(1) to false) to (false to true),
+            (NodeState.Idle to false) to (false to true),
+        )) {
+            state = LauncherState(ownerEnabled = true, ownerState = case.first)
+            noAccount = case.second
+            composeRule.waitForIdle()
+            assertEquals("$case", offered, offers(stop) to offers("Reconnect"))
+        }
+        node("Reconnect").performClick()
+        assertEquals(1, retried)
+        state = state.copy(ownerState = NodeState.Ready, apps = listOf(found))
+        assertFalse("an arrival leaves Open the one thing to do", offers("Reconnect"))
+
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc")))
         noAccount = true
         node(stop).performClick()
@@ -219,9 +229,6 @@ class SetUpComputerTests {
         composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
         composeRule.onNode(hasText(stop) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(2, stopped)
-        state = state.copy(ownerState = NodeState.Ready)
-        noAccount = false
-        composeRule.onNodeWithText(stop).assertDoesNotExist()
     }
 
     /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its line is no live region. */
