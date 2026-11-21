@@ -21,4 +21,14 @@ class ConnectionStateTests {
         assertFalse("nothing before the first probe", tile(answers = null))
         assertFalse("the launcher shows the connection itself", tile(node = NodeState.Connecting, answers = mapOf(coach to false)))
     }
+
+    /** With the phone offline, a tile whose computer answered before shows it can't be reached, before any tap. */
+    @Test
+    fun testTilesFlagEveryTailnetAppWhileThePhoneIsOffline() {
+        val coach = "interview-coach.tailabc123.ts.net"
+        assertTrue(NodeManager.isOffline(coach, NodeState.Ready, mapOf(coach to true), phoneOnline = false))
+        assertTrue("nothing probed yet", NodeManager.isOffline(coach, NodeState.Ready, null, phoneOnline = false))
+        assertFalse("the launcher's pill says the phone is offline", NodeManager.isOffline(coach, NodeState.Connecting, mapOf(coach to true), phoneOnline = false))
+        assertFalse(NodeManager.isOffline(coach, NodeState.Ready, mapOf(coach to true), phoneOnline = true))
+    }
 }

@@ -204,8 +204,8 @@ fun LauncherView(model: AppModel) {
     val pilotLightCard = if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) null else {
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
-    val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
-        apps.filter(nodes::isOffline).map { it.id }.toSet()
+    val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates, online) {
+        apps.filter { nodes.isOffline(it, phoneOnline = online) }.map { it.id }.toSet()
     }
     val copiesStamped by nodes.copiesStamped.collectAsState()
     // Read only for offline tiles, and again once the copies' dates are read at launch.

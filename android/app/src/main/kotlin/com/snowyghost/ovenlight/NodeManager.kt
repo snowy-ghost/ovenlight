@@ -1198,10 +1198,10 @@ class NodeManager(
     /** A fetch for the app's pages and icon, through its node; null until the node is up, and for a refused app. */
     fun fetch(app: WebApp): Fetch? = node(app)?.fetch()
 
-    /** Whether an app's tile shows its computer offline. */
-    fun isOffline(app: WebApp): Boolean {
+    /** Whether an app's tile shows its computer offline, as every one does while the phone itself has no network ([phoneOnline]). */
+    fun isOffline(app: WebApp, phoneOnline: Boolean = true): Boolean {
         val node = node(app) ?: return false
-        return isOffline(app.host, node.state.value, node.answers.value)
+        return isOffline(app.host, node.state.value, node.answers.value, phoneOnline)
     }
 
     // Keep Warm
@@ -1305,10 +1305,11 @@ class NodeManager(
         /**
          * Tiles only speak up when something is wrong: a computer that didn't answer the last
          * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-         * shows that) or before the first probe.
+         * shows that) or before the first probe. While the phone has no network, the last probe's
+         * answers are out of date, and no computer can be reached.
          */
-        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?): Boolean =
-            nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
+        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean = true): Boolean =
+            nodeState == NodeState.Ready && (!phoneOnline || answers != null && answers[Discovery.normalizedHost(host)] != true)
 
         /**
          * The name the tailnet gave this node, which is the one it asked for ([hostName]) unless
