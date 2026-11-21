@@ -4238,10 +4238,12 @@ final class ConnectionStateTests: XCTestCase {
     func testAPreviewSaysWhatItsTilesBadgeMeans() {
         let now = Date()
         let made = now.addingTimeInterval(-60)
-        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: made, now: now),
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: made, phoneOffline: true, now: now),
                        "Opens a saved copy from \(ConnectionCopy.copyTime(made, now: now))")
-        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, now: now), "Can’t be reached")
-        XCTAssertNil(AppPreviewCard.badge(offline: false, copyMade: made, now: now), "no badge on the tile")
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: false, now: now), "Can’t be reached")
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: true, now: now), "You’re Offline",
+                       "the phone is what's offline")
+        XCTAssertNil(AppPreviewCard.badge(offline: false, copyMade: made, phoneOffline: false, now: now), "no badge on the tile")
     }
 
     /// A sign-in that ended (it expired, or the phone left the account) says so, rather than

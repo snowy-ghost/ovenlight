@@ -57,7 +57,8 @@ struct LauncherView: View {
                 menu(for: app)
             } preview: { app in
                 AppPreviewCard(app: app, icon: registry.icon(for: app),
-                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app)))
+                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app),
+                                                          phoneOffline: !network.isSatisfied))
                     // The menu is open: bring its People count and Share up to date.
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
@@ -619,6 +620,7 @@ final class SafariController: SFSafariViewController {
 
 struct AppTile: View {
     @EnvironmentObject private var registry: AppRegistry
+    @ObservedObject private var network = NetworkPath.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let app: WebApp
     var namespace: Namespace.ID?
@@ -660,7 +662,7 @@ struct AppTile: View {
 
     private var offlineValue: String? {
         guard isOffline else { return nil }
-        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? ConnectionCopy.cantBeReached
+        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? AppPreviewCard.noCopy(phoneOffline: !network.isSatisfied)
     }
 
     /// The name, after a blue dot while the app is new, as the Home Screen marks newly
@@ -680,11 +682,14 @@ struct AppPreviewCard: View {
     var badge: String?
 
     /// The tile's badge in words: it opens as its copy, made then, or its computer can't be
-    /// reached. Nil for a tile with no badge.
-    static func badge(offline: Bool, copyMade: Date?, now: Date = .now) -> String? {
+    /// reached, or the phone is offline. Nil for a tile with no badge.
+    static func badge(offline: Bool, copyMade: Date?, phoneOffline: Bool, now: Date = .now) -> String? {
         guard offline else { return nil }
-        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? ConnectionCopy.cantBeReached
+        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? noCopy(phoneOffline: phoneOffline)
     }
+
+    /// An offline tile with no copy: the phone is offline, or else its computer can't be reached.
+    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offline : ConnectionCopy.cantBeReached }
 
     var body: some View {
         VStack(spacing: 14) {
