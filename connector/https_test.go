@@ -355,3 +355,31 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 		t.Errorf("a person's publish: sign-in %t, HTTPS %t, state %s:\n%s", signIn, httpsWaited, res.State, out)
 	}
 }
+
+// A person's publish stops waiting when the node can't get a login, and says why.
+func TestPublishReportsAFailedLogin(t *testing.T) {
+	shortWaits(t, 20*time.Second)
+	wasWatching := ownerWatching
+	t.Cleanup(func() { ownerWatching = wasWatching })
+	ownerWatching = func() bool { return true }
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) { return &tailcfg.QueryFeatureResponse{}, nil })
+	const login = "https://login.tailscale.com/a/abc"
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", login
+	n.mu.Unlock()
+	res := publishWait(n)
+	res.Daemon, res.LoginURL, res.App.Shareable = true, login, false
+	go func() {
+		time.Sleep(1500 * time.Millisecond) // the link goes, and the login server can't be reached
+		n.mu.Lock()
+		n.authURL, n.noLinkAt = "", time.Now().Add(-loginLinkWait-time.Second)
+		n.loginErr = `fetch control key: Get "https://controlplane.tailscale.com/key": dial tcp: no route to host`
+		n.mu.Unlock()
+	}()
+	began := time.Now()
+	out, _, _ := captureOutput(t, func() error { waitForOwner(p, res); return nil })
+	if took := time.Since(began); took > 10*time.Second || len(res.Problems) != 1 || res.Problems[0].ID != "node-login" ||
+		!strings.Contains(out, "can't reach Tailscale's login server") {
+		t.Errorf("after %v, problems %+v:\n%s", took, res.Problems, out)
+	}
+}

@@ -664,9 +664,9 @@ func (res *publishResult) refresh(p *paths) bool {
 }
 
 // waitLogin waits up to loginWait for the node publish found waiting for its first login
-// to sign in and start.
+// to sign in and start, and stops when the node can't get a login (noLinkCheck).
 func waitLogin(p *paths, res *publishResult) {
-	for deadline := time.Now().Add(loginWait); (res.State == "needs-login" || res.State == "starting") && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(loginWait); (res.State == "needs-login" || res.State == "starting") && noLinkCheck(*res.node, p) == nil && time.Now().Before(deadline); {
 		if !res.refresh(p) {
 			return
 		}
@@ -719,7 +719,7 @@ func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
 		httpsWaited = true
 		waitHTTPS(p, res, showHTTPSLink)
 	}
-	if c := lockedOutCheck(*res.node); signIn && c != nil {
+	if c := cmp.Or(noLinkCheck(*res.node, p), lockedOutCheck(*res.node)); signIn && c != nil {
 		res.Problems = append(res.Problems, *c)
 		fmt.Println()
 		printChecks([]Check{*c}, true)
