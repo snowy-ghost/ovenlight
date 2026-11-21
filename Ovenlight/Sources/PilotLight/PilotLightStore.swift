@@ -1294,7 +1294,8 @@ struct PilotLightAppRow: View {
                     Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .minimumHitArea()
                 }
-                .font(.footnote)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .accessibilityLabel(copied ? "Copied" : "Copy a Line for Your Agent About \(name)")
                 .sensoryFeedback(.success, trigger: copied)
                 // Back to the button after two seconds, as the site's Copy does.
