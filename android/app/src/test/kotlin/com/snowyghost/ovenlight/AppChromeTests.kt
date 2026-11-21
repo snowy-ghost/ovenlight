@@ -247,7 +247,12 @@ class AppChromeTests {
         assertEquals("Tap here to switch apps or open this app’s menu.", context.getString(R.string.chrome_tip_body))
     }
 
-    /** The pill pulled back while the tip shows takes the tip away and leaves it due: tucked again, it's back. */
+    /**
+     * The pill pulled back while the tip shows takes the tip away and leaves it due. This drives
+     * the controller's pull alone, which takes nothing more: tucked again, it's back. On a phone a
+     * pull starts with a page touch, which also puts the tip away for this open (as Back does,
+     * testBackPutsTheTipAwayForThisOpen), so it waits for the next open.
+     */
     @Test
     fun testAPullTakesTheTipAwayAndLeavesItDue() {
         val store = MemoryStore()
