@@ -1914,6 +1914,18 @@ class PilotLightTests {
     }
 
     /** The pitch's words, as the iPhone's. */
+    /** The phone line's warning names the computer mid-sentence, as the small print counts phones. */
+    @Test
+    fun testTheLimitWarningNamesTheComputerMidSentence() {
+        val full = PilotLightStatus.decode("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 1}]}""".toByteArray())
+        assertEquals(
+            "Notifications from the computer with Budget, Chores, and Recipes reach up to 15 different phones in any 30 days. " +
+                "It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+                "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps.",
+            PilotLightCopy.warning(full, listOf("Budget", "Chores", "Recipes"), Instant.EPOCH, 0, false),
+        )
+    }
+
     @Test
     fun testThePitchSaysWhatPilotLightDoes() {
         assertEquals("Our servers send your apps’ notifications and keep copies for when it sleeps.", PilotLightCopy.SUBHEAD)

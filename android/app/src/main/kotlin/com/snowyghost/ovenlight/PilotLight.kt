@@ -1385,7 +1385,7 @@ object PilotLightCopy {
             status.refused -> refused(apps)
             until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             status.apps.any { it.phoneLimit > 0 } ->
-                "${which(apps)} can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+                "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
                     "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
             status.sleepPhoneLimit > 0 ->
                 "The sleep alert for ${computer(status.computer, apps)} can’t reach ${status.sleepPhoneLimit} of your phones. " +
