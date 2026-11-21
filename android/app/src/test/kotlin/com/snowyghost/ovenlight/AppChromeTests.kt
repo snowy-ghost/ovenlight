@@ -1,6 +1,11 @@
 package com.snowyghost.ovenlight
 
 import android.content.Context
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
@@ -80,9 +85,14 @@ class AppChromeTests {
 
     private var tipWaits by mutableStateOf(false)
 
-    private fun show(app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false) {
+    /** [before]: composed in the same look ahead of the chrome. */
+    private fun show(
+        app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false,
+        before: @Composable () -> Unit = {},
+    ) {
         composeRule.setContent {
             Looked(look.value) {
+                before()
                 AppChrome(
                     app, icon = null, isLoaded = loaded, actions = actions, controller = controller, header = MaterialTheme.colorScheme.background,
                     tipWaits = tipWaits, touchExploration = touchExploration,
@@ -206,6 +216,30 @@ class AppChromeTests {
         composeRule.waitForIdle()
         assertTucked()
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+    }
+
+    /** The tip's type takes Material's rich tooltip roles: the title leads, on the stronger color. */
+    @Test
+    fun testTheTipsTitleLeadsItsText() {
+        lateinit var colors: ColorScheme
+        lateinit var type: Typography
+        loaded = true
+        show(recipes, ChromeController(MemoryStore())) {
+            colors = MaterialTheme.colorScheme
+            type = MaterialTheme.typography
+        }
+        fun style(text: String): TextStyle {
+            val results = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+            return results.single().layoutInput.style
+        }
+        val title = style("Your apps are up here")
+        val body = style("Tap here to switch apps or open this app’s menu.")
+        assertEquals(type.titleSmall.fontSize, title.fontSize)
+        assertEquals(type.titleSmall.fontWeight, title.fontWeight)
+        assertEquals(colors.onSurface, title.color)
+        assertEquals(type.bodyMedium.fontSize, body.fontSize)
+        assertEquals(colors.onSurfaceVariant, body.color)
     }
 
     @Test

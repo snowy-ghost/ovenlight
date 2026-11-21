@@ -653,11 +653,14 @@ private fun HandleTip(shows: Boolean, close: () -> Unit, handle: @Composable () 
         tooltip = {
             // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's other surfaces.
             CoversPage()
+            // Material's rich tooltip roles: the title leads on the stronger color.
+            val colors = MaterialTheme.colorScheme
             RichTooltip(
-                title = { Text(stringResource(R.string.chrome_tip_title)) },
+                title = { Text(stringResource(R.string.chrome_tip_title), style = MaterialTheme.typography.titleSmall) },
                 action = { TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) } },
                 caretShape = TooltipDefaults.caretShape(),
-            ) { Text(stringResource(R.string.chrome_tip_body)) }
+                colors = TooltipDefaults.richTooltipColors(titleContentColor = colors.onSurface, contentColor = colors.onSurfaceVariant),
+            ) { Text(stringResource(R.string.chrome_tip_body), style = MaterialTheme.typography.bodyMedium) }
         },
         state = tip,
         focusable = false,
