@@ -112,20 +112,16 @@ class SetUpComputerTests {
         return results.single()
     }
 
-    /** Android: what each row shows and does as the owner's node goes from off to an app arriving, and the way back. */
+    /** Android: what each row shows and does as the owner's node goes from off to an app arriving. */
     @Test
     fun testTheSetUpStepsFollowTheNode() {
         val presented = mutableListOf<RootSheet>()
         val opened = mutableListOf<WebApp>()
         var enabled = 0
-        var stopped = 0
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(
-                    state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }, stopOwner = { stopped += 1 }),
-                    onClose = {},
-                )
+                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }), onClose = {})
             }
         }
         composeRule.inEveryLook(look) {
@@ -170,16 +166,36 @@ class SetUpComputerTests {
         assertEquals(SetUpComputer.done, stateOf("Chores is on your phone"))
         node("Open Chores").performClick()
         assertEquals(listOf(found), opened)
+    }
 
-        // Found apps would go, so it asks first, in Settings' words; with none, it stops at once.
-        node("Stop using my own computers").performClick()
+    /**
+     * Stop using my own computers shows at the foot only before a sign-in, as Settings and the
+     * Connect card's way back decide, asking first when found apps would go. A signed-in owner
+     * signs out in Settings, which confirms, rather than with one tap here.
+     */
+    @Test
+    fun testSetUpOffersStopOnlyBeforeASignIn() {
+        var stopped = 0
+        var noAccount by mutableStateOf(false)
+        var state by mutableStateOf(LauncherState())
+        composeRule.setContent {
+            Looked(Look.Light) { SetUpComputerScreen(state.copy(stopOwner = { stopped += 1 }), hasNoAccount = noAccount, onClose = {}) }
+        }
+        val stop = "Stop using my own computers"
+        composeRule.onNodeWithText(stop).assertDoesNotExist()
+        state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc")))
+        noAccount = true
+        node(stop).performClick()
+        assertEquals("nothing found, so it stops at once", 1, stopped)
+        // Found apps would go, so it asks first, in Settings' words.
+        state = state.copy(apps = listOf(shared, found))
+        node(stop).performClick()
         composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
-        composeRule.onNode(hasText("Stop using my own computers") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals(1, stopped)
-        state = state.copy(apps = listOf(shared))
-        node("Stop using my own computers").performClick()
+        composeRule.onNode(hasText(stop) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(2, stopped)
-        composeRule.onNodeWithText("Stop using your own computers?").assertDoesNotExist()
+        state = state.copy(ownerState = NodeState.Ready)
+        noAccount = false
+        composeRule.onNodeWithText(stop).assertDoesNotExist()
     }
 
     /** At twice the text size the address shrinks to fit its line rather than breaking or running off. */

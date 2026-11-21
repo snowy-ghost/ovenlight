@@ -212,17 +212,19 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
             present = model.router::present, open = model.router::open, enableOwner = nodes::enableOwner,
             stopOwner = { scope.launch { nodes.disableOwner() } },
         ),
-        onClose,
+        hasNoAccount = nodes.ownerHasNoAccount,
+        onClose = onClose,
     )
 }
 
 /**
  * From the welcome screen or the owner's empty launcher: where to start on the computer, then
- * what the phone can see of the rest, as three steps. Close always goes back, and while owner
- * mode is on, Stop using my own computers at the foot takes it back, without opening Join.
+ * what the phone can see of the rest, as three steps. Close always goes back. Before a sign-in
+ * ([hasNoAccount], as Settings decides), Stop using my own computers at the foot takes owner mode
+ * back, without opening Join; a signed-in owner signs out in Settings, which confirms.
  */
 @Composable
-fun SetUpComputerScreen(state: LauncherState, onClose: () -> Unit) {
+fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val status = SetUpStatus.of(state.ownerEnabled, state.ownerState, state.apps)
     var stopping by remember { mutableStateOf(false) }
@@ -250,7 +252,7 @@ fun SetUpComputerScreen(state: LauncherState, onClose: () -> Unit) {
                 if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name)) { state.open(arrived) }
             }
         }
-        if (state.ownerEnabled) {
+        if (hasNoAccount) {
             TextButton(onClick = { if (state.hasFoundApps) stopping = true else state.stopOwner() }, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(stringResource(R.string.settings_stop_using_my_own_computers))
             }
