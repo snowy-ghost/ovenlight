@@ -132,7 +132,7 @@ enum SharingCopy {
     }
 
     /// What removing someone from one app does, which with guests' copies on includes the
-    /// copy their phone keeps until Ovenlight on it next goes online.
+    /// copy their phone keeps until Ovenlight next connects on it.
     static func removal(_ who: String, from app: String, copies: Bool) -> String {
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         guard copies else { return "\(who) can’t open \(app) anymore, on any device. \(devices)" }
@@ -155,10 +155,10 @@ enum SharingCopy {
     /// Removing one of someone's devices.
     static func removal(deviceOf who: String, copies: Bool) -> String {
         "\(who) can’t open your apps on this device anymore, and it’s removed from your Tailscale network."
-            + (copies ? " It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most." : "")
+            + (copies ? " It keeps its saved copy until Ovenlight next connects on it, 30 days at most." : "")
     }
 
-    private static let keptCopies = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+    private static let keptCopies = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
 
     /// What a removal adds when the people removed joined through `links` group links still
     /// open, which the connector cancels with it. Nothing for none.
@@ -444,7 +444,7 @@ struct SharingAppView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(SharingCopy.shareFooter(groups: machine.guests.offersGroupInvites))
                                 if app.guestsKeepCopies {
-                                    Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
+                                    Text("Guests’ phones keep a saved copy of \(app.name), with what each of them opened, for when your computer is asleep.")
                                 } else if app.keepWarm == "owner" {
                                     // Not for off, which the owner chose: the command would turn their own copy back on.
                                     VStack(alignment: .leading, spacing: 4) {

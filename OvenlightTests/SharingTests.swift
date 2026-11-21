@@ -3960,12 +3960,12 @@ final class GuestActivityTests: XCTestCase {
                         + SharingCopy.groupLinksCanceled(list.openGroups(of: [phone, pad]).count)
                         + SharingCopy.invitesCanceled(list, person: "pAnnie"),
                        "Annie can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network. The group links they joined with are canceled, so no one else can join with them. Their unused invites are canceled too.")
-        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         XCTAssertEqual(SharingCopy.removal("Annie", from: "Recipes", copies: true) + SharingCopy.groupLinksCanceled(2)
                         + SharingCopy.invitesCanceled(review: true, to: "Recipes"),
                        "Annie can’t open Recipes anymore. \(kept) \(devices) The group links they joined with are canceled, so no one else can join with them. Their unused invites to Recipes are canceled too. \(SharingCopy.cancelReview)")
         XCTAssertEqual(SharingCopy.removal(deviceOf: "Annie", copies: true) + SharingCopy.groupLinksCanceled(list.openGroups(of: [pad]).count),
-                       "Annie can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. The group link they joined with is canceled, so no one else can join with it.")
+                       "Annie can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most. The group link they joined with is canceled, so no one else can join with it.")
     }
 
     /// Every removal confirmation says a phone keeps its copy when an app the removal takes
@@ -3977,7 +3977,7 @@ final class GuestActivityTests: XCTestCase {
         let onCoach = guest("nPhone", claimed: daysAgo(1)), onNotes = guest("nPhone", app: "notes", claimed: daysAgo(1))
         XCTAssertTrue(SharingCopy.keepsCopies([onCoach, onNotes], apps: [coach, notes]))
         XCTAssertFalse(SharingCopy.keepsCopies([onNotes], apps: [coach, notes]))
-        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         XCTAssertEqual(SharingCopy.removal("Sam", from: "Coach", copies: true), "Sam can’t open Coach anymore. \(kept) \(devices)")
         XCTAssertEqual(SharingCopy.removal("Sam", from: "Notes", copies: false), "Sam can’t open Notes anymore, on any device. \(devices)")
@@ -3986,7 +3986,7 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.removal("Sam", copies: false),
                        "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.")
         XCTAssertEqual(SharingCopy.removal(deviceOf: "Sam", copies: true),
-                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
+                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most.")
     }
 
     /// Removing someone from one app names the app, on its page as on theirs: "Remove Sam"

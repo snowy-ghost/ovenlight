@@ -440,7 +440,7 @@ extension WebApp {
 extension ConnectionCopy {
     /// The label over a page that shows a copy, in the chrome's capsule.
     static func copyFrom(_ made: Date, now: Date = .now) -> String {
-        "Copy from \(copyTime(made, now: now))"
+        "Saved copy from \(copyTime(made, now: now))"
     }
 
     /// The same, short enough for the chrome's handle: the time, or the day without its year.
@@ -465,7 +465,7 @@ extension ConnectionCopy {
     static let notSavedTag = "Not saved"
 
     static func showingCopy(_ made: Date, now: Date = .now) -> String {
-        "Showing a copy from \(copyTime(made, now: now))"
+        "Showing a saved copy from \(copyTime(made, now: now))"
     }
 
     static func liveAgain(_ app: String) -> String { "\(app) is live again" }
@@ -487,20 +487,19 @@ extension ConnectionCopy {
         return made.formatted(date: .abbreviated, time: .omitted)
     }
 
-    static let copyTitle = "This Is a Copy"
+    static let copyTitle = "This Is a Saved Copy"
 
     /// `appDown` when the computer answers and the app on it is what doesn't.
     static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
-        let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
-        let copy = "this is \(app) as it was \(when) \(copyTime(made, now: now))"
+        let seeing = { (what: String) in "you’re seeing a saved copy of \(what) from \(copyTime(made, now: now)). You can look around, but changes won’t save until" }
         if offline {
-            return "This \(device) is offline, so \(copy). Changes are off until you’re back online."
+            return "This \(device) is offline, so \(seeing(app)) you’re back online."
         }
         if appDown {
-            return "\(app) isn’t responding on \(computer(of: owner)), so \(copy). Changes are off until it’s back."
+            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing("it")) it’s back."
         }
         let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) can’t be reached, so \(copy). Changes are off until the computer is back."
+        return "\(whose) can’t be reached, so \(seeing(app)) it’s back."
     }
 }
 
