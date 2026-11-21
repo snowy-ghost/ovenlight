@@ -1142,7 +1142,7 @@ class KeepWarmTests {
         assertEquals("unavailable", socket.header("Ovenlight-Error"))
         // A script reads why. A plain form gets no page, so the person stays on theirs.
         val fetched = r.reply(request("/api/recipes", mapOf("accept" to "application/json"), method = "POST"))
-        assertTrue(fetched.text.contains("Recipe Box, so changes are off until it’s live again"))
+        assertTrue(fetched.text.contains("Recipe Box, so changes won’t save until it’s live again"))
         val form = r.reply(request("/recipes", mapOf("accept" to "text/html"), method = "POST", mainFrame = true))
         assertEquals(204, form.status)
         assertEquals("read_only", form.header("Ovenlight-Error"))
@@ -1261,13 +1261,13 @@ class KeepWarmTests {
         // The time as the phone's clock is set, 12 or 24 hours.
         val afternoon = now.atZone(ZoneId.systemDefault()).withHour(15).withMinute(15).toInstant()
         val evening = afternoon.plusSeconds(3_600)
-        assertEquals("Copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
-        assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        assertEquals("Saved copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
+        assertEquals("Saved copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
         // The time sits in English words, so a phone set to Arabic keeps English's PM and Western digits.
         val before = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
-            assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+            assertEquals("Saved copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
         } finally {
             java.util.Locale.setDefault(before)
         }

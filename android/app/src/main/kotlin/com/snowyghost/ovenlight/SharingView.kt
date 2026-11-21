@@ -170,7 +170,7 @@ object SharingCopy {
 
     /**
      * What removing someone from one app says (their name, then the app's), which with guests'
-     * copies on includes the copy their phone keeps until Ovenlight on it next goes online.
+     * copies on includes the copy their phone keeps until Ovenlight next connects on it.
      */
     fun removalFromApp(copies: Boolean) = if (copies) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message
 

@@ -528,7 +528,7 @@ class KeepWarmSession(
 // The copy's words. Shared copy says "phone"; Android's own words are sentence case.
 
 /** The label over a page that shows a copy, in the chrome's pill. */
-fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy from ${copyTime(made, now, hours24)}"
+fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Saved copy from ${copyTime(made, now, hours24)}"
 
 /** The same, short enough for the chrome's handle: the time, or the day without its year. */
 fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
@@ -544,13 +544,13 @@ val ConnectionCopy.lookingTag get() = "Looking…"
 val ConnectionCopy.notSaved get() = "Not saved: this is a copy"
 val ConnectionCopy.notSavedTag get() = "Not saved"
 
-fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Showing a copy from ${copyTime(made, now, hours24)}"
+fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Showing a saved copy from ${copyTime(made, now, hours24)}"
 
 fun ConnectionCopy.liveAgain(app: String) = "$app is live again"
 
 fun ConnectionCopy.feedbackWhenBack(owner: String?) = "When ${computer(owner)} is back"
 
-val ConnectionCopy.copyTitle get() = "This is a copy"
+val ConnectionCopy.copyTitle get() = "This is a saved copy"
 
 /** What tapping the pill's copy label does, for TalkBack. */
 val ConnectionCopy.aboutCopy get() = "Show what this copy is"
@@ -564,11 +564,11 @@ fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24
 
 /** [appDown] when the computer answers and the app on it is what doesn't. */
 fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false): String {
-    val copy = "this is $app as it was ${if (sameDay(made, now)) "at" else "on"} ${copyTime(made, now, hours24)}"
+    val copy = "you’re seeing a saved copy of $app from ${copyTime(made, now, hours24)}. You can look around, but changes won’t save until"
     return when {
-        offline -> "This phone is offline, so $copy. Changes are off until you’re back online."
-        appDown -> "$app isn’t responding on ${computer(owner)}, so $copy. Changes are off until it’s back."
-        else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy. Changes are off until the computer is back."
+        offline -> "This phone is offline, so $copy you’re back online."
+        appDown -> "$app isn’t responding on ${computer(owner)}, so $copy it’s back."
+        else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy it’s back."
     }
 }
 

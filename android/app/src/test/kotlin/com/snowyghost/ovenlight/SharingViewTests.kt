@@ -307,7 +307,7 @@ class SharingViewTests {
         assertTrue(SharingCopy.keepsCopies(listOf(onCoach, onNotes), listOf(coach, notes)))
         assertFalse(SharingCopy.keepsCopies(listOf(onNotes), listOf(coach, notes)))
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        val kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         val devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         assertEquals("Sam can’t open Coach anymore. $kept $devices", context.getString(SharingCopy.removalFromApp(copies = true), "Sam", "Coach"))
         assertEquals("Sam can’t open Notes anymore, on any device. $devices", context.getString(SharingCopy.removalFromApp(copies = false), "Sam", "Notes"))
@@ -320,7 +320,7 @@ class SharingViewTests {
             context.getString(SharingCopy.removal(copies = false), "Sam"),
         )
         assertEquals(
-            "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.",
+            "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most.",
             context.getString(SharingCopy.removalOfDevice(copies = true), "Sam"),
         )
     }
@@ -479,7 +479,7 @@ class SharingViewTests {
             composeRule.onNodeWithText(nudge).assertDoesNotExist()
         }
         keepWarm("everyone")
-        text("Guests’ phones keep a read-only copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()
+        text("Guests’ phones keep a saved copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()
     }
 
     @Test
