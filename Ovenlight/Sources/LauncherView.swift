@@ -311,6 +311,9 @@ struct OwnerApprovalPrompt: View {
     static let machinesPage = URL(string: "https://console.tailscale.com/admin/machines")!
 
     let approve: () -> Void
+    /// The launcher's card offers Use a Different Account. Over an open app, Back to Apps is
+    /// the way out instead.
+    var offersDifferentAccount = true
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
     @State private var confirming = false
@@ -337,12 +340,16 @@ struct OwnerApprovalPrompt: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             // Signed in with the wrong account, the way out: back to the Connect card.
-            Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
-                Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
-            }
-            .buttonStyle(.borderless)
+            if offersDifferentAccount { differentAccountButton }
         }
         .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
+    }
+
+    private var differentAccountButton: some View {
+        Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+            Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
+        }
+        .buttonStyle(.borderless)
     }
 
     private func useDifferentAccount() { Task { await node.useDifferentAccount() } }

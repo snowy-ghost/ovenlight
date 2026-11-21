@@ -314,6 +314,11 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     /// The element VoiceOver reads as `label`.
     private func element<Root: View>(_ label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> NSObject {
+        try XCTUnwrap(find(label, in: root), "no \(label)", file: file, line: line)
+    }
+
+    /// The same, or nil when the screen has none.
+    private func find<Root: View>(_ label: String, in root: Root) throws -> NSObject? {
         func find(_ element: NSObject) -> NSObject? {
             if element.isAccessibilityElement, element.accessibilityLabel == label { return element }
             let count = element.accessibilityElementCount()
@@ -323,7 +328,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             for child in (element as? UIView)?.subviews ?? [] { if let found = find(child) { return found } }
             return nil
         }
-        return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
+        return find(try show(root).view)
     }
 
     private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
@@ -341,6 +346,20 @@ final class TapAndVoiceOverTests: XCTestCase {
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
         }
+    }
+
+    /// The approval over an open app leaves the way out to Back to Apps: Use a Different
+    /// Account stays on the launcher's card.
+    func testTheApprovalOverAnAppOffersNoDifferentAccount() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let overlay = NodeActionOverlay(appName: "Book Club", action: .ownerApproval, connect: {}, retry: {}, close: {})
+            .environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find("Back to Apps", in: overlay))
+        XCTAssertNil(try find(OwnerApprovalPrompt.differentAccount, in: overlay))
+        let card = OwnerApprovalPrompt(approve: {}).environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find(OwnerApprovalPrompt.differentAccount, in: card), "gone from the launcher's card too")
     }
 
     /// Settings' lock row is one control named for the lock, its choice the value, as the
