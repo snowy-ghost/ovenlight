@@ -16,8 +16,8 @@ from their phones.
   Claude Code reaches over `ssh`, as
   [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md)
   describes.
-- A Tailscale account with MagicDNS and HTTPS certificates turned on. Its free Personal
-  plan is for non-commercial use.
+- A Tailscale account. Its free Personal plan is for non-commercial use. The first app
+  you publish gives you a link that turns on HTTPS certificates, if they aren't on yet.
 - Ovenlight from the [App Store](https://apps.apple.com/app/id6817561066) or
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight), on
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
@@ -35,10 +35,8 @@ If Claude Code on your laptop will send your apps to an always-on Linux computer
 [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md#choose-your-setup)
 shows, connector included, and skip to the plugin below.
 
-Otherwise, in the Tailscale admin console, under
-[DNS](https://console.tailscale.com/admin/dns), turn on MagicDNS if it's off, then turn on
-HTTPS certificates. Then install the connector on the computer where you run Claude Code.
-On a Mac or Linux, run this in a terminal:
+Otherwise, install the connector on the computer where you run Claude Code. On a Mac or
+Linux, run this in a terminal:
 
 ```sh
 curl -fsSL https://ovenlight.app/install.sh | sh

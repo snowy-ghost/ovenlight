@@ -21,8 +21,10 @@ Ovenlight on their phone.
   own server (a computer at home on Linux, or a small rented cloud server) and keep
   building on the laptop, with the agent sending each app there over SSH:
   https://ovenlight.app/docs/always-on.md sets it up.
-- A Tailscale account with MagicDNS and HTTPS Certificates turned on (admin console, DNS
-  page: https://console.tailscale.com/admin/dns). Tailscale's free Personal plan is for
+- A Tailscale account with HTTPS certificates on. The connector gives the person
+  Tailscale's link that turns them on, or, where no link comes, they turn on MagicDNS and
+  HTTPS Certificates on the admin console's DNS page
+  (https://console.tailscale.com/admin/dns). Tailscale's free Personal plan is for
   non-commercial use, so a business needs one of Tailscale's paid plans
   (https://tailscale.com/pricing).
 - Ovenlight on their phone: an iPhone with iOS 18.1 or later, or a phone with Android 10

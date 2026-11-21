@@ -28,11 +28,11 @@ serving with its lid closed once you change one setting
   connector runs as you from startup, with nobody signed in. On a work or school account
   (Microsoft Entra ID) or a domain account, it runs only while you're signed in.
 
-You also need a Tailscale account with MagicDNS and HTTPS certificates turned on in the
-admin console, under [DNS](https://console.tailscale.com/admin/dns); `ovenlight doctor`
-checks both. The computer doesn't need the Tailscale app. Tailscale's free Personal plan
-is for non-commercial use, so a business needs one of
-[Tailscale's paid plans](https://tailscale.com/pricing).
+You also need a Tailscale account, with HTTPS certificates on for your tailnet. The first
+app you publish gives you a link that turns them on, if they aren't on yet, and
+`ovenlight doctor` checks them. The computer doesn't need the Tailscale app. Tailscale's
+free Personal plan is for non-commercial use, so a business needs one of [Tailscale's
+paid plans](https://tailscale.com/pricing).
 
 ### A laptop with its lid closed
 
@@ -121,10 +121,9 @@ You have my OK to:
 - create and publish the starter app in ~/src
 
 Some steps only I can do, so ask me for each one when it comes up:
-signing in to Tailscale at the link you're given, turning on MagicDNS
-and HTTPS certificates in Tailscale's admin console, installing
-Ovenlight on my phone and signing in there, and any other step the page
-leaves to me.
+signing in to Tailscale and agreeing to turn on HTTPS at the links
+you're given, installing Ovenlight on my phone and signing in there,
+and any other step the page leaves to me.
 
 If you can't reach the internet, ask me to change your permissions so
 you can (in Codex, that's Ask for approval in /permissions), then
@@ -178,9 +177,14 @@ ovenlight publish --port 4317 --name "Recipe Box"
 
 Recipe Box becomes its own node, at `https://recipe-box.<your-tailnet>.ts.net/`. The
 hostname comes from the name, and `--slug` chooses another. For each new app, `publish`
-prints a login link: open it and sign in with your Tailscale account. The node then gets
-its HTTPS certificate, which can take up to a minute the first time (`publish` waits for
-it when the node is already signed in), and the connector renews it before it runs out.
+prints a login link: open it and sign in with your Tailscale account. If your tailnet
+doesn't have HTTPS certificates on yet, `publish` then gives a second link, Tailscale's
+page for turning them on, and opens it in your browser when it can: agree there. If no
+link comes and `doctor` reports no certificate, turn on MagicDNS and HTTPS certificates
+in the admin console, under [DNS](https://console.tailscale.com/admin/dns). The node then
+gets its HTTPS certificate, which can take up to a minute the first time (`publish` waits
+for it when the node is already signed in), and the connector renews it before it runs
+out.
 
 To see it work before you build anything, run `ovenlight welcome`. It publishes Welcome,
 a one-page app built into the connector, with the same login link, and on your phone it
