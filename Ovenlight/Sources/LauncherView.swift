@@ -631,8 +631,8 @@ struct AppTile: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let app: WebApp
     var namespace: Namespace.ID?
-    /// Set when the app's machine isn't answering: the icon dims and gets a badge, or only
-    /// gets one when the app opens as its copy, made then.
+    /// Set when the app's machine isn't answering: the icon dims, or gets the copy's badge
+    /// when the app opens as its copy, made then.
     var isOffline = false
     var copyMade: Date?
     /// Editing the Home Screen: a tap doesn't open the app.
@@ -644,9 +644,9 @@ struct AppTile: View {
         VStack(spacing: HomeGridLayout.labelGap) {
             AppIconView(app: app, image: registry.icon(for: app), size: iconSize)
                 .launchSource(for: app, in: namespace, iconSize: iconSize)
-                .opacity(isOffline && copyMade == nil ? 0.5 : 1)
+                .opacity(Self.dims(offline: isOffline, copyMade: copyMade) ? 0.5 : 1)
                 .overlay(alignment: .topTrailing) {
-                    if isOffline { OfflineBadge(opensCopy: copyMade != nil).offset(x: 4, y: -4) }
+                    if Self.badged(offline: isOffline, copyMade: copyMade) { OfflineBadge().offset(x: 4, y: -4) }
                 }
                 .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
             label
@@ -666,6 +666,11 @@ struct AppTile: View {
         .accessibilityValue([app.isNew ? "New" : nil, offlineValue].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(isEditing ? "" : "Opens the app")
     }
+
+    /// A tile that can't be reached and has no copy dims, with no badge; one with a copy keeps
+    /// its color and gets the copy's clock. Either says which in words, to VoiceOver.
+    static func dims(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade == nil }
+    static func badged(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade != nil }
 
     private var offlineValue: String? {
         guard isOffline else { return nil }
@@ -688,8 +693,8 @@ struct AppPreviewCard: View {
     let icon: UIImage?
     var badge: String?
 
-    /// The tile's badge in words: it opens as its copy, made then, or its computer can't be
-    /// reached, or the phone is offline. Nil for a tile with no badge.
+    /// What the tile's look means, in words: it opens as its copy, made then, or its computer
+    /// can't be reached, or the phone is offline. Nil for a tile that shows nothing.
     static func badge(offline: Bool, copyMade: Date?, phoneOffline: Bool, now: Date = .now) -> String? {
         guard offline else { return nil }
         return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? noCopy(phoneOffline: phoneOffline)

@@ -4258,6 +4258,19 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
     }
 
+    /// A tile that can't be reached dims with no dot, and one that opens as its copy keeps its
+    /// color with the clock badge.
+    @MainActor
+    func testATileThatCantBeReachedDimsWithNoDot() {
+        let made = Date()
+        XCTAssertTrue(AppTile.dims(offline: true, copyMade: nil))
+        XCTAssertFalse(AppTile.badged(offline: true, copyMade: nil), "no dot")
+        XCTAssertFalse(AppTile.dims(offline: true, copyMade: made))
+        XCTAssertTrue(AppTile.badged(offline: true, copyMade: made), "the copy's clock")
+        XCTAssertFalse(AppTile.dims(offline: false, copyMade: nil))
+        XCTAssertFalse(AppTile.badged(offline: false, copyMade: made))
+    }
+
     /// A tile's long-press preview says what its badge means, and only when it has one.
     func testAPreviewSaysWhatItsTilesBadgeMeans() {
         let now = Date()

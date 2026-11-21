@@ -20,26 +20,16 @@ extension Font {
     }
 }
 
-/// A small badge on an offline app's icon corner, ringed so it reads on any icon: a dot for
-/// an app that won't open, the copy's clock for one that opens as its Keep Warm copy.
+/// A small badge on the icon corner of an app that can't be reached and opens as its Keep Warm
+/// copy: the copy's clock, ringed so it reads on any icon.
 struct OfflineBadge: View {
-    var opensCopy = false
-
     var body: some View {
-        Group {
-            if opensCopy {
-                Image(systemName: CopyLabel.copySymbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 17, height: 17)
-                    .background(Circle().fill(Color(.systemGray)))
-            } else {
-                Circle()
-                    .fill(Color(.systemGray))
-                    .frame(width: 11, height: 11)
-            }
-        }
-        .padding(2.5)
+        Image(systemName: CopyLabel.copySymbol)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 17, height: 17)
+            .background(Circle().fill(Color(.systemGray)))
+            .padding(2.5)
         .background(Circle().fill(Color(.systemBackground)))
         .accessibilityHidden(true)
     }
