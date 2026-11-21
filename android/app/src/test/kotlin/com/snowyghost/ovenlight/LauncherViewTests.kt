@@ -688,18 +688,39 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Share").assertDoesNotExist()
     }
 
-    /** Share stays, enabled, and opens the command that starts sharing on the app's computer. */
     @Test
     fun testMenuSaysHowToMakeAnAppShareable() {
-        val presented = mutableListOf<RootSheet>()
         val unshared = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = false)
         val machine = OwnerSharing.Machine(recipes.host, listOf(unshared))
-        show(LauncherState(apps = apps, present = { presented += it }, sharing = { if (it.id == recipes.id) machine to unshared else null }))
+        show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to unshared else null }))
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.onNodeWithText("Not shared yet. Set it up on your computer.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("People", substring = true).assertDoesNotExist()
+    }
+
+    /**
+     * Share stays in the menu of an app that isn't shareable, enabled, and opens the screen with
+     * the one command that starts sharing on its computer; Close goes back to the launcher.
+     */
+    @Test
+    fun testShareOnAnAppThatIsntShareableOpensTheCommand() {
+        val unshared = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = false)
+        val machine = OwnerSharing.Machine(recipes.host, listOf(unshared))
+        var sheet by mutableStateOf<RootSheet?>(null)
+        composeRule.setContent {
+            OvenlightTheme {
+                LauncherView(LauncherState(apps = apps, present = { sheet = it }, sharing = { if (it.id == recipes.id) machine to unshared else null }))
+                // As the screen layer shows it.
+                (sheet as? RootSheet.ShareSetUp)?.let { ShareSetUpScreen(it.appName, it.slug, onClose = { sheet = null }) }
+            }
+        }
+        tile("Recipe Box").performTouchInput { longClick() }
         composeRule.onNode(hasText("Share") and hasClickAction()).assertIsEnabled().performClick()
-        assertEquals(listOf<RootSheet>(RootSheet.ShareSetUp("Recipe Box", "recipe-box")), presented)
+        assertEquals(RootSheet.ShareSetUp("Recipe Box", "recipe-box"), sheet)
+        composeRule.onNodeWithText("Share Recipe Box").assertIsDisplayed()
+        composeRule.onNodeWithText("ovenlight share recipe-box").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.onNodeWithText("Share Recipe Box").assertDoesNotExist()
     }
 
     @Test
