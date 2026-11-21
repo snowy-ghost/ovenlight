@@ -59,6 +59,8 @@ struct AppChrome: View {
     let icon: UIImage?
     let webView: WKWebView
     let isLoaded: Bool
+    /// Can't Open or the node's screen is over the loaded page.
+    let isCovered: Bool
     /// The color under the handle, which takes the tone that reads on it.
     let header: Color
     let actions: AppChromeActions
@@ -102,7 +104,8 @@ struct AppChrome: View {
         .overlay(alignment: .top) {
             // Inline under the handle, not a popover: a popover would take the tap meant for
             // the handle. Its arrow points up at the handle.
-            if Self.showsTip(due: tipDue, teaches: teachesHandle, loaded: isLoaded, tucked: !isShown, voiceOver: voiceOver) {
+            if Self.showsTip(due: tipDue, teaches: teachesHandle, loaded: isLoaded, covered: isCovered, tucked: !isShown,
+                            voiceOver: voiceOver) {
                 TipView(tip, arrowEdge: .top)
                     .frame(maxWidth: 360)
                     .padding(.horizontal, 16)
@@ -126,10 +129,11 @@ struct AppChrome: View {
         }
     }
 
-    /// The handle's tip shows over an app that teaches it, once its page has first loaded,
-    /// while the chrome is tucked and VoiceOver is off, so there's a handle to point at.
-    static func showsTip(due: Bool, teaches: Bool, loaded: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
-        due && teaches && loaded && tucked && !voiceOver
+    /// The handle's tip shows over an app that teaches it, only over its loaded page itself,
+    /// not Can't Open or the node's screen, while the chrome is tucked and VoiceOver is off, so
+    /// there's a handle to point at.
+    static func showsTip(due: Bool, teaches: Bool, loaded: Bool, covered: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
+        due && teaches && loaded && !covered && tucked && !voiceOver
     }
 
     /// Where the tip starts below the top safe area: under the strip the handle reaches into

@@ -157,6 +157,7 @@ private struct AppPage: View {
                 icon: icon,
                 webView: webView,
                 isLoaded: coordinator.pageShows,
+                isCovered: coordinator.loadError != nil || nodeAction != nil,
                 header: band,
                 actions: AppChromeActions(
                     home: onClose,

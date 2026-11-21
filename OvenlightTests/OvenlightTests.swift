@@ -2184,16 +2184,18 @@ final class StatusBarSideTests: XCTestCase {
 
 /// The handle's one-time tip.
 final class ChromeTipTests: XCTestCase {
-    /// It shows only once the page has loaded, with the chrome tucked so the handle is there,
-    /// VoiceOver off, the tip due and the app one that teaches it.
+    /// It shows only over the app's loaded page itself, with the chrome tucked so the handle is
+    /// there, VoiceOver off, the tip due and the app one that teaches it.
     @MainActor
     func testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
-        XCTAssertTrue(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: true, voiceOver: false))
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: false, tucked: true, voiceOver: false), "before the first load")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: false, voiceOver: false), "the bar came back another way")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: false, loaded: true, tucked: true, voiceOver: false), "a trial server's app")
-        XCTAssertFalse(AppChrome.showsTip(due: false, teaches: true, loaded: true, tucked: true, voiceOver: false), "closed for good")
+        XCTAssertTrue(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false), "before the first load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: true, tucked: true, voiceOver: false),
+                       "Can't Open or the node's sign-in screen over a later load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false), "the bar came back another way")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: false, loaded: true, covered: false, tucked: true, voiceOver: false), "a trial server's app")
+        XCTAssertFalse(AppChrome.showsTip(due: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false), "closed for good")
     }
 
     /// A tap on the handle closes it for good, as its close button does; a pull brings the
