@@ -648,6 +648,9 @@ var (
 	loginWait    = 10 * time.Minute
 	httpsWait    = 5 * time.Minute
 	httpsAskWait = 45 * time.Second
+	// httpsServeWait is how long a running node on a tailnet with HTTPS on gets to serve, as
+	// it does once Up returns.
+	httpsServeWait = 5 * time.Second
 )
 
 // refresh reads the node publish waits on again. A read that fails leaves what publish
@@ -672,13 +675,13 @@ func waitLogin(p *paths, res *publishResult) {
 // with whether publish waits there, with Tailscale's link that turns HTTPS on when the node has one (see noteHTTPS). It
 // waits up to httpsAskWait for that link, then up to httpsWait for the owner to accept
 // it, unless Tailscale says nothing waits at the link, and then up to httpsAskWait for
-// the node to serve. It stops at once when there's nothing to ask, or HTTPS is already
-// on, for publish's wait for the certificate.
+// the node to serve. It stops at once when there's nothing to ask, and within
+// httpsServeWait when HTTPS was on already, for publish's wait for the certificate.
 func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
 	shown, accepted := false, false
 	for deadline := time.Now().Add(httpsAskWait); res.State == "running" && time.Now().Before(deadline); res.refresh(p) {
 		switch st := res.node; {
-		case st.HTTPS == httpsOff, st.HTTPS == "" && !shown:
+		case st.HTTPS == httpsOff:
 			return
 		case st.HTTPS == httpsLink && !shown:
 			shown = true
@@ -687,9 +690,11 @@ func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
 				return
 			}
 			deadline = time.Now().Add(httpsWait)
-		case st.HTTPS == "" && !accepted: // HTTPS is on, and the node serves at its next try
-			accepted = true
-			deadline = time.Now().Add(httpsAskWait)
+		case st.HTTPS == "" && !accepted: // HTTPS is on: the node serves at its next try, or soon if it was on all along
+			accepted, deadline = true, time.Now().Add(httpsServeWait)
+			if shown {
+				deadline = time.Now().Add(httpsAskWait)
+			}
 		}
 	}
 }

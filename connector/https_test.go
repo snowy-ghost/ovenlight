@@ -85,8 +85,8 @@ func certFailing(t *testing.T, n *appNode, p *paths) Check {
 }
 
 // A tailnet that has HTTPS on sees no new step: the node asks Tailscale nothing, and
-// publish goes on at once to its wait for the certificate, even while the node can't
-// serve yet for another reason.
+// publish goes on to its wait for the certificate, at once for a node that serves, and
+// within httpsServeWait for one that doesn't yet, for whatever reason.
 func TestHTTPSOnAsksNothing(t *testing.T) {
 	n, asks, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
 		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
@@ -95,11 +95,29 @@ func TestHTTPSOnAsksNothing(t *testing.T) {
 	if st := n.status(); asks.Load() != 0 || st.HTTPS != "" || st.HTTPSURL != "" {
 		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
 	}
+	noLink := func(url string, _ bool) { t.Errorf("showed a link: %s", url) }
+	n.setServing(true, "")
 	res := publishWait(n)
 	began := time.Now()
-	waitHTTPS(p, res, func(url string, _ bool) { t.Errorf("showed a link: %s", url) })
-	if took := time.Since(began); took > 500*time.Millisecond || res.State != "running" || httpsFallback(res) != nil {
-		t.Errorf("after %v: state %s, fallback %+v", took, res.State, httpsFallback(res))
+	waitHTTPS(p, res, noLink)
+	if took := time.Since(began); took > 100*time.Millisecond || res.State != "serving" {
+		t.Errorf("serving: after %v, state %s", took, res.State)
+	}
+
+	n.setServing(false, "")
+	res = publishWait(n)
+	go func() { time.Sleep(1500 * time.Millisecond); n.setServing(true, "") }() // Up returns, and the node serves
+	waitHTTPS(p, res, noLink)
+	if res.State != "serving" {
+		t.Errorf("about to serve: state %s", res.State)
+	}
+
+	n.setServing(false, "can't serve for another reason")
+	res = publishWait(n)
+	began = time.Now()
+	waitHTTPS(p, res, noLink)
+	if took := time.Since(began); took < httpsServeWait || took > httpsServeWait+3*time.Second || res.State != "running" || httpsFallback(res) != nil {
+		t.Errorf("not serving: after %v, state %s, fallback %+v", took, res.State, httpsFallback(res))
 	}
 }
 
