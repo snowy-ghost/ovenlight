@@ -1384,7 +1384,7 @@ object PilotLightCopy {
         val until = status.mailboxHeldUntil?.takeIf { status.mailboxHeldFor == "rate_limited" && it > now.plus(Duration.ofMinutes(5)) }
         return when {
             status.refused -> refused(apps)
-            until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. Pilot Light asked it to pause."
+            until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             status.apps.any { it.phoneLimit > 0 } ->
                 "${which(apps)} can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
                     "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
@@ -1417,8 +1417,8 @@ object PilotLightCopy {
         for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
         if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
         if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
-        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")
-        if (counts.tooLarge) parts += "too large to keep a copy of"
+        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone the app keeps no copy for", "openings by people the app keeps no copy for")
+        if (counts.tooLarge) parts += "too large for Pilot Light to deliver copies of"
         if (parts.isEmpty()) return "Nothing missed this week."
         return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
     }
@@ -1438,7 +1438,8 @@ object PilotLightCopy {
     const val SLEEP_ALERT = "Sleep alert"
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
-    const val ALERT_NOT_WATCHED = "On, not watching yet"
+    /** Till the relay takes the computer's first check-in, which comes every 5 minutes (heartbeatEvery, connector/pilot.go). */
+    const val ALERT_NOT_WATCHED = "On, starts within a few minutes"
     const val ALERT_BLOCKED = "Off in Android’s settings"
     const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"

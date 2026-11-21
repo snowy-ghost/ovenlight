@@ -534,7 +534,7 @@ class PilotLightScreenTests {
         val now = java.time.Instant.now()
         fun held(until: java.time.Instant) =
             decoded("""{"active": true, "mailboxHeldUntil": "$until", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
-        val paused = "The computer with Chores won’t send new copies until 7 PM. Pilot Light asked it to pause."
+        val paused = "The computer with Chores won’t send new copies until 7 PM. It has sent as many as Pilot Light takes for now."
         var state by mutableStateOf(held(now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(java.time.Duration.ofDays(2))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         inEveryLook { assertShows(paused) }
