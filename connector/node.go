@@ -449,6 +449,9 @@ func (n *appNode) noteHTTPS(st *ipnstate.Status) {
 	served := running && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if st.Self != nil && st.Self.ID != "" && n.selfID != "" && string(st.Self.ID) != n.selfID { // logged in again, perhaps to another tailnet: the last answer was for the old node
+		n.https, n.httpsURL, n.httpsNoWait, n.httpsNext, n.httpsGap = "", "", false, time.Time{}, 0
+	}
 	switch {
 	case served:
 		if n.https != "" {

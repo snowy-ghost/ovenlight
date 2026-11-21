@@ -507,3 +507,34 @@ func TestPublishWaitsThroughFailedReads(t *testing.T) {
 		t.Errorf("stopped after %v, state %s", took, res.State)
 	}
 }
+
+// A node that logs in again, perhaps to another tailnet, drops the last answer and asks
+// again at once, as a new node would.
+func TestHTTPSAsksAgainAfterANewLogin(t *testing.T) {
+	var answers atomic.Int32
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		if answers.Add(1) == 1 {
+			return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
+		}
+		return nil, errors.New("this member can't turn HTTPS on")
+	})
+	n.mu.Lock()
+	n.selfID = "nOld"
+	n.mu.Unlock()
+	st := running(false, true)
+	st.Self.ID = "nOld"
+	n.noteHTTPS(st)
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	n.mu.Lock()
+	n.httpsGap, n.selfID = time.Hour, "nOld"
+	n.mu.Unlock()
+
+	st.Self.ID = "nNew"
+	n.noteHTTPS(st)
+	waitFor(t, func() bool { return asks.Load() == 2 && !asking(n) }, "the ask for the new node")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.https != httpsOff || n.httpsURL != "" || n.httpsGap != httpsRetry {
+		t.Errorf("after the new login: %s %q, next ask in %v", n.https, n.httpsURL, n.httpsGap)
+	}
+}
