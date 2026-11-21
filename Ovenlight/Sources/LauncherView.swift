@@ -15,6 +15,8 @@ struct LauncherView: View {
     @State private var isEditing = false
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
+    /// The Connect card's way back asks first, with apps found on the computers to remove.
+    @State private var undoingOwner = false
     @ObservedObject private var sharing = OwnerSharing.shared
     @ObservedObject private var network = NetworkPath.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -61,7 +63,7 @@ struct LauncherView: View {
             } header: {
                 VStack(spacing: 0) {
                     TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
-                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) })
+                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) }, wayBack: connectWayBack)
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -94,6 +96,12 @@ struct LauncherView: View {
         }
         .mailComposer($mail)
         .leaveConfirmation($leaving)
+        // As Settings asks before its Stop Using My Own Computers.
+        .confirmationDialog("Stop Using Your Own Computers?", isPresented: $undoingOwner, titleVisibility: .visible) {
+            Button("Stop Using My Own Computers", role: .destructive) { undoOwner() }
+        } message: {
+            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
+        }
         .alert("Rename App", isPresented: isPresent($renaming)) {
             TextField("Name", text: $renameText)
                 .submitLabel(.done)
@@ -198,6 +206,30 @@ struct LauncherView: View {
         await PilotLightStore.shared.loadComputers(apps: registry.apps)
     }
 
+    /// The Connect card's way back while no account is signed in: undoes Use My Own Computers as
+    /// Settings' Stop Using My Own Computers does.
+    private var connectWayBack: (label: String, action: () -> Void)? {
+        guard node.ownerHasNoAccount,
+              let label = TailnetBanner.wayBack(signedInBefore: node.owner.magicDNSSuffixSeen != nil, toWelcome: undoLandsOnWelcome)
+        else { return nil }
+        return (label, {
+            if registry.apps.contains(where: { !$0.isShared && $0.discovered }) { undoingOwner = true } else { undoOwner() }
+        })
+    }
+
+    /// Nothing stays once the apps found on the computers go: the welcome screen comes back.
+    private var undoLandsOnWelcome: Bool {
+        registry.apps.allSatisfy { !$0.isShared && $0.discovered } && GuestManager.shared.shownMemberships.isEmpty
+    }
+
+    /// Back to the welcome screen, with Join with Invite open over it, as its label says; or back
+    /// to the shared apps.
+    private func undoOwner() {
+        let invite = undoLandsOnWelcome
+        Task { await node.disableOwner() }
+        if invite { router.present(.join(JoinRequest())) }
+    }
+
     private func isPresent(_ item: Binding<WebApp?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
@@ -213,10 +245,19 @@ struct TailnetBanner: View {
     let signedInBefore: Bool
     let connect: (URL) -> Void
     let approve: () -> Void
+    /// Under Connect, the way back from Use My Own Computers (`wayBack`).
+    var wayBack: (label: String, action: () -> Void)?
 
     static func signIn(before: Bool) -> (title: String, message: String, button: String) {
         before ? ("Sign In Again", "This \(ConnectionCopy.device)’s Tailscale sign-in ended. Sign in again to reach your computers.", "Sign In")
-            : ("Connect Your Computers", "Ovenlight connects privately to your own computers with your Tailscale account, without a VPN.", "Connect")
+            : ("Connect Your Computers", "Sign in with the Tailscale account your computers use, and the apps on them show up here. Ovenlight connects to them privately, without a VPN.", "Connect")
+    }
+
+    /// The first Connect card's way back, which undoes Use My Own Computers: to the welcome
+    /// screen and an invite when that is where it lands, else Not Now for someone with shared
+    /// apps. None on Sign In Again.
+    static func wayBack(signedInBefore: Bool, toWelcome: Bool) -> String? {
+        signedInBefore ? nil : toWelcome ? "I Have an Invite Instead" : "Not Now"
     }
 
     var body: some View {
@@ -242,6 +283,10 @@ struct TailnetBanner: View {
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
+                    if let wayBack {
+                        Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
+                            .buttonStyle(.borderless)
+                    }
                 }
             }
         case .awaitingApproval:

@@ -4253,6 +4253,14 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertEqual(ended.button, "Sign In")
         XCTAssertEqual(TailnetBanner.signIn(before: false).title, "Connect Your Computers")
     }
+
+    /// The first Connect card has a way back from Use My Own Computers: to an invite when the
+    /// welcome screen is where it lands, else Not Now. Sign In Again has none.
+    func testTheConnectCardHasAWayBack() {
+        XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: true), "I Have an Invite Instead")
+        XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: false), "Not Now")
+        XCTAssertNil(TailnetBanner.wayBack(signedInBefore: true, toWelcome: true))
+    }
 }
 
 final class AcknowledgementsTests: XCTestCase {
