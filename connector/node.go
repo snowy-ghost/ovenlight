@@ -88,11 +88,13 @@ type appNode struct {
 	serving   bool
 	adminUp   bool
 	lastErr   string
-	cert      string    // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
-	certErr   string    // why the last try to get it failed
-	https     string    // while the running node can't serve HTTPS: httpsAsking, httpsLink or httpsOff (see noteHTTPS)
-	httpsURL  string    // with httpsLink, Tailscale's link that turns HTTPS on for the tailnet
-	httpsAt   time.Time // when the last ask for that link ended without one
+	cert      string        // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
+	certErr   string        // why the last try to get it failed
+	https     string        // while the running node can't serve HTTPS: httpsAsking, httpsLink or httpsOff (see noteHTTPS)
+	httpsURL  string        // with httpsLink, Tailscale's link that turns HTTPS on for the tailnet
+	httpsNext time.Time     // while HTTPS is off, when the connector next asks for that link
+	httpsGap  time.Duration // the wait before that ask, doubling from httpsRetry to httpsRetryMax
+	httpsAsk  bool          // an ask is under way
 	meta      *SiteManifest
 	metaErr   error
 	metaBegun uint64        // how many reads of the app refreshMeta has begun
@@ -428,56 +430,72 @@ const (
 	httpsOff    = "off"    // no link came: the owner turns HTTPS on in the admin console, as before
 )
 
-// httpsRetry is how long an ask for the HTTPS link that ended without one waits before
-// the next.
-const httpsRetry = 5 * time.Minute
+// While HTTPS is off, the connector asks for the link again after httpsRetry, then after
+// twice as long each time, up to httpsRetryMax, whatever the last answer was: a link can
+// go stale, and a member who isn't an admin, or Headscale, gets none.
+const (
+	httpsRetry    = 5 * time.Minute
+	httpsRetryMax = 24 * time.Hour
+)
 
 // noteHTTPS asks Tailscale for the link that turns on HTTPS certificates for the tailnet,
-// as `tailscale serve` does, when the running node doesn't have them, so the owner needn't
-// find the admin console's DNS page. The link stays until the node has them. A node that
-// has them but can't serve HTTPS, as where MagicDNS is off, gets no link: `tailscale serve`
-// asks only for the "https" capability.
+// as `tailscale serve` does, while the running node can't serve HTTPS for want of them, so
+// the owner needn't find the admin console's DNS page. The node serves HTTPS once MagicDNS
+// is on and it has a certificate domain, which is what tsnet's ListenTLS checks. Only a
+// node without the "https" capability asks, as `tailscale serve` does: one that has it but
+// can't serve, as where MagicDNS is off, gets no link.
 func (n *appNode) noteHTTPS(st *ipnstate.Status) {
 	running := st.BackendState == "Running" && st.Self != nil && n.dev.TLSCert == nil
-	capable := running && st.Self.HasCap(tailcfg.CapabilityHTTPS)
-	served := capable && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0
+	served := running && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
-	case !running || served:
-		if n.https != "" && served {
+	case served:
+		if n.https != "" {
 			n.logf("HTTPS certificates are on")
 		}
-		n.https, n.httpsURL = "", ""
-	case capable:
+		n.https, n.httpsURL, n.httpsNext, n.httpsGap = "", "", time.Time{}, 0
+	case !running: // the last answer stands for when it runs again
+	case st.Self.HasCap(tailcfg.CapabilityHTTPS):
 		n.https, n.httpsURL = httpsOff, ""
-	case n.https == "" || n.https == httpsOff && time.Since(n.httpsAt) >= httpsRetry:
-		n.https = httpsAsking
+	case !n.httpsAsk && !time.Now().Before(n.httpsNext):
+		n.httpsGap = min(max(2*n.httpsGap, httpsRetry), httpsRetryMax)
+		n.httpsNext, n.httpsAsk = time.Now().Add(n.httpsGap), true
+		if n.https == "" {
+			n.https = httpsAsking
+		}
 		go n.askHTTPS()
 	}
 }
 
-// askHTTPS asks Tailscale for the link that turns on HTTPS (see noteHTTPS).
+// askHTTPS asks Tailscale for the link that turns on HTTPS (see noteHTTPS), and keeps the
+// answer. A failed ask keeps the last one.
 func (n *appNode) askHTTPS() {
 	ctx, cancel := context.WithTimeout(n.ctx, 30*time.Second)
 	defer cancel()
 	info, err := n.query(ctx, "serve")
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.https != httpsAsking { // the node got HTTPS, or stopped running, meanwhile
-		return
-	}
+	n.httpsAsk = false
 	switch {
+	case n.https == "": // the node got HTTPS, or stopped running, meanwhile
 	case err != nil:
 		n.logf("couldn't ask Tailscale for the link that turns on HTTPS: %v", err)
-	case info.URL == "" || info.Complete:
+		if n.https == httpsAsking {
+			n.https = httpsOff
+		}
+	case info == nil || info.URL == "" || info.Complete:
+		if info == nil {
+			info = &tailcfg.QueryFeatureResponse{}
+		}
 		n.logf("Tailscale gave no link to turn on HTTPS (complete %t): %q", info.Complete, info.Text)
+		n.https, n.httpsURL = httpsOff, ""
 	default:
+		if info.URL != n.httpsURL {
+			n.logf("HTTPS certificates are off for the tailnet. This link turns them on: %s", info.URL)
+		}
 		n.https, n.httpsURL = httpsLink, info.URL
-		n.logf("HTTPS certificates are off for the tailnet; this link turns them on: %s", info.URL)
-		return
 	}
-	n.https, n.httpsAt = httpsOff, time.Now()
 }
 
 // applyLock records what Tailnet Lock says of the running node, nil when it isn't

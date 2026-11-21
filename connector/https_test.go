@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,7 +168,7 @@ func TestHTTPSLinkNotAccepted(t *testing.T) {
 
 // When asking for the link fails, or Tailscale gives none, everything says what it said
 // before: tsnet's error in status, the DNS page in doctor and at the end of publish's wait,
-// which ends at once. The node asks again only after httpsRetry.
+// which ends at once. The node asks again only once httpsNext comes.
 func TestHTTPSNoLinkFallsBack(t *testing.T) {
 	for _, tc := range []struct {
 		what   string
@@ -205,7 +206,7 @@ func TestHTTPSNoLinkFallsBack(t *testing.T) {
 				t.Errorf("after %v, fallback %+v", time.Since(began), c)
 			}
 			n.mu.Lock()
-			n.httpsAt = time.Now().Add(-httpsRetry)
+			n.httpsNext = time.Now()
 			n.mu.Unlock()
 			n.noteHTTPS(running(false, true))
 			waitFor(t, func() bool { return asks.Load() == 2 }, "the next ask")
@@ -382,4 +383,64 @@ func TestPublishReportsAFailedLogin(t *testing.T) {
 		!strings.Contains(out, "can't reach Tailscale's login server") {
 		t.Errorf("after %v, problems %+v:\n%s", took, res.Problems, out)
 	}
+}
+
+// While HTTPS stays off, the node asks again after 5 minutes, then twice as long each time
+// up to a day, whether or not a link came, and keeps the latest answer: a link can go
+// stale. A null answer is no link.
+func TestHTTPSAsksLessOften(t *testing.T) {
+	var answers atomic.Int32
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		switch answers.Add(1) {
+		case 1:
+			return nil, nil
+		case 2:
+			return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+		}
+		return &tailcfg.QueryFeatureResponse{URL: consentURL + "2"}, nil
+	})
+	var gaps []time.Duration
+	for i := range 10 {
+		n.noteHTTPS(running(false, true))
+		waitFor(t, func() bool { return asks.Load() == int32(i+1) && !asking(n) }, "the ask")
+		n.mu.Lock()
+		gaps = append(gaps, n.httpsGap)
+		if i == 0 && (n.https != httpsOff || n.httpsURL != "") || i == 1 && n.httpsURL != consentURL || i > 1 && n.httpsURL != consentURL+"2" {
+			t.Errorf("ask %d: %s %q", i+1, n.https, n.httpsURL)
+		}
+		n.mu.Unlock()
+		n.noteHTTPS(running(false, true)) // not yet
+		if asks.Load() != int32(i+1) {
+			t.Fatalf("asked again before %v", gaps[i])
+		}
+		n.mu.Lock()
+		n.httpsNext = time.Now()
+		n.mu.Unlock()
+	}
+	want := []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, 80 * time.Minute,
+		160 * time.Minute, 320 * time.Minute, 640 * time.Minute, 1280 * time.Minute, 24 * time.Hour}
+	if !slices.Equal(gaps, want) {
+		t.Errorf("gaps %v", gaps)
+	}
+}
+
+// A tailnet with MagicDNS on and a certificate domain for the node serves HTTPS, which is
+// what tsnet's ListenTLS checks, with or without the "https" capability: nothing is asked.
+func TestHTTPSServedWithoutTheCapability(t *testing.T) {
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	st := running(false, true)
+	st.CertDomains = []string{"coach.tail1.ts.net"}
+	n.noteHTTPS(st)
+	if s := n.status(); asks.Load() != 0 || s.HTTPS != "" {
+		t.Errorf("asked %d times; status %+v", asks.Load(), s)
+	}
+}
+
+// asking reports whether n's ask for the HTTPS link is under way.
+func asking(n *appNode) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.httpsAsk
 }
