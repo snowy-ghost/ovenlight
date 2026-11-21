@@ -223,13 +223,10 @@ private struct AppPage: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { notSaved = false }
         }
-        // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens,
-        // and back once a live page has loaded.
+        // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens. The
+        // way back is the coordinator's Live Again notice.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
-        }
-        .onChange(of: coordinator.backLive) {
-            AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
         }
         // And as a live page's calls stop reaching its computer, and after each Try Again that
         // still can't, where nothing else would tell them.

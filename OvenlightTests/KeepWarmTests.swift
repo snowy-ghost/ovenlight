@@ -4111,6 +4111,7 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.failing)
         XCTAssertNil(coordinator.calls.missedSince)
         XCTAssertEqual(coordinator.backLive, back + 1)
+        XCTAssertEqual(coordinator.notice, ConnectionCopy.liveAgainNotice, "back live, and nothing on screen said so")
 
         try await Task.sleep(for: .seconds(CallWatch.confirm))
         coordinator.called(reached: false)

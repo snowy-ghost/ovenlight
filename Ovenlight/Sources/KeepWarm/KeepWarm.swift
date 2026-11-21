@@ -464,6 +464,8 @@ extension ConnectionCopy {
     }
 
     static func liveAgain(_ app: String) -> String { "\(app) is live again" }
+    /// The notice over the page as it goes live again, for a moment.
+    static let liveAgainNotice = "Live Again"
 
     static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 
