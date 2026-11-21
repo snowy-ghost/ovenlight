@@ -1383,6 +1383,19 @@ class KeepWarmTests {
         assertEquals(CopyMisses.Kind.Old, session.miss(made + (CopyMisses.oldAfter + 60.seconds).toJavaDuration()))
     }
 
+    /** An opening while the phone itself has no network counts nothing, so the page's next opening with one still counts (the page marks only a counted miss). */
+    @Test
+    fun testAnOpeningOnAnOfflinePhoneCountsNoMiss() = runTest {
+        val app = sessionApp
+        val session = KeepWarmSession(app, { null }, this)
+        val made = Instant.parse("2026-10-11T14:02:07Z")
+        assertNull("no copy", session.miss(made, online = false))
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = made)
+        val dayOn = made + (CopyMisses.oldAfter + 60.seconds).toJavaDuration()
+        assertNull("an old one", session.miss(dayOn, online = false))
+        assertEquals(CopyMisses.Kind.Old, session.miss(dayOn, online = true))
+    }
+
     /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
     fun testNoFetchStartsUnderAnOpen() = runTest {

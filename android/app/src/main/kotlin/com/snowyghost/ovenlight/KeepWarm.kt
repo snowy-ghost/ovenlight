@@ -235,8 +235,11 @@ class KeepWarmSession(
     /**
      * What the owner hears of an opening where the copy would step in (see [CopyMisses]): none to show, or one older than a day.
      * A copy [CopyStore.warm] hasn't read yet is read now, off the main thread, so it never counts as none.
+     * Nothing while the phone itself has no network ([online]): the owner reads the count as openings while
+     * their computer couldn't be reached, which an offline phone can't know, and a later opening still counts.
      */
-    suspend fun miss(now: Instant = Instant.now()): CopyMisses.Kind? {
+    suspend fun miss(now: Instant = Instant.now(), online: Boolean = TailnetCore.online.value): CopyMisses.Kind? {
+        if (!online) return null
         val stamp = withContext(Dispatchers.IO) { CopyStore.shared.readStamp(app.dataStoreID, now) } ?: return CopyMisses.Kind.None
         return CopyMisses.Kind.Old.takeIf { java.time.Duration.between(stamp.made, now).toMillis() > CopyMisses.oldAfter.inWholeMilliseconds }
     }
