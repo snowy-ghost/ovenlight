@@ -143,7 +143,7 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                                 tile(app, index: index, in: order, layout: layout)
                             }
                         }
-                        // Under the first slot, from its icon's edge. In the tile labels' color,
+                        // Under the grid, from the first icon's edge. In the tile labels' color,
                         // which stays legible where the light is brightest.
                         if Self.offersSetUp(ownerEnabled: ownerEnabled, apps: apps) {
                             VStack(alignment: .leading, spacing: 4) {
