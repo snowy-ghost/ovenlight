@@ -1054,11 +1054,15 @@ struct PilotLightView: View {
 
     /// What Pilot Light keeps for the owner, by the terms.
     private var footnote: some View {
-        Text(PilotLightPitch.footnote)
-            .font(.footnote)
-            .foregroundStyle(Color.secondaryText)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
+        // The phone line is small print of its own, under the encryption line.
+        VStack(spacing: 8) {
+            Text(PilotLightPitch.footnote)
+            Text(PilotLightPitch.phoneLine)
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.secondaryText)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
     }
 
     /// The store's controls draw a white label on their tint whatever the appearance, so they
@@ -1522,7 +1526,9 @@ enum PilotLightCopy {
         var lines: [String] = []
         if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
         if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
-        if counts.refused > 0 { lines.append(notifications(counts.refused, "wasn’t sent.", "weren’t sent.")) }
+        if counts.refused > 0 {
+            lines.append(notifications(counts.refused, "from your apps had no server to deliver it.", "from your apps had no server to deliver them."))
+        }
         if counts.phoneLimit > 0 { lines.append(notifications(counts.phoneLimit, "wasn’t delivered.", "weren’t delivered.")) }
         for wait in counts.waits {
             let waited = wait.seconds < 60 ? "less than a minute"
@@ -1560,12 +1566,13 @@ struct PilotLightPitch: View {
             detail: "While your computer sleeps, your phone still shows what changed before it fell asleep."),
         Row(symbol: "envelope.open", title: "Invites open right away",
             detail: "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes."),
-        Row(symbol: "app.badge", title: "Notifications from your apps",
-            detail: "Your apps can notify you and the people you share them with, up to 15 phones for each computer."),
+        Row(symbol: "app.badge", title: "Our servers deliver your apps’ notifications",
+            detail: "When an app on your computer sends one, it reaches you and the people you share the app with."),
         Row(symbol: "bell.badge", title: "Know when your computer can’t be reached",
             detail: "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed."),
     ]
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
+    static let phoneLine = "Each computer’s notifications reach up to 15 different phones in any 30 days."
 
     var body: some View {
         VStack(spacing: 16) {

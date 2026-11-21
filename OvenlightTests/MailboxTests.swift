@@ -3301,15 +3301,15 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try lines(["slug": "a", "missing": 3]), ["Opened 3 times with no saved copy."])
         XCTAssertEqual(try lines(["slug": "a", "old": 1]), ["Opened once with an old copy."])
         XCTAssertEqual(try lines(["slug": "a", "old": 3]), ["Opened 3 times with an old copy."])
-        XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification wasn’t sent."])
-        XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications weren’t sent."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification from your apps had no server to deliver it."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications from your apps had no server to deliver them."])
         XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 2]), ["Opened 2 times by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Too large to send through Pilot Light."])
         XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
         XCTAssertEqual(try lines(["slug": "a", "refused": 4, "missing": 1, "old": 3, "waits": [["name": "Sam", "seconds": 7200]]]),
-                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications weren’t sent.", "Sam waited 2 hours to join."])
+                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications from your apps had no server to deliver them.", "Sam waited 2 hours to join."])
     }
 
     /// Missed This Week leaves out an app that missed nothing, and has no heading before any
@@ -3327,7 +3327,7 @@ final class PilotLightActivationTests: XCTestCase {
             "c": .tooOld,
         ]))
         XCTAssertEqual(missed.map(\.id), ["a/chores", "b/recipes"])
-        XCTAssertEqual(missed.map(\.lines), [["4 notifications weren’t sent."], ["Opened once with no saved copy."]])
+        XCTAssertEqual(missed.map(\.lines), [["4 notifications from your apps had no server to deliver them."], ["Opened once with no saved copy."]])
     }
 
     private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {
