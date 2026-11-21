@@ -417,7 +417,7 @@ class AppChromeTests {
     /** The handle's tag keeps to the band the handle has, at any font size. */
     @Test
     fun testTheTagKeepsToTheHandlesStrip() {
-        val tags = listOf("Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
+        val tags = listOf("Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
         val cantReach = CopyLabel.cantReach("Riley", looking = false)
         assertEquals(ConnectionCopy.cantReachTag, cantReach.tag)
         composeRule.setContent {
@@ -452,7 +452,7 @@ class AppChromeTests {
         assertTrue("the icon and chevron alone", node("Recipe Box options").getUnclippedBoundsInRoot().width < 120.dp)
         assertTrue(placed(LABEL_FULL))
         assertFalse(placed(LABEL_TAG))
-        val long = CopyLabel("Saved copy from yesterday, 9:47 PM, while Riley’s computer was asleep", "Copy Nov 20")
+        val long = CopyLabel("Saved copy from yesterday, 9:47 PM, while Riley’s computer was asleep", "Saved Nov 20")
         label = long
         composeRule.waitForIdle()
         assertTrue(placed(LABEL_TAG))

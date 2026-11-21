@@ -548,7 +548,7 @@ fun ConnectionCopy.badge(appOffline: Boolean, copyMade: Instant?, phoneOffline: 
 }
 
 /** The same, short enough for the chrome's handle: the time, or the day without its year. */
-fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
+fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Saved ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
 
 /** Whose computer a copy waits for, as the person reading it says it: [owner]'s, or for their own app, theirs. */
 fun ConnectionCopy.computer(owner: String?) = owner?.let { "$it’s computer" } ?: "your computer"

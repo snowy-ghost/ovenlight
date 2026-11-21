@@ -1272,7 +1272,7 @@ class KeepWarmTests {
         } finally {
             java.util.Locale.setDefault(before)
         }
-        assertEquals("Copy 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
+        assertEquals("Saved 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
         assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now, hours24 = false).contains(":"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false).startsWith("Riley’s computer can’t be reached"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false).startsWith("Your computer"))
@@ -1285,7 +1285,7 @@ class KeepWarmTests {
         // The chrome says it in full, and its handle in short.
         val copy = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now, hours24 = false)
         assertEquals(ConnectionCopy.copyFrom(now, now, hours24 = false), copy.text)
-        assertTrue(copy.tag.startsWith("Copy "))
+        assertTrue(copy.tag.startsWith("Saved "))
         assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false).text)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now, hours24 = false).tag)
         val lastYear = now.minusSeconds(400L * 86_400)
