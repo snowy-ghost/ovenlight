@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -118,10 +120,11 @@ object SetUpComputer {
  * selectable, then Send to my computer and Copy. An https address shows without its scheme on
  * one line, shrinking rather than breaking inside a word; anything else is a command, in
  * monospace. Below Android 13, a copy says so in [snackbars]; from 13 the system confirms it,
- * and says it to TalkBack, itself.
+ * and says it to TalkBack, itself. [secondary]: Send steps back to an outlined button, for a
+ * screen whose main action is now another.
  */
 @Composable
-fun ComputerHandoff(text: String, snackbars: SnackbarHostState) {
+fun ComputerHandoff(text: String, snackbars: SnackbarHostState, secondary: Boolean = false) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -138,10 +141,16 @@ fun ComputerHandoff(text: String, snackbars: SnackbarHostState) {
                 Text(text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace), textAlign = TextAlign.Center)
             }
         }
-        Button(onClick = { SetUpComputer.send(context, text) }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+        val send: @Composable RowScope.() -> Unit = {
             Icon(painterResource(R.drawable.ic_share), contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(SetUpComputer.send, style = MaterialTheme.typography.titleMedium)
+        }
+        val wide = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        if (secondary) {
+            OutlinedButton(onClick = { SetUpComputer.send(context, text) }, wide, content = send)
+        } else {
+            Button(onClick = { SetUpComputer.send(context, text) }, wide, content = send)
         }
         TextButton(onClick = {
             scope.launch {
@@ -227,15 +236,18 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
 fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val status = SetUpStatus.of(state.ownerEnabled, state.ownerState, state.apps)
+    val arrived = (status as? SetUpStatus.Arrived)?.app
     var stopping by remember { mutableStateOf(false) }
     HandoffScreen(SetUpComputer.title, onClose) { snackbars ->
         Text(SetUpComputer.intro, color = colors.onSurfaceVariant)
-        ComputerHandoff(AppLinks.setUp, snackbars)
+        // Once an app arrives, Open it is the screen's main action.
+        ComputerHandoff(AppLinks.setUp, snackbars, secondary = arrived != null)
         Column {
-            SetUpStep(1, done = false, SetUpComputer.openStep)
+            // An app can't arrive before the address was opened, so it checks the first step too.
+            SetUpStep(1, done = arrived != null, SetUpComputer.openStep)
             SetUpStep(2, done = status.signedIn, SetUpComputer.signInStep) {
                 when (status) {
-                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), state.enableOwner)
+                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), action = state.enableOwner)
                     is SetUpStatus.SignIn -> StepButton(stringResource(R.string.app_sign_in)) { state.present(RootSheet.Login(status.url)) }
                     SetUpStatus.Approve -> {
                         Text(SetUpComputer.approve)
@@ -244,18 +256,17 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                     SetUpStatus.Connecting -> {
                         Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
                         // The screen covers the launcher's pill, so an Off node gets Settings' Reconnect here.
-                        if (state.ownerState.isOff) StepButton(stringResource(R.string.settings_reconnect), state.retry)
+                        if (state.ownerState.isOff) StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
                     }
                     SetUpStatus.Waiting, is SetUpStatus.Arrived -> Text(SetUpComputer.signedIn)
                 }
             }
-            val arrived = (status as? SetUpStatus.Arrived)?.app
             // The line is a polite live region, so TalkBack says the app arriving while the screen
             // shows. Under the lock the screen isn't composed, and one composed with the app already
             // there (after an unlock, a rotation or process death) has nothing to say.
             val arrivesHere = remember { status !is SetUpStatus.Arrived }
             SetUpStep(3, done = arrived != null, arrived?.name?.let(SetUpComputer::arrived) ?: SetUpComputer.publishStep, live = arrivesHere) {
-                if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name)) { state.open(arrived) }
+                if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name), prominent = true) { state.open(arrived) }
             }
         }
         if (hasNoAccount) {
@@ -304,7 +315,8 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
 }
 
 @Composable
-private fun StepButton(label: String, action: () -> Unit) = FilledTonalButton(onClick = action) { Text(label) }
+private fun StepButton(label: String, prominent: Boolean = false, action: () -> Unit) =
+    if (prominent) Button(onClick = action) { Text(label) } else FilledTonalButton(onClick = action) { Text(label) }
 
 /**
  * Share, for an app that isn't shareable yet: the one command that starts sharing on its

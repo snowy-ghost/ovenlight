@@ -169,12 +169,15 @@ class SetUpComputerTests {
         node(SetUpComputer.signedIn).assertIsDisplayed()
         assertEquals(SetUpComputer.done, stateOf(SetUpComputer.signInStep))
         assertNull(stateOf(SetUpComputer.publishStep))
+        assertNull("before an arrival, nothing on the phone says the address was opened", stateOf(SetUpComputer.openStep))
 
         // The arrival line changes in place, a polite live region, so TalkBack says it.
         state = state.copy(apps = listOf(shared, found))
         composeRule.onNodeWithText("Chores is on your phone", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         assertEquals(SetUpComputer.done, stateOf("Chores is on your phone"))
+        // An app can't arrive before the address was opened, so the first step reads done too.
+        assertEquals(SetUpComputer.done, stateOf(SetUpComputer.openStep))
         node("Open Chores").performClick()
         assertEquals(listOf(found), opened)
     }
