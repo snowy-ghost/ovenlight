@@ -5,10 +5,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
@@ -243,6 +247,43 @@ func TestShareOpensTheKeysPage(t *testing.T) {
 		})
 		if err != nil || len(*steps) != 0 {
 			t.Errorf("auth set: %v, opened %v\n%s%s", err, *steps, out, errOut)
+		}
+	}
+}
+
+// Share's make-shareable step is publish's own, so it passes through waitForOwner. On a
+// node that is signed in and serving, it waits for nothing, opens nothing and prints no
+// login or HTTPS line, and the invite follows.
+func TestShareMakeShareableWaitsForNoOne(t *testing.T) {
+	d, f, state, _ := shareFixture(t, true, "yes\n")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<!doctype html><title>Coach</title>") }))
+	t.Cleanup(srv.Close)
+	d.mu.Lock()
+	d.cfg.Apps[0].Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	d.mu.Unlock()
+	unshare(t, d)
+	d.nodes["coach"].setServing(true, "")
+	opened := personAtBrowser(t, nil)
+	watched := 0
+	ownerWatching = func() bool { watched++; return true }
+	shortWaits(t, time.Minute) // a wait for the owner would show in took
+	wasServe := httpsServeWait
+	t.Cleanup(func() { httpsServeWait = wasServe })
+	httpsServeWait = time.Minute
+	var took time.Duration
+	shareSteps.shareable = func(p *paths, slug, owner, label string) error {
+		began := time.Now()
+		defer func() { took = time.Since(began) }()
+		return wasShareSteps.shareable(p, slug, owner, label)
+	}
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err != nil || watched != 1 || len(*opened) != 0 || took > 20*time.Second || len(f.Keys) != 1 || !strings.Contains(out, "can open Interview Coach") {
+		t.Fatalf("share: %v, asked whether a person watches %d times, opened %q, step took %v\n%s%s", err, watched, *opened, took, out, errOut)
+	}
+	for _, line := range []string{"Log this app's node in", "Waiting for", "Turn on HTTPS", "HTTPS isn't on", "Not signed in"} {
+		if strings.Contains(out, line) {
+			t.Errorf("printed %q:\n%s", line, out)
 		}
 	}
 }
