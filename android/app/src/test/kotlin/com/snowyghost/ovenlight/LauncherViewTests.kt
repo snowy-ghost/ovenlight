@@ -476,7 +476,9 @@ class LauncherViewTests {
             node = state
             composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
             composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
+            // Nor does TalkBack hear the failure it hides, or its Try again.
             composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
+            composeRule.onNodeWithText("Try again").assertDoesNotExist()
             composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
         }
         node = NodeState.Failed(ConnectionCopy.stuck)
