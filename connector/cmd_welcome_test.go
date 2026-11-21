@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -222,6 +223,59 @@ func TestWelcomeBeforeAConnector(t *testing.T) {
 			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("welcome %q made %s: %v", tc.args, path, err)
 			}
+		}
+	}
+}
+
+// The page greets the person by whoami's name, and says it is a saved copy when whoami
+// says so, as both phones' copies answer it: what the connector answered, with a `copy`
+// object holding when the copy was made. It runs welcome.js in node against a stand-in
+// page and whoami. Without node the test is skipped.
+func TestWelcomePageSaysWhenItsACopy(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	page, err := fs.ReadFile(welcomeFiles, "welcome/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`<p class="lead" id="where">([^<]*)</p>`).FindSubmatch(page)
+	if m == nil {
+		t.Fatal(`index.html has no <p class="lead" id="where">`)
+	}
+	live := string(m[1])
+	dir := t.TempDir()
+	script, _ := fs.ReadFile(welcomeFiles, "welcome/welcome.js")
+	harness := `const els = { greeting: { textContent: "It works." }, where: { textContent: process.argv[3] } };
+globalThis.document = { getElementById: (id) => els[id] };
+globalThis.fetch = async (url) => {
+  if (url !== "/__ovenlight/whoami") throw new Error("fetched " + url);
+  const answer = JSON.parse(process.argv[2]);
+  return answer === null ? { ok: false } : { ok: true, json: async () => answer };
+};
+await import("./welcome.js");
+await new Promise((done) => setTimeout(done, 100));
+process.stdout.write(els.greeting.textContent + "\n" + els.where.textContent);
+`
+	for name, body := range map[string][]byte{"welcome.js": script, "harness.mjs": []byte(harness)} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := "This is a saved copy. Your computer can't be reached right now, so Ovenlight opened the copy it saved on your phone."
+	for _, tc := range []struct{ whoami, greeting, where string }{
+		{`{"user":"Sam","userId":"u1"}`, "Hi, Sam. It works.", live},
+		{`{"user":"Sam","userId":"u1","copy":{"at":"2026-11-21T18:00:00Z"}}`, "Hi, Sam. It works.", saved},
+		{`{"copy":{"at":"2026-11-21T18:00:00Z"}}`, "It works.", saved},
+		{`{"user":"Sam","copy":null}`, "Hi, Sam. It works.", live},
+		{`null`, "It works.", live}, // no whoami, as on 127.0.0.1
+	} {
+		cmd := exec.Command(node, "harness.mjs", tc.whoami, live)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if want := tc.greeting + "\n" + tc.where; err != nil || string(out) != want {
+			t.Errorf("whoami %s: %v\n%s\nwant\n%s", tc.whoami, err, out, want)
 		}
 	}
 }
