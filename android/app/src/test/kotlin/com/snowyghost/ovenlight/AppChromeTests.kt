@@ -133,71 +133,79 @@ class AppChromeTests {
         assertShown(recipes)
     }
 
-    /** A trial app shows no tip, and the chrome tucks away once loaded. The tip stays due for the next app. */
+    /** A trial app shows no tip, even once its page has loaded. The tip stays due for the next app. */
     @Test
     fun testATrialAppShowsNoTipAndLeavesItDue() {
         val store = MemoryStore()
         val trial = ChromeController(store, teachesHandle = false)
-        assertFalse(trial.tipShowing)
+        assertFalse(trial.tipDue)
         show(guide, trial)
-        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         loaded = true
         composeRule.waitForIdle()
         assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         // Using the handle it would teach writes nothing either.
         node("Show app menu").performClick()
         composeRule.waitForIdle()
         assertShown(guide)
         assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
-        assertTrue("the next app's tip is still due", ChromeController(store).tipShowing)
+        assertTrue("the next app's tip is still due", ChromeController(store).tipDue)
     }
 
+    /** The tip leaves the pill tucked and shows only once the page has loaded, pointing at the handle, until Got it closes it for good. */
     @Test
-    fun testTheTipShowsThePillUntilItIsClosed() {
+    fun testTheTipPointsAtTheHandleOnceThePageHasLoaded() {
         val store = MemoryStore()
         val controller = ChromeController(store)
-        loaded = true
         show(recipes, controller)
+        assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        loaded = true
         inEveryLook {
-            assertShown(recipes)
+            assertTucked()
             composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
-            composeRule.onNodeWithText("Tap the handle to bring the controls back.").assertIsDisplayed()
+            composeRule.onNodeWithText("Tap here to switch apps or open this app’s menu.").assertIsDisplayed()
         }
-        // Loaded, the tip keeps it out.
-        composeRule.waitForIdle()
-        assertShown(recipes)
-        // The page's touches can't hide it either while the tip is due.
-        controller.hide()
-        composeRule.waitForIdle()
-        assertShown(recipes)
-
         composeRule.onNodeWithText("Got it").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
-        assertFalse(ChromeController(store).tipShowing)
-        // Then, the page already there, it tucks itself away at once.
-        composeRule.waitForIdle()
+        assertFalse(ChromeController(store).tipDue)
         assertTucked()
     }
 
-    /** The tip, closed before the page appears, leaves the pill until the page does, and not a moment longer. */
+    /** Tapping the handle the tip points at brings the pill back and closes the tip for good. */
     @Test
-    fun testThePillTucksAwayAsThePageAppears() {
-        val controller = ChromeController(MemoryStore())
-        show(recipes, controller)
-        composeRule.onNodeWithText("Got it").performClick()
-        composeRule.mainClock.advanceTimeBy(5_000)
-        assertShown(recipes)
-        composeRule.mainClock.autoAdvance = false
+    fun testTheHandleClosesTheTipForGood() {
+        val store = MemoryStore()
         loaded = true
-        Snapshot.sendApplyNotifications()
-        // Within a few frames, not seconds.
-        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
-        assertFalse(controller.isShown)
-        composeRule.mainClock.autoAdvance = true
+        show(recipes, ChromeController(store))
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        node("Show app menu").performClick()
+        composeRule.waitForIdle()
+        assertShown(recipes)
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+    }
+
+    /** The pill pulled back while the tip shows takes the tip away and leaves it due: tucked again, it's back. */
+    @Test
+    fun testAPullTakesTheTipAwayAndLeavesItDue() {
+        val store = MemoryStore()
+        val controller = ChromeController(store)
+        loaded = true
+        show(recipes, controller)
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        controller.reveal(fromHandle = false)
+        composeRule.waitForIdle()
+        assertShown(recipes)
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertTrue(controller.tipDue)
+        controller.hide()
         composeRule.waitForIdle()
         assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
     }
 
     @Test
@@ -249,10 +257,11 @@ class AppChromeTests {
     @Test
     fun testTalkBackGetsNoTip() {
         val controller = ChromeController(MemoryStore())
+        loaded = true
         show(recipes, controller, touchExploration = true)
         inEveryLook { assertShown(recipes) }
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
-        assertTrue("still due once TalkBack is off", controller.tipShowing)
+        assertTrue("still due once TalkBack is off", controller.tipDue)
     }
 
     /** Android only: over a screen that says why the page can't show, the tip waits, and shows once that's gone. */
@@ -260,8 +269,9 @@ class AppChromeTests {
     fun testTheTipWaitsOverAScreenThatSaysWhy() {
         val controller = ChromeController(MemoryStore())
         tipWaits = true
+        loaded = true
         show(recipes, controller)
-        assertShown(recipes)
+        assertTucked()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         tipWaits = false
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()

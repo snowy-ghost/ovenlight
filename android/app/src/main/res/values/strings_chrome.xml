@@ -7,7 +7,7 @@
     <string name="chrome_send_feedback_to">Send feedback to %1$s</string>
 
     <string name="chrome_tip_title">Your apps are up here</string>
-    <string name="chrome_tip_body">Tap the handle to bring the controls back.</string>
+    <string name="chrome_tip_body">Tap here to switch apps or open this app’s menu.</string>
     <string name="chrome_tip_action">Got it</string>
 
     <string name="feedback_send">Send</string>

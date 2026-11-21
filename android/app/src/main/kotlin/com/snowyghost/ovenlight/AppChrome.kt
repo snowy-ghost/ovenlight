@@ -35,8 +35,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +97,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -164,30 +161,20 @@ data class AppChromeActions(
 
 /**
  * Whether the chrome shows, kept outside the view so tests can drive it. An app opens with the
- * pill tucked away, except while its one-time tip is due: then it shows with the tip until the
- * tip is closed, and tucks away as the page appears, or at once if it already has. Main thread
- * only.
+ * pill tucked away; the handle or a pull brings it back, and scrolling or touching the page tucks
+ * it away again. Main thread only.
  */
 @Stable
 class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean = true) {
     var isShown by mutableStateOf(false)
         private set
 
-    /** A trial app ([teachesHandle] false) never shows the tip, and leaves it due for the next app: nothing closes it then. */
-    var tipShowing by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
-        private set
-
-    /** Hides on its own once the app loads, until the person takes charge of the chrome. */
-    var autoHides by mutableStateOf(true)
+    /** Whether the one-time tip about the handle is due. A trial app ([teachesHandle] false) never shows it, and leaves it due for the next app: nothing closes it then. */
+    var tipDue by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
         private set
 
     /** Off for the frame a feedback snapshot takes, so the page is all it shows. */
     var hiddenForSnapshot by mutableStateOf(false)
-
-    init {
-        // While the tip is due, the chrome shows, so the tip can point at it.
-        if (tipShowing) isShown = true
-    }
 
     /**
      * The handle, or the page pulled down at its top. No haptic either way: design.md keeps them
@@ -196,24 +183,17 @@ class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean 
     fun reveal(fromHandle: Boolean = true) {
         isShown = true
         if (fromHandle) closeTip()
-        autoHides = false
     }
 
     fun hide() {
-        if (!isShown || tipShowing) return
+        if (!isShown) return
         isShown = false
-        autoHides = false
-    }
-
-    /** The person used the pill: it stays until they scroll or touch the page. */
-    fun used() {
-        autoHides = false
     }
 
     /** The tip was closed, or the handle it teaches was used: it never shows again. */
     fun closeTip() {
-        if (!tipShowing) return
-        tipShowing = false
+        if (!tipDue) return
+        tipDue = false
         store.putBoolean(TIP_CLOSED_KEY, true)
     }
 
@@ -620,14 +600,14 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
-    /** A screen under the pill says why the page can't show: the tip, which would cover its heading, waits. */
+    /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
 ) {
-    // Tucked away the moment the page appears, so it never sits over the page on its own.
-    LaunchedEffect(isLoaded, controller.autoHides, controller.tipShowing) {
-        if (isLoaded && controller.autoHides && !controller.tipShowing) controller.hide()
-    }
+    // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
+    // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
+    // show. The pill brought back another way takes it away, and it stays due.
+    val tipShows = controller.tipDue && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
     if (controller.hiddenForSnapshot) return
@@ -643,7 +623,9 @@ fun AppChrome(
                 scaleIn(initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
             exit = slideOutVertically { -it } + fadeOut() + scaleOut(targetScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
         ) {
-            ChromePill(app, icon, actions, controller, touchExploration || tipWaits, label)
+            // The menu keeps the reader's text size; the pill caps it.
+            val reader = LocalDensity.current
+            CappedFontScale { Pill(app, icon, actions, reader, label) }
         }
         AnimatedVisibility(
             visible = !controller.isShown && !touchExploration,
@@ -651,22 +633,21 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            ChromeHandle(header, label) { controller.reveal() }
+            HandleTip(tipShows, close = controller::closeTip) { ChromeHandle(header, label) { controller.reveal() } }
         }
     }
 }
 
 /**
- * The pill, with the tip pointing at it while the tip is due. The tip teaches the handle, which
- * TalkBack never needs, so with TalkBack on it waits, as it does over a screen that says why the page can't show. The tip and the menu keep the reader's text
- * size; the pill caps it.
+ * The one-time tip, pointing up at the tucked handle while it [shows]. Tapping the handle or Got
+ * it ([close]) closes it for good; a touch anywhere else only puts it away, still due. It takes no
+ * focus, so a tap on the handle reaches the handle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, tipWaits: Boolean, label: CopyLabel?) {
+private fun HandleTip(shows: Boolean, close: () -> Unit, handle: @Composable () -> Unit) {
     val tip = rememberTooltipState(isPersistent = true)
-    val reader = LocalDensity.current
-    LaunchedEffect(controller.tipShowing, tipWaits) { if (controller.tipShowing && !tipWaits) tip.show() else tip.dismiss() }
+    LaunchedEffect(shows) { if (shows) tip.show() else tip.dismiss() }
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = {
@@ -674,22 +655,21 @@ private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, co
             CoversPage()
             RichTooltip(
                 title = { Text(stringResource(R.string.chrome_tip_title)) },
-                action = { TextButton(onClick = controller::closeTip) { Text(stringResource(R.string.chrome_tip_action)) } },
+                action = { TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) } },
+                caretShape = TooltipDefaults.caretShape(),
             ) { Text(stringResource(R.string.chrome_tip_body)) }
         },
         state = tip,
-        onDismissRequest = controller::closeTip,
-        // Holds focus, as iOS's popover does: a keyboard reaches the tip, and Back closes it.
-        focusable = true,
+        focusable = false,
         enableUserInput = false,
         hasAction = true,
     ) {
-        CappedFontScale { Pill(app, icon, actions, controller, reader, label) }
+        handle()
     }
 }
 
 @Composable
-private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, reader: Density, label: CopyLabel?) {
+private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, reader: Density, label: CopyLabel?) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Surface(
@@ -700,9 +680,7 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
         border = if (isSystemInDarkTheme()) BorderStroke(1.dp, colors.outlineVariant) else null,
         modifier = Modifier
             .widthIn(max = 320.dp)
-            .height(48.dp)
-            // Any touch on the pill means the person has it: it no longer hides on its own.
-            .pointerInput(controller) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).also { controller.used() } } },
+            .height(48.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = actions.home) {
