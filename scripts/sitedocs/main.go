@@ -35,6 +35,7 @@ const (
 
 // The docs, in the order the index lists them, each with its line there.
 var docs = []struct{ name, summary string }{
+	{"agent-setup", "Setting up Ovenlight with a coding agent: the steps it runs and the ones only the person can do."},
 	{"connector", "Installing and updating the connector, publishing apps, connecting a coding agent, sharing apps, moving to a new computer, uninstalling, troubleshooting and every command."},
 	{"always-on", "Your own server for your apps: at home (a Mac mini, a Raspberry Pi or a spare PC) or rented in the cloud."},
 	{"apps-you-run", "Apps you already self-host, such as Grafana or Home Assistant, behind Ovenlight, and when guests can sign in by header."},
