@@ -95,10 +95,10 @@ work around them.
    certificates at https://console.tailscale.com/admin/dns. The certificate comes within
    a minute, so run doctor again then.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
-   (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
-   signs in with the same Tailscale account. If their tailnet has device approval on,
-   they approve the phone and the app (listed as `family-list`) in the admin console
-   (Machines). Family List then appears.
+   (https://ovenlight.app/start#phone has a code for each, to scan with the phone),
+   chooses Use My Own Computers, taps Connect and signs in with the same Tailscale
+   account. If their tailnet has device approval on, they approve the phone and the app
+   (listed as `family-list`) in the admin console (Machines). Family List then appears.
 
 [Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
 ones that come later, such as sharing.
