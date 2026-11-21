@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.icu.text.Normalizer2
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -929,7 +930,27 @@ sealed class RootSheet {
      * Shown as a screen over the launcher by RootView. Add App is a dialog, and the sign-in and
      * Machines pages show in a Custom Tab (see MainActivity).
      */
-    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People || this is Share
+    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People || this is Share || this is SetUpComputer
+
+    /** Where the setup starts on a computer, and what the phone sees of it. */
+    data object SetUpComputer : RootSheet() {
+        override val id: String get() = "set up computer"
+    }
+
+    companion object {
+        private const val SAVED = "screen"
+
+        /**
+         * Keeps the screens that come back after process death in the activity's [state]: those
+         * whose words are all they hold, opened while someone goes to a computer and back.
+         */
+        fun save(sheet: RootSheet?, state: Bundle) {
+            if (sheet == SetUpComputer) state.putStringArray(SAVED, emptyArray())
+        }
+
+        /** What [save] kept. */
+        fun restored(state: Bundle?): RootSheet? = state?.getStringArray(SAVED)?.let { SetUpComputer }
+    }
 
     /** An invite link, or the Join with Invite entry. */
     data class Join(val request: JoinRequest) : RootSheet() {
@@ -1078,6 +1099,7 @@ private fun ScreenLayer(model: AppModel) {
                 is RootSheet.Sharing -> SharingView(model, shown.place, onClose = close)
                 is RootSheet.People -> SharingView(model, shown.place, onClose = close)
                 RootSheet.Share -> SharePicker(model, onClose = close)
+                RootSheet.SetUpComputer -> SetUpComputerView(model, onClose = close)
                 else -> Unit
             }
         }

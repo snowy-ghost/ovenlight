@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
         // replays.
         val handled = savedInstanceState?.getBoolean(HANDLED_LAUNCH) ?: false
         if (!handled && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
+        // A screen kept through process death comes back, unless something is already up.
+        RootSheet.restored(savedInstanceState)?.let { if (model.router.sheet.value == null) model.router.present(it) }
         setContent { Root(model, onUnlock = { lifecycleScope.launch { lock.unlock(unlockPrompt) } }) }
     }
 
@@ -243,6 +245,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(HANDLED_LAUNCH, true)
+        RootSheet.save(model.router.sheet.value, outState)
     }
 
     /** A link: an App Link to an invite, `ovenlight://join` or `ovenlight://open`, held while locked. */

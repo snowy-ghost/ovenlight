@@ -4,38 +4,91 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.net.URI
 import kotlinx.coroutines.launch
 
 /** Set up my computer's words, and the handoff's, in Android's sentence case (SetUpComputerSheet on iPhone). */
 object SetUpComputer {
+    const val title = "Set up your computer"
+    const val intro = "Your apps run on your own computer, and Ovenlight opens them here. On that computer, open:"
+    const val openStep = "Open the address on your computer and follow the steps there, with your coding agent or by hand."
+    const val signInStep = "Sign in to Tailscale here, with the account your computer uses."
+    const val publishStep = "Publish an app on your computer, and it shows up here on its own."
+    const val publishWait = "You can close this and leave Ovenlight. If no app shows up, run ovenlight doctor on that computer."
+    const val approve = "Approve this phone on Tailscale’s Machines page."
+    const val signedIn = "Signed in"
+    const val done = "Done"
+
+    fun arrived(name: String) = "$name is on your phone"
+
+    fun open(name: String) = "Open $name"
+
+    fun step(number: Int) = "Step $number"
+
     const val send = "Send to my computer"
     const val copyAddress = "Copy address"
     const val copyCommand = "Copy command"
@@ -91,6 +144,185 @@ fun ComputerHandoff(text: String, snackbars: SnackbarHostState) {
             Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(if (address) SetUpComputer.copyAddress else SetUpComputer.copyCommand)
+        }
+    }
+}
+
+/**
+ * What Set up my computer's second and third rows show, from owner mode, the owner's node and
+ * the apps, all of which Ovenlight keeps already: the screen stores nothing of its own.
+ */
+sealed interface SetUpStatus {
+    /** Owner mode is off: Use my own computers, as on the welcome screen. */
+    data object UseOwnComputers : SetUpStatus
+
+    data class SignIn(val url: URI) : SetUpStatus
+
+    data object Approve : SetUpStatus
+
+    /** Starting, connecting, retrying or failed: the node's summary says which. */
+    data object Connecting : SetUpStatus
+
+    /** Signed in, with no app of the owner's found yet. */
+    data object Waiting : SetUpStatus
+
+    /**
+     * An app found on the owner's computers. It counts once found, so a computer that then stops
+     * answering doesn't take the row back while its tile is on the launcher. A sign-in or approval
+     * asked for again comes first, since that is the step to take.
+     */
+    data class Arrived(val app: WebApp) : SetUpStatus
+
+    val signedIn: Boolean get() = this == Waiting || this is Arrived
+
+    companion object {
+        fun of(ownerEnabled: Boolean, state: NodeState, apps: List<WebApp>): SetUpStatus {
+            if (!ownerEnabled) return UseOwnComputers
+            when (state) {
+                is NodeState.NeedsLogin -> return SignIn(state.url)
+                NodeState.AwaitingApproval -> return Approve
+                else -> Unit
+            }
+            apps.firstOrNull { !it.isShared && it.discovered }?.let { return Arrived(it) }
+            return if (state == NodeState.Ready) Waiting else Connecting
+        }
+    }
+}
+
+/** Set up my computer, from the model. */
+@Composable
+fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
+    val nodes = model.nodes
+    val apps by model.registry.appsFlow.collectAsState()
+    val ownerEnabled by nodes.ownerEnabled.collectAsState()
+    val ownerState by nodes.owner.state.collectAsState()
+    val ownerStatus by nodes.owner.status.collectAsState()
+    val scope = model.scope
+    SetUpComputerScreen(
+        LauncherState(
+            apps = apps, ownerEnabled = ownerEnabled, ownerState = ownerState, ownerStatus = ownerStatus,
+            present = model.router::present, open = model.router::open, enableOwner = nodes::enableOwner,
+            stopOwner = { scope.launch { nodes.disableOwner() } },
+        ),
+        onClose,
+    )
+}
+
+/**
+ * From the welcome screen or the owner's empty launcher: where to start on the computer, then
+ * what the phone can see of the rest, as three steps. Close always goes back, and while owner
+ * mode is on, Stop using my own computers at the foot takes it back, without opening Join.
+ */
+@Composable
+fun SetUpComputerScreen(state: LauncherState, onClose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val status = SetUpStatus.of(state.ownerEnabled, state.ownerState, state.apps)
+    var stopping by remember { mutableStateOf(false) }
+    HandoffScreen(SetUpComputer.title, barTitle = false, onClose) { snackbars ->
+        Text(SetUpComputer.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface)
+        Text(SetUpComputer.intro, color = colors.onSurfaceVariant)
+        ComputerHandoff(AppLinks.setUp, snackbars)
+        Column {
+            SetUpStep(1, done = false, SetUpComputer.openStep)
+            SetUpStep(2, done = status.signedIn, SetUpComputer.signInStep) {
+                when (status) {
+                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), state.enableOwner)
+                    is SetUpStatus.SignIn -> StepButton(stringResource(R.string.app_sign_in)) { state.present(RootSheet.Login(status.url)) }
+                    SetUpStatus.Approve -> {
+                        Text(SetUpComputer.approve)
+                        StepButton(stringResource(R.string.launcher_open_machines)) { state.present(RootSheet.Approve) }
+                    }
+                    SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
+                    SetUpStatus.Waiting, is SetUpStatus.Arrived -> Text(SetUpComputer.signedIn)
+                }
+            }
+            val arrived = (status as? SetUpStatus.Arrived)?.app
+            // The line that changes when the app arrives is a polite live region, so TalkBack says it.
+            SetUpStep(3, done = arrived != null, arrived?.name?.let(SetUpComputer::arrived) ?: SetUpComputer.publishStep, live = true) {
+                if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name)) { state.open(arrived) }
+            }
+        }
+        if (state.ownerEnabled) {
+            TextButton(onClick = { if (state.hasFoundApps) stopping = true else state.stopOwner() }, Modifier.align(Alignment.CenterHorizontally)) {
+                Text(stringResource(R.string.settings_stop_using_my_own_computers))
+            }
+        }
+    }
+    if (stopping) {
+        // As the Connect card's way back asks, in the words of the button tapped.
+        Confirmation(
+            stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail),
+            stringResource(R.string.settings_stop_using_my_own_computers), onDismiss = { stopping = false }, action = state.stopOwner,
+        )
+    }
+}
+
+/**
+ * One step: its number, or a check once the phone sees it done, then its words and what they
+ * lead to. TalkBack reads the step, its words and its state as one element, and a button in it
+ * on its own.
+ */
+@Composable
+private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean = false, below: @Composable ColumnScope.() -> Unit = {}) {
+    val colors = MaterialTheme.colorScheme
+    ListItem(
+        headlineContent = { Text(words, Modifier.semantics { if (live) liveRegion = LiveRegionMode.Polite }) },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = below)
+        },
+        leadingContent = {
+            // Read as "Step 2", checked or not: the row's state says done.
+            val badge = Modifier.size(28.dp).background(if (done) colors.primary else colors.surfaceContainerHighest, CircleShape)
+                .clearAndSetSemantics { text = AnnotatedString(SetUpComputer.step(number)) }
+            Box(badge, contentAlignment = Alignment.Center) {
+                if (done) {
+                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(18.dp), tint = colors.onPrimary)
+                } else {
+                    Text("$number", style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.semantics(mergeDescendants = true) { if (done) stateDescription = SetUpComputer.done },
+    )
+}
+
+@Composable
+private fun StepButton(label: String, action: () -> Unit) = FilledTonalButton(onClick = action) { Text(label) }
+
+/**
+ * Set up my computer's screen, and Share's for an app that isn't shareable: a full screen with a
+ * Close icon, as Join's, whose [content] gets the snackbars a copy speaks through below Android 13.
+ * [barTitle]: the title goes in the bar, rather than heading the content.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HandoffScreen(title: String, barTitle: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(SnackbarHostState) -> Unit) {
+    val background = LocalOvenColors.current.groupedBackground
+    val bar = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbars = remember { SnackbarHostState() }
+    Scaffold(
+        modifier = Modifier.nestedScroll(bar.nestedScrollConnection).semantics { paneTitle = title },
+        containerColor = background,
+        snackbarHost = { SnackbarHost(snackbars) },
+        topBar = {
+            TopAppBar(
+                title = { if (barTitle) Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close))
+                    }
+                },
+                colors = scrollingBarColors(background),
+                scrollBehavior = bar,
+            )
+        },
+    ) { bars ->
+        Box(Modifier.fillMaxSize().padding(bars).consumeWindowInsets(bars), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) { content(snackbars) }
         }
     }
 }
