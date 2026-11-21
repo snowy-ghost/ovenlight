@@ -1542,7 +1542,7 @@ enum PilotLightCopy {
             lines.append("\(wait.name) waited \(waited) to join.")
         }
         if counts.copiesOff > 0 { lines.append("\(opened(counts.copiesOff)) by people it keeps no copy for.") }
-        if counts.tooLarge { lines.append("Too large to send through Pilot Light.") }
+        if counts.tooLarge { lines.append("Its copies are too large to send through Pilot Light.") }
         return lines
     }
 

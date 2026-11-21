@@ -3306,7 +3306,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 2]), ["Opened 2 times by people it keeps no copy for."])
-        XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Too large to send through Pilot Light."])
+        XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Its copies are too large to send through Pilot Light."])
         XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
         XCTAssertEqual(try lines(["slug": "a", "refused": 4, "missing": 1, "old": 3, "waits": [["name": "Sam", "seconds": 7200]]]),
                        ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Sam waited 2 hours to join."])
