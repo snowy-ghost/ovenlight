@@ -105,8 +105,9 @@ enum SetUpStatus: Equatable {
 }
 
 /// From the welcome screen or the owner's empty launcher: where to start on the computer, then
-/// what the phone can see of the rest. Close always goes back, and while owner mode is on, Stop
-/// Using My Own Computers at the foot takes it back.
+/// what the phone can see of the rest. Close always goes back, and until an account signs in,
+/// Stop Using My Own Computers at the foot takes back a tap on Use My Own Computers. A signed-in
+/// owner signs out in Settings, which asks first.
 struct SetUpComputerSheet: View {
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
@@ -144,7 +145,7 @@ struct SetUpComputerSheet: View {
                         }
                         row(3, done: arrival(status) != nil) { publishState(status) }
                     }
-                    if node.ownerEnabled {
+                    if Self.offersStop(node) {
                         Button(action: stop) { Text("Stop Using My Own Computers").minimumHitArea() }
                             .buttonStyle(.borderless)
                             .frame(maxWidth: .infinity)
@@ -164,6 +165,9 @@ struct SetUpComputerSheet: View {
         // As the Connect card's way back asks, in the words of the button tapped.
         .ownerRemovalConfirmation($stopping, signedIn: false) { Task { await node.disableOwner() } }
     }
+
+    /// As Settings and the Connect card's way back offer it: only while no account is signed in.
+    static func offersStop(_ node: NodeManager) -> Bool { node.ownerHasNoAccount }
 
     private func arrival(_ status: SetUpStatus) -> WebApp? {
         if case .arrived(let app) = status { return app }

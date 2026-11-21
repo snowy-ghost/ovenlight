@@ -4675,6 +4675,27 @@ final class SetUpComputerTests: XCTestCase {
         XCTAssertEqual(Grid.emptyFooter(lockedOut: false), "Your apps show up here once your computer is set up.")
     }
 
+    /// Stop takes back a mistaken Use My Own Computers. Signed in, it would sign out with one tap,
+    /// so it goes, as in Settings.
+    @MainActor
+    func testSetUpOffersStopOnlyBeforeASignIn() throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
+        let enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in
+            nodes.pretend(ownerEnabled: enabled)
+            node.pretend(status: nil)
+        }
+        nodes.pretend(ownerEnabled: false)
+        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "nothing to take back")
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(status: nil)
+        XCTAssertTrue(SetUpComputerSheet.offersStop(nodes), "on, with no account yet")
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8)))
+        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "signed in, nothing published yet")
+    }
+
     func testTheSetUpAddressIsTheStartPage() {
         XCTAssertEqual(AppLinks.setUp, URL(string: "https://ovenlight.app/start"))
     }
