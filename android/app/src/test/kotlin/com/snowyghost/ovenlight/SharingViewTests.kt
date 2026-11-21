@@ -1120,6 +1120,21 @@ class SharingViewTests {
         assertEquals("Garden's later one stays new as the mark moves", machine.feedback[0].at, seen)
     }
 
+    /** The owner's Can't reach names ovenlight doctor in monospace, as it's typed. */
+    @Test
+    fun testTheOwnersCantReachShowsTheDoctorCommandInMonospace() {
+        val own = WebApp(name = "Book Club", startURL = URI("https://book-club.tail1.ts.net/"), discovered = true)
+        val detail = ConnectionCopy.cantReachDetail(own)
+        assertEquals("Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.", detail)
+        composeRule.setContent { OvenlightTheme { LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(own.name), detail, retry = {}, close = {}) } }
+        val shown = composeRule.onNodeWithText(detail).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val start = detail.indexOf("ovenlight doctor")
+        assertEquals(
+            listOf(androidx.compose.ui.text.AnnotatedString.Range(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), start, start + "ovenlight doctor".length)),
+            shown.spanStyles,
+        )
+    }
+
     /**
      * Share says the phone's own connection is down before it asks for the screen lock, as Can't
      * reach does. A node that's retrying is up, and only its computers didn't answer: that's

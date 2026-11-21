@@ -526,16 +526,17 @@ private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.st
 /** A footer that ends in a command to run on the app's computer, set in monospace and selectable. */
 @Composable
 private fun CommandFooter(text: String, command: String) {
-    val annotated = remember(text, command) {
-        buildAnnotatedString {
-            append(text)
-            val start = text.indexOf(command)
-            if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
-        }
-    }
+    val annotated = remember(text, command) { withCommand(text, command) }
     SelectionContainer {
         Text(annotated, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
     }
+}
+
+/** [text] with its first [command] in monospace, as it's typed. */
+internal fun withCommand(text: String, command: String) = buildAnnotatedString {
+    append(text)
+    val start = text.indexOf(command)
+    if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
 }
 
 /** "Online · 2 people", or who it's for when it isn't shareable. */

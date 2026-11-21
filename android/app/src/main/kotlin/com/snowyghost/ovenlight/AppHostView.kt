@@ -407,12 +407,12 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
  * it: Try again, and the way back to the apps. Its title is the join screen's display title.
  */
 @Composable
-private fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
+internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
     // A pane, so TalkBack says it as it replaces the placeholder.
     CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 32.dp) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
-        Text(message, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(withCommand(message, ConnectionCopy.doctor), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         retry?.let {
             Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)

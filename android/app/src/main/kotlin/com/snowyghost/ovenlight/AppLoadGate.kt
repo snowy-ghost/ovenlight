@@ -244,8 +244,11 @@ object ConnectionCopy {
         app.isShared -> app.sharedBy?.takeIf { lockedOut }?.let(::signThis) ?: cantReachDetail(app.sharedBy)
         refused -> "${app.name} isn’t on the account you’re signed in to. Sign in with the account it’s on, or remove it."
         lockedOut -> lockedOutDetail
-        else -> "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+        else -> "Your computer may be asleep or offline. Wake it, or run $doctor on it, then try again."
     }
+
+    /** The command that says what's wrong on a computer, in monospace where the app's cover names it. */
+    const val doctor = "ovenlight doctor"
 
     /** The owner's node is locked out ([TailnetStatus.isLockedOut]): [NodeState.summary] and the fix for it. */
     const val lockedOut = "Locked out by Tailnet Lock"
@@ -282,7 +285,7 @@ object ConnectionCopy {
 
     /** [notResponding], or for the owner's own app what to run on its computer. */
     fun notResponding(app: WebApp) =
-        if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run ovenlight doctor there, then try again."
+        if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run $doctor there, then try again."
     const val pageFailed = "This page couldn’t load. Try again in a moment."
     fun signIn(toOpen: String) = "Sign in to open $toOpen"
 
