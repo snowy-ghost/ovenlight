@@ -7,6 +7,8 @@ enum AppLinks {
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let tailscalePricing = URL(string: "https://tailscale.com/pricing")!
     static let writeReview = URL(string: "https://apps.apple.com/app/id6817561066?action=write-review")!
+    /// The page a computer opens to set Ovenlight up, which Set Up My Computer hands across.
+    static let setUp = URL(string: "https://ovenlight.app/start")!
 }
 
 /// When to ask for a rating: back at the launcher from an app whose live page opened, once

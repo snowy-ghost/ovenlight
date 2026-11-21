@@ -68,3 +68,172 @@ struct ComputerHandoff: View {
         AccessibilityNotification.Announcement("Copied").post()
     }
 }
+
+/// What the Set Up My Computer sheet's second and third rows show, from owner mode, the owner's
+/// node and the apps, all of which Ovenlight keeps already: the sheet stores nothing of its own.
+enum SetUpStatus: Equatable {
+    /// Owner mode is off: Use My Own Computers, as on the welcome screen.
+    case useOwnComputers
+    case signIn(URL)
+    case approve
+    /// Starting, connecting, retrying or failed: the node's summary says which.
+    case connecting
+    /// Signed in, with no app of the owner's found yet.
+    case waiting
+    /// An app found on the owner's computers. It counts once found, so a computer that then
+    /// stops answering doesn't take the row back while its tile is on the launcher. A sign-in or
+    /// approval asked for again comes first, since that is the step to take.
+    case arrived(WebApp)
+
+    static func of(ownerEnabled: Bool, state: NodeState, apps: [WebApp]) -> SetUpStatus {
+        guard ownerEnabled else { return .useOwnComputers }
+        switch state {
+        case .needsLogin(let url): return .signIn(url)
+        case .awaitingApproval: return .approve
+        default: break
+        }
+        if let app = apps.first(where: { !$0.isShared && $0.discovered }) { return .arrived(app) }
+        return state == .ready ? .waiting : .connecting
+    }
+
+    var signedIn: Bool {
+        switch self {
+        case .waiting, .arrived: true
+        default: false
+        }
+    }
+}
+
+/// From the welcome screen or the owner's empty launcher: where to start on the computer, then
+/// what the phone can see of the rest. Close always goes back, and while owner mode is on, Stop
+/// Using My Own Computers at the foot takes it back.
+struct SetUpComputerSheet: View {
+    @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @EnvironmentObject private var router: Router
+    @Environment(\.dismiss) private var dismiss
+    @State private var stopping = false
+
+    static let title = "Set Up Your Computer"
+    static let intro = "Your apps run on your own computer, and Ovenlight opens them here. On that computer, open:"
+    static let openStep = "Open the address on your computer and follow the steps there, with your coding agent or by hand."
+    static let signInStep = "Sign in to Tailscale here, with the account your computer uses."
+    static let publishStep = "Publish an app on your computer, and it shows up here on its own."
+    static let publishWait = "You can close this and leave Ovenlight. If no app shows up, run ovenlight doctor on that computer."
+    static let approve = "Approve this \(ConnectionCopy.device) on Tailscale’s Machines page."
+    static func arrived(_ name: String) -> String { "\(name) is on your phone" }
+
+    var body: some View {
+        let status = SetUpStatus.of(ownerEnabled: node.ownerEnabled, state: node.state, apps: registry.apps)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(Self.title)
+                            .font(.display(.title2))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(Self.intro)
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    ComputerHandoff(text: AppLinks.setUp.absoluteString)
+                    VStack(alignment: .leading, spacing: 22) {
+                        row(1, done: false) { Text(Self.openStep) }
+                        row(2, done: status.signedIn) {
+                            Text(Self.signInStep)
+                            signInState(status)
+                        }
+                        row(3, done: arrival(status) != nil) { publishState(status) }
+                    }
+                    if node.ownerEnabled {
+                        Button(action: stop) { Text("Stop Using My Own Computers").minimumHitArea() }
+                            .buttonStyle(.borderless)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+            }
+            .ovenlightGroupedBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.large])
+        .announcing(arrival(status).map { Self.arrived($0.name) })
+        // As the Connect card's way back asks, in the words of the button tapped.
+        .ownerRemovalConfirmation($stopping, signedIn: false) { Task { await node.disableOwner() } }
+    }
+
+    private func arrival(_ status: SetUpStatus) -> WebApp? {
+        if case .arrived(let app) = status { return app }
+        return nil
+    }
+
+    /// One step: its number, or a check once the phone sees it done, then its words and what
+    /// they lead to, read by VoiceOver as one element.
+    private func row(_ number: Int, done: Bool, @ViewBuilder content: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Group {
+                if done {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white, .green)
+                } else {
+                    Text(verbatim: "\(number)")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .frame(minWidth: 26, minHeight: 26)
+                        .background(Circle().fill(Color.groupedRow))
+                }
+            }
+            .accessibilityLabel("Step \(number)")
+            VStack(alignment: .leading, spacing: 10) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func signInState(_ status: SetUpStatus) -> some View {
+        switch status {
+        case .useOwnComputers:
+            rowButton("Use My Own Computers") { node.enableOwner() }
+        case .signIn(let url):
+            rowButton("Sign In") { router.present(.login(url)) }
+        case .approve:
+            Text(Self.approve).foregroundStyle(Color.secondaryText)
+            rowButton("Open Machines Page") { router.present(.approve) }
+        case .connecting:
+            Text(node.summary).foregroundStyle(Color.secondaryText)
+        case .waiting, .arrived:
+            Text("Signed in").foregroundStyle(Color.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func publishState(_ status: SetUpStatus) -> some View {
+        if let app = arrival(status) {
+            Text(Self.arrived(app.name))
+            rowButton("Open \(app.name)") { router.open(app) }
+        } else {
+            Text(Self.publishStep)
+            Text(Self.publishWait).foregroundStyle(Color.secondaryText)
+        }
+    }
+
+    private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).fontWeight(.semibold) }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+    }
+
+    /// Asks first when apps found on the computers would go, as Settings does. Join doesn't open:
+    /// the sheet stays, back at its first step.
+    private func stop() {
+        if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
+            stopping = true
+        } else {
+            Task { await node.disableOwner() }
+        }
+    }
+}

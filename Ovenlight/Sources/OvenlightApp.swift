@@ -429,6 +429,8 @@ enum RootSheet: Identifiable {
     case people(machineID: String, slug: String)
     /// Where a share goes (`Router.shareItem`).
     case share
+    /// Where the setup starts on a computer, and what the phone sees of it.
+    case setUpComputer
 
     var id: String {
         switch self {
@@ -442,6 +444,7 @@ enum RootSheet: Identifiable {
         case .invite(let machine, let app): "invite \(machine.id) \(app.slug)"
         case .people(let machineID, let slug): "people \(machineID) \(slug)"
         case .share: "share"
+        case .setUpComputer: "set up computer"
         }
     }
 }
@@ -699,6 +702,8 @@ struct RootView: View {
             AppPeopleSheet(machineID: machineID, slug: slug)
         case .share:
             if let item = router.shareItem { SharePicker(item: item) }
+        case .setUpComputer:
+            SetUpComputerSheet()
         }
     }
 }
