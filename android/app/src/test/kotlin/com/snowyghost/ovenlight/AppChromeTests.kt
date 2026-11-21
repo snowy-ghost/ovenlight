@@ -306,6 +306,29 @@ class AppChromeTests {
         composeRule.mainClock.autoAdvance = true
     }
 
+    /** A page back live shows Live again for 3 seconds, and the copy's label or Can't reach comes first. */
+    @Test
+    fun testLiveAgainShowsForThreeSecondsAndGivesWay() {
+        val backLive = MutableStateFlow(0)
+        var shown = false
+        composeRule.setContent { shown = liveAgainShown(backLive) }
+        composeRule.waitForIdle()
+        assertFalse("not for the page's first value", shown)
+        composeRule.mainClock.autoAdvance = false
+        backLive.value = 1
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertTrue(shown)
+        composeRule.mainClock.advanceTimeBy(3_100)
+        assertFalse(shown)
+        composeRule.mainClock.autoAdvance = true
+        val copy = CopyLabel("Saved 9 AM", "9 AM")
+        val cantReach = CopyLabel.cantReach(null, looking = false)
+        assertEquals(CopyLabel.liveAgain, CopyLabel.shown(null, null, liveAgain = true))
+        assertEquals(cantReach, CopyLabel.shown(null, cantReach, liveAgain = true))
+        assertEquals(copy, CopyLabel.shown(copy, cantReach, liveAgain = true))
+        assertEquals(null, CopyLabel.shown(null, null, liveAgain = false))
+    }
+
     private fun openMenu(app: WebApp) {
         node("${app.name} options").performClick()
         composeRule.waitForIdle()
