@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -384,6 +385,34 @@ class AppChromeTests {
             assertTrue(tag, bounds.width <= 120.dp)
             assertTrue(tag, bounds.height <= ChromeHandleHeight)
         }
+    }
+
+    /** Beside a label the pill shows the app's icon alone, and the label in full where it fits, else as its tag. */
+    @Test
+    fun testBesideALabelThePillShowsTheIconAloneAndTheLabelInFullOrAsItsTag() {
+        var label by mutableStateOf<CopyLabel?>(null)
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = label, touchExploration = true,
+                )
+            }
+        }
+        fun placed(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().any { it.layoutInfo.isPlaced }
+        assertTrue("the name shows without a label", node("Recipe Box options").getUnclippedBoundsInRoot().width > 120.dp)
+        label = CopyLabel("Saved 9 AM", "9 AM")
+        composeRule.waitForIdle()
+        assertTrue("the icon and chevron alone", node("Recipe Box options").getUnclippedBoundsInRoot().width < 120.dp)
+        assertTrue(placed(LABEL_FULL))
+        assertFalse(placed(LABEL_TAG))
+        val long = CopyLabel("Saved copy from yesterday, 9:47 PM, while Riley’s computer was asleep", "Copy Nov 20")
+        label = long
+        composeRule.waitForIdle()
+        assertTrue(placed(LABEL_TAG))
+        assertFalse(placed(LABEL_FULL))
+        node(long.text).assertIsDisplayed()
+        composeRule.checkAccessibility()
     }
 
     /** Nothing a guest sees in the chrome or Send feedback names the network. */

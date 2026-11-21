@@ -709,7 +709,8 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
                 Icon(painterResource(R.drawable.ic_apps), contentDescription = stringResource(R.string.chrome_all_apps))
             }
             VerticalDivider(Modifier.height(18.dp), color = colors.outlineVariant)
-            Box(Modifier.weight(1f, fill = false)) {
+            // Beside a label, the icon and chevron take only their own width, and the label the rest.
+            Box(if (label == null) Modifier.weight(1f, fill = false) else Modifier) {
                 val options = stringResource(R.string.options, app.name)
                 Row(
                     Modifier
@@ -722,10 +723,13 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AppIconView(app, icon, 22.dp)
-                    Text(
-                        app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
-                    )
+                    // Beside a label, the icon alone, as on the iPhone: the pill has no room for both.
+                    if (label == null) {
+                        Text(
+                            app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+                        )
+                    }
                     Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = colors.onSurfaceVariant)
                 }
                 CompositionLocalProvider(LocalDensity provides reader) {

@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -83,12 +85,27 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(label.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-        Text(
-            label.text, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clearAndSetSemantics {},
-        )
+        // In full when the pill has room, else as the handle says it. The button's description keeps the full text.
+        val style = MaterialTheme.typography.labelLarge
+        Layout(
+            content = {
+                Text(label.text, style = style, color = colors.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = LABEL_FULL })
+                Text(
+                    label.tag, style = style, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clearAndSetSemantics { testTag = LABEL_TAG },
+                )
+            },
+        ) { (full, tag), constraints ->
+            val shown = if (full.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth) full else tag
+            val placed = shown.measure(constraints.copy(minWidth = 0))
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        }
     }
 }
+
+/** Test tags for the label's two spellings, so a test can see which one the pill shows. */
+internal const val LABEL_FULL = "label in full"
+internal const val LABEL_TAG = "label as its tag"
 
 /**
  * What TalkBack hears as the page goes to its copy and back, of a change the copy turned down,
