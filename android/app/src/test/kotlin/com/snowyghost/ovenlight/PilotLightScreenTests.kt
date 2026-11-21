@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -121,7 +122,8 @@ class PilotLightScreenTests {
 
     /**
      * What was missed sits under one "Missed this week" heading, each count on its own line,
-     * leaving out the apps that missed nothing, and says so once when none did.
+     * leaving out the apps that missed nothing and have no line for the agent (Pilot Light is
+     * on), and says so once when none did.
      */
     @Test
     fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
@@ -129,7 +131,7 @@ class PilotLightScreenTests {
         composeRule.setContent {
             Looked(look.value) {
                 val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
-                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+                PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, computers = computers), onBack = {})
             }
         }
         inEveryLook {
@@ -143,8 +145,39 @@ class PilotLightScreenTests {
         apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
         inEveryLook {
             assertShows(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED)
-            assertLacks("recipes", "book-club", PilotLightCopy.COPY_LINE)
+            assertLacks("recipes", "book-club", PilotLightCopy.COPY_LINE, PilotLightCopy.SENT_NONE)
         }
+    }
+
+    /**
+     * An app that missed nothing keeps its row while the line for the agent is offered for it:
+     * "Sent no notifications this week." under its name, then the button. "Nothing missed this
+     * week." shows once, above the rows, only when no row has missed lines.
+     */
+    @Test
+    fun testAnAppThatSentNoNotificationsKeepsItsAgentLine() {
+        val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club", missing = 2)))
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        inEveryLook {
+            assertShows("recipes", PilotLightCopy.SENT_NONE, "book-club", "Opened 2 times with no saved copy.")
+            assertLacks(PilotLightCopy.NOTHING_MISSED)
+        }
+        composeRule.onAllNodesWithText(PilotLightCopy.SENT_NONE).assertCountEquals(1)
+        fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
+        val button = hasContentDescription(PilotLightCopy.copyLineAbout("recipes"))
+        assertTrue(top(hasText("recipes")) < top(hasText(PilotLightCopy.SENT_NONE)))
+        assertTrue("then the button", top(hasText(PilotLightCopy.SENT_NONE)) < top(button))
+        apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
+        inEveryLook { assertShows(PilotLightCopy.NOTHING_MISSED, "recipes", "book-club") }
+        composeRule.onAllNodesWithText(PilotLightCopy.NOTHING_MISSED).assertCountEquals(1)
+        composeRule.onAllNodesWithText(PilotLightCopy.SENT_NONE).assertCountEquals(2)
+        composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(2)
+        assertTrue("above the rows", top(hasText(PilotLightCopy.NOTHING_MISSED)) < top(hasText("recipes")))
     }
 
     /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */

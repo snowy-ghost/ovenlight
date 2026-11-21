@@ -360,26 +360,28 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                 null -> {}
             }
         }
-        // What each computer's apps missed, under one heading, leaving out the apps that missed nothing.
-        val missed = hosts.flatMap { host ->
+        // What to ask the owner's agent for, while Pilot Light is off, unless notifications from
+        // the app were refused this week, so it already sends them.
+        fun offersLine(counts: PilotLightStatus.AppCounts) = !state.active && counts.refused == 0
+        // What each computer's apps missed, under one heading, leaving out the apps that missed
+        // nothing unless the line for the agent is offered for them.
+        val rows = hosts.flatMap { host ->
             (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty()
-                .map { Triple(host, it, PilotLightCopy.counts(it)) }.filter { it.third.isNotEmpty() }
+                .map { Triple(host, it, PilotLightCopy.counts(it)) }.filter { it.third.isNotEmpty() || offersLine(it.second) }
         }
         if (hosts.any { state.computers[it] is PilotLightComputer.Status }) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(PilotLightCopy.MISSED, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                if (missed.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                for ((host, counts, lines) in missed) {
+                if (rows.all { it.third.isEmpty() }) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for ((host, counts, lines) in rows) {
                     val name = state.name(counts.slug, host)
                     var copied by remember(host, counts.slug) { mutableStateOf(false) }
                     // Back to Copy a line, so a second copy is announced again.
                     LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(name, style = MaterialTheme.typography.titleSmall)
-                        for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        // What to ask the owner's agent for, while Pilot Light is off, unless
-                        // notifications from the app were refused this week, so it already sends them.
-                        if (!state.active && counts.refused == 0) {
+                        for (line in lines.ifEmpty { listOf(PilotLightCopy.SENT_NONE) }) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (offersLine(counts)) {
                             OutlinedButton(
                                 onClick = {
                                     context.getSystemService(ClipboardManager::class.java)

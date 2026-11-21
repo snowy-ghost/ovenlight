@@ -1413,6 +1413,9 @@ object PilotLightCopy {
     /** Under [MISSED] when no app has any [counts]. */
     const val NOTHING_MISSED = "Nothing missed this week."
 
+    /** Under the name of an app with no [counts] that keeps its row for [COPY_LINE]. */
+    const val SENT_NONE = "Sent no notifications this week."
+
     /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
     fun counts(counts: PilotLightStatus.AppCounts): List<String> {
         fun opened(n: Int, how: String) = if (n == 1) "Opened once $how." else "Opened $n times $how."
