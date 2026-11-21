@@ -204,6 +204,20 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            // A subscriber's status and computers come first, then what Pilot Light does. A purchase still pending says so in its place.
+            val subscribed = state.active && !state.pending
+            if (subscribed) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Footer(PilotLightCopy.ON)
+                    if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
+                    if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
+                    // Manage subscription opens Play's page, which only a Play purchase is on.
+                    if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
+                    NotificationsBlocked(state, alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true })
+                }
+                Computers(state, alertHost)
+            }
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -219,34 +233,30 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                     )
                 }
             }
-            // The computers and what they missed this week come before the plans that would have caught it.
-            Computers(state, alertHost)
-            if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
-            when {
-                state.pending -> Footer(PilotLightCopy.PENDING)
-                state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Footer(PilotLightCopy.ON)
-                    if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
-                    if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
-                    // Manage subscription opens Play's page, which only a Play purchase is on.
-                    if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
-                    // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
-                    NotificationsBlocked(state, alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true })
+            if (!subscribed) {
+                // The computers and what they missed this week come before the plans that would have caught it.
+                Computers(state, alertHost)
+                if (state.looking && !state.pending) Footer(ConnectionCopy.lookingFor(owner = null))
+                when {
+                    state.pending -> Footer(PilotLightCopy.PENDING)
+                    // Off only once the computers have answered: another purchase may still cover.
+                    state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
+                    state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
+                    state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
+                    state.plansProblem != null -> Column {
+                        val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
+                        // Said once: a restore that found the same says it below, as TalkBack hears it.
+                        if (restored != problem) Footer(problem)
+                        TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
+                    }
+                    else -> Unit
                 }
-                // Off only once the computers have answered: another purchase may still cover.
-                state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
-                state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
-                state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
-                state.plansProblem != null -> Column {
-                    val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
-                    // Said once: a restore that found the same says it below, as TalkBack hears it.
-                    if (restored != problem) Footer(problem)
-                    TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
-                }
-                state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
+            // By what Pilot Light does, above the plans.
             Footer(PilotLightCopy.FOOTNOTE)
+            if (!state.active && !state.pending && !state.onHold && state.plansProblem == null) {
+                if (state.plans == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) else Plans(state.plans) { plan -> state.buy(plan, activity) }
+            }
             Column(Modifier.padding(horizontal = 4.dp)) {
                 if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.

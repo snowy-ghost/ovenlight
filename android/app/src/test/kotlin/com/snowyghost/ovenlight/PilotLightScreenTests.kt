@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -97,7 +98,7 @@ class PilotLightScreenTests {
 
     /**
      * The offer lists what Pilot Light does, then the computers and what they missed this week,
-     * then the plans with the footnote under them.
+     * then the footnote and the plans.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
@@ -109,12 +110,32 @@ class PilotLightScreenTests {
             }
         }
         inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE) }
-        fun top(text: String) = composeRule.onNodeWithText(text).getBoundsInRoot().top
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
         assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
-        assertTrue(top(PilotLightCopy.TRY_FREE) < top(PilotLightCopy.FOOTNOTE))
+        assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
         assertTrue("nothing missed stays above them", top("recipes") < top(PilotLightCopy.TRY_FREE))
+    }
+
+    /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */
+    @Test
+    fun testASubscriberSeesStatusBeforeThePitch() {
+        val active = mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("recipes", missing = 2)))))
+                PilotLightScreen(PilotLightScreenState(active = active.value, plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        // Where each sits in the scrolling page, past the screen's edge too.
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.HEADLINE) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.TRY_FREE))
+        active.value = true
+        composeRule.waitForIdle()
+        assertTrue(top(PilotLightCopy.ON) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
     }
 
     /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */

@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import java.time.Instant
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -71,6 +73,9 @@ data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon
 
         /** For a few seconds after a page comes back live from its copy. Nothing to tap: there's nothing to say past it. */
         val liveAgain = CopyLabel(ConnectionCopy.liveAgainTag, ConnectionCopy.liveAgainTag, R.drawable.ic_check_circle, clickLabel = null)
+
+        /** The chrome's label: the copy's, else calls that can't reach the computer, else Live again while [liveAgain] ([liveAgainShown]). */
+        fun shown(copy: CopyLabel?, cantReach: CopyLabel?, liveAgain: Boolean) = copy ?: cantReach ?: this.liveAgain.takeIf { liveAgain }
 
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
         val copyIcon = R.drawable.ic_history
@@ -136,6 +141,20 @@ class CopyAnnouncer {
 /** Says each return to live after [backLive]'s first value, unless Ovenlight's lock is up ([locked]) and hides the app. */
 suspend fun CopyAnnouncer.sayLiveAgain(backLive: StateFlow<Int>, locked: StateFlow<Boolean>, app: String) = coroutineScope {
     backLive.drop(1).collect { if (!locked.value) launch { say(ConnectionCopy.liveAgain(app)) } }
+}
+
+/** For 3 seconds after each return to live past [backLive]'s first value, so the reader sees Live again where the copy's label was. */
+@Composable
+fun liveAgainShown(backLive: StateFlow<Int>): Boolean {
+    var shown by remember(backLive) { mutableStateOf(false) }
+    LaunchedEffect(backLive) {
+        backLive.drop(1).collectLatest {
+            shown = true
+            delay(3_000)
+            shown = false
+        }
+    }
+    return shown
 }
 
 @Composable

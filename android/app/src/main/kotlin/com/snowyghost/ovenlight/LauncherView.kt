@@ -541,19 +541,18 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
             // The way out for someone signed in with the wrong account, which Sign out in Settings confirms in the same words.
             var confirming by remember { mutableStateOf(false) }
             LaunchedEffect(state.covered) { if (state.covered) confirming = false }
-            val different = stringResource(R.string.launcher_use_different_account)
             LauncherCard(
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
                 card, action = approve, spoken = approveSpoken(state.deviceName),
                 below = {
                     TextButton(onClick = { if (state.hasFoundApps) confirming = true else state.useDifferentAccount() }, Modifier.align(Alignment.CenterHorizontally)) {
-                        Text(different)
+                        Text(stringResource(R.string.launcher_use_different_account))
                     }
                 },
             )
             if (confirming) {
                 Confirmation(
-                    stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), different,
+                    stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
                     onDismiss = { confirming = false }, action = state.useDifferentAccount,
                 )
             }
@@ -635,8 +634,8 @@ internal fun LauncherCard(
 }
 
 /**
- * An app's touch-and-hold menu: a header naming it and where it comes from (iOS's preview
- * card), then what the person can do with it, the destructive actions last.
+ * An app's touch-and-hold menu: a header naming it, where it comes from and what its tile's
+ * badge means (iOS's preview card), then what the person can do with it, the destructive actions last.
  */
 @Composable
 private fun ColumnScope.AppMenu(
@@ -659,6 +658,11 @@ private fun ColumnScope.AppMenu(
         Text(app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
         // Whole at any text size: the address or owner is what tells two apps of one name apart.
         Text(app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        // What the tile's badge means, which the badge alone doesn't say.
+        val offline = app.id in state.offline
+        ConnectionCopy.badge(offline, state.copies[app.id]?.takeIf { offline }, state.phoneOffline, stringResource(R.string.launcher_offline), hours24())?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
     }
     state.addToHomeScreen?.let { pin ->
         AppMenuItem(close, stringResource(R.string.launcher_add_to_home_screen), R.drawable.ic_add_to_home_screen) { pin(app) }

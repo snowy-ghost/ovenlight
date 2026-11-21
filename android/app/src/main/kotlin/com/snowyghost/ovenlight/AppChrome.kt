@@ -973,14 +973,7 @@ fun AppChromeHost(
     }
     LaunchedEffect(page) { announcer.sayLiveAgain(page.backLive, model.lock.isLocked, app.name) }
     // And the reader sees it: "Live again" where the copy's label was, for a few seconds.
-    var liveAgain by remember { mutableStateOf(false) }
-    LaunchedEffect(page) {
-        page.backLive.drop(1).collectLatest {
-            liveAgain = true
-            delay(3_000)
-            liveAgain = false
-        }
-    }
+    val liveAgain = liveAgainShown(page.backLive)
     // And as calls stop reaching the computer, and again after each Try again that still can't,
     // unless the Can't Reach alert over the page just said so.
     LaunchedEffect(page) {
@@ -1045,10 +1038,14 @@ fun AppChromeHost(
         ),
         controller,
         header,
-        label = copyMade?.takeIf { loaded }?.let { made ->
-            // An offline phone's Try again looks at nothing: the label stays as it was.
-            CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
-        } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else CopyLabel.liveAgain.takeIf { liveAgain },
+        label = CopyLabel.shown(
+            copyMade?.takeIf { loaded }?.let { made ->
+                // An offline phone's Try again looks at nothing: the label stays as it was.
+                CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
+            },
+            CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
+            liveAgain,
+        ),
         tipWaits = explained,
     )
     val made = copyMade
