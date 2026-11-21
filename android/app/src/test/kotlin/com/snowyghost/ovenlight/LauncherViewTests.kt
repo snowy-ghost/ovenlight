@@ -277,7 +277,7 @@ class LauncherViewTests {
         val made = Instant.now().minusSeconds(60)
         show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
         assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
-        assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Saved copy from "))
+        assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Opens a saved copy from "))
     }
 
     /**
@@ -708,7 +708,7 @@ class LauncherViewTests {
         val now = Instant.now()
         val made = now.minusSeconds(60)
         val cant = "Can’t be reached"
-        assertEquals(ConnectionCopy.copyFrom(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
+        assertEquals(ConnectionCopy.opensCopy(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
         assertEquals(cant, ConnectionCopy.badge(true, null, phoneOffline = false, cant, hours24 = false, now = now))
         assertEquals("the phone is what’s offline", "You’re offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
         assertNull("no badge on the tile", ConnectionCopy.badge(false, made, phoneOffline = false, cant, hours24 = false, now = now))

@@ -1263,6 +1263,7 @@ class KeepWarmTests {
         val evening = afternoon.plusSeconds(3_600)
         assertEquals("Saved copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
         assertEquals("Saved copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        assertEquals("the tile's menu says what a tap does", "Opens a saved copy from 3:15 PM", ConnectionCopy.opensCopy(afternoon, evening, hours24 = false))
         // The time sits in English words, so a phone set to Arabic keeps English's PM and Western digits.
         val before = java.util.Locale.getDefault()
         try {
