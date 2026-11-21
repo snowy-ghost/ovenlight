@@ -1,0 +1,565 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+)
+
+// consentURL stands in for the link Tailscale's control server gives to turn HTTPS on.
+const consentURL = "https://login.tailscale.com/f/serve?node=nCoach"
+
+// tsnetHTTPSError is what tsnet's ListenTLS says on a tailnet without HTTPS certificates,
+// which the node reports as its error while it can't serve.
+const tsnetHTTPSError = "tsnet: you must enable HTTPS in the admin panel to proceed. See https://tailscale.com/s/https"
+
+// httpsNode is coach's node, running and not serving, whose asks for the HTTPS link get
+// what answer gives, counted in asks. p reaches the daemon as the CLI does.
+func httpsNode(t *testing.T, answer func() (*tailcfg.QueryFeatureResponse, error)) (n *appNode, asks *atomic.Int32, p *paths) {
+	t.Helper()
+	d, _ := testDaemon(t)
+	n = d.nodes["coach"]
+	n.setServing(false, tsnetHTTPSError)
+	asks = &atomic.Int32{}
+	n.query = func(_ context.Context, feature string) (*tailcfg.QueryFeatureResponse, error) {
+		asks.Add(1)
+		if feature != "serve" {
+			t.Errorf("asked for %q, not serve", feature)
+		}
+		return answer()
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	return n, asks, &paths{config: d.configPath, state: serveCLI(t, d)}
+}
+
+// running is a running node's status: with HTTPS certificates when https is set, on a
+// tailnet with MagicDNS on when magicDNS is.
+func running(https, magicDNS bool) *ipnstate.Status {
+	st := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{}, CurrentTailnet: &ipnstate.TailnetStatus{MagicDNSEnabled: magicDNS}}
+	if https {
+		st.Self.CapMap = tailcfg.NodeCapMap{tailcfg.CapabilityHTTPS: nil}
+		if magicDNS {
+			st.CertDomains = []string{"coach.tail1.ts.net"}
+		}
+	}
+	return st
+}
+
+// publishWait is what publish has read of coach's node, for its waits.
+func publishWait(n *appNode) *publishResult {
+	st := n.status()
+	return &publishResult{App: n.App().view(), State: st.State, URL: st.URL, node: &st}
+}
+
+// shortWaits shortens publish's waits for the owner to d.
+func shortWaits(t *testing.T, d time.Duration) {
+	was := [3]time.Duration{loginWait, httpsWait, httpsAskWait}
+	loginWait, httpsWait, httpsAskWait = d, d, d
+	t.Cleanup(func() { loginWait, httpsWait, httpsAskWait = was[0], was[1], was[2] })
+}
+
+// statusOutput is what `ovenlight status` prints.
+func statusOutput(t *testing.T, p *paths) string {
+	t.Helper()
+	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", p.config, "--state", p.state}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// certFailing is doctor's certificate finding for coach's node, with HTTPS off.
+func certFailing(t *testing.T, n *appNode, p *paths) Check {
+	t.Helper()
+	reply := &controlReply{Apps: []NodeStatus{n.status()}, Certs: map[string]string{"coach": "no certificate for coach.tail1.ts.net"}}
+	return findCheck(t, nodeChecks(n.App(), reply, p, plain), "certificate")
+}
+
+// A tailnet that has HTTPS on sees no new step: the node asks Tailscale nothing, and
+// publish goes on to its wait for the certificate, at once for a node that serves, and
+// within httpsServeWait for one that doesn't yet, for whatever reason.
+func TestHTTPSOnAsksNothing(t *testing.T) {
+	n, asks, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.noteHTTPS(running(true, true))
+	if st := n.status(); asks.Load() != 0 || st.HTTPS != "" || st.HTTPSURL != "" {
+		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
+	}
+	noLink := func(url string, _ bool) { t.Errorf("showed a link: %s", url) }
+	n.setServing(true, "")
+	res := publishWait(n)
+	began := time.Now()
+	waitHTTPS(p, res, noLink)
+	if took := time.Since(began); took > 100*time.Millisecond || res.State != "serving" {
+		t.Errorf("serving: after %v, state %s", took, res.State)
+	}
+
+	n.setServing(false, "")
+	res = publishWait(n)
+	go func() { time.Sleep(1500 * time.Millisecond); n.setServing(true, "") }() // Up returns, and the node serves
+	waitHTTPS(p, res, noLink)
+	if res.State != "serving" {
+		t.Errorf("about to serve: state %s", res.State)
+	}
+
+	n.setServing(false, "can't serve for another reason")
+	res = publishWait(n)
+	began = time.Now()
+	waitHTTPS(p, res, noLink)
+	if took := time.Since(began); took < httpsServeWait || took > httpsServeWait+3*time.Second || res.State != "running" || httpsFallback(res) != nil {
+		t.Errorf("not serving: after %v, state %s, fallback %+v", took, res.State, httpsFallback(res))
+	}
+}
+
+// Without HTTPS, the node asks Tailscale for its link, as `tailscale serve` does. Status
+// and doctor show the link in place of the admin console, and publish shows it once and
+// waits until the owner accepts it and the node serves.
+func TestHTTPSLinkThenOn(t *testing.T) {
+	n, asks, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{Text: "Serve is not enabled on your tailnet.", URL: consentURL, ShouldWait: true}, nil
+	})
+	n.noteHTTPS(running(false, true))
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	n.noteHTTPS(running(false, true)) // the next status read asks nothing more
+	if st := n.status(); asks.Load() != 1 || st.HTTPSURL != consentURL {
+		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
+	}
+	out := statusOutput(t, p)
+	if !strings.Contains(out, "HTTPS NEEDED for Interview Coach: open this link to turn on HTTPS for your tailnet, so your phone can open the app\n  "+consentURL+"\n") ||
+		strings.Contains(out, tsnetHTTPSError) {
+		t.Errorf("status:\n%s", out)
+	}
+	if c := certFailing(t, n, p); c.URL != consentURL || c.Fix != "Open this link to turn on HTTPS for your tailnet" || c.Actor != actorPerson {
+		t.Errorf("doctor: %+v", c)
+	}
+
+	res := publishWait(n)
+	var shown []string
+	go func() {
+		time.Sleep(1500 * time.Millisecond) // the owner reads the page and accepts
+		n.noteHTTPS(running(true, true))
+		time.Sleep(1500 * time.Millisecond) // the node's next try to serve
+		n.setServing(true, "")
+	}()
+	waitHTTPS(p, res, func(url string, _ bool) { shown = append(shown, url) })
+	if res.State != "serving" || len(shown) != 1 || shown[0] != consentURL || httpsFallback(res) != nil {
+		t.Errorf("state %s, links shown %q, fallback %+v", res.State, shown, httpsFallback(res))
+	}
+	if st := n.status(); st.HTTPS != "" || st.HTTPSURL != "" {
+		t.Errorf("after HTTPS came on: %+v", st)
+	}
+}
+
+// A link the owner never accepts ends publish's wait with the admin console's DNS page, as
+// before, while status keeps showing the link.
+func TestHTTPSLinkNotAccepted(t *testing.T) {
+	shortWaits(t, 3*time.Second)
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
+	})
+	n.noteHTTPS(running(false, true))
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	res := publishWait(n)
+	shown := 0
+	began := time.Now()
+	waitHTTPS(p, res, func(string, bool) { shown++ })
+	if took := time.Since(began); shown != 1 || res.State != "running" || took > 10*time.Second {
+		t.Fatalf("shown %d times, state %s, after %v", shown, res.State, took)
+	}
+	c := httpsFallback(res)
+	if c == nil || c.URL != consoleDNS || c.Fix != "Turn on MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page)" || !strings.Contains(c.Message, tsnetHTTPSError) {
+		t.Errorf("fallback: %+v", c)
+	}
+	if out := statusOutput(t, p); !strings.Contains(out, consentURL) {
+		t.Errorf("status:\n%s", out)
+	}
+}
+
+// When asking for the link fails, or Tailscale gives none, everything says what it said
+// before: tsnet's error in status, the DNS page in doctor and at the end of publish's wait,
+// which ends at once. The node asks again only once httpsNext comes.
+func TestHTTPSNoLinkFallsBack(t *testing.T) {
+	for _, tc := range []struct {
+		what   string
+		answer func() (*tailcfg.QueryFeatureResponse, error)
+	}{
+		{"an error", func() (*tailcfg.QueryFeatureResponse, error) {
+			return nil, errors.New("error 500 Internal Server Error: no netmap")
+		}},
+		{"no link", func() (*tailcfg.QueryFeatureResponse, error) {
+			return &tailcfg.QueryFeatureResponse{Text: "Ask your tailnet's admin to turn on HTTPS."}, nil
+		}},
+		{"complete", func() (*tailcfg.QueryFeatureResponse, error) {
+			return &tailcfg.QueryFeatureResponse{Complete: true}, nil
+		}},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			n, asks, p := httpsNode(t, tc.answer)
+			n.noteHTTPS(running(false, true))
+			waitFor(t, func() bool { return n.status().HTTPS == httpsOff }, "the ask to end")
+			n.noteHTTPS(running(false, true))
+			if st := n.status(); asks.Load() != 1 || st.HTTPSURL != "" {
+				t.Fatalf("asked %d times; status %+v", asks.Load(), st)
+			}
+			out := statusOutput(t, p)
+			if strings.Contains(out, "HTTPS NEEDED") || !strings.Contains(out, "Interview Coach: "+tsnetHTTPSError) {
+				t.Errorf("status:\n%s", out)
+			}
+			if c := certFailing(t, n, p); c.URL != consoleDNS {
+				t.Errorf("doctor: %+v", c)
+			}
+			res := publishWait(n)
+			began := time.Now()
+			waitHTTPS(p, res, func(url string, _ bool) { t.Errorf("showed a link: %s", url) })
+			if c := httpsFallback(res); time.Since(began) > 5*time.Second || c == nil || c.URL != consoleDNS {
+				t.Errorf("after %v, fallback %+v", time.Since(began), c)
+			}
+			n.mu.Lock()
+			n.httpsNext = time.Now()
+			n.mu.Unlock()
+			n.noteHTTPS(running(false, true))
+			waitFor(t, func() bool { return asks.Load() == 2 }, "the next ask")
+		})
+	}
+}
+
+// A node that has HTTPS certificates but can't serve HTTPS, as on an older tailnet with
+// MagicDNS off, asks for no link, which wouldn't help, and falls back to the DNS page.
+func TestHTTPSMagicDNSOffAsksNothing(t *testing.T) {
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.noteHTTPS(running(true, false))
+	if st := n.status(); asks.Load() != 0 || st.HTTPS != httpsOff {
+		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
+	}
+	if c := httpsFallback(publishWait(n)); c == nil || c.URL != consoleDNS {
+		t.Errorf("fallback: %+v", c)
+	}
+}
+
+// Publish, in a terminal, waits for a new node's first login, and stops waiting after
+// loginWait with the node still waiting for it.
+func TestPublishWaitsForLogin(t *testing.T) {
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) { return &tailcfg.QueryFeatureResponse{}, nil })
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", "https://login.tailscale.com/a/abc"
+	n.mu.Unlock()
+	res := publishWait(n)
+	if res.State != "needs-login" {
+		t.Fatalf("state %s", res.State)
+	}
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		n.mu.Lock()
+		n.backend, n.authURL = "Running", ""
+		n.mu.Unlock()
+	}()
+	waitLogin(p, res)
+	if res.State != "running" || res.LoginURL != "" {
+		t.Errorf("after the login: %s %q", res.State, res.LoginURL)
+	}
+
+	shortWaits(t, 2*time.Second)
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", "https://login.tailscale.com/a/def"
+	n.mu.Unlock()
+	res = publishWait(n)
+	began := time.Now()
+	waitLogin(p, res)
+	if took := time.Since(began); res.State != "needs-login" || took > 6*time.Second {
+		t.Errorf("without a login: %s after %v", res.State, took)
+	}
+}
+
+// The HTTPS link opens in this computer's browser and is printed too. Over SSH, or on
+// Linux with no display, nothing opens and the printed link is the way, and only an https
+// link ever opens.
+func TestHTTPSLinkOpensBrowser(t *testing.T) {
+	var started [][]string
+	was := startBrowser
+	t.Cleanup(func() { startBrowser = was })
+	startBrowser = func(name string, args ...string) error {
+		started = append(started, append([]string{name}, args...))
+		return nil
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
+	out, _, _ := captureOutput(t, func() error { showHTTPSLink(consentURL, true); return nil })
+	if !strings.Contains(out, "\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nWaiting for HTTPS to turn on...\n") ||
+		len(started) != 1 || started[0][len(started[0])-1] != consentURL {
+		t.Fatalf("printed %q, started %q", out, started)
+	}
+
+	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+	out, _, _ = captureOutput(t, func() error { showHTTPSLink(consentURL, false); return nil }) // nothing waits at it
+	if !strings.Contains(out, consentURL) || strings.Contains(out, "Waiting") || len(started) != 1 {
+		t.Errorf("over SSH: printed %q, started %q", out, started)
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	if !openBrowser("https://example.com/a b") || started[len(started)-1][len(started[len(started)-1])-1] != "https://example.com/a%20b" {
+		t.Errorf("odd characters: %q", started)
+	}
+	started = started[:1]
+	for _, link := range []string{"file:///etc/passwd", "/Applications/Calculator.app", `C:\Windows\notepad.exe`, "https://"} {
+		if openBrowser(link) {
+			t.Errorf("opened %q", link)
+		}
+	}
+	if len(started) != 1 {
+		t.Errorf("started %q", started)
+	}
+}
+
+// Publish waits only for a person. Run by an agent, whose shell may hand back output only
+// when publish ends, it prints nothing new and waits for nothing, so the login link comes
+// back at once as before. In a terminal it waits for the sign-in and shows the HTTPS link.
+func TestPublishWaitsOnlyForAPerson(t *testing.T) {
+	shortWaits(t, 2*time.Second)
+	wasWatching, wasBrowser := ownerWatching, startBrowser
+	t.Cleanup(func() { ownerWatching, startBrowser = wasWatching, wasBrowser })
+	var opened []string
+	startBrowser = func(_ string, args ...string) error { opened = append(opened, args[len(args)-1]); return nil }
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
+	})
+	n.noteHTTPS(running(false, true))
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	const login = "https://login.tailscale.com/a/abc"
+	needsLogin := func() *publishResult {
+		n.mu.Lock()
+		n.backend, n.authURL = "NeedsLogin", login
+		n.mu.Unlock()
+		res := publishWait(n)
+		res.Daemon, res.LoginURL = true, login
+		res.App.Shareable = false // a shareable app logs in again with reshareCommand, not by waiting
+		return res
+	}
+
+	ownerWatching = func() bool { return false }
+	for _, res := range []*publishResult{needsLogin(), func() *publishResult {
+		n.mu.Lock()
+		n.backend, n.authURL = "Running", ""
+		n.mu.Unlock()
+		res := publishWait(n)
+		res.Daemon = true
+		return res
+	}()} {
+		began := time.Now()
+		var signIn, httpsWaited bool
+		out, _, _ := captureOutput(t, func() error { signIn, httpsWaited = waitForOwner(p, res); return nil })
+		if out != "" || signIn || httpsWaited || time.Since(began) > 500*time.Millisecond {
+			t.Errorf("an agent's publish (%s) waited %v: %q", res.State, time.Since(began), out)
+		}
+	}
+
+	ownerWatching = func() bool { return true }
+	res := needsLogin()
+	go func() {
+		time.Sleep(1500 * time.Millisecond) // the owner signs in
+		n.mu.Lock()
+		n.backend, n.authURL = "Running", ""
+		n.mu.Unlock()
+	}()
+	var signIn, httpsWaited bool
+	out, _, _ := captureOutput(t, func() error { signIn, httpsWaited = waitForOwner(p, res); return nil })
+	if !slices.Equal(opened, []string{login, consentURL}) { // a person's publish opens each link, an agent's none
+		t.Errorf("opened %q", opened)
+	}
+	if !signIn || !httpsWaited || res.State != "running" ||
+		!strings.Contains(out, "\nLog this app's node in to your tailnet (one time):\n  "+login+"\nWaiting for you to sign in...\n") ||
+		!strings.Contains(out, "Turn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL) {
+		t.Errorf("a person's publish: sign-in %t, HTTPS %t, state %s:\n%s", signIn, httpsWaited, res.State, out)
+	}
+}
+
+// A person's publish stops waiting when the node can't get a login, and says why.
+func TestPublishReportsAFailedLogin(t *testing.T) {
+	shortWaits(t, 20*time.Second)
+	wasWatching := ownerWatching
+	t.Cleanup(func() { ownerWatching = wasWatching })
+	ownerWatching = func() bool { return true }
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) { return &tailcfg.QueryFeatureResponse{}, nil })
+	const login = "https://login.tailscale.com/a/abc"
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", login
+	n.mu.Unlock()
+	res := publishWait(n)
+	res.Daemon, res.LoginURL, res.App.Shareable = true, login, false
+	go func() {
+		time.Sleep(1500 * time.Millisecond) // the link goes, and the login server can't be reached
+		n.mu.Lock()
+		n.authURL, n.noLinkAt = "", time.Now().Add(-loginLinkWait-time.Second)
+		n.loginErr = `fetch control key: Get "https://controlplane.tailscale.com/key": dial tcp: no route to host`
+		n.mu.Unlock()
+	}()
+	began := time.Now()
+	out, _, _ := captureOutput(t, func() error { waitForOwner(p, res); return nil })
+	if took := time.Since(began); took > 10*time.Second || len(res.Problems) != 1 || res.Problems[0].ID != "node-login" ||
+		!strings.Contains(out, "can't reach Tailscale's login server") {
+		t.Errorf("after %v, problems %+v:\n%s", took, res.Problems, out)
+	}
+}
+
+// While HTTPS stays off, the node asks again after 5 minutes, then twice as long each time
+// up to a day, whether or not a link came, and keeps the latest answer: a link can go
+// stale. A null answer is no link.
+func TestHTTPSAsksLessOften(t *testing.T) {
+	var answers atomic.Int32
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		switch answers.Add(1) {
+		case 1:
+			return nil, nil
+		case 2:
+			return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+		}
+		return &tailcfg.QueryFeatureResponse{URL: consentURL + "2"}, nil
+	})
+	var gaps []time.Duration
+	for i := range 10 {
+		n.noteHTTPS(running(false, true))
+		waitFor(t, func() bool { return asks.Load() == int32(i+1) && !asking(n) }, "the ask")
+		n.mu.Lock()
+		gaps = append(gaps, n.httpsGap)
+		if i == 0 && (n.https != httpsOff || n.httpsURL != "") || i == 1 && n.httpsURL != consentURL || i > 1 && n.httpsURL != consentURL+"2" {
+			t.Errorf("ask %d: %s %q", i+1, n.https, n.httpsURL)
+		}
+		n.mu.Unlock()
+		n.noteHTTPS(running(false, true)) // not yet
+		if asks.Load() != int32(i+1) {
+			t.Fatalf("asked again before %v", gaps[i])
+		}
+		n.mu.Lock()
+		n.httpsNext = time.Now()
+		n.mu.Unlock()
+	}
+	want := []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, 80 * time.Minute,
+		160 * time.Minute, 320 * time.Minute, 640 * time.Minute, 1280 * time.Minute, 24 * time.Hour}
+	if !slices.Equal(gaps, want) {
+		t.Errorf("gaps %v", gaps)
+	}
+}
+
+// A tailnet with MagicDNS on and a certificate domain for the node serves HTTPS, which is
+// what tsnet's ListenTLS checks, with or without the "https" capability: nothing is asked.
+func TestHTTPSServedWithoutTheCapability(t *testing.T) {
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	st := running(false, true)
+	st.CertDomains = []string{"coach.tail1.ts.net"}
+	n.noteHTTPS(st)
+	if s := n.status(); asks.Load() != 0 || s.HTTPS != "" {
+		t.Errorf("asked %d times; status %+v", asks.Load(), s)
+	}
+}
+
+// asking reports whether n's ask for the HTTPS link is under way.
+func asking(n *appNode) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.httpsAsk
+}
+
+// A link Tailscale says nothing waits at (ShouldWait false) is shown, and publish doesn't
+// wait at it, as `tailscale serve` doesn't.
+func TestHTTPSLinkWithoutWaiting(t *testing.T) {
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.noteHTTPS(running(false, true))
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	res := publishWait(n)
+	var shown []string
+	began := time.Now()
+	waited := true
+	waitHTTPS(p, res, func(url string, wait bool) { shown, waited = append(shown, url), wait })
+	if took := time.Since(began); took > 500*time.Millisecond || len(shown) != 1 || waited || !res.node.HTTPSNoWait {
+		t.Errorf("after %v, shown %q, %+v", took, shown, res.node)
+	}
+}
+
+// A status read that fails doesn't end publish's wait for the sign-in before its deadline.
+func TestPublishWaitsThroughFailedReads(t *testing.T) {
+	shortWaits(t, 3*time.Second)
+	n, _, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) { return &tailcfg.QueryFeatureResponse{}, nil })
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", "https://login.tailscale.com/a/abc"
+	n.mu.Unlock()
+	res := publishWait(n)
+	began := time.Now()
+	waitLogin(&paths{state: t.TempDir()}, res) // no connector answers there
+	if took := time.Since(began); took < 2*time.Second || res.State != "needs-login" {
+		t.Errorf("stopped after %v, state %s", took, res.State)
+	}
+}
+
+// A node that logs in again, perhaps to another tailnet, drops the last answer and asks
+// again at once, as a new node would.
+func TestHTTPSAsksAgainAfterANewLogin(t *testing.T) {
+	var answers atomic.Int32
+	n, asks, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		if answers.Add(1) == 1 {
+			return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
+		}
+		return nil, errors.New("this member can't turn HTTPS on")
+	})
+	n.mu.Lock()
+	n.selfID = "nOld"
+	n.mu.Unlock()
+	st := running(false, true)
+	st.Self.ID = "nOld"
+	n.noteHTTPS(st)
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	n.mu.Lock()
+	n.httpsGap, n.selfID = time.Hour, "nOld"
+	n.mu.Unlock()
+
+	st.Self.ID = "nNew"
+	n.noteHTTPS(st)
+	waitFor(t, func() bool { return asks.Load() == 2 && !asking(n) }, "the ask for the new node")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.https != httpsOff || n.httpsURL != "" || n.httpsGap != httpsRetry {
+		t.Errorf("after the new login: %s %q, next ask in %v", n.https, n.httpsURL, n.httpsGap)
+	}
+}
+
+// The node notes what HTTPS waits for before it shows itself running, so no status read
+// shows a running node without it: when the node's state becomes Running, which it logs
+// while it holds n.mu, the ask is already under way.
+func TestHTTPSNotedBeforeRunning(t *testing.T) {
+	n, _, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.mu.Lock()
+	n.backend = "Starting"
+	https := "unlogged"
+	n.logf = func(format string, args ...any) { // called with n.mu held
+		if fmt.Sprintf(format, args...) == "node state Running" {
+			https = n.https
+		}
+	}
+	n.mu.Unlock()
+	n.noteStatus(running(false, true))
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if https != httpsAsking && https != httpsLink {
+		t.Errorf("HTTPS when the node showed itself running: %q", https)
+	}
+}
