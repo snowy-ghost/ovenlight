@@ -78,6 +78,8 @@ struct AppChrome: View {
     /// Tucked away from the start, and never out on its own.
     @State private var isShown = false
     @State private var tipDue = ChromeTip().shouldDisplay
+    /// A touch on the page put the tip away for this open: it stays due for the next.
+    @State private var tipAway = false
     @State private var revealCount = 0
     private let tip = ChromeTip()
 
@@ -104,8 +106,8 @@ struct AppChrome: View {
         .overlay(alignment: .top) {
             // Inline under the handle, not a popover: a popover would take the tap meant for
             // the handle. Its arrow points up at the handle.
-            if Self.showsTip(due: tipDue, teaches: teachesHandle, loaded: isLoaded, covered: isCovered, tucked: !isShown,
-                            voiceOver: voiceOver) {
+            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
+                            tucked: !isShown, voiceOver: voiceOver) {
                 TipView(tip, arrowEdge: .top)
                     .frame(maxWidth: 360)
                     .padding(.horizontal, 16)
@@ -121,7 +123,8 @@ struct AppChrome: View {
                             gates: !PullsDown.fades(reduceMotion: reduceMotion),
                             onPull: { reveal(haptic: false) },
                             onScrollDown: { hide() },
-                            onTouch: { hide() })
+                            onTouch: { hide() },
+                            onTouchDown: { tipAway = true })
         )
         .sensoryFeedback(.impact(weight: .light), trigger: revealCount)
         .task {
@@ -131,9 +134,9 @@ struct AppChrome: View {
 
     /// The handle's tip shows over an app that teaches it, only over its loaded page itself,
     /// not Can't Open or the node's screen, while the chrome is tucked and VoiceOver is off, so
-    /// there's a handle to point at.
-    static func showsTip(due: Bool, teaches: Bool, loaded: Bool, covered: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
-        due && teaches && loaded && !covered && tucked && !voiceOver
+    /// there's a handle to point at, until a touch on the page puts it away for this open.
+    static func showsTip(due: Bool, away: Bool, teaches: Bool, loaded: Bool, covered: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
+        due && !away && teaches && loaded && !covered && tucked && !voiceOver
     }
 
     /// Where the tip starts below the top safe area: under the strip the handle reaches into
@@ -145,8 +148,8 @@ struct AppChrome: View {
     }
 
     /// What closes the tip for good as the chrome comes out: the handle's tap, which is what
-    /// it teaches. A pull doesn't, so the tip stays due and shows again as the chrome tucks
-    /// away. Its own close button closes it too (`TipView`).
+    /// it teaches. A pull takes it away with the chrome out and leaves it due. Its own close
+    /// button closes it too (`TipView`).
     static func closesTip(handleTap: Bool) -> Tips.InvalidationReason? {
         handleTap ? .actionPerformed : nil
     }
@@ -443,7 +446,7 @@ struct PullsDown: ViewModifier {
 }
 
 /// Watches the web view without taking it over: scrolling through key-value observation,
-/// and touches through a recognizer that never claims them. Scrolling up leaves the chrome
+/// and touches, as they start and as taps, through a recognizer that never claims them. Scrolling up leaves the chrome
 /// as it is. While the cover's pulls are on (`gates`), it also keeps them off the page
 /// (`PullsDown.Gate`).
 struct WebViewObserver: UIViewRepresentable {
@@ -452,6 +455,7 @@ struct WebViewObserver: UIViewRepresentable {
     let onPull: () -> Void
     let onScrollDown: () -> Void
     let onTouch: () -> Void
+    let onTouchDown: () -> Void
 
     func makeUIView(context: Context) -> GateHolder {
         let view = GateHolder()
@@ -485,6 +489,7 @@ struct WebViewObserver: UIViewRepresentable {
         context.coordinator.onPull = onPull
         context.coordinator.onScrollDown = onScrollDown
         context.coordinator.onTouch = onTouch
+        context.coordinator.onTouchDown = onTouchDown
     }
 
     static func dismantleUIView(_ uiView: GateHolder, coordinator: Coordinator) {
@@ -492,7 +497,7 @@ struct WebViewObserver: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onPull: onPull, onScrollDown: onScrollDown, onTouch: onTouch)
+        Coordinator(onPull: onPull, onScrollDown: onScrollDown, onTouch: onTouch, onTouchDown: onTouchDown)
     }
 
     @MainActor
@@ -500,6 +505,7 @@ struct WebViewObserver: UIViewRepresentable {
         var onPull: () -> Void
         var onScrollDown: () -> Void
         var onTouch: () -> Void
+        var onTouchDown: () -> Void
         private weak var webView: WKWebView?
         private var observation: NSKeyValueObservation?
         private var recognizer: UITapGestureRecognizer?
@@ -510,10 +516,12 @@ struct WebViewObserver: UIViewRepresentable {
         /// Points of pulling down past the top of the page that bring the chrome back.
         private let pullThreshold: CGFloat = 40
 
-        init(onPull: @escaping () -> Void, onScrollDown: @escaping () -> Void, onTouch: @escaping () -> Void) {
+        init(onPull: @escaping () -> Void, onScrollDown: @escaping () -> Void, onTouch: @escaping () -> Void,
+             onTouchDown: @escaping () -> Void) {
             self.onPull = onPull
             self.onScrollDown = onScrollDown
             self.onTouch = onTouch
+            self.onTouchDown = onTouchDown
         }
 
         func attach(to webView: WKWebView) {
@@ -557,6 +565,12 @@ struct WebViewObserver: UIViewRepresentable {
         }
 
         @objc private func tapped() { onTouch() }
+
+        /// Every touch on the page as it starts, a scroll's or a pull's too. The page keeps it.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            onTouchDown()
+            return true
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

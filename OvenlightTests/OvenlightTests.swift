@@ -2188,14 +2188,14 @@ final class ChromeTipTests: XCTestCase {
     /// there, VoiceOver off, the tip due and the app one that teaches it.
     @MainActor
     func testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
-        XCTAssertTrue(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false), "before the first load")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: true, tucked: true, voiceOver: false),
+        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false), "before the first load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: true, tucked: true, voiceOver: false),
                        "Can't Open or the node's sign-in screen over a later load")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false), "the bar came back another way")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
-        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: false, loaded: true, covered: false, tucked: true, voiceOver: false), "a trial server's app")
-        XCTAssertFalse(AppChrome.showsTip(due: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false), "closed for good")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false), "the bar came back another way")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: false, loaded: true, covered: false, tucked: true, voiceOver: false), "a trial server's app")
+        XCTAssertFalse(AppChrome.showsTip(due: false, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false), "closed for good")
     }
 
     /// A tap on the handle closes it for good, as its close button does; a pull brings the
@@ -2208,6 +2208,22 @@ final class ChromeTipTests: XCTestCase {
         XCTAssertFalse(AppChrome.isDue(.invalidated(.actionPerformed)), "the handle's tap")
         XCTAssertFalse(AppChrome.isDue(.invalidated(.tipClosed)), "its close button")
         XCTAssertFalse(AppChrome.isDue(.pending))
+    }
+
+    /// The pill pulled back while the tip shows takes the tip away and leaves it due: tucked
+    /// again, it's back. A touch on the page, which a pull starts with, puts it away for this
+    /// open, still due for the next.
+    @MainActor
+    func testAPullTakesTheTipAwayAndLeavesItDue() {
+        XCTAssertNil(AppChrome.closesTip(handleTap: false), "a pull leaves it due")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false))
+        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
+        var touches = 0
+        let page = WebViewObserver.Coordinator(onPull: {}, onScrollDown: {}, onTouch: {}, onTouchDown: { touches += 1 })
+        XCTAssertTrue(page.gestureRecognizer(UITapGestureRecognizer(), shouldReceive: UITouch()), "the page keeps its touch")
+        XCTAssertEqual(touches, 1, "a touch on the page, as it starts")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false),
+                       "put away for this open")
     }
 
     /// The tip starts below the strip the handle reaches into the page, so the handle it points
