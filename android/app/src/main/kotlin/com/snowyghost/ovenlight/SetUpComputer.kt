@@ -331,7 +331,9 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
 private fun StepButton(label: String, prominent: Boolean = false, action: () -> Unit) =
     if (prominent) {
         // Open {name}, the arrival's main action: as wide and tall as Send above it, within the step.
-        Button(onClick = action, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
+        // A 40dp button carries 4dp of air inside its 48dp touch target that this one doesn't, so
+        // the padding keeps the same gap under the words as the other steps' buttons.
+        Button(onClick = action, Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 56.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
     } else {
         FilledTonalButton(onClick = action) { Text(label) }
     }
