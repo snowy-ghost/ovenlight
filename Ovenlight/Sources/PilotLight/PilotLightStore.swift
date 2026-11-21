@@ -942,8 +942,8 @@ struct PilotLightView: View {
         Group {
             if store.offer(purchasing: purchasing) == .status {
                 ScrollView {
+                    // A subscriber's computers come first, then what Pilot Light does.
                     VStack(spacing: 16) {
-                        PilotLightPitch()
                         VStack(spacing: 4) {
                             Text(PilotLightCopy.isOn).font(.headline)
                             Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
@@ -951,6 +951,9 @@ struct PilotLightView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                         notificationsOff
+                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
+                        PilotLightPitch()
+                        footnote
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
                         Button { Task { restored = nil; restored = await store.restore() } } label: {
@@ -968,7 +971,6 @@ struct PilotLightView: View {
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 24)
                         }
-                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
                 .announcing(restored)
@@ -1000,38 +1002,31 @@ struct PilotLightView: View {
         }
     }
 
+    /// What Pilot Light keeps for the owner, by the terms.
+    private var footnote: some View {
+        Text(PilotLightPitch.footnote)
+            .font(.footnote)
+            .foregroundStyle(Color.secondaryText)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+    }
+
+    /// Above the plans: what Pilot Light does, then the owner's computers and what they missed,
+    /// a subscriber's computers first; then the terms.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
+            let covered = store.shownCoverage != .none
             VStack(spacing: 16) {
-                if store.purchaseAwaitingApproval, store.shownCoverage == .none {
-                    Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
-                }
-                switch store.offer(purchasing: purchasing) {
-                case .own(anotherSubscription: true):
-                    ProblemLabel(PilotLightCopy.anotherSubscription)
-                        .font(.subheadline)
-                case .plans(looking: true):
-                    Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
-                default:
-                    EmptyView()
-                }
-                // The store has no control of its own for changing or cancelling a subscription.
-                if store.shownCoverage == .own {
-                    Button(PilotLightCopy.manage) { managing = true }
-                        .buttonStyle(.bordered)
-                    notificationsOff
-                }
-                // Set not to renew: the one way to hear why, with no accounts.
-                if !store.willAutoRenew {
-                    Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
-                        .buttonStyle(.bordered)
+                if covered {
+                    purchaseLines
+                    PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.shownCoverage != .none)
+                if !covered {
+                    PilotLightComputers(computers: store.computers, apps: registry.apps, covered: false)
+                    purchaseLines
+                }
+                footnote
                 // Terms and Privacy, as App Review asks of a subscription, where the store would
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
@@ -1064,6 +1059,38 @@ struct PilotLightView: View {
         }
         .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
             if let policy { SafariView(url: policy).ignoresSafeArea() }
+        }
+    }
+
+    /// Where the purchase stands, and what to do about it.
+    @ViewBuilder
+    private var purchaseLines: some View {
+        if store.purchaseAwaitingApproval, store.shownCoverage == .none {
+            Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+        }
+        switch store.offer(purchasing: purchasing) {
+        case .own(anotherSubscription: true):
+            ProblemLabel(PilotLightCopy.anotherSubscription)
+                .font(.subheadline)
+        case .plans(looking: true):
+            Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+        default:
+            EmptyView()
+        }
+        // The store has no control of its own for changing or cancelling a subscription.
+        if store.shownCoverage == .own {
+            Button(PilotLightCopy.manage) { managing = true }
+                .buttonStyle(.bordered)
+            notificationsOff
+        }
+        // Set not to renew: the one way to hear why, with no accounts.
+        if !store.willAutoRenew {
+            Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                .buttonStyle(.bordered)
         }
     }
 }
@@ -1419,24 +1446,57 @@ enum PilotLightCopy {
     }
 }
 
-/// What Pilot Light does, above the store's prices.
+/// What Pilot Light does, above the store's prices: a headline, a subhead and a row for each
+/// thing it does, a title and a quieter line. The footnote goes by the terms.
 struct PilotLightPitch: View {
+    struct Row {
+        let symbol: String
+        let title: String
+        let detail: String
+    }
+
+    static let headline = "When your computer sleeps, Pilot Light stays lit."
+    static let subhead = "Our servers deliver for your computer, even while it sleeps."
+    static let rows = [
+        Row(symbol: "moon.zzz", title: "Your apps open with the latest",
+            detail: "While your computer sleeps, your phone still shows what changed before it fell asleep."),
+        Row(symbol: "envelope.open", title: "Invites open right away",
+            detail: "Someone you invite by name sees a copy of the app while your computer sleeps, until it wakes and they can join."),
+        Row(symbol: "app.badge", title: "Notifications from your apps",
+            detail: "Your apps can notify you and the people you share them with, up to 15 phones for each computer."),
+        Row(symbol: "bell.badge", title: "Know when your computer can’t be reached",
+            detail: "Set quiet hours for the alert. On a laptop that sleeps when closed, it starts off."),
+    ]
+    static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "flame.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(Color.ember)
                 .accessibilityHidden(true)
-            Text("When your computer sleeps, Pilot Light stays lit.")
-                .font(.title3.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 12) {
-                Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
-                Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
-                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.", systemImage: "app.badge")
-                Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
-                Label("Keeps Ovenlight open source.", systemImage: "heart")
+            VStack(spacing: 6) {
+                Text(Self.headline)
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(Self.subhead)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondaryText)
+            }
+            .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Self.rows, id: \.title) { row in
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).fontWeight(.semibold)
+                            Text(row.detail).foregroundStyle(Color.secondaryText)
+                        }
+                    } icon: {
+                        Image(systemName: row.symbol)
+                    }
+                    // One stop for VoiceOver, the title then its line.
+                    .accessibilityElement(children: .combine)
+                }
             }
             .font(.subheadline)
         }
