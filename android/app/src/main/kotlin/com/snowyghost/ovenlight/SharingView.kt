@@ -249,8 +249,8 @@ internal fun RemoveConfirmation(title: String, message: String, onDismiss: () ->
 
 /** The owner's People & sharing. */
 object SharingList {
-    /** The command, in the not-shareable footer, that makes an app shareable on its computer. */
-    fun shareableCommand(slug: String) = "ovenlight publish --slug $slug --shareable"
+    /** The command, in the not-shareable footer and Share's screen, that starts sharing an app on its computer. */
+    fun shareCommand(slug: String) = "ovenlight share $slug"
 
     /** The command, in the share footer, that lets guests' phones keep a copy of an app. */
     fun keepWarmCommand(slug: String) = "ovenlight publish --slug $slug --keep-warm everyone"
@@ -521,7 +521,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
 
 /** How to make an app shareable, with the command in code type, selectable to copy. */
 @Composable
-private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.string.sharing_not_shareable_footer, slug), SharingList.shareableCommand(slug))
+private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.string.sharing_not_shareable_footer, slug), SharingList.shareCommand(slug))
 
 /** A footer that ends in a command to run on the app's computer, set in monospace and selectable. */
 @Composable

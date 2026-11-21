@@ -94,6 +94,14 @@ object SetUpComputer {
     const val copyCommand = "Copy command"
     const val copied = "Copied"
 
+    fun shareTitle(app: String) = "Share $app"
+
+    fun shareBody(app: String) =
+        "Sharing starts on your computer. Run this there. It asks who the app is for and gives you an invite link to send them. After that, you can share $app from here too."
+
+    const val shareFoot =
+        "The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes."
+
     /** The address's subject, where the share target has one, as an email. */
     const val subject = "Set up Ovenlight"
 
@@ -289,6 +297,18 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
 
 @Composable
 private fun StepButton(label: String, action: () -> Unit) = FilledTonalButton(onClick = action) { Text(label) }
+
+/**
+ * Share, for an app that isn't shareable yet: the one command that starts sharing on its
+ * computer. Close changes nothing; once the app is shareable, the refresh on coming back to
+ * Ovenlight finds it so.
+ */
+@Composable
+fun ShareSetUpScreen(appName: String, slug: String, onClose: () -> Unit) = HandoffScreen(SetUpComputer.shareTitle(appName), barTitle = true, onClose) { snackbars ->
+    Text(SetUpComputer.shareBody(appName))
+    ComputerHandoff(SharingList.shareCommand(slug), snackbars)
+    Text(SetUpComputer.shareFoot, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 /**
  * Set up my computer's screen, and Share's for an app that isn't shareable: a full screen with a

@@ -671,18 +671,21 @@ private fun ColumnScope.AppMenu(
             AppMenuPlan.Share.Available -> info?.let { (machine, admin) ->
                 AppMenuItem(close, stringResource(R.string.share), R.drawable.ic_share) { state.share(machine, admin) }
             }
-            AppMenuPlan.Share.NotShareable -> DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(stringResource(R.string.share))
-                        // An instruction, not a control: drawn at full contrast, past the item's disabled color.
-                        info?.let { Text(AppMenuPlan.notShareableDetail(it.second.slug), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
-                onClick = {},
-                enabled = false,
-            )
+            AppMenuPlan.Share.NotShareable -> info?.let { (_, admin) ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(R.string.share))
+                            Text(AppMenuPlan.notShareableDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
+                    onClick = {
+                        close()
+                        state.present(RootSheet.ShareSetUp(app.name, admin.slug))
+                    },
+                )
+            }
             AppMenuPlan.Share.Hidden -> Unit
         }
         val people = plan.people

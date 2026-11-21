@@ -31,7 +31,7 @@
     <string name="sharing_owner_keeps_copies_footer" tools:ignore="TypographyDashes">Only you keep a saved copy of %1$s for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
     <!-- A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go). -->
     <string name="sharing_owner_starter_copy_footer">With Pilot Light, someone you invite by name sees a copy of %1$s while your computer sleeps, until they can join.</string>
-    <string name="sharing_not_shareable_footer" tools:ignore="TypographyDashes">To share it, run this on its computer: ovenlight publish --slug %1$s --shareable</string>
+    <string name="sharing_not_shareable_footer">To share it, run this on its computer: ovenlight share %1$s</string>
     <string name="sharing_no_one_yet">No one yet</string>
     <string name="sharing_add_device_for">Add a device for %1$s</string>
     <string name="sharing_remove_person">Remove %1$s</string>

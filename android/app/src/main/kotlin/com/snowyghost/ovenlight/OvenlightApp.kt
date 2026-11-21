@@ -930,11 +930,16 @@ sealed class RootSheet {
      * Shown as a screen over the launcher by RootView. Add App is a dialog, and the sign-in and
      * Machines pages show in a Custom Tab (see MainActivity).
      */
-    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People || this is Share || this is SetUpComputer
+    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People || this is Share || this is SetUpComputer || this is ShareSetUp
 
     /** Where the setup starts on a computer, and what the phone sees of it. */
     data object SetUpComputer : RootSheet() {
         override val id: String get() = "set up computer"
+    }
+
+    /** Share, for an app that isn't shareable yet: the command that sets it up on its computer. */
+    data class ShareSetUp(val appName: String, val slug: String) : RootSheet() {
+        override val id: String get() = "share set up $slug"
     }
 
     companion object {
@@ -945,11 +950,15 @@ sealed class RootSheet {
          * whose words are all they hold, opened while someone goes to a computer and back.
          */
         fun save(sheet: RootSheet?, state: Bundle) {
-            if (sheet == SetUpComputer) state.putStringArray(SAVED, emptyArray())
+            when (sheet) {
+                SetUpComputer -> state.putStringArray(SAVED, emptyArray())
+                is ShareSetUp -> state.putStringArray(SAVED, arrayOf(sheet.appName, sheet.slug))
+                else -> Unit
+            }
         }
 
         /** What [save] kept. */
-        fun restored(state: Bundle?): RootSheet? = state?.getStringArray(SAVED)?.let { SetUpComputer }
+        fun restored(state: Bundle?): RootSheet? = state?.getStringArray(SAVED)?.let { if (it.size == 2) ShareSetUp(it[0], it[1]) else SetUpComputer }
     }
 
     /** An invite link, or the Join with Invite entry. */
@@ -1100,6 +1109,7 @@ private fun ScreenLayer(model: AppModel) {
                 is RootSheet.People -> SharingView(model, shown.place, onClose = close)
                 RootSheet.Share -> SharePicker(model, onClose = close)
                 RootSheet.SetUpComputer -> SetUpComputerView(model, onClose = close)
+                is RootSheet.ShareSetUp -> ShareSetUpScreen(shown.appName, shown.slug, onClose = close)
                 else -> Unit
             }
         }
