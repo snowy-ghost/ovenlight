@@ -433,7 +433,7 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Use a different account").performClick()
         assertEquals("only after the confirmation", 2, switched)
         composeRule.onNodeWithText("Sign out of your computers?").assertIsDisplayed()
-        composeRule.onNode(hasText("Use a different account") and hasAnyAncestor(isDialog())).performClick()
+        composeRule.onNode(hasText("Sign out") and hasAnyAncestor(isDialog())).performClick()
         assertEquals(3, switched)
     }
 

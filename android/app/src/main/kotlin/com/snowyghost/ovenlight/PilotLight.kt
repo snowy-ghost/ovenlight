@@ -1415,7 +1415,7 @@ object PilotLightCopy {
         if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
         if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
         if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone the app keeps no copy for", "openings by people the app keeps no copy for")
-        if (counts.tooLarge) parts += "too large for Pilot Light to deliver copies of"
+        if (counts.tooLarge) parts += "too large to send through Pilot Light"
         if (parts.isEmpty()) return "Nothing missed this week."
         return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
     }
