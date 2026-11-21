@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up your computer · Ovenlight</title>
+<meta name="description" content="Set up Ovenlight on the computer your apps run on: paste one prompt into your coding agent, or follow the steps yourself.">
+<link rel="canonical" href="https://ovenlight.app/start">
+<meta name="theme-color" content="#faf5ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#19110d" media="(prefers-color-scheme: dark)">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Ovenlight">
+<meta property="og:title" content="Set up your computer · Ovenlight">
+<meta property="og:description" content="Set up Ovenlight on the computer your apps run on: paste one prompt into your coding agent, or follow the steps yourself.">
+<meta property="og:image" content="https://ovenlight.app/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Web apps from your computer, on your phone: the Ovenlight launcher on a phone, with apps such as Recipe Box, Garden Log, Trip Planner and Book Club, in warm light.">
+<meta property="og:url" content="https://ovenlight.app/start">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Set up your computer · Ovenlight">
+<meta name="twitter:description" content="Set up Ovenlight on the computer your apps run on: paste one prompt into your coding agent, or follow the steps yourself.">
+<meta name="twitter:image" content="https://ovenlight.app/og.jpg">
+
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/docs.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container">
+    <div class="brand-row">
+      <a class="brand" href="/">
+        <img src="/icon.svg" width="28" height="28" alt="">
+        <span class="brand-name">Ovenlight</span>
+      </a>
+      <a class="brand-by" href="https://snowyghost.com">by Snowy Ghost</a>
+    </div>
+    <nav class="site-nav" aria-label="Main">
+      <a href="/docs">Docs</a>
+      <a href="/support">Support</a>
+      <a href="/privacy">Privacy</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="doc-page">
+  <div class="lamp" aria-hidden="true"><span class="lamp-beam"></span></div>
+  <div class="doc-head">
+    <div class="container">
+      <h1>Set up your computer</h1>
+    </div>
+  </div>
+
+  <div class="container doc">
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">On this page</h2>
+      <ol>
+        <li><a href="#agent">With your coding agent</a></li>
+        <li><a href="#by-hand">Without an agent</a></li>
+        <li><a href="#phone">Ovenlight on your phone</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <p>Your apps run on your own computer, and Ovenlight opens them on your phone and the phones of the people you share them with. Set it up on the computer your apps will run on: a Mac with macOS&nbsp;13 or later, a Linux computer with systemd, or a Windows&nbsp;11 PC.</p>
+      <p>Reading this on your phone? Open ovenlight.app/start on that computer, or <a href="mailto:?subject=Set%20up%20Ovenlight&amp;body=https%3A%2F%2Fovenlight.app%2Fstart">email yourself the link</a>.</p>
+
+      <h2 id="agent"><a href="#agent">With your coding agent</a></h2>
+      <p>Claude Code or Codex can set up Ovenlight for you and put a starter app on your phone. Open your agent on this computer and paste in this prompt. The agent asks you only for the steps that need you, such as signing in to Tailscale (or making an account there) and installing Ovenlight on your phone. In Codex, first choose Ask for approval or Approve for me in <code>/permissions</code>.</p>
+<pre><code>Set up Ovenlight on this computer and put its starter app on my phone,
+following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
+apps that run on my own computer, full screen on my phone, through my
+own Tailscale network.
+
+You have my OK to:
+- install the Ovenlight connector with
+  `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
+  running in the background and, if my PATH doesn't have ~/.local/bin
+  yet, adds it in my shell profile
+- install Node without sudo if the starter app needs it, adding
+  ~/.local/bin to my login shell's profile too
+- connect the connector's MCP server to you
+- create and publish the starter app in ~/src
+
+Some steps only I can do, so ask me for each one when it comes up:
+signing in to Tailscale at the link you're given, turning on MagicDNS
+and HTTPS certificates in Tailscale's admin console, installing
+Ovenlight on my phone and signing in there, and any other step the page
+leaves to me.
+
+If you can't reach the internet, ask me to change your permissions so
+you can (in Codex, that's Ask for approval in /permissions), then
+continue.</code></pre>
+      <p><a href="/docs/agent-setup">The page your agent follows</a> is there to read too.</p>
+
+      <h2 id="by-hand"><a href="#by-hand">Without an agent</a></h2>
+      <p>Prefer to do it yourself? <a href="/support#own-computer">The setup steps</a> need a terminal and your phone. No Tailscale account yet? You can make one when you first sign in.</p>
+
+      <h2 id="phone"><a href="#phone">Ovenlight on your phone</a></h2>
+      <p>Don't have Ovenlight on your phone yet? Scan a code with your phone's camera. In the app, choose Use My Own Computers (if you've already joined someone's app, it's under the More button, then Settings), tap Connect and sign in with the Tailscale account your computer uses. Your apps appear on their own.</p>
+      <div class="store-codes">
+        <a class="store-code" href="https://apps.apple.com/app/id6817561066">
+          <img src="/images/app-store-qr.svg" width="144" height="144" alt="QR code for Ovenlight on the App Store">
+          <span>App Store</span>
+        </a>
+        <a class="store-code" href="https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight">
+          <img src="/images/google-play-qr.svg" width="144" height="144" alt="QR code for Ovenlight on Google Play">
+          <span>Google Play</span>
+        </a>
+      </div>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p class="made-by">Made by <a href="https://www.dimitricole.com">Dimitri Cole Restaino</a>. <a href="https://snowyghost.com">&copy;&nbsp;2026 Snowy&nbsp;Ghost&nbsp;LLC</a></p>
+    <nav aria-label="Footer">
+      <a href="/docs">Docs</a>
+      <a href="/support">Support</a>
+      <a href="/privacy">Privacy Policy (iPhone)</a>
+      <a href="/privacy/android">Privacy Policy (Android)</a>
+      <a href="https://github.com/snowy-ghost/ovenlight">Source code</a>
+      <a href="https://github.com/snowy-ghost/ovenlight/releases">Releases</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
