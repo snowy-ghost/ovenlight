@@ -286,7 +286,7 @@ class LauncherViewTests {
      * the same tile online.
      */
     @Test
-    fun testAnUnreachableTileHasNoDot() {
+    fun testATileThatCantBeReachedDimsWithNoDot() {
         var offline by mutableStateOf(emptySet<UUID>())
         var copies by mutableStateOf(emptyMap<UUID, Instant>())
         var outline = 0

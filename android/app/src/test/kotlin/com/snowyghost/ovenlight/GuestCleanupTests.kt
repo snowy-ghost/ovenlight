@@ -587,7 +587,7 @@ class GuestCleanupTests {
      * asks to check the phone, owner's app or guest's: no computer was asked.
      */
     @Test
-    fun testANeverConnectedPhoneCouldNotConnect() {
+    fun testAPhoneThatNeverConnectedSeesCouldntConnect() {
         val own = app("coach.tailabc123.ts.net", null)
         fun cover(neverConnected: Boolean) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, NodeState.Connecting, own, ownerEnabled = true, neverConnected = neverConnected) { "asleep" }
         assertEquals(Cover.CouldNotConnect, cover(neverConnected = true))

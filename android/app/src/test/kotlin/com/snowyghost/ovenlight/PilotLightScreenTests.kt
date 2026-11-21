@@ -124,7 +124,7 @@ class PilotLightScreenTests {
      * leaving out the apps that missed nothing, and says so once when none did.
      */
     @Test
-    fun testOnlyAppsThatMissedSomethingAreListed() {
+    fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
         val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club")))
         composeRule.setContent {
             Looked(look.value) {

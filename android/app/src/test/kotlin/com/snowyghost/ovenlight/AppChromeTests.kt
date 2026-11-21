@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -98,18 +99,24 @@ class AppChromeTests {
 
     private var tipWaits by mutableStateOf(false)
 
+    /** The chrome's controller, which a test can swap for a fresh one after [show]. */
+    private var shownController by mutableStateOf<ChromeController?>(null)
+
     /** [before]: composed in the same look ahead of the chrome. */
     private fun show(
         app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false,
         before: @Composable () -> Unit = {},
     ) {
+        shownController = controller
         composeRule.setContent {
             Looked(look.value) {
                 before()
-                AppChrome(
-                    app, icon = null, isLoaded = loaded, actions = actions, controller = controller, header = MaterialTheme.colorScheme.background,
-                    tipWaits = tipWaits, touchExploration = touchExploration,
-                )
+                key(shownController) {
+                    AppChrome(
+                        app, icon = null, isLoaded = loaded, actions = actions, controller = shownController!!, header = MaterialTheme.colorScheme.background,
+                        tipWaits = tipWaits, touchExploration = touchExploration,
+                    )
+                }
             }
         }
     }
@@ -175,12 +182,10 @@ class AppChromeTests {
         assertTrue("the next app's tip is still due", ChromeController(store).tipDue)
     }
 
-    /** The tip leaves the pill tucked and shows only once the page has loaded, pointing at the handle, until Got it closes it for good. */
+    /** The tip leaves the pill tucked and shows only once the page has loaded, pointing at the handle. */
     @Test
-    fun testTheTipPointsAtTheHandleOnceThePageHasLoaded() {
-        val store = MemoryStore()
-        val controller = ChromeController(store)
-        show(recipes, controller)
+    fun testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
+        show(recipes, ChromeController(MemoryStore()))
         assertTucked()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         loaded = true
@@ -189,26 +194,29 @@ class AppChromeTests {
             composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
             composeRule.onNodeWithText("Tap here to switch apps or open this app’s menu.").assertIsDisplayed()
         }
+    }
+
+    /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */
+    @Test
+    fun testTheHandlesTapOrItsCloseButtonClosesTheTipForGood() {
+        val closed = MemoryStore()
+        loaded = true
+        show(recipes, ChromeController(closed))
         composeRule.onNodeWithText("Got it").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
-        assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
-        assertFalse(ChromeController(store).tipDue)
+        assertTrue("closed for good", closed.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertFalse(ChromeController(closed).tipDue)
         assertTucked()
-    }
 
-    /** Tapping the handle the tip points at brings the pill back and closes the tip for good. */
-    @Test
-    fun testTheHandleClosesTheTipForGood() {
-        val store = MemoryStore()
-        loaded = true
-        show(recipes, ChromeController(store))
+        val tapped = MemoryStore()
+        shownController = ChromeController(tapped)
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
         node("Show app menu").performClick()
         composeRule.waitForIdle()
         assertShown(recipes)
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
-        assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertTrue("closed for good", tapped.getBoolean(ChromeController.TIP_CLOSED_KEY))
     }
 
     /** The pill pulled back while the tip shows takes the tip away and leaves it due: tucked again, it's back. */

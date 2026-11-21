@@ -1122,7 +1122,7 @@ class SharingViewTests {
 
     /** The owner's Can't reach names ovenlight doctor in monospace, as it's typed. */
     @Test
-    fun testTheOwnersCantReachShowsTheDoctorCommandInMonospace() {
+    fun testCantReachSetsTheCommandInAMonospacedFace() {
         val own = WebApp(name = "Book Club", startURL = URI("https://book-club.tail1.ts.net/"), discovered = true)
         val detail = ConnectionCopy.cantReachDetail(own)
         assertEquals("Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.", detail)
