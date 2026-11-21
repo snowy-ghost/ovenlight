@@ -92,10 +92,11 @@ work around them.
    and `ovenlight status` give a second link once the person has signed in, to
    Tailscale's "Start using Serve" page. The person opens it and agrees to HTTPS
    certificates, the part Ovenlight needs. Tell them the page also offers Tailscale
-   Funnel, which Ovenlight never uses, so their apps stay off the public internet either
-   way. If doctor offers no such link and still reports no HTTPS certificate, the person
-   turns on MagicDNS and HTTPS certificates at https://console.tailscale.com/admin/dns.
-   The certificate comes within a minute, so run doctor again then.
+   Funnel, which starts on. Ovenlight never uses it, so they can turn it off, and their
+   apps stay off the public internet either way. If doctor offers no such link and still
+   reports no HTTPS certificate, the person turns on MagicDNS and HTTPS certificates at
+   https://console.tailscale.com/admin/dns. The certificate comes within a minute, so run
+   doctor again then.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
    (https://ovenlight.app/start#phone has a code for each, to scan with the phone),
    chooses Use My Own Computers, taps Connect and signs in with the same Tailscale
