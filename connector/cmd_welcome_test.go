@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image/png"
 	"io/fs"
 	"net/http"
@@ -185,5 +186,42 @@ func TestWelcomeTwice(t *testing.T) {
 	_, _, err := captureOutput(t, func() error { return cmdWelcome([]string{"--config", other, "--state", state}) })
 	if after, _ := os.ReadFile(other); err == nil || !strings.Contains(err.Error(), "isn't the welcome app") || !bytes.Equal(before, after) {
 		t.Errorf("welcome over another app: %v\n%s", err, after)
+	}
+}
+
+// Before any connector has run with its paths, welcome says what to do in one line, and
+// makes neither the state folder nor the config: at the default paths, install the
+// connector; at others, what startFix says.
+func TestWelcomeBeforeAConnector(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	other := &paths{config: filepath.Join(home, "other", "config.json"), state: filepath.Join(home, "other", "state")}
+	install := "with `curl -fsSL https://ovenlight.app/install.sh | sh`"
+	if runtime.GOOS == "windows" {
+		install = "in PowerShell with `irm https://ovenlight.app/install.ps1 | iex`"
+	}
+	for _, tc := range []struct {
+		args []string
+		p    *paths
+		want string
+	}{
+		{nil, &paths{config: defaultConfigPath(), state: defaultStateDir()},
+			"the Ovenlight connector isn't installed on this computer yet: install it " + install + ", then run ovenlight welcome again"},
+		{[]string{"--config", other.config, "--state", other.state}, other,
+			"the Ovenlight connector isn't running, and " + other.state + " doesn't exist yet. " + startFix(other)},
+	} {
+		out, stderr, err := captureOutput(t, func() error { return cmdWelcome(tc.args) })
+		if err == nil || err.Error() != tc.want || strings.Contains(err.Error(), "\n") || out != "" {
+			t.Errorf("welcome %q: %v, want %s\n%s%s", tc.args, err, tc.want, out, stderr)
+		}
+		for _, path := range []string{tc.p.state, tc.p.config} {
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("welcome %q made %s: %v", tc.args, path, err)
+			}
+		}
 	}
 }

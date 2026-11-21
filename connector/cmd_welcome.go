@@ -57,6 +57,9 @@ func cmdWelcome(args []string) error {
 	if *serve {
 		return serveWelcome()
 	}
+	if _, err := os.Stat(p.state); errors.Is(err, fs.ErrNotExist) {
+		return noConnectorYet(p) // and leaves the folder to the connector, which makes it private
+	}
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return err
@@ -95,6 +98,20 @@ func cmdWelcome(args []string) error {
 		}
 	}
 	return err
+}
+
+// noConnectorYet says what to do when no connector has run with these paths, so their state
+// folder doesn't exist: install one, or, for other paths than the installed one's, what
+// startFix says.
+func noConnectorYet(p *paths) error {
+	if !p.installed() {
+		return fmt.Errorf("the Ovenlight connector isn't running, and %s doesn't exist yet. %s", p.state, startFix(p))
+	}
+	install := "install it with `curl -fsSL https://ovenlight.app/install.sh | sh`"
+	if runtime.GOOS == "windows" {
+		install = "install it in PowerShell with `irm https://ovenlight.app/install.ps1 | iex`"
+	}
+	return fmt.Errorf("the Ovenlight connector isn't installed on this computer yet: %s, then run ovenlight welcome again", install)
 }
 
 // welcomeRemove is the line on removing the welcome app, with the unpublish command to paste,
