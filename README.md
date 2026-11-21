@@ -301,7 +301,9 @@ Recipe Box becomes its own device in your tailnet, at
 `https://recipe-box.<your-tailnet>.ts.net/`. For each new app, `publish` prints a login
 link: open it and sign in with your Tailscale account. Ovenlight opens apps only over
 HTTPS, so if your tailnet doesn't have HTTPS certificates on yet, `publish` then gives
-you a second link, Tailscale's page for turning them on: open it and agree. If no link
+you a second link, to Tailscale's "Start using Serve" page. Agree there to HTTPS
+certificates, the part Ovenlight needs. The page also offers Tailscale Funnel, which
+Ovenlight never uses, so your apps stay off the public internet either way. If no link
 comes and `ovenlight doctor` reports no certificate, turn on MagicDNS and HTTPS
 certificates in the admin console, under [DNS](https://console.tailscale.com/admin/dns).
 Once you store an API access token (see [Share an app](#share-an-app)), later apps sign

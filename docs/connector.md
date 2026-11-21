@@ -178,13 +178,15 @@ ovenlight publish --port 4317 --name "Recipe Box"
 Recipe Box becomes its own node, at `https://recipe-box.<your-tailnet>.ts.net/`. The
 hostname comes from the name, and `--slug` chooses another. For each new app, `publish`
 prints a login link: open it and sign in with your Tailscale account. If your tailnet
-doesn't have HTTPS certificates on yet, `publish` then gives a second link, Tailscale's
-page for turning them on, and opens it in your browser when it can: agree there. If no
-link comes and `doctor` reports no certificate, turn on MagicDNS and HTTPS certificates
-in the admin console, under [DNS](https://console.tailscale.com/admin/dns). The node then
-gets its HTTPS certificate, which can take up to a minute the first time (`publish` waits
-for it when the node is already signed in), and the connector renews it before it runs
-out.
+doesn't have HTTPS certificates on yet, `publish` then gives a second link, to
+Tailscale's "Start using Serve" page, and opens it in your browser when it can. Agree
+there to HTTPS certificates, the part Ovenlight needs. The page also offers Tailscale
+Funnel, which Ovenlight never uses, so your apps stay off the public internet either way.
+If no link comes and `doctor` reports no certificate, turn on MagicDNS and HTTPS
+certificates in the admin console, under [DNS](https://console.tailscale.com/admin/dns).
+The node then gets its HTTPS certificate, which can take up to a minute the first time
+(`publish` waits for it when the node is already signed in), and the connector renews it
+before it runs out.
 
 To see it work before you build anything, run `ovenlight welcome`. It publishes Welcome,
 a one-page app built into the connector, with the same login link, and on your phone it
