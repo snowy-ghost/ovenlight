@@ -1,17 +1,11 @@
 package com.snowyghost.ovenlight
 
-import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
 import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -19,11 +13,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Set up my computer once an app has arrived, on a device. The owner's signed-in node and a
- * found app are seeded into the screen's state, since a real one needs a Tailscale account.
+ * Set up my computer once an app has arrived, and Share's screen for an app that isn't
+ * shareable, on a device. What they show is seeded into their state, since the real thing needs
+ * a Tailscale account. `-e shots true` saves each screen for the design pass (see [saveShot]).
  */
 @RunWith(AndroidJUnit4::class)
-class SetUpComputerArrivedTests {
+class SetUpComputerDeviceTests {
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -38,12 +33,16 @@ class SetUpComputerArrivedTests {
         }
         composeRule.onNodeWithText(SetUpComputer.signedIn).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(SetUpComputer.arrived("Chores")).performScrollTo().assertIsDisplayed()
-        // `-e shot <name>` saves the screen to the app's files folder, for the design pass.
-        InstrumentationRegistry.getArguments().getString("shot")?.let { name ->
-            val folder = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)
-            File(folder, "$name.png").outputStream().use { composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
+        composeRule.saveShot("android-setup-sheet-arrived")
         composeRule.onNodeWithText(SetUpComputer.open("Chores")).performScrollTo().performClick()
         assertEquals(listOf(chores), opened)
+    }
+
+    @Test
+    fun testShareShowsTheCommandOnADevice() {
+        composeRule.setContent { Looked(Look.Light) { ShareSetUpScreen("Budget", "budget", onClose = {}) } }
+        composeRule.onNodeWithText("Share Budget").assertIsDisplayed()
+        composeRule.onNodeWithText("ovenlight share budget").assertIsDisplayed()
+        composeRule.saveShot("android-setup-share")
     }
 }

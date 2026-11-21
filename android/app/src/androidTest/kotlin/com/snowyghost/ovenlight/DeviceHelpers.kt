@@ -1,15 +1,20 @@
 package com.snowyghost.ovenlight
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -98,4 +103,11 @@ private fun keepTheSharedRenderer() {
             }
         }
     }
+}
+
+/** With `-e shots true`, saves what shows as `<name>.png` in the app's external files folder, for screenshots no real state can reach. */
+fun ComposeTestRule.saveShot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("shots") != "true") return
+    val folder = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)
+    File(folder, "$name.png").outputStream().use { onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
