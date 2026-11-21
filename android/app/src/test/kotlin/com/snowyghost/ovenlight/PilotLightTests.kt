@@ -2154,7 +2154,7 @@ class PilotLightTests {
             listOf(
                 "Opened once with no saved copy.",
                 "Opened once with an old copy.",
-                "1 notification from your apps had no server to deliver it.",
+                "1 notification had no server to deliver it.",
                 "Sam waited 2 hours to join.",
                 "Opened once by people it keeps no copy for.",
                 "Its copies are too large to send through Pilot Light.",
@@ -2162,7 +2162,7 @@ class PilotLightTests {
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
         )
         assertEquals(
-            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications from your apps had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
+            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 4, missing = 3, old = 3, copiesOff = 2)),
         )
         assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))

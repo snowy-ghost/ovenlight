@@ -1423,7 +1423,7 @@ object PilotLightCopy {
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
             if (counts.old > 0) add(opened(counts.old, "with an old copy"))
-            if (counts.refused > 0) add(if (counts.refused == 1) "1 notification from your apps had no server to deliver it." else "${counts.refused} notifications from your apps had no server to deliver them.")
+            if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")
             if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for"))
