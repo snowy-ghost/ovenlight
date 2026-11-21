@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <!-- The status bar takes these colors. Keep them equal to --bg in welcome.css. -->
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <title>Welcome</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/welcome.css">
+  <script type="module" src="/welcome.js"></script>
+</head>
+<body>
+  <main>
+    <img class="icon" src="/apple-touch-icon.png" alt="" width="72" height="72">
+    <h1 id="greeting">It works.</h1>
+    <p class="lead">This app is running on your computer, and Ovenlight opened it on your phone. Only you can open it, and it isn't on the public internet.</p>
+    <p class="note">It knows your name without a sign-in of its own, because Tailscale tells your computer who's asking.</p>
+    <section>
+      <h2>Make your own</h2>
+      <p>Ask your coding agent (Claude Code, Codex or another) to build an app and put it on your phone with Ovenlight. Tell it to run <code>ovenlight guide</code> first, to learn how.</p>
+    </section>
+    <section>
+      <h2>Share it</h2>
+      <p>To invite someone to an app you made, touch and hold it in Ovenlight and choose Share. The first time, it gives you one command to run on your computer. The person you invite needs only Ovenlight and your invite.</p>
+    </section>
+    <section>
+      <h2>Done with it?</h2>
+      <p>On your computer, run <code>ovenlight unpublish ovenlight-welcome</code>. Then touch and hold Welcome in Ovenlight and remove it. Tailscale's Machines page lists ovenlight-welcome as offline until you remove it there.</p>
+    </section>
+  </main>
+</body>
+</html>

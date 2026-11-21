@@ -30,6 +30,7 @@ import (
 const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
 
 Usage:
+  ovenlight welcome                               a ready-made first app for your phone
   ovenlight new "<App Name>" [--dir <parent>] [--port <n>]   a starter app to build on, and how to publish it
   ovenlight publish --port <n> --name "<App>" [--slug <slug>] [--shareable]
   ovenlight publish --slug <slug> --shareable     make a published app shareable
@@ -161,7 +162,7 @@ func main() {
 		"run": cmdRun, "publish": cmdPublish, "unpublish": cmdUnpublish, "status": cmdStatus, "doctor": cmdDoctor, "check": cmdCheck,
 		"auth": cmdAuth, "setup-sharing": cmdSetupSharing, "share": cmdShare, "guests": cmdGuests,
 		"revoke": cmdRevoke, "feedback": cmdFeedback, "mcp": cmdMCP, "logs": cmdLogs,
-		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
+		"new": cmdNew, "welcome": cmdWelcome, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
 		"version": func([]string) error { fmt.Println(version()); return nil },
 	}
 	cmd, args := os.Args[1], os.Args[2:]
