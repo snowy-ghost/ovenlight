@@ -5255,10 +5255,10 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { CopyStore.shared.remove(app.dataStoreID) }
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-miss-test") { nil }))
         let made = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-11T14:02:07Z"))
-        XCTAssertEqual(session.miss(now: made), CopyMisses.Kind.none, "no copy counted nothing")
+        XCTAssertEqual(session.miss(now: made, online: true), CopyMisses.Kind.none, "no copy counted nothing")
         try saveCopy(recipeBox, in: CopyStore.shared, id: app.dataStoreID, fetched: made)
-        XCTAssertNil(session.miss(now: made + 60))
-        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60), CopyMisses.Kind.old)
+        XCTAssertNil(session.miss(now: made + 60, online: true))
+        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60, online: true), CopyMisses.Kind.old)
     }
 
     /// An opening while the phone itself is offline counts nothing, missing copy or old: the
