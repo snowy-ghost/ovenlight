@@ -616,9 +616,13 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 			pathIn(env), failed, envFix([]string{p.app.Slug}))
 	}
 	// Something answering on the port that lsof can't name, which watchServing would then
-	// take for this copy (see copyServes).
-	_, lsofErr := listeners(p.app.Port)
-	held := lsofErr != nil && accepts("127.0.0.1", p.app.Port)
+	// take for this copy (see copyServes). lsof runs only when something answers, so a start
+	// on a free port never waits on it.
+	held := false
+	if accepts("127.0.0.1", p.app.Port) {
+		_, lsofErr := listeners(p.app.Port)
+		held = lsofErr != nil
+	}
 	startErr := p.start(cmd)
 	p.mu.Lock()
 	p.starting = false

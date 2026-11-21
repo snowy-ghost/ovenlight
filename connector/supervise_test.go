@@ -110,7 +110,7 @@ func (c *portCheckSpans) fire(id string, at time.Time) {
 	if !strings.Contains(stackOf(stacks.String(), id), ").runOnce(") {
 		return // a stop found it quitting, so it never got to the check
 	}
-	ps, err := exec.Command("ps", "-A", "-o", "pid,ppid,etime,comm").Output()
+	ps, err := exec.Command("ps", "-A", "-o", "pid,ppid,stat,etime,wchan,comm").Output()
 	var lsofs []string
 	for i, line := range strings.Split(string(ps), "\n") {
 		if i == 0 || strings.Contains(line, "lsof") {
