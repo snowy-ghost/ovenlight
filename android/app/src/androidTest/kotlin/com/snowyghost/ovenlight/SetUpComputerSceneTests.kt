@@ -1,15 +1,11 @@
 package com.snowyghost.ovenlight
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -19,8 +15,9 @@ import org.junit.runner.RunWith
 
 /**
  * The welcome scene end to end, in Ovenlight itself on a fresh install (PullHomeTests on
- * iPhone): Join with invite stays the first button, Set up my computer opens and copies its
- * address, and Close goes back to the same welcome, with nothing turned on.
+ * iPhone): Join with invite stays the first button, Set up my computer opens, and Close goes
+ * back to the same welcome, with nothing turned on. What Copy puts on the clipboard is
+ * SetUpComputerTests' to check.
  */
 @RunWith(AndroidJUnit4::class)
 class SetUpComputerSceneTests {
@@ -46,9 +43,7 @@ class SetUpComputerSceneTests {
         assertWelcomeOrder()
         composeRule.onNodeWithText(LauncherWelcome.setUp).performClick()
         composeRule.onNodeWithText(SetUpComputer.title).assertIsDisplayed()
-        composeRule.onNodeWithText(SetUpComputer.copyAddress).performScrollTo().performClick()
-        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
-        waitFor("the address on the clipboard") { onMain { clipboard.primaryClip?.getItemAt(0)?.text?.toString() } == AppLinks.setUp }
+        composeRule.onNodeWithText("ovenlight.app/start").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(SetUpComputer.title).assertDoesNotExist()

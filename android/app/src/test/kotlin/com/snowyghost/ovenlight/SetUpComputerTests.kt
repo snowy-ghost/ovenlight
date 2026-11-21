@@ -252,6 +252,16 @@ class SetUpComputerTests {
         assertEquals(1, closed)
     }
 
+    /** Below Android 13, which shows its own confirmation of a copy, Ovenlight says Copied. */
+    @Test
+    @Config(sdk = [30])
+    fun testCopyIsConfirmedBelowAndroid13() {
+        composeRule.setContent { Looked(Look.Light) { SetUpComputerScreen(LauncherState(), onClose = {}) } }
+        composeRule.onNodeWithText("Copied").assertDoesNotExist()
+        node("Copy address").performClick()
+        composeRule.onNodeWithText("Copied").assertIsDisplayed()
+    }
+
     /** Share for an app that isn't shareable: the one command, sent or copied exactly. */
     @Test
     fun testShareOpensTheCommandThatStartsSharing() {
