@@ -87,18 +87,19 @@ the local port guests will reach. While no owner is recorded, it then asks one l
 Owner: you@example.com, guests see you as "You". Type yes to record:
 ```
 
-The owner is the login behind your app nodes, taken from the running connector.
-`publish --shareable`'s `--owner` and `--owner-label` set it instead, and `--owner` is
-needed when the connector isn't running. The label follows the [name rules](#invites) a
-guest's name does, whether you type it or it comes from your Tailscale display name or
-login. `doctor` warns about a label an earlier connector saved that breaks them, and says
-how to change it. The owner is recorded only once the policy change is applied.
+The owner is the login behind your app nodes, taken from the running connector. `--owner`
+and `--owner-label` set it instead, on `share` or `publish --shareable`, and only while
+no owner is recorded. `publish --shareable` needs `--owner` when the connector isn't
+running. The label follows the [name rules](#invites) a guest's name does, whether you
+type it or it comes from your Tailscale display name or login. `doctor` warns about a
+label an earlier connector saved that breaks them, and says how to change it. The owner
+is recorded only once the policy change is applied.
 
 It then reads your policy file and devices, prints the exact diff and a safety report,
-and changes nothing until you type `yes`. It asks in a terminal only; there is no
-`--yes`. The safety report names every rule that lets one of your devices reach guest
-devices. After your `yes` it reads the device list again, and changes nothing if the
-plan would now be different.
+and changes nothing until you type `yes`. It asks in a terminal only, with no `--yes`,
+and drops anything typed or pasted before the question showed. The safety report names
+every rule that lets one of your devices reach guest devices. After your `yes` it reads
+the device list again, and changes nothing if the plan would now be different.
 
 Only one connector per tailnet can share apps. Each keeps its own guest records, while
 tags and a guest's phone reach across the tailnet, so two would mix up each other's

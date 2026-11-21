@@ -427,15 +427,16 @@ input hidden. It stays stored for later shares. Tokens expire after at most 90 d
 `ovenlight auth set` stores a new one. An OAuth client can't take its place
 ([why](security.md#the-api-credential)).
 
-Then, for an app that isn't shareable yet, it asks you to confirm the owner, shows the
-exact change it will make to your tailnet policy, and changes nothing until you type
-`yes`. Only one connector per tailnet can share apps, so it refuses while a node in the
-tailnet is tagged for an app and isn't one of this connector's own, and says what to do.
+Then, for an app that isn't shareable yet, it asks you to confirm the owner (on a tailnet
+with several users, `--owner <login>` names you), shows the exact change it will make to
+your tailnet policy, and changes nothing until you type `yes`. Only one connector per
+tailnet can share apps, so it refuses while a node in the tailnet is tagged for an app
+and isn't one of this connector's own, and says what to do.
 [security.md](security.md#the-policy-change) explains what it changes and what it refuses
 to touch. Your guests' phones keep no copy of the app until you choose
 [Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
-`ovenlight publish --slug recipe-box --shareable` makes an app shareable without
-inviting anyone, and asks about guests' copies as it does.
+`ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
+anyone, and asks about guests' copies as it does.
 
 The other sharing commands:
 
@@ -928,7 +929,8 @@ into, and the connector refuses such a folder for the app list too
 - `ovenlight share <slug> [--to "<Name>"]`: an invite link, a QR code and a message to
   send, setting sharing up first if it isn't. Without `--to`, it asks who it's for. For
   someone you already share with, add `--existing`, or give `--person <ID>` in place of
-  `--to`. `--review` makes one for an app store's review.
+  `--to`. `--review` makes one for an app store's review. `--owner <login>` and
+  `--owner-label <name>` name the owner on a first share that can't tell who it is.
 - `ovenlight share <slug> --group "<Label>"`: one link for a group chat, where each
   person types their name as they join ([Share an app](#share-an-app)).
 - `ovenlight share --cancel <id>`: withdraws an open invite.
