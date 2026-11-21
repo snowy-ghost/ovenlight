@@ -38,7 +38,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
@@ -194,6 +198,23 @@ class AppChromeTests {
             composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
             composeRule.onNodeWithText("Tap here to switch apps or open this app’s menu.").assertIsDisplayed()
         }
+    }
+
+    /** The tip, its caret's point included, starts below the handle's full 48 dp target, so a tap meant for the handle never lands on it. */
+    @Test
+    fun testTheTipSitsBelowTheHandlesReach() {
+        var container = Color.Unspecified
+        loaded = true
+        show(recipes, ChromeController(MemoryStore())) { container = MaterialTheme.colorScheme.surfaceContainer }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        val handle = with(composeRule.density) { node("Show app menu").getUnclippedBoundsInRoot().let { it.top.toPx() to ((it.left + it.right) / 2).toPx() } }
+        val reach = handle.first + with(composeRule.density) { 48.dp.toPx() }
+        // The first pixel down the handle's middle in the tip's color: the caret's point.
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val want = container.toArgb()
+        fun near(a: Int, b: Int) = (0..2).all { kotlin.math.abs((a shr (it * 8) and 0xFF) - (b shr (it * 8) and 0xFF)) <= 6 }
+        val tip = (handle.first.toInt() until pixels.height).firstOrNull { near(pixels.getPixel(handle.second.toInt(), it), want) }
+        assertTrue("the tip's top at $tip px, the handle's reach ending at $reach px", tip != null && tip >= reach)
     }
 
     /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */
