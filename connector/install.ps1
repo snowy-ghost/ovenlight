@@ -159,8 +159,8 @@ if (($path -split ';') -notcontains $binDir) {
   $cmd = "& '$bin'"
 }
 $envKey.Close()
-Write-Output 'next:'
-Write-Output '  turn on MagicDNS and HTTPS certificates for your tailnet, if they aren''t on: https://console.tailscale.com/admin/dns'
+Write-Output 'first, turn on MagicDNS and HTTPS certificates for your tailnet, if they aren''t on: https://console.tailscale.com/admin/dns'
+Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'
+Write-Output "  $cmd welcome"
+Write-Output 'or start your own app:'
 Write-Output "  $cmd new `"My App`" --dir ~/src"
-Write-Output "  $cmd publish --port <n> --name `"<App Name>`""
-Write-Output "  $cmd status"
