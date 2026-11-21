@@ -667,12 +667,12 @@ private fun ColumnScope.AppMenu(
         HorizontalDivider()
         when (plan.share) {
             AppMenuPlan.Share.Available -> info?.let { (machine, admin) ->
-                AppMenuItem(close, stringResource(R.string.share_ellipsis), R.drawable.ic_share) { state.share(machine, admin) }
+                AppMenuItem(close, stringResource(R.string.share), R.drawable.ic_share) { state.share(machine, admin) }
             }
             AppMenuPlan.Share.NotShareable -> DropdownMenuItem(
                 text = {
                     Column {
-                        Text(stringResource(R.string.share_ellipsis))
+                        Text(stringResource(R.string.share))
                         // An instruction, not a control: drawn at full contrast, past the item's disabled color.
                         info?.let { Text(AppMenuPlan.notShareableDetail(it.second.slug), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }

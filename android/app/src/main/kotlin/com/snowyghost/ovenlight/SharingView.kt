@@ -769,7 +769,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     }
     cancelingReview?.let { invite ->
         Confirmation(
-            stringResource(R.string.sharing_cancel_review_title), stringResource(R.string.sharing_cancel_review_message, app?.name ?: page.slug),
+            stringResource(R.string.sharing_cancel_review_title), SharingCopy.cancelReview,
             stringResource(R.string.sharing_cancel_invite), onDismiss = { cancelingReview = null }, cancel = stringResource(R.string.sharing_keep),
         ) { cancel(invite) }
     }

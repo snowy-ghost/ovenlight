@@ -305,7 +305,7 @@ class AppChromeTests {
         show(recipes, controller, actions(share = true))
         inEveryLook {
             openMenu(recipes)
-            assertMenu("Reload", "Share…", "Send feedback", "Report a problem", "Lock Ovenlight")
+            assertMenu("Reload", "Share", "Send feedback", "Report a problem", "Lock Ovenlight")
             // The pill's own button goes to all apps.
             assertNotInMenu("Leave Riley’s apps", "All apps")
             composeRule.onNodeWithText("Reload").performClick()
@@ -313,7 +313,7 @@ class AppChromeTests {
         }
         assertEquals(listOf("reload", "reload", "reload"), done)
         done.clear()
-        for (item in listOf("Share…", "Send feedback", "Report a problem", "Lock Ovenlight")) {
+        for (item in listOf("Share", "Send feedback", "Report a problem", "Lock Ovenlight")) {
             openMenu(recipes)
             composeRule.onNodeWithText(item).performClick()
             composeRule.waitForIdle()
@@ -328,7 +328,7 @@ class AppChromeTests {
         show(recipes, controller, actions(feedback = false))
         openMenu(recipes)
         assertMenu("Reload", "Report a problem", "Lock Ovenlight")
-        assertNotInMenu("Share…", "Send feedback")
+        assertNotInMenu("Share", "Send feedback")
         composeRule.checkAccessibility()
     }
 
@@ -340,7 +340,7 @@ class AppChromeTests {
         inEveryLook {
             openMenu(guide)
             assertMenu("Reload", "Send feedback to Riley", "Report a problem", "Leave Riley’s apps", "Lock Ovenlight")
-            assertNotInMenu("Share…", "Send feedback")
+            assertNotInMenu("Share", "Send feedback")
             composeRule.onNodeWithText("Leave Riley’s apps").performClick()
             composeRule.waitForIdle()
         }

@@ -277,7 +277,7 @@ class SharingViewTests {
         composeRule.onNodeWithContentDescription("For App Review options").performScrollTo().performClick()
         composeRule.onNodeWithText("Cancel invite").performClick()
         inDialog("Cancel the review invite?").assertIsDisplayed()
-        inDialog("Store reviewers use this invite to try Book Club. Canceling it can stall a review in progress.").assertIsDisplayed()
+        inDialog("A review under way needs this invite. Once it’s canceled, the reviewer can’t join.").assertIsDisplayed()
         inDialog("Keep").performClick()
         composeRule.waitForIdle()
         assertEquals(emptyList<String>(), requests.map { it.line() })

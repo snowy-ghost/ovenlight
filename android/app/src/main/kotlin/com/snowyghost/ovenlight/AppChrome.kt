@@ -751,7 +751,7 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
 private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Unit) {
     AppMenuItem(close, stringResource(R.string.chrome_reload), R.drawable.ic_refresh, action = actions.reload)
     HorizontalDivider()
-    actions.share?.let { AppMenuItem(close, stringResource(R.string.share_ellipsis), R.drawable.ic_share, action = it) }
+    actions.share?.let { AppMenuItem(close, stringResource(R.string.share), R.drawable.ic_share, action = it) }
     // A guest's feedback goes to the owner; Report a problem goes to Ovenlight.
     val feedback = app.sharedBy?.let { owner -> stringResource(R.string.chrome_send_feedback_to, owner) } ?: stringResource(R.string.send_feedback)
     actions.sendFeedback?.let { AppMenuItem(close, feedback, R.drawable.ic_feedback, action = it) }

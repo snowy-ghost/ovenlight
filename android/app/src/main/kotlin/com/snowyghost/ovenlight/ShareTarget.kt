@@ -124,13 +124,13 @@ class ShareRequest(val url: String, val body: ByteArray? = null, val headers: Ma
 
 /** The words a share's picker and its failures use. */
 object ShareCopy {
-    const val empty = "None of your apps takes this yet."
+    const val empty = "None of your apps accepts this yet."
     const val ownGroup = "Your computers"
     const val sharedGroup = "Shared with you"
     const val dontSend = "Don’t send"
     const val send = "Send"
-    const val cantTake = "Ovenlight couldn’t take this. Share it again."
-    const val notFiles = "Ovenlight takes links and text, not files."
+    const val cantTake = "Ovenlight couldn’t receive this. Try sharing it again."
+    const val notFiles = "Ovenlight accepts links and text, not files."
     const val noLinkOrText = "Ovenlight found no link or text in this share."
 
     fun tooLong(app: String) = "This is too long for $app."

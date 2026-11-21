@@ -653,13 +653,13 @@ class LauncherViewTests {
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals("the menu brings its Share and People up to date", 1, refreshed)
-        composeRule.onNodeWithText("Share…").performClick()
+        composeRule.onNodeWithText("Share").performClick()
         assertEquals(shareable, shared)
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.onNodeWithText("People (1)").performClick()
         assertEquals(RootSheet.People(machine.id, "recipe-box"), presented.single())
         tile(sharedTile).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Share…").assertDoesNotExist()
+        composeRule.onNodeWithText("Share").assertDoesNotExist()
     }
 
     @Test
@@ -669,7 +669,7 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to unshared else null }))
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.onNodeWithText("Make it shareable first: on your computer, run ovenlight publish --slug recipe-box --shareable", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNode(hasText("Share…", substring = true) and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNode(hasText("Share") and hasClickAction()).assertIsNotEnabled()
         composeRule.onNodeWithText("People", substring = true).assertDoesNotExist()
     }
 
