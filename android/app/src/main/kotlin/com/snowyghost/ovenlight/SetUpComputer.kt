@@ -251,8 +251,11 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                 }
             }
             val arrived = (status as? SetUpStatus.Arrived)?.app
-            // The line that changes when the app arrives is a polite live region, so TalkBack says it.
-            SetUpStep(3, done = arrived != null, arrived?.name?.let(SetUpComputer::arrived) ?: SetUpComputer.publishStep, live = true) {
+            // The line is a polite live region, so TalkBack says the app arriving while the screen
+            // shows. Under the lock the screen isn't composed, and one composed with the app already
+            // there (after an unlock, a rotation or process death) has nothing to say.
+            val arrivesHere = remember { status !is SetUpStatus.Arrived }
+            SetUpStep(3, done = arrived != null, arrived?.name?.let(SetUpComputer::arrived) ?: SetUpComputer.publishStep, live = arrivesHere) {
                 if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name)) { state.open(arrived) }
             }
         }

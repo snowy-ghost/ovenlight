@@ -29,6 +29,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -204,6 +205,21 @@ class SetUpComputerTests {
         state = state.copy(ownerState = NodeState.Ready)
         noAccount = false
         composeRule.onNodeWithText(stop).assertDoesNotExist()
+    }
+
+    /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its line is no live region. */
+    @Test
+    fun testTheArrivalIsntSaidWhileLocked() {
+        val lock = LockManager(MemoryStore(), hasSavedData = { false }, now = { 0L })
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready))
+        composeRule.setContent { Looked(Look.Light) { LockGate(lock, onUnlock = {}) { SetUpComputerScreen(state, onClose = {}) } } }
+        val live = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+        composeRule.onNodeWithText(SetUpComputer.publishStep, useUnmergedTree = true).assert(live)
+        composeRule.runOnIdle { lock.lock() }
+        state = state.copy(apps = listOf(found))
+        composeRule.onNodeWithText(SetUpComputer.arrived("Chores"), useUnmergedTree = true).assertDoesNotExist()
+        runBlocking { lock.unlock(object : Authenticator { override suspend fun authenticate() = Authenticator.Result.Success }) }
+        composeRule.onNodeWithText(SetUpComputer.arrived("Chores"), useUnmergedTree = true).assertIsDisplayed().assert(!live)
     }
 
     /** At twice the text size the address shrinks to fit its line rather than breaking or running off. */
