@@ -1231,7 +1231,7 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 		}
 		c := certificateCheck(app.Slug, st.DNSName, state, certErr)
 		if state == certFailed && st.HTTPSURL != "" { // see noteHTTPS
-			c.Fix, c.URL = "Open this link to turn on HTTPS for your tailnet", st.HTTPSURL
+			c.Fix, c.URL = "Open this link to turn on HTTPS for your tailnet (Ovenlight never uses the Funnel the page also offers, so you can turn it off)", st.HTTPSURL
 		}
 		checks = append(checks, c)
 	}

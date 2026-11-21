@@ -1377,7 +1377,7 @@ func cmdStatus(args []string) error {
 				c := lockedOutCheck(a.NodeStatus)
 				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
 			case a.HTTPSURL != "": // in place of tsnet's error, which sends the owner to the admin console
-				fmt.Printf("\nHTTPS NEEDED for %s: open this link to turn on HTTPS for your tailnet, so your phone can open the app\n  %s\n", a.Name, a.HTTPSURL)
+				fmt.Printf("\nHTTPS NEEDED for %s: open this link to turn on HTTPS for your tailnet, so your phone can open the app (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  %s\n", a.Name, a.HTTPSURL)
 			case a.Cert == certFailed:
 				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
 				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)
