@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -292,8 +295,22 @@ class ScreenAccessibilityTests {
     private fun Chrome(controller: ChromeController, touchExploration: Boolean = false) =
         AppChrome(recipes, icon = null, isLoaded = true, actions = chromeActions, controller = controller, header = MaterialTheme.colorScheme.background, touchExploration = touchExploration)
 
+    /** The tip over the loaded page, checked on its own root: the handle it points at is left out above. */
     @Test
-    fun testThePillWithItsTip() = check { Chrome(ChromeController(MemoryStore())) }
+    fun testTheHandlesTip() {
+        val look = mutableStateOf(Look.Light)
+        composeRule.setContent { Looked(look.value) { Chrome(ChromeController(MemoryStore())) } }
+        composeRule.inEveryLook(look) {
+            composeRule.onNode(isRoot() and hasAnyDescendant(hasText("Your apps are up here"))).tryPerformAccessibilityChecks()
+        }
+    }
+
+    @Test
+    fun testPilotLightForASubscriber() = check {
+        val apps = listOf(PilotLightStatus.AppCounts("recipes", missing = 2, refused = 1))
+        val mac = PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true), checkedIn = Instant.EPOCH, apps = apps))
+        PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = mapOf("riley-mac.tail1.ts.net" to mac), manage = {}), onBack = {})
+    }
 
     @Test
     fun testTheAppMenu() = check(open = { composeRule.onNodeWithContentDescription("Recipe Box options").performClick() }) {
