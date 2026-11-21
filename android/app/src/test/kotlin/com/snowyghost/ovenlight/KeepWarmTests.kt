@@ -1294,7 +1294,7 @@ class KeepWarmTests {
 
     /** A copy from the day before says "yesterday" with its time, and one from before that its day. */
     @Test
-    fun testACopyFromYesterdaySaysYesterdayAndItsTime() {
+    fun testACopyFromYesterdayNamesTheDay() {
         val now = Instant.ofEpochSecond(1_791_727_327).atZone(ZoneId.systemDefault()).withHour(8).withMinute(5).toInstant()
         val lastNight = now.atZone(ZoneId.systemDefault()).minusDays(1).withHour(21).withMinute(47).toInstant()
         assertEquals("Saved copy from yesterday, 9:47 PM", ConnectionCopy.copyFrom(lastNight, now, hours24 = false))
@@ -1369,6 +1369,18 @@ class KeepWarmTests {
         val session = KeepWarmSession(app, { null }, this)
         assertNull("taken for no copy", session.miss(at))
         assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID, at))
+    }
+
+    /** An opening where the copy would step in counts for the owner: none to show, or one older than a day. A fresh copy counts nothing. */
+    @Test
+    fun testAnOpeningCountsNoCopyOrAnOldOne() = runTest {
+        val app = sessionApp
+        val session = KeepWarmSession(app, { null }, this)
+        val made = Instant.parse("2026-10-11T14:02:07Z")
+        assertEquals("no copy counted nothing", CopyMisses.Kind.None, session.miss(made))
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = made)
+        assertNull(session.miss(made + 60.seconds.toJavaDuration()))
+        assertEquals(CopyMisses.Kind.Old, session.miss(made + (CopyMisses.oldAfter + 60.seconds).toJavaDuration()))
     }
 
     /** From the moment the copy starts to open, no new copy is fetched under it. */
