@@ -574,6 +574,17 @@ struct LoadErrorView: View {
         }
     }
 
+    /// The message with the command in it, `ovenlight doctor`, set as code, in a monospaced face.
+    static func styled(_ message: String) -> AttributedString {
+        var text = AttributedString(message)
+        var rest = text.startIndex..<text.endIndex
+        while let command = text[rest].range(of: "ovenlight doctor") {
+            text[command].inlinePresentationIntent = .code
+            rest = command.upperBound..<text.endIndex
+        }
+        return text
+    }
+
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
         ViewThatFits(in: .vertical) {
@@ -594,7 +605,7 @@ struct LoadErrorView: View {
             Text(title)
                 .font(.display(.title2))
                 .accessibilityAddTraits(.isHeader)
-            Text(message)
+            Text(Self.styled(message))
                 .foregroundStyle(Color.secondaryText)
             VStack(spacing: 12) {
                 if let retry {

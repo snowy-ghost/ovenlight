@@ -4046,6 +4046,16 @@ final class AppHostViewTests: XCTestCase {
         XCTAssertNil(LoadErrorView.failure(for: .ready, app: "Coach", refused: false, cantReachDetail: "asleep"))
     }
 
+    /// The owner's Can't Reach sets the command to run, ovenlight doctor, in a monospaced face.
+    func testCantReachSetsTheCommandInAMonospacedFace() {
+        let styled = LoadErrorView.styled(ConnectionCopy.cantReachDetail(sharedBy: nil))
+        let code = styled.runs.filter { $0.inlinePresentationIntent == .code }.map { String(styled[$0.range].characters) }
+        XCTAssertEqual(code, ["ovenlight doctor"])
+        XCTAssertEqual(String(styled.characters), ConnectionCopy.cantReachDetail(sharedBy: nil), "the words stay")
+        XCTAssertTrue(LoadErrorView.styled(ConnectionCopy.cantReachDetail(sharedBy: "Sam")).runs.allSatisfy { $0.inlinePresentationIntent == nil },
+                      "a guest's names no command")
+    }
+
     /// VoiceOver hears the node's screen as it comes up, before a first load as over a page.
     func testTheNodesScreenIsAnnouncedBeforeTheFirstLoad() {
         XCTAssertEqual(NodeActionOverlay.coverStatus(app: "Coach", loadError: nil, nodeAction: .signIn,
