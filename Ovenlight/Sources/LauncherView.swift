@@ -672,9 +672,9 @@ struct AppTile: View {
     static func dims(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade == nil }
     static func badged(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade != nil }
 
+    /// The same words as the long-press preview's (`AppPreviewCard.badge`).
     private var offlineValue: String? {
-        guard isOffline else { return nil }
-        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? AppPreviewCard.noCopy(phoneOffline: !network.isSatisfied)
+        AppPreviewCard.badge(offline: isOffline, copyMade: copyMade, phoneOffline: !network.isSatisfied)
     }
 
     /// The name, after a blue dot while the app is new, as the Home Screen marks newly

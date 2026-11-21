@@ -4330,7 +4330,8 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertFalse(AppTile.badged(offline: false, copyMade: made))
     }
 
-    /// A tile's long-press preview says what its badge means, and only when it has one.
+    /// A tile's long-press preview says what its badge means, and only when it has one. The
+    /// tile says the same to VoiceOver.
     func testAPreviewSaysWhatItsTilesBadgeMeans() {
         let now = Date()
         let made = now.addingTimeInterval(-60)
