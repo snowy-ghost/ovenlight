@@ -213,7 +213,7 @@ func TestWelcomeBeforeAConnector(t *testing.T) {
 		{nil, &paths{config: defaultConfigPath(), state: defaultStateDir()},
 			"the Ovenlight connector isn't installed on this computer yet: install it " + install + ", then run ovenlight welcome again"},
 		{[]string{"--config", other.config, "--state", other.state}, other,
-			"the Ovenlight connector isn't running, and " + other.state + " doesn't exist yet. " + startFix(other)},
+			other.state + " doesn't exist yet. " + startFix(other)},
 	} {
 		out, stderr, err := captureOutput(t, func() error { return cmdWelcome(tc.args) })
 		if err == nil || err.Error() != tc.want || strings.Contains(err.Error(), "\n") || out != "" {

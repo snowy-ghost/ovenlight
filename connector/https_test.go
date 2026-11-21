@@ -303,7 +303,7 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 	t.Setenv("SSH_TTY", "")
 	t.Setenv("DISPLAY", ":0")
 	out, _, _ := captureOutput(t, func() error { showHTTPSLink(consentURL, true); return nil })
-	if !strings.Contains(out, "\nTurn on HTTPS for your tailnet (one time), so your phone can open the app.\nOvenlight never uses the Funnel that Tailscale's page also offers, so you can turn it off:\n  "+consentURL+"\nWaiting for HTTPS to turn on...\n") ||
+	if !strings.Contains(out, "\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\nWaiting for HTTPS to turn on...\n") ||
 		len(started) != 1 || started[0][len(started[0])-1] != consentURL {
 		t.Fatalf("printed %q, started %q", out, started)
 	}
@@ -405,7 +405,7 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	}
 	if !signIn || !httpsWaited || res.State != "running" ||
 		!strings.Contains(out, "\nLog this app's node in to your tailnet (one time):\n  "+login+"\nWaiting for you to sign in...\n") ||
-		!strings.Contains(out, "Turn on HTTPS for your tailnet (one time), so your phone can open the app.\nOvenlight never uses the Funnel that Tailscale's page also offers, so you can turn it off:\n  "+consentURL) {
+		!strings.Contains(out, "Turn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\n") {
 		t.Errorf("a person's publish: sign-in %t, HTTPS %t, state %s:\n%s", signIn, httpsWaited, res.State, out)
 	}
 }

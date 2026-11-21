@@ -105,7 +105,7 @@ func cmdWelcome(args []string) error {
 // startFix says.
 func noConnectorYet(p *paths) error {
 	if !p.installed() {
-		return fmt.Errorf("the Ovenlight connector isn't running, and %s doesn't exist yet. %s", p.state, startFix(p))
+		return fmt.Errorf("%s doesn't exist yet. %s", p.state, startFix(p))
 	}
 	install := "install it with `curl -fsSL https://ovenlight.app/install.sh | sh`"
 	if runtime.GOOS == "windows" {
