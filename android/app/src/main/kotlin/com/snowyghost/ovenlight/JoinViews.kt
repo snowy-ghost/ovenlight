@@ -402,9 +402,11 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
         TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
     }
     val typed = InviteLink.guestName(name.text.toString())
+    // The taken name, while the field still holds it: the connector matches names regardless of case.
+    val taken = (phase as? JoinPhase.NameTaken)?.name?.takeIf { typed.equals(it, ignoreCase = true) }
     val join = {
         when {
-            invite.isGroup && typed == null -> Unit
+            invite.isGroup && (typed == null || taken != null) -> Unit
             phase is JoinPhase.NameTaken && typed != null -> state.rename(invite, typed)
             else -> state.accept(invite, if (invite.isGroup) typed else null)
         }
@@ -473,7 +475,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     }
                 }
                 phase is JoinPhase.NameTaken -> {
-                    primary(stringResource(R.string.join_join), enabled = typed != null, joins = true, action = join)
+                    primary(stringResource(R.string.join_join), enabled = typed != null && taken == null, joins = true, action = join)
                     TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
@@ -583,7 +585,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         }
                     }
                     if (asksName) {
-                        val problem = ConnectionCopy.nameProblem(name.text.toString())
+                        val problem = taken?.let(ConnectionCopy::nameTakenField) ?: ConnectionCopy.nameProblem(name.text.toString())
                         OutlinedTextField(
                             name,
                             label = { Text(ConnectionCopy.yourName) },

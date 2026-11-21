@@ -312,6 +312,8 @@ object ConnectionCopy {
     const val nameDash = "Try a name that doesn’t start with “-”."
     const val nameTakenTitle = "Choose another name"
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
+    /** Under the name field while it still holds the taken name. */
+    fun nameTakenField(name: String) = "Someone already joined as $name"
     const val chooseName = "Choose a name"
     fun appAddress(host: String) = "Address: $host"
     /** On the join sheet, when the invite's owner has the name of one whose apps this phone has from another network. */
