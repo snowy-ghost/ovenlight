@@ -1304,6 +1304,20 @@ class KeepWarmTests {
         assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
     }
 
+    /** As the app goes live again, Live again takes the label's spot, and only while no copy's label or Can't reach is there. */
+    @Test
+    fun testLiveAgainShowsInTheLabelsSpot() {
+        val copy = CopyLabel("Saved 9\u00A0AM", "9\u00A0AM")
+        val cantReach = CopyLabel.cantReach(null, looking = false)
+        assertEquals(CopyLabel.liveAgain, CopyLabel.shown(null, null, liveAgain = true))
+        assertEquals("Live again", CopyLabel.liveAgain.text)
+        assertEquals("Live again", CopyLabel.liveAgain.tag)
+        assertNull(CopyLabel.shown(null, null, liveAgain = false))
+        assertEquals(copy, CopyLabel.shown(copy, null, liveAgain = true))
+        assertEquals(cantReach, CopyLabel.shown(null, cantReach, liveAgain = true))
+        assertEquals(copy, CopyLabel.shown(copy, cantReach, liveAgain = true))
+    }
+
     /** A copy from the day before says "yesterday" with its time, and one from before that its day. */
     @Test
     fun testACopyFromYesterdayNamesTheDay() {
