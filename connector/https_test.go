@@ -311,7 +311,11 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	shortWaits(t, 2*time.Second)
 	wasWatching, wasBrowser := ownerWatching, startBrowser
 	t.Cleanup(func() { ownerWatching, startBrowser = wasWatching, wasBrowser })
-	startBrowser = func(string, ...string) error { return nil }
+	var opened []string
+	startBrowser = func(_ string, args ...string) error { opened = append(opened, args[len(args)-1]); return nil }
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
 	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
 		return &tailcfg.QueryFeatureResponse{URL: consentURL, ShouldWait: true}, nil
 	})
@@ -355,6 +359,9 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	}()
 	var signIn, httpsWaited bool
 	out, _, _ := captureOutput(t, func() error { signIn, httpsWaited = waitForOwner(p, res); return nil })
+	if !slices.Equal(opened, []string{login, consentURL}) { // a person's publish opens each link, an agent's none
+		t.Errorf("opened %q", opened)
+	}
 	if !signIn || !httpsWaited || res.State != "running" ||
 		!strings.Contains(out, "\nLog this app's node in to your tailnet (one time):\n  "+login+"\nWaiting for you to sign in...\n") ||
 		!strings.Contains(out, "Turn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL) {

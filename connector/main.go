@@ -700,7 +700,8 @@ func waitHTTPS(p *paths, res *publishResult, link func(url string)) {
 var ownerWatching = func() bool { return fromTerminal() && term.IsTerminal(int(os.Stdout.Fd())) }
 
 // waitForOwner waits, when a person runs publish, for a new node's owner to sign in and
-// turn HTTPS on, so the first publish ends with the app on the phone. For an agent it
+// turn HTTPS on, opening each link in the browser as it prints it, so the first publish
+// ends with the app on the phone. For an agent it
 // prints nothing and waits for nothing: it gets the login link as before, and doctor gives
 // it the HTTPS link once the node signs in. It reports whether it waited for each.
 func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
@@ -709,6 +710,7 @@ func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
 	}
 	if res.State == "needs-login" && res.LoginURL != "" && !res.App.Shareable && noLinkCheck(*res.node, p) == nil {
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\nWaiting for you to sign in...\n", res.LoginURL)
+		openBrowser(res.LoginURL)
 		signIn = true
 		waitLogin(p, res)
 	}
