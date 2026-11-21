@@ -1332,7 +1332,7 @@ enum PilotLightCopy {
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let openSettings = "Open Settings"
-    static let awaitingApproval = "Waiting for approval. Pilot Light turns on once it’s approved."
+    static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
@@ -1340,12 +1340,12 @@ enum PilotLightCopy {
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
-    static let sleepAlert = "Sleep alert"
+    static let sleepAlert = "Sleep Alert"
     static let sleepAlertTitle = "Sleep Alert"
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
-    static let quietHours = "Quiet hours"
+    static let quietHours = "Quiet Hours"
     static let quietFrom = "From"
     static let quietTo = "To"
     static let quietSameTime = "Quiet hours can’t start and end at the same time."
@@ -1397,9 +1397,10 @@ enum PilotLightCopy {
         "The sleep alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
     }
 
-    /// A computer whose mailbox the relay paused until `until`, for its writes.
+    /// A computer whose mailbox the relay paused until `until`, for its writes: the relay asked
+    /// for a pause, or the day's room for copies is spent (`rate_limited` either way).
     static func mailboxPaused(apps: [String], until: String) -> String {
-        "\(which(apps)) won’t send new copies until \(until). Pilot Light asked it to pause."
+        "\(which(apps)) won’t send new copies until \(until), since it reached Pilot Light’s limit for copies."
     }
 
     static func cardWaited(guest: String, app: String) -> String {
@@ -1429,8 +1430,8 @@ enum PilotLightCopy {
         }
         if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
         if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
-        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")) }
-        if counts.tooLarge { parts.append("too large to keep a copy of") }
+        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by someone without Keep Warm", "openings by people without Keep Warm")) }
+        if counts.tooLarge { parts.append("too large for Keep Warm") }
         guard !parts.isEmpty else { return "Nothing missed this week." }
         let line = parts.joined(separator: ", ")
         return line.prefix(1).uppercased() + line.dropFirst() + "."
