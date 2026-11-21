@@ -21,6 +21,12 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import kotlin.math.pow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -215,6 +221,59 @@ class AppChromeTests {
         fun near(a: Int, b: Int) = (0..2).all { kotlin.math.abs((a shr (it * 8) and 0xFF) - (b shr (it * 8) and 0xFF)) <= 6 }
         val tip = (handle.first.toInt() until pixels.height).firstOrNull { near(pixels.getPixel(handle.second.toInt(), it), want) }
         assertTrue("the tip's top at $tip px, the handle's reach ending at $reach px", tip != null && tip >= reach)
+    }
+
+    /**
+     * The handle's mark contrasts with what is behind it over a cover as over the page. On Android
+     * no cover reaches the band: Can't reach, Couldn't connect, Can't open, the node's screens and
+     * the placeholder all sit below it, as in AppHostView, so the band keeps the header's color
+     * and the mark, chosen against that color, keeps 3:1 or more. A dark-header app in the light
+     * scheme shows the light mark over both; a light-header app in the dark scheme, the dark mark.
+     * (No JVM harness runs AppHostView, so this lays out its band, cover and chrome the same way.)
+     */
+    @Test
+    fun testTheHandlesMarkContrastsWithACover() {
+        var covered by mutableStateOf(true)
+        var header by mutableStateOf(Color(0xFF1B3A2B))
+        val controller = controller()
+        composeRule.setContent {
+            Looked(look.value) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(ChromeHandleHeight))
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = ChromeHandleHeight)) {
+                        if (covered) {
+                            LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
+                        } else {
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.White))
+                        }
+                    }
+                    AppChrome(recipes, icon = null, isLoaded = !covered, actions = actions(), controller = controller, header = header, tipWaits = covered, touchExploration = false)
+                }
+            }
+        }
+        fun luminance(argb: Int): Double {
+            fun linear(c: Int) = (c / 255.0).let { if (it <= 0.03928) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
+            return 0.2126 * linear(argb shr 16 and 0xFF) + 0.7152 * linear(argb shr 8 and 0xFF) + 0.0722 * linear(argb and 0xFF)
+        }
+        // The mark's middle and the band beside it, as drawn.
+        fun markAndBehind(): Pair<Double, Double> {
+            composeRule.waitForIdle()
+            val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            val (y, off) = with(composeRule.density) { (ChromeHandleHeight / 2).toPx().toInt() to 40.dp.toPx().toInt() }
+            return luminance(pixels.getPixel(pixels.width / 2, y)) to luminance(pixels.getPixel(pixels.width / 2 + off, y))
+        }
+        fun contrast(a: Double, b: Double) = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+        for ((scheme, color, lightMark) in listOf(Triple(Look.Light, Color(0xFF1B3A2B), true), Triple(Look.Dark, Color(0xFFF2E6C8), false))) {
+            look.value = scheme
+            header = color
+            for (cover in listOf(true, false)) {
+                covered = cover
+                val (mark, behind) = markAndBehind()
+                val where = "$scheme, ${if (cover) "over a cover" else "over the page"}"
+                assertTrue("$where: the ${if (lightMark) "light" else "dark"} mark", if (lightMark) mark > behind else mark < behind)
+                assertTrue("$where: ${contrast(mark, behind)}:1", contrast(mark, behind) >= 3.0)
+            }
+        }
     }
 
     /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */
