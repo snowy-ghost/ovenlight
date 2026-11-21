@@ -1179,7 +1179,7 @@ class KeepWarmTests {
         assertEquals(404, page.status)
         assertEquals("text/html; charset=utf-8", page.header("Content-Type"))
         assertTrue(page.text.contains("Not in the copy"))
-        assertTrue(page.text.contains("in the copy on this phone. It opens once Recipe Box is live again."))
+        assertTrue(page.text.contains("This page of Recipe Box wasn’t saved on this phone. It opens once Recipe Box is live again."))
         assertTrue(page.text.contains("""<a href="/">Go to the start page</a>"""))
         val api = r.reply(request("/api/recipes?sort=old", mapOf("accept" to "application/json")))
         assertEquals(404, api.status)

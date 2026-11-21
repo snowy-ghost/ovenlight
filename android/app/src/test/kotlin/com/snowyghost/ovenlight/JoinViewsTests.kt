@@ -299,10 +299,12 @@ class JoinViewsTests {
 
         state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.NameTaken("Annie")))
         composeRule.waitForIdle()
+        // Join waits for a name other than the taken one.
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Annie B")
         composeRule.tap(root, "Join", obscured = true)
         assertEquals("nor does it rename", emptyList<String>(), renamed)
         composeRule.tap(root, "Join", obscured = false)
-        assertEquals(listOf("Annie"), renamed)
+        assertEquals(listOf("Annie B"), renamed)
 
         // An app already added asks to join again.
         accepted.clear()
