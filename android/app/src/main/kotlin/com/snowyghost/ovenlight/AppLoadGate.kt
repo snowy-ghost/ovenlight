@@ -270,6 +270,9 @@ object ConnectionCopy {
 
     /** The phone's own connection never came up, so no computer was asked. */
     const val notConnected = "$couldNotStart Check that you’re online, then try again."
+    /** The app's cover for [notConnected]. */
+    const val couldNotConnect = "Couldn’t connect"
+    const val couldNotConnectDetail = "Check that your phone is online, then try again."
     const val offline = "You’re offline"
     const val offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     /** For an app someone shared, [owner] is who to tell. */

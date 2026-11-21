@@ -582,6 +582,22 @@ class GuestCleanupTests {
         assertFalse(covers(NodeState.Ready))
     }
 
+    /**
+     * Can't reach, when the phone's own connection never came up, is Couldn't connect, which
+     * asks to check the phone, owner's app or guest's: no computer was asked.
+     */
+    @Test
+    fun testANeverConnectedPhoneCouldNotConnect() {
+        val own = app("coach.tailabc123.ts.net", null)
+        fun cover(neverConnected: Boolean) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, NodeState.Connecting, own, ownerEnabled = true, neverConnected = neverConnected) { "asleep" }
+        assertEquals(Cover.CouldNotConnect, cover(neverConnected = true))
+        assertEquals(Cover.CantReach("asleep"), cover(neverConnected = false))
+        assertTrue(cover(neverConnected = true).covers)
+        assertEquals("Couldn’t connect", ConnectionCopy.couldNotConnect)
+        assertEquals("Check that your phone is online, then try again.", ConnectionCopy.couldNotConnectDetail)
+        CopyRules.assertNeutral(ConnectionCopy.couldNotConnectDetail)
+    }
+
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */
     @Test
     fun testBackUnderACoverLeavesTheApp() {

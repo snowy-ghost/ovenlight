@@ -185,8 +185,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
-        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected, lockedOut = lockedOut)
+    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected) {
+        ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
@@ -223,6 +223,9 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                         // A refused app has no way in that Try again could find.
                         is Cover.CantReach -> LoadErrorView(
                             R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                        )
+                        Cover.CouldNotConnect -> LoadErrorView(
+                            R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
                         )
                         Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
                         is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
@@ -293,6 +296,8 @@ internal sealed interface Cover {
     data object None : Cover
     data object Placeholder : Cover
     data class CantReach(val detail: String) : Cover
+    /** Can't reach, when the phone's own connection never came up, so no computer was asked. */
+    data object CouldNotConnect : Cover
     data object Offline : Cover
     data class Error(val message: String) : Cover
     data class Node(val action: NodeActionOverlay.Action) : Cover
@@ -305,7 +310,7 @@ internal sealed interface Cover {
 
     /**
      * Whether the page is out of reach, for TalkBack too: under the node's screen, a load error,
-     * or before it loads, the placeholder, You're offline or Can't reach.
+     * or before it loads, the placeholder, You're offline, Can't reach or Couldn't connect.
      */
     val covers: Boolean get() = this != None
 
@@ -318,7 +323,7 @@ internal sealed interface Cover {
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
-            ownerEnabled: Boolean, cantReachDetail: () -> String,
+            ownerEnabled: Boolean, neverConnected: Boolean = false, cantReachDetail: () -> String,
         ): Cover {
             val overPage = loaded || copyShown
             val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage) }
@@ -328,7 +333,7 @@ internal sealed interface Cover {
                 loaded -> Cover.None
                 gate == AppLoadGate.Offline -> Cover.Offline
                 action != null -> Cover.Node(action)
-                gate == AppLoadGate.Unreachable -> Cover.CantReach(cantReachDetail())
+                gate == AppLoadGate.Unreachable -> if (neverConnected) Cover.CouldNotConnect else Cover.CantReach(cantReachDetail())
                 else -> Cover.Placeholder
             }
         }

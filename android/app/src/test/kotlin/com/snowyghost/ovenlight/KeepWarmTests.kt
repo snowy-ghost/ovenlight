@@ -2257,7 +2257,7 @@ class KeepWarmTests {
         shadowOf(Looper.getMainLooper()).idle()
         val keyboard = activity.getSystemService(InputMethodManager::class.java)
         val covers = listOf(
-            Cover.Placeholder, Cover.CantReach("x"), Cover.Offline, Cover.Error("x"), Cover.Node(NodeActionOverlay.Action.SignIn),
+            Cover.Placeholder, Cover.CantReach("x"), Cover.CouldNotConnect, Cover.Offline, Cover.Error("x"), Cover.Node(NodeActionOverlay.Action.SignIn),
         )
         for (cover in covers) {
             assertTrue("the page didn't take focus before $cover", page.requestFocus())
