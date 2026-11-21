@@ -4194,6 +4194,16 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
     }
 
+    /// A tile's long-press preview says what its badge means, and only when it has one.
+    func testAPreviewSaysWhatItsTilesBadgeMeans() {
+        let now = Date()
+        let made = now.addingTimeInterval(-60)
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: made, now: now),
+                       "Opens a saved copy from \(ConnectionCopy.copyTime(made, now: now))")
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, now: now), "Can’t be reached")
+        XCTAssertNil(AppPreviewCard.badge(offline: false, copyMade: made, now: now), "no badge on the tile")
+    }
+
     /// A sign-in that ended (it expired, or the phone left the account) says so, rather than
     /// showing the first-run card again.
     func testAnEndedSignInSaysSo() {

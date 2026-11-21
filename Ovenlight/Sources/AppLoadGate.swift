@@ -203,6 +203,9 @@ enum ConnectionCopy {
     // `cantReach`.
     static func cantReachComputer(owner: String?) -> String { "Can’t reach \(computer(of: owner))" }
     static let cantReachTag = "Can’t reach"
+    /// An app whose computer didn't answer, on its tile and in lists: the phone's own lack of a
+    /// network is "offline".
+    static let cantBeReached = "Can’t be reached"
     static let aboutCantReach = "Says what that means, and offers Try Again."
     static func callsDetail(app: String, owner: String?, offline: Bool) -> String {
         if offline { return "This \(device) is offline, so \(app) can’t save or load anything until it’s back online. Ovenlight leaves the page as it is." }

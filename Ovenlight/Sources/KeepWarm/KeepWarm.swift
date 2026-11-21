@@ -448,6 +448,11 @@ extension ConnectionCopy {
         "Copy \(copyTime(made, now: now, year: false))"
     }
 
+    /// Under a tile's preview, when the tile's badge says it opens as its copy.
+    static func opensCopy(_ made: Date, now: Date = .now) -> String {
+        "Opens a saved copy from \(copyTime(made, now: now))"
+    }
+
     /// Whose computer a copy waits for, as the person reading it says it: nil for their own.
     static func computer(of owner: String?) -> String {
         owner.map { "\($0)’s computer" } ?? "your computer"

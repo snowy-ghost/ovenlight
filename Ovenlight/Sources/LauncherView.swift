@@ -54,7 +54,8 @@ struct LauncherView: View {
                            addApp: { router.present(.addApp) }) { app in
                 menu(for: app)
             } preview: { app in
-                AppPreviewCard(app: app, icon: registry.icon(for: app))
+                AppPreviewCard(app: app, icon: registry.icon(for: app),
+                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app)))
                     // The menu is open: bring its People count and Share up to date.
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
@@ -614,10 +615,19 @@ struct AppTile: View {
     }
 }
 
-/// The lifted card a long press shows: the app, bigger, with where it lives.
+/// The lifted card a long press shows: the app, bigger, with where it lives, and what its
+/// tile's badge means when it carries one.
 struct AppPreviewCard: View {
     let app: WebApp
     let icon: UIImage?
+    var badge: String?
+
+    /// The tile's badge in words: it opens as its copy, made then, or its computer can't be
+    /// reached. Nil for a tile with no badge.
+    static func badge(offline: Bool, copyMade: Date?, now: Date = .now) -> String? {
+        guard offline else { return nil }
+        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? ConnectionCopy.cantBeReached
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -628,6 +638,11 @@ struct AppPreviewCard: View {
                 Text(app.sharedBy.map(ConnectionCopy.sharedBy) ?? app.host)
                     .font(.footnote)
                     .foregroundStyle(Color.secondaryText)
+                if let badge {
+                    Text(badge)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondaryText)
+                }
             }
             .multilineTextAlignment(.center)
         }
