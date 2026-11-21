@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18163,6 +18164,7 @@ func removalAfterTwoJumps(t *testing.T, back time.Duration, ask bool) {
 	}
 	crash()
 	restart()
+	puts := s.putsTo(u.slot)
 	u.removeSam()
 	s.refusePut(func(name string, _ []byte) *push.Error {
 		if name == u.slot {
@@ -18176,6 +18178,13 @@ func removalAfterTwoJumps(t *testing.T, back time.Duration, ask bool) {
 	s.live(time.Hour)
 	if got := u.kind(u.slot); got != mailbox.KindRemoved {
 		t.Errorf("an hour after Sam's removal the relay holds %s at his slot at seq %d (the removal's first seq %d, the copy's %d), the ledger %+v", got, u.seq(u.slot), first, copied, u.mem(u.slot))
+	}
+	// A removal that goes under the copy's seq is answered stale and then goes past it, so
+	// landing alone doesn't show the seq was never handed out twice.
+	for _, c := range s.relay.calls("/v1/box/" + u.slot)[puts:] {
+		if seq, err := strconv.ParseInt(c.Seq, 10, 64); err != nil || seq <= copied {
+			t.Errorf("Sam's removal went under seq %q, not past the %d his copy went under", c.Seq, copied)
+		}
 	}
 }
 
