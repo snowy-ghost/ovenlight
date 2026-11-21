@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -121,7 +122,9 @@ func readSecret(in *os.File, prompt string) (string, error) {
 	var err error
 	if term.IsTerminal(int(in.Fd())) {
 		fmt.Fprint(os.Stderr, prompt)
+		stop := restoreOnInterrupt(int(in.Fd()))
 		raw, err = term.ReadPassword(int(in.Fd()))
+		stop()
 		fmt.Fprintln(os.Stderr)
 	} else {
 		raw, err = io.ReadAll(io.LimitReader(in, 4096))
@@ -137,6 +140,28 @@ func readSecret(in *os.File, prompt string) (string, error) {
 		return "", errors.New("the secret has spaces or line breaks in it; paste just the key")
 	}
 	return secret, nil
+}
+
+// restoreOnInterrupt puts the terminal back as it is now if Ctrl-C comes before stop, so a
+// hidden prompt doesn't leave what the person types next hidden, then exits as an
+// interrupt does.
+func restoreOnInterrupt(fd int) (stop func()) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return func() {}
+	}
+	interrupt, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(interrupt, os.Interrupt)
+	go func() {
+		select {
+		case <-interrupt:
+			term.Restore(fd, state)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	return func() { signal.Stop(interrupt); close(done) }
 }
 
 // checkSecretShape catches the common mix-ups without printing the secret.

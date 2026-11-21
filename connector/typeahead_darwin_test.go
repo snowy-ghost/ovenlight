@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"syscall"
 	"testing"
 	"time"
@@ -65,5 +66,42 @@ func TestDiscardTypedAheadOnATerminal(t *testing.T) {
 	buf := make([]byte, 16)
 	if n, err := tty.Read(buf); err != nil || string(buf[:n]) != "no\n" {
 		t.Errorf("read %q, %v", buf[:n], err)
+	}
+}
+
+// Ctrl-C at the hidden token prompt leaves the terminal showing what is typed, and the
+// command ends as an interrupt ends it.
+func TestSecretPromptRestoresTheTerminalOnCtrlC(t *testing.T) {
+	if os.Getenv("OVENLIGHT_TEST_READ_SECRET") != "" { // the command, with the terminal as its own
+		readSecret(os.NewFile(0, "terminal"), "Paste it here (it won't be shown): ")
+		os.Exit(0)
+	}
+	typing, tty := openPTY(t)
+	// A shell leads the terminal's session, since macOS takes the terminal away when its
+	// leader exits, and says once the command ends whether the terminal shows typing.
+	cmd := exec.Command("/bin/sh", "-c", `trap true INT; "$0" -test.run='^TestSecretPromptRestoresTheTerminalOnCtrlC$'; code=$?; `+
+		`stty -a | tr ' ' '\n' | grep -qx echo && echo shows typing; echo exit $code`, os.Args[0])
+	cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_READ_SECRET=1")
+	cmd.Stdin = tty
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if tio, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA); err == nil && tio.Lflag&unix.ECHO == 0 {
+			break // the prompt is up
+		}
+		if time.Now().After(end) {
+			cmd.Process.Kill()
+			cmd.Wait()
+			t.Fatalf("the prompt never hid typing\n%s", errOut.String())
+		}
+	}
+	typing.WriteString("\x03")
+	cmd.Wait()
+	if out.String() != "shows typing\nexit 130\n" {
+		t.Errorf("%q\n%s", out.String(), errOut.String())
 	}
 }
