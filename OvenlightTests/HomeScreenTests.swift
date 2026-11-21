@@ -137,6 +137,18 @@ final class FooterContrastTests: XCTestCase {
         XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#E91E63")), in: environment), .white, "white reads at 3:1 on it")
     }
 
+    /// The Pilot Light store's white labels read at 4.5:1 on its tint in dark mode too, as in light.
+    func testTheStoresWhiteLabelReadsOnItsTintInDarkMode() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for contrast in [UIAccessibilityContrast.normal, .high] {
+                let traits = UITraitCollection { $0.userInterfaceStyle = style; $0.accessibilityContrast = contrast }
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                UIColor(PilotLightView.storeTint).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+                let ratio = 1.05 / (luminance(r, g, b) + 0.05)
+                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(style.rawValue) \(contrast.rawValue)")            }
+        }
+    }
+
     private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
         func lin(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)

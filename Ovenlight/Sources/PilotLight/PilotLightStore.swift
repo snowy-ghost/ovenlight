@@ -1061,6 +1061,14 @@ struct PilotLightView: View {
             .padding(.horizontal, 24)
     }
 
+    /// The store's controls draw a white label on their tint whatever the appearance, so they
+    /// take the ember as light mode has it, dark enough for white at 4.5:1, and its
+    /// Increase Contrast variant with that setting on.
+    static let storeTint = Color(uiColor: UIColor { traits in
+        let ember = UIColor(named: "AccentColor") ?? .systemOrange
+        return ember.resolvedColor(with: traits.modifyingTraits { $0.userInterfaceStyle = .light })
+    })
+
     enum Part { case status, computers, pitch }
 
     /// The screen's parts above the footnote, in order: a subscriber's status and computers come
@@ -1093,8 +1101,11 @@ struct PilotLightView: View {
                         return .handled
                     })
             }
+            // The page's own controls keep the app's ember, which their labels are made for.
+            .tint(Color.ember)
         }
         .subscriptionStoreControlStyle(.prominentPicker)
+        .tint(Self.storeTint)
         // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
         // never shows through them, in light or dark.
         .subscriptionStoreControlBackground(Color(.systemBackground))
