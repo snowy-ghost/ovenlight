@@ -420,12 +420,12 @@ ovenlight share recipe-box --to "Sam"
 Without `--to`, it asks who the invite is for. It prints a link, a QR code and a message
 to send.
 
-The first share sets sharing up. With no API access token stored, it asks for one:
-create one in the Tailscale admin console, under
-[Settings, Keys](https://console.tailscale.com/admin/settings/keys), and paste it, with
-input hidden. It stays stored for later shares. Tokens expire after at most 90 days, and
-`ovenlight auth set` stores a new one. An OAuth client can't take its place
-([why](security.md#the-api-credential)).
+The first share sets sharing up. With no API access token stored, it asks for one, and
+opens the Tailscale admin console's
+[Settings, Keys](https://console.tailscale.com/admin/settings/keys) page in your browser
+when it can: create one there and paste it, with input hidden. It stays stored for later
+shares. Tokens expire after at most 90 days, and `ovenlight auth set` stores a new one. An
+OAuth client can't take its place ([why](security.md#the-api-credential)).
 
 Then, for an app that isn't shareable yet, it asks you to confirm the owner (on a tailnet
 with several users, `--owner <login>` names you), shows the exact change it will make to
