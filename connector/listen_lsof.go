@@ -18,6 +18,10 @@ const (
 	portCheckBound = lsofTimeout + lsofWaitDelay + acceptTimeout
 )
 
+// dialFirst has runOnce's port check dial the port before it asks lsof, and ask lsof only
+// when something answers: lsof can be slow to die, and a refused dial here is instant.
+const dialFirst = true
+
 // lsofListen is lsof's `-F pcn` output for the TCP listeners on the port.
 func lsofListen(port int) (string, error) {
 	lsof, err := exec.LookPath("lsof")
