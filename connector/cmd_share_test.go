@@ -258,6 +258,28 @@ func TestShareWithoutATerminalAsksNothing(t *testing.T) {
 	}
 }
 
+// A Tailscale key typed as the name, or given as one, is refused before any setup, without
+// quoting it.
+func TestShareRefusesAKeyAsAName(t *testing.T) {
+	const key = "tskey-api-kWrong1-NOTTHETOKEN" // gitleaks:allow (a made-up test value)
+	for _, tc := range []struct{ typed, flag string }{{key + "\n", ""}, {"", "--to"}, {"", "--person"}, {"", "--group"}} {
+		d, f, state, _ := shareFixture(t, true, tc.typed)
+		os.Remove(credentialsPath(d.configPath))
+		unshare(t, d)
+		var args []string
+		if tc.flag != "" {
+			args = []string{tc.flag, " " + key}
+		}
+		out, errOut, err := shareCLI(t, d, state, args...)
+		if err == nil || err.Error() != "That looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one." {
+			t.Errorf("%s: %v", tc.flag, err)
+		}
+		if strings.Contains(out+errOut, "NOTTHETOKEN") || len(f.Keys) != 0 {
+			t.Errorf("%s: quoted the key, or made an invite", tc.flag)
+		}
+	}
+}
+
 // A name typed empty or as an option is refused before any setup.
 func TestShareRefusesATypedNameFirst(t *testing.T) {
 	for _, typed := range []string{"\n", "--group\n"} {

@@ -143,6 +143,12 @@ func cmdShare(args []string) error {
 		fmt.Print("Who is the invite for? Type their name: ")
 		*to = readLine(os.Stdin)
 	}
+	for _, v := range []string{*to, *person, *group} {
+		// A token pasted at the wrong prompt or flag would be saved and shown as a name.
+		if strings.HasPrefix(strings.TrimSpace(v), "tskey-") {
+			return errors.New("That looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one.")
+		}
+	}
 	if *person == "" && *group == "" && (*to == "" || !*existing) { // before any setup, which would be for nothing
 		if _, err := validGuestName(*to); err != nil {
 			return err
