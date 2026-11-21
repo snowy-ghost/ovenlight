@@ -151,7 +151,7 @@ func TestWelcomeTwice(t *testing.T) {
 		if again := strings.Contains(out, welcomeAgainLine); again != (i == 1) {
 			t.Errorf("welcome, time %d, says it's published already: %v\n%s", i+1, again, out)
 		}
-		if !strings.Contains(out, "unpublish ovenlight-welcome") {
+		if !strings.Contains(out, "unpublish ovenlight-welcome, then touch and hold Welcome") {
 			t.Errorf("welcome, time %d, doesn't say how to remove it:\n%s", i+1, out)
 		}
 		cfg, err := LoadConfig(config)

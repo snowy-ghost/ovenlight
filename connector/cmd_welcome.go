@@ -36,7 +36,7 @@ const (
 // published already, and after them how to remove it, with the command to run.
 const (
 	welcomeAgainLine  = "Welcome is already published. Running this again is safe, and shows where it stands:"
-	welcomeRemoveLine = "\nDone with it? On your computer, run %s unpublish %s. Then touch and hold Welcome in Ovenlight and remove it. " +
+	welcomeRemoveLine = "\nDone with it? Run %s unpublish %s, then touch and hold Welcome in Ovenlight and remove it. " +
 		"Tailscale's Machines page lists %s as offline until you remove it there.\n"
 )
 
