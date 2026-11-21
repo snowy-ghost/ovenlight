@@ -1533,7 +1533,7 @@ enum PilotLightCopy {
         if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
         if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
         if counts.refused > 0 {
-            lines.append(notifications(counts.refused, "from your apps had no server to deliver it.", "from your apps had no server to deliver them."))
+            lines.append(notifications(counts.refused, "had no server to deliver it.", "had no server to deliver them."))
         }
         if counts.phoneLimit > 0 { lines.append(notifications(counts.phoneLimit, "wasn’t delivered.", "weren’t delivered.")) }
         for wait in counts.waits {

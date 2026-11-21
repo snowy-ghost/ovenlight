@@ -3301,15 +3301,15 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try lines(["slug": "a", "missing": 3]), ["Opened 3 times with no saved copy."])
         XCTAssertEqual(try lines(["slug": "a", "old": 1]), ["Opened once with an old copy."])
         XCTAssertEqual(try lines(["slug": "a", "old": 3]), ["Opened 3 times with an old copy."])
-        XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification from your apps had no server to deliver it."])
-        XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications from your apps had no server to deliver them."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification had no server to deliver it."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications had no server to deliver them."])
         XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 2]), ["Opened 2 times by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Too large to send through Pilot Light."])
         XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
         XCTAssertEqual(try lines(["slug": "a", "refused": 4, "missing": 1, "old": 3, "waits": [["name": "Sam", "seconds": 7200]]]),
-                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications from your apps had no server to deliver them.", "Sam waited 2 hours to join."])
+                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Sam waited 2 hours to join."])
     }
 
     private func missedStatus(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
@@ -3329,7 +3329,7 @@ final class PilotLightActivationTests: XCTestCase {
             "c": .tooOld,
         ], covered: true))
         XCTAssertEqual(missed.map(\.id), ["a/chores", "b/recipes"])
-        XCTAssertEqual(missed.map(\.lines), [["4 notifications from your apps had no server to deliver them."], ["Opened once with no saved copy."]])
+        XCTAssertEqual(missed.map(\.lines), [["4 notifications had no server to deliver them."], ["Opened once with no saved copy."]])
         XCTAssertEqual(missed.map(\.offersAgentLine), [false, false])
     }
 
@@ -3343,7 +3343,7 @@ final class PilotLightActivationTests: XCTestCase {
             "b": try missedStatus([["slug": "recipes", "missing": 2]]),
         ], covered: false))
         XCTAssertEqual(missed.map(\.id), ["a/budget", "a/chores", "b/recipes"])
-        XCTAssertEqual(missed.map(\.lines), [[], ["4 notifications from your apps had no server to deliver them."], ["Opened 2 times with no saved copy."]])
+        XCTAssertEqual(missed.map(\.lines), [[], ["4 notifications had no server to deliver them."], ["Opened 2 times with no saved copy."]])
         XCTAssertEqual(missed.map(\.offersAgentLine), [true, false, true])
         XCTAssertFalse(missed.allSatisfy(\.lines.isEmpty), "a row has missed lines: no Nothing missed")
         let quiet = try XCTUnwrap(PilotLightComputers.missed(["a": try missedStatus([["slug": "budget"], ["slug": "chores"]])], covered: false))
