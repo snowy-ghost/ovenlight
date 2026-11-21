@@ -1054,6 +1054,16 @@ class NodeManager(
     }
 
     /**
+     * Use a different account, from the wait for this phone's approval: a Sign Out with owner mode
+     * on again from its start, so its end starts the owner's node afresh for a new sign-in
+     * ([enableOwner] during a Sign Out). The Sign Out runs up to its mark before the tap.
+     */
+    suspend fun useDifferentAccount() = coroutineScope {
+        launch(start = CoroutineStart.UNDISPATCHED) { disableOwner() }
+        enableOwner()
+    }
+
+    /**
      * The rest of a Sign Out: the computers are told, the owner's node logs out and goes, then
      * what it found. A call while one runs waits for it, and goes again if it marked a Sign Out
      * after that one cleared its mark. A pass that fails throws in each call waiting on it.

@@ -134,6 +134,8 @@ data class LauncherState(
     val enableOwner: () -> Unit = {},
     /** Undoes [enableOwner] before a sign-in, as Settings' Stop using my own computers does. */
     val stopOwner: () -> Unit = {},
+    /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
+    val useDifferentAccount: () -> Unit = {},
     val move: (UUID, Int) -> Unit = { _, _ -> },
     val rename: (UUID, String) -> Unit = { _, _ -> },
     val refreshIcon: (UUID) -> Unit = {},
@@ -245,6 +247,7 @@ fun LauncherView(model: AppModel) {
             retry = { scope.launch { nodes.restart() } },
             enableOwner = nodes::enableOwner,
             stopOwner = { scope.launch { nodes.disableOwner() } },
+            useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
             move = registry::move,
             rename = registry::rename,
             refreshIcon = { scope.launch { registry.refreshMetadata(it, refetchIcon = true) } },
@@ -532,10 +535,27 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
                 Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
             }
         }
-        NodeState.AwaitingApproval -> LauncherCard(
-            R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
-            card, action = approve, spoken = approveSpoken(state.deviceName),
-        )
+        NodeState.AwaitingApproval -> {
+            // The way out for someone signed in with the wrong account, which Sign out in Settings confirms in the same words.
+            var confirming by remember { mutableStateOf(false) }
+            LaunchedEffect(state.covered) { if (state.covered) confirming = false }
+            val different = stringResource(R.string.launcher_use_different_account)
+            LauncherCard(
+                R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
+                card, action = approve, spoken = approveSpoken(state.deviceName),
+                below = {
+                    TextButton(onClick = { if (state.hasFoundApps) confirming = true else state.useDifferentAccount() }, Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(different)
+                    }
+                },
+            )
+            if (confirming) {
+                Confirmation(
+                    stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), different,
+                    onDismiss = { confirming = false }, action = state.useDifferentAccount,
+                )
+            }
+        }
         else -> Unit
     }
 }

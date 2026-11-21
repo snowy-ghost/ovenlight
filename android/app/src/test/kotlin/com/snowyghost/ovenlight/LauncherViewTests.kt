@@ -29,12 +29,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -399,6 +401,22 @@ class LauncherViewTests {
         composeRule.onNodeWithText("find ovenlight-k2x9,", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Open Machines page").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.Approve), presented)
+    }
+
+    /** Waiting for approval under the wrong account, the card signs out back to the Connect card, confirming first when found apps would go. */
+    @Test
+    fun testTheApprovalCardOffersADifferentAccount() {
+        var switched = 0
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.AwaitingApproval, deviceName = "ovenlight-k2x9", useDifferentAccount = { switched++ }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals(1, switched)
+        state = state.copy(apps = listOf(recipes))
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals("only after the confirmation", 1, switched)
+        composeRule.onNodeWithText("Sign out of your computers?").assertIsDisplayed()
+        composeRule.onNode(hasText("Use a different account") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(2, switched)
     }
 
     @Test

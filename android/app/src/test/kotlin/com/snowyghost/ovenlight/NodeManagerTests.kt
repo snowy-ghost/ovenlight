@@ -450,6 +450,25 @@ class NodeManagerTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
     }
 
+    /** Use a different account, from the approval wait: the owner's node logs out, and a new one starts for the next sign-in. */
+    @Test
+    fun testUsingADifferentAccountSignsOutAndStartsAFreshNode() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        nodes.useDifferentAccount()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerEnabled.value)
+        assertFalse(nodes.ownerSignOutPending)
+        assertEquals("the node that logged out, and a new one", 2, clients.nodes.size)
+        assertTrue(clients.nodes.first().loggedOut)
+        assertFalse(clients.nodes.last().closed)
+    }
+
     /**
      * As on the iPhone: a Sign Out marks itself pending until its end, and the next launch
      * finishes one the process died during, logging out the saved login first so the device

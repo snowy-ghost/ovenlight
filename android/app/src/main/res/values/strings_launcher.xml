@@ -9,6 +9,7 @@
     <string name="launcher_connect_body">Sign in with the Tailscale account your computers use, and the apps on them show up here. Ovenlight connects to them privately, without a VPN.</string>
     <string name="launcher_connect">Connect</string>
     <string name="launcher_have_invite">I have an invite instead</string>
+    <string name="launcher_use_different_account">Use a different account</string>
     <!-- The card instead, once the phone was connected and its sign-in ended. -->
     <string name="launcher_sign_in_again_title">Sign in again</string>
     <string name="launcher_sign_in_again_body">This phone’s Tailscale sign-in ended. Sign in again to reach your computers.</string>
