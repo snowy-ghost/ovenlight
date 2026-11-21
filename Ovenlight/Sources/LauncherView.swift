@@ -45,7 +45,7 @@ struct LauncherView: View {
             // Stops growing where the system's bars do.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if welcome {
-                LauncherWelcome { router.present(.join(JoinRequest())) }
+                LauncherWelcome(join: { router.present(.join(JoinRequest())) }, setUp: { router.present(.setUpComputer) })
             } else {
             HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
@@ -53,7 +53,8 @@ struct LauncherView: View {
                            open: { router.open($0) },
                            move: { registry.move($0, to: $1) },
                            remove: { removing = $0 },
-                           addApp: { router.present(.addApp) }) { app in
+                           addApp: { router.present(.addApp) },
+                           setUp: { router.present(.setUpComputer) }) { app in
                 menu(for: app)
             } preview: { app in
                 AppPreviewCard(app: app, icon: registry.icon(for: app),

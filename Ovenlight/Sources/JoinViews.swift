@@ -636,14 +636,13 @@ struct PendingInvitesBanner: View {
 struct LauncherWelcome: View {
     @EnvironmentObject private var node: NodeManager
     let join: () -> Void
+    let setUp: () -> Void
 
     static let title = "Welcome to Ovenlight"
     // Each path says whose it is, just above its button.
     static let guestLead = "Got an invite?"
     static let ownerLead = "Made your own apps?"
-    static let setup = "Want to make your own apps? Set up your computer at ovenlight.app"
-    static let site = URL(string: "https://ovenlight.app")!
-    static let share = "Share ovenlight.app"
+    static let makerLead = "Want to make your own apps?"
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
@@ -670,14 +669,13 @@ struct LauncherWelcome: View {
                     .padding(.top, 14)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
                     .tint(Color.overLightLink)
+                // Turns nothing on: Close comes back to this screen as it was.
+                lead(Self.makerLead)
+                    .padding(.top, 14)
+                Button(action: setUp) { Text("Set Up My Computer").minimumHitArea() }
+                    .tint(Color.overLightLink)
             }
             .padding(.top, 14)
-            Text(Self.setup)
-                .font(.subheadline)
-                .foregroundStyle(Color.overLight)
-                .padding(.top, 14)
-            ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
-                .tint(Color.overLightLink)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)

@@ -79,6 +79,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
     let move: (UUID, Int) -> Void
     let remove: (WebApp) -> Void
     let addApp: () -> Void
+    /// Set Up My Computer, under the grid until the owner has an app of their own.
+    let setUp: () -> Void
     @ViewBuilder let menu: (WebApp) -> Menu
     @ViewBuilder let preview: (WebApp) -> Preview
     /// Above the icons, scrolling with them, so a card that grows with the text keeps every
@@ -103,12 +105,14 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
 
     private static var space: String { "home" }
 
-    /// Under the empty grid: where the owner's apps come from, or what keeps them out.
-    static func emptyFooter(lockedOut: Bool) -> AttributedString {
-        guard !lockedOut else { return AttributedString(ConnectionCopy.lockedOutDetail) }
-        var text = try! AttributedString(markdown: "Apps you publish with the [Ovenlight connector](https://ovenlight.app/support#own-computer) on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.")
-        for run in text.runs where run.link != nil { text[run.range].underlineStyle = .single }
-        return text
+    /// Under the grid until the owner has an app of their own (one someone shared doesn't count, so
+    /// a guest who turns owner sees it too): where the owner's apps come from, or what keeps them out.
+    static func emptyFooter(lockedOut: Bool) -> String {
+        lockedOut ? ConnectionCopy.lockedOutDetail : "Your apps show up here once your computer is set up."
+    }
+
+    static func offersSetUp(ownerEnabled: Bool, apps: [WebApp]) -> Bool {
+        ownerEnabled && !apps.contains { !$0.isShared }
     }
 
     /// An icon being dragged: where the finger is, where on the tile it grabbed it, and
@@ -139,15 +143,20 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                                 tile(app, index: index, in: order, layout: layout)
                             }
                         }
-                        // Under the Add App slot it describes, from the slot's edge. In the tile
-                        // labels' color, which stays legible where the light is brightest, its
-                        // link too, underlined.
-                        if apps.isEmpty && ownerEnabled {
-                            Text(Self.emptyFooter(lockedOut: lockedOut))
-                                .font(.footnote)
-                                .foregroundStyle(.primary)
-                                .tint(.primary)
-                                .padding(.horizontal, (layout.columnWidth - layout.iconSize) / 2)
+                        // Under the first slot, from its icon's edge. In the tile labels' color,
+                        // which stays legible where the light is brightest.
+                        if Self.offersSetUp(ownerEnabled: ownerEnabled, apps: apps) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(Self.emptyFooter(lockedOut: lockedOut))
+                                    .font(.footnote)
+                                    .foregroundStyle(.primary)
+                                if !lockedOut {
+                                    Button(action: setUp) { Text("Set Up My Computer").minimumHitArea() }
+                                        .font(.subheadline.weight(.semibold))
+                                        .tint(Color.overLightLink)
+                                }
+                            }
+                            .padding(.horizontal, (layout.columnWidth - layout.iconSize) / 2)
                         }
                     }
                     .padding(.horizontal, layout.sideMargin)
