@@ -1612,8 +1612,6 @@ final class SafariPathsTests: XCTestCase {
         "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
         "Support.swift: openURL(url)": "a mailto link, for Mail",
         "LauncherView.swift: Link(destination: AppLinks.writeReview) {": "the App Store app",
-        "HomeScreenGrid.swift: var text = try! AttributedString(markdown: \"Apps you publish with the [Ovenlight connector](https://ovenlight.app/support#own-computer) on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.\")":
-            "Ovenlight's public site, in the Safari app, which keeps its data apart from Ovenlight's Safari views",
         "SharingView.swift: Text(LocalizedStringKey(\"\\(tagged) [Learn More](\\(AppLinks.tailscalePricing.absoluteString))\"))": "the openURL below",
         "SharingView.swift: .environment(\\.openURL, OpenURLAction { _ in": "shows the page in a SafariView",
         "PilotLightStore.swift: static let policies = \"[Terms of Use](\\(terms.absoluteString)) and [Privacy Policy](\\(AppLinks.privacyPolicy.absoluteString))\"": "the openURL below",
