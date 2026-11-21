@@ -74,46 +74,47 @@ type appNode struct {
 	cancel context.CancelFunc
 	logf   func(format string, args ...any)
 
-	mu        sync.Mutex
-	app       App
-	cfgOwner  string // the owner login from the config; wins over the node's own user
-	ownerSeen string // the owner's login as the network map spells it (see ownerLogin)
-	backend   string // tailscale backend state: NoState, NeedsLogin, Starting, Running...
-	authURL   string
-	dnsName   string
-	selfID    string // stable node ID
-	tags      []string
-	owner     string // the node's user, for an untagged node
-	ownerName string
-	serving   bool
-	adminUp   bool
-	lastErr   string
-	cert      string        // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
-	certErr   string        // why the last try to get it failed
-	https     string        // while the running node can't serve HTTPS: httpsAsking, httpsLink or httpsOff (see noteHTTPS)
-	httpsURL  string        // with httpsLink, Tailscale's link that turns HTTPS on for the tailnet
-	httpsNext time.Time     // while HTTPS is off, when the connector next asks for that link
-	httpsGap  time.Duration // the wait before that ask, doubling from httpsRetry to httpsRetryMax
-	httpsAsk  bool          // an ask is under way
-	meta      *SiteManifest
-	metaErr   error
-	metaBegun uint64        // how many reads of the app refreshMeta has begun
-	metaFrom  uint64        // which of them meta and metaErr come from
-	reread    chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
-	loggedURL string
-	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
-	loginErr  string     // tsnet's last login error, from its health warnings
-	lockSign  string     // while Tailnet Lock hasn't signed the running node: the command that signs it
-	lockOn    bool       // the running node's tailnet has Tailnet Lock on
-	lockedOut []string   // the devices Tailnet Lock keeps from the running node (see applyLock)
-	lockMore  int        // and how many more it keeps out
-	noLinkLog bool       // the log has said why no link came, since noLinkAt
-	reached   bool       // the node has had a network map this run
-	expired   bool       // the node's key has expired
-	keyID     string     // authKey's ID until the node first runs, so an unused key can be deleted
-	keyMinted time.Time  // when authKey was minted; it expires appKeyTTL later
-	keyExpiry *time.Time // when the node's key expires; nil when it doesn't
-	signedIn  bool       // the node had a login before this run (its saved state) or has run since
+	mu          sync.Mutex
+	app         App
+	cfgOwner    string // the owner login from the config; wins over the node's own user
+	ownerSeen   string // the owner's login as the network map spells it (see ownerLogin)
+	backend     string // tailscale backend state: NoState, NeedsLogin, Starting, Running...
+	authURL     string
+	dnsName     string
+	selfID      string // stable node ID
+	tags        []string
+	owner       string // the node's user, for an untagged node
+	ownerName   string
+	serving     bool
+	adminUp     bool
+	lastErr     string
+	cert        string        // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
+	certErr     string        // why the last try to get it failed
+	https       string        // while the running node can't serve HTTPS: httpsAsking, httpsLink or httpsOff (see noteHTTPS)
+	httpsURL    string        // with httpsLink, Tailscale's link that turns HTTPS on for the tailnet
+	httpsNext   time.Time     // while HTTPS is off, when the connector next asks for that link
+	httpsGap    time.Duration // the wait before that ask, doubling from httpsRetry to httpsRetryMax
+	httpsAsk    bool          // an ask is under way
+	httpsNoWait bool          // with httpsLink, Tailscale said nothing waits for the owner at that link (ShouldWait false)
+	meta        *SiteManifest
+	metaErr     error
+	metaBegun   uint64        // how many reads of the app refreshMeta has begun
+	metaFrom    uint64        // which of them meta and metaErr come from
+	reread      chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
+	loggedURL   string
+	noLinkAt    time.Time  // when the node began waiting for login without a link; zero when it isn't
+	loginErr    string     // tsnet's last login error, from its health warnings
+	lockSign    string     // while Tailnet Lock hasn't signed the running node: the command that signs it
+	lockOn      bool       // the running node's tailnet has Tailnet Lock on
+	lockedOut   []string   // the devices Tailnet Lock keeps from the running node (see applyLock)
+	lockMore    int        // and how many more it keeps out
+	noLinkLog   bool       // the log has said why no link came, since noLinkAt
+	reached     bool       // the node has had a network map this run
+	expired     bool       // the node's key has expired
+	keyID       string     // authKey's ID until the node first runs, so an unused key can be deleted
+	keyMinted   time.Time  // when authKey was minted; it expires appKeyTTL later
+	keyExpiry   *time.Time // when the node's key expires; nil when it doesn't
+	signedIn    bool       // the node had a login before this run (its saved state) or has run since
 
 	connMu     sync.Mutex
 	guestConns map[string]map[*http.Request]context.CancelFunc // device ID -> live guest requests
@@ -418,9 +419,8 @@ func (n *appNode) refreshStatus() bool {
 	} else if lock, err := n.lc.TailnetLockStatus(ctx); err == nil {
 		n.applyLock(lock)
 	}
-	running := n.applyStatus(st)
-	n.noteHTTPS(st)
-	return running
+	n.noteHTTPS(st) // first, so status never shows the node running without what HTTPS waits for
+	return n.applyStatus(st)
 }
 
 // What a running node that can't serve HTTPS waits for, as status reports it.
@@ -494,7 +494,7 @@ func (n *appNode) askHTTPS() {
 		if info.URL != n.httpsURL {
 			n.logf("HTTPS certificates are off for the tailnet. This link turns them on: %s", info.URL)
 		}
-		n.https, n.httpsURL = httpsLink, info.URL
+		n.https, n.httpsURL, n.httpsNoWait = httpsLink, info.URL, !info.ShouldWait
 	}
 }
 
@@ -996,31 +996,32 @@ var metaClient = &http.Client{
 // NodeStatus is one app's live state, as `status` and `doctor` report it.
 type NodeStatus struct {
 	appInfo
-	State     string     `json:"state"` // starting, needs-login, needs-approval, locked-out, running, serving, stopped
-	Backend   string     `json:"backend"`
-	DNSName   string     `json:"dnsName,omitempty"`
-	URL       string     `json:"url,omitempty"`
-	AdminURL  string     `json:"adminURL,omitempty"`
-	LoginURL  string     `json:"loginURL,omitempty"`
-	LoginErr  string     `json:"loginError,omitempty"`      // tsnet's last login error, once the node has waited loginLinkWait for a link
-	NoServer  bool       `json:"noLoginServer,omitempty"`   // that wait is because it can't reach Tailscale's login server (see noLinkLocked)
-	Restart   bool       `json:"restartForLogin,omitempty"` // or because it lost its login (removed, or its key expired) and gets a link when the connector restarts
-	Owner     string     `json:"owner,omitempty"`           // who counts as the owner
-	NodeUser  string     `json:"nodeUser,omitempty"`        // the untagged node's own user
-	OwnerName string     `json:"ownerName,omitempty"`       // that user's display name
-	Tags      []string   `json:"tags,omitempty"`
-	DeviceID  string     `json:"deviceId,omitempty"`
-	KeyExpiry *time.Time `json:"keyExpiry,omitempty"` // nil when the node's key doesn't expire
-	Error     string     `json:"error,omitempty"`
-	Cert      string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
-	CertErr   string     `json:"certificateError,omitempty"` // why the last try to get it failed
-	HTTPS     string     `json:"https,omitempty"`            // running, it can't serve HTTPS yet: asking, link or off (see noteHTTPS)
-	HTTPSURL  string     `json:"httpsURL,omitempty"`         // with link, Tailscale's link that turns HTTPS on for the tailnet
-	LockSign  string     `json:"lockSign,omitempty"`         // locked out: the command that signs the node (see applyLock)
-	Lock      bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
-	LockedOut []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
-	LockMore  int        `json:"lockedOutMore,omitempty"`    // and how many more, past the first maxLockedOut
-	serves    bool       // the node serves, whatever State shows ahead of it (see servesLoggedIn); unexported, so no reply or JSON carries it
+	State       string     `json:"state"` // starting, needs-login, needs-approval, locked-out, running, serving, stopped
+	Backend     string     `json:"backend"`
+	DNSName     string     `json:"dnsName,omitempty"`
+	URL         string     `json:"url,omitempty"`
+	AdminURL    string     `json:"adminURL,omitempty"`
+	LoginURL    string     `json:"loginURL,omitempty"`
+	LoginErr    string     `json:"loginError,omitempty"`      // tsnet's last login error, once the node has waited loginLinkWait for a link
+	NoServer    bool       `json:"noLoginServer,omitempty"`   // that wait is because it can't reach Tailscale's login server (see noLinkLocked)
+	Restart     bool       `json:"restartForLogin,omitempty"` // or because it lost its login (removed, or its key expired) and gets a link when the connector restarts
+	Owner       string     `json:"owner,omitempty"`           // who counts as the owner
+	NodeUser    string     `json:"nodeUser,omitempty"`        // the untagged node's own user
+	OwnerName   string     `json:"ownerName,omitempty"`       // that user's display name
+	Tags        []string   `json:"tags,omitempty"`
+	DeviceID    string     `json:"deviceId,omitempty"`
+	KeyExpiry   *time.Time `json:"keyExpiry,omitempty"` // nil when the node's key doesn't expire
+	Error       string     `json:"error,omitempty"`
+	Cert        string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
+	CertErr     string     `json:"certificateError,omitempty"` // why the last try to get it failed
+	HTTPS       string     `json:"https,omitempty"`            // running, it can't serve HTTPS yet: asking, link or off (see noteHTTPS)
+	HTTPSURL    string     `json:"httpsURL,omitempty"`         // with link, Tailscale's link that turns HTTPS on for the tailnet
+	HTTPSNoWait bool       `json:"httpsNoWait,omitempty"`      // with link, Tailscale says publish needn't wait at it, as `tailscale serve` doesn't
+	LockSign    string     `json:"lockSign,omitempty"`         // locked out: the command that signs the node (see applyLock)
+	Lock        bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
+	LockedOut   []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
+	LockMore    int        `json:"lockedOutMore,omitempty"`    // and how many more, past the first maxLockedOut
+	serves      bool       // the node serves, whatever State shows ahead of it (see servesLoggedIn); unexported, so no reply or JSON carries it
 }
 
 func (n *appNode) status() NodeStatus {
@@ -1049,7 +1050,7 @@ func (n *appNode) status() NodeStatus {
 		s.State = "needs-approval"
 	case n.backend == "Running":
 		s.State = "running"
-		s.HTTPS, s.HTTPSURL = n.https, n.httpsURL
+		s.HTTPS, s.HTTPSURL, s.HTTPSNoWait = n.https, n.httpsURL, n.httpsNoWait
 	case n.backend == "Stopped":
 		s.State = "stopped"
 	default:

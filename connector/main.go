@@ -650,49 +650,46 @@ var (
 	httpsAskWait = 45 * time.Second
 )
 
-// refresh reads the node publish waits on again, reporting whether the connector answered
-// with it.
-func (res *publishResult) refresh(p *paths) bool {
+// refresh reads the node publish waits on again. A read that fails leaves what publish
+// last read, and the wait goes on to its deadline.
+func (res *publishResult) refresh(p *paths) {
 	time.Sleep(time.Second)
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
-	st := nodeStatus(res.App.Slug, reply)
-	if err != nil || st == nil {
-		return false
+	if st := nodeStatus(res.App.Slug, reply); err == nil && st != nil {
+		res.State, res.URL, res.LoginURL, res.HTTPSURL, res.node = st.State, st.URL, st.LoginURL, st.HTTPSURL, st
 	}
-	res.State, res.URL, res.LoginURL, res.HTTPSURL, res.node = st.State, st.URL, st.LoginURL, st.HTTPSURL, st
-	return true
 }
 
 // waitLogin waits up to loginWait for the node publish found waiting for its first login
 // to sign in and start, and stops when the node can't get a login (noLinkCheck).
 func waitLogin(p *paths, res *publishResult) {
 	for deadline := time.Now().Add(loginWait); (res.State == "needs-login" || res.State == "starting") && noLinkCheck(*res.node, p) == nil && time.Now().Before(deadline); {
-		if !res.refresh(p) {
-			return
-		}
+		res.refresh(p)
 	}
 }
 
 // waitHTTPS waits for the node publish found running to serve HTTPS, calling link once
 // with Tailscale's link that turns HTTPS on when the node has one (see noteHTTPS). It
 // waits up to httpsAskWait for that link, then up to httpsWait for the owner to accept
-// it, and stops when no link comes.
+// it, unless Tailscale says nothing waits at the link, and then up to httpsAskWait for
+// the node to serve. It stops at once when there's nothing to ask, or HTTPS is already
+// on, for publish's wait for the certificate.
 func waitHTTPS(p *paths, res *publishResult, link func(url string)) {
 	shown, accepted := false, false
-	for deadline := time.Now().Add(httpsAskWait); res.State == "running" && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(httpsAskWait); res.State == "running" && time.Now().Before(deadline); res.refresh(p) {
 		switch st := res.node; {
-		case st.HTTPS == httpsOff:
+		case st.HTTPS == httpsOff, st.HTTPS == "" && !shown:
 			return
 		case st.HTTPS == httpsLink && !shown:
 			shown = true
 			link(st.HTTPSURL)
+			if st.HTTPSNoWait {
+				return
+			}
 			deadline = time.Now().Add(httpsWait)
-		case st.HTTPS == "" && shown && !accepted: // HTTPS is on, and the node serves at its next try
+		case st.HTTPS == "" && !accepted: // HTTPS is on, and the node serves at its next try
 			accepted = true
 			deadline = time.Now().Add(httpsAskWait)
-		}
-		if !res.refresh(p) {
-			return
 		}
 	}
 }
@@ -922,7 +919,9 @@ func cmdPublish(args []string) error {
 	case res.State == "needs-login" && res.App.Shareable:
 		fmt.Printf("\nIts node needs to log in again as a shareable app node: %s\n", reshareCommand(res.App.Slug))
 	case res.State == "needs-login" && signIn:
-		fmt.Println("\nNot signed in yet. The link above still works, and `ovenlight status` shows what comes next once you sign in.")
+		fmt.Println("\nNot signed in yet. Run `ovenlight status` to see the sign-in link and what comes next.")
+	case httpsWaited && res.State == "running" && res.node.HTTPS == httpsLink && res.node.HTTPSNoWait:
+		fmt.Println("\nHTTPS isn't on yet. Run `ovenlight status` to see the link and what comes next.")
 	case httpsWaited && c != nil:
 		res.Problems = append(res.Problems, *c)
 		fmt.Println()

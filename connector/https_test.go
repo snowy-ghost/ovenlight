@@ -85,7 +85,8 @@ func certFailing(t *testing.T, n *appNode, p *paths) Check {
 }
 
 // A tailnet that has HTTPS on sees no new step: the node asks Tailscale nothing, and
-// publish goes on to the certificate without showing a link.
+// publish goes on at once to its wait for the certificate, even while the node can't
+// serve yet for another reason.
 func TestHTTPSOnAsksNothing(t *testing.T) {
 	n, asks, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
 		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
@@ -95,10 +96,10 @@ func TestHTTPSOnAsksNothing(t *testing.T) {
 		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
 	}
 	res := publishWait(n)
-	go func() { time.Sleep(1500 * time.Millisecond); n.setServing(true, "") }()
+	began := time.Now()
 	waitHTTPS(p, res, func(url string) { t.Errorf("showed a link: %s", url) })
-	if res.State != "serving" || httpsFallback(res) != nil {
-		t.Errorf("state %s, fallback %+v", res.State, httpsFallback(res))
+	if took := time.Since(began); took > 500*time.Millisecond || res.State != "running" || httpsFallback(res) != nil {
+		t.Errorf("after %v: state %s, fallback %+v", took, res.State, httpsFallback(res))
 	}
 }
 
@@ -289,6 +290,10 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 		t.Errorf("over SSH: printed %q, started %q", out, started)
 	}
 	t.Setenv("SSH_CONNECTION", "")
+	if !openBrowser("https://example.com/a b") || started[len(started)-1][len(started[len(started)-1])-1] != "https://example.com/a%20b" {
+		t.Errorf("odd characters: %q", started)
+	}
+	started = started[:1]
 	for _, link := range []string{"file:///etc/passwd", "/Applications/Calculator.app", `C:\Windows\notepad.exe`, "https://"} {
 		if openBrowser(link) {
 			t.Errorf("opened %q", link)
@@ -443,4 +448,36 @@ func asking(n *appNode) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.httpsAsk
+}
+
+// A link Tailscale says nothing waits at (ShouldWait false) is shown, and publish doesn't
+// wait at it, as `tailscale serve` doesn't.
+func TestHTTPSLinkWithoutWaiting(t *testing.T) {
+	n, _, p := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) {
+		return &tailcfg.QueryFeatureResponse{URL: consentURL}, nil
+	})
+	n.noteHTTPS(running(false, true))
+	waitFor(t, func() bool { return n.status().HTTPS == httpsLink }, "the link")
+	res := publishWait(n)
+	var shown []string
+	began := time.Now()
+	waitHTTPS(p, res, func(url string) { shown = append(shown, url) })
+	if took := time.Since(began); took > 500*time.Millisecond || len(shown) != 1 || !res.node.HTTPSNoWait {
+		t.Errorf("after %v, shown %q, %+v", took, shown, res.node)
+	}
+}
+
+// A status read that fails doesn't end publish's wait for the sign-in before its deadline.
+func TestPublishWaitsThroughFailedReads(t *testing.T) {
+	shortWaits(t, 3*time.Second)
+	n, _, _ := httpsNode(t, func() (*tailcfg.QueryFeatureResponse, error) { return &tailcfg.QueryFeatureResponse{}, nil })
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsLogin", "https://login.tailscale.com/a/abc"
+	n.mu.Unlock()
+	res := publishWait(n)
+	began := time.Now()
+	waitLogin(&paths{state: t.TempDir()}, res) // no connector answers there
+	if took := time.Since(began); took < 2*time.Second || res.State != "needs-login" {
+		t.Errorf("stopped after %v, state %s", took, res.State)
+	}
 }

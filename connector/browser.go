@@ -30,14 +30,14 @@ func openBrowser(link string) bool {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return startBrowser("/usr/bin/open", link) == nil
+		return startBrowser("/usr/bin/open", u.String()) == nil
 	case "windows":
-		return startBrowser(filepath.Join(systemDir, "rundll32.exe"), "url.dll,FileProtocolHandler", link) == nil
+		return startBrowser(filepath.Join(systemDir, "rundll32.exe"), "url.dll,FileProtocolHandler", u.String()) == nil
 	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return false
 	}
-	return startBrowser("xdg-open", link) == nil
+	return startBrowser("xdg-open", u.String()) == nil
 }
 
 // showHTTPSLink gives the owner Tailscale's link that turns HTTPS on, printed, and opened
