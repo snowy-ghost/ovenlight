@@ -1165,8 +1165,8 @@ struct NotificationsOff: View {
 
 /// Each of the owner's computers: one too old for Pilot Light, by its apps, the one thing
 /// wrong with its Pilot Light now (`warning`) and, while Pilot Light is on, its sleep alert's
-/// row. Then, under Missed This Week, each app that missed something, with the line to give
-/// the owner's agent.
+/// row. Then, under Missed This Week, each app that missed something, and after the list the
+/// line to give the owner's agent for the apps that send no notifications.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
@@ -1182,6 +1182,8 @@ struct PilotLightComputers: View {
     var body: some View {
         let hosts = computers.keys.sorted(), withAlert = Self.withSleepAlert(computers, covered: covered)
         if !hosts.isEmpty {
+            // The screen's space between sections (`PilotLightView`) before the agent's line.
+            VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(hosts, id: \.self) { host in
                     switch computers[host] {
@@ -1198,19 +1200,22 @@ struct PilotLightComputers: View {
                         EmptyView()
                     }
                 }
-                if let missed = Self.missed(computers, covered: covered) {
+                if let missed = Self.missed(computers) {
                     Text(PilotLightCopy.missedHeading)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 6)
-                    if missed.allSatisfy(\.lines.isEmpty) {
+                    if missed.isEmpty {
                         Text(PilotLightCopy.nothingMissed).foregroundStyle(Color.secondaryText)
                     }
                     ForEach(missed) { row in
-                        PilotLightAppRow(name: Self.name(of: row.counts.slug, on: row.host, apps: apps), lines: row.lines,
-                                         offersAgentLine: row.offersAgentLine)
+                        PilotLightAppRow(name: Self.name(of: row.counts.slug, on: row.host, apps: apps), lines: row.lines)
                     }
                 }
+            }
+            if let names = Self.agentApps(computers, covered: covered, apps: apps) {
+                PilotLightAgentLine(apps: names)
+            }
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1223,29 +1228,41 @@ struct PilotLightComputers: View {
         }
     }
 
-    /// An app under Missed This Week, on the computer whose connector is `host`.
+    /// An app that missed something this week, on the computer whose connector is `host`.
     struct Missed: Identifiable {
         let host: String
         let counts: PilotLightStatus.AppCounts
         let lines: [String]
-        let offersAgentLine: Bool
         var id: String { host + "/" + counts.slug }
     }
 
-    /// Under Missed This Week, by computer: each app that missed something or has the line for
-    /// the owner's agent, and none that has neither. Nil until a computer has said, so the
-    /// heading waits for an answer.
-    static func missed(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [Missed]? {
-        let statuses = computers.keys.sorted().compactMap { host -> (String, PilotLightStatus)? in
+    /// The computers that said how their apps fared, by admin host, in the list's order.
+    private static func statuses(_ computers: [String: PilotLightStore.Computer]) -> [(String, PilotLightStatus)] {
+        computers.keys.sorted().compactMap { host in
             if case .status(let status) = computers[host] { (host, status) } else { nil }
         }
+    }
+
+    /// Under Missed This Week, by computer: each app that missed something, and none that
+    /// missed nothing. Nil until a computer has said, so the heading waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+        let statuses = statuses(computers)
         guard !statuses.isEmpty else { return nil }
         return statuses.flatMap { host, status in
             status.apps.compactMap { counts in
-                let lines = PilotLightCopy.missedLines(counts), offers = PilotLightAppRow.offersAgentLine(counts, covered: covered)
-                return lines.isEmpty && !offers ? nil : Missed(host: host, counts: counts, lines: lines, offersAgentLine: offers)
+                let lines = PilotLightCopy.missedLines(counts)
+                return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
             }
         }
+    }
+
+    /// The apps the owner's agent is offered the line for (`PilotLightAgentLine.offered`), by
+    /// name in the list's order: nil when there are none, and no line shows.
+    static func agentApps(_ computers: [String: PilotLightStore.Computer], covered: Bool, apps: [WebApp]) -> [String]? {
+        let names = statuses(computers).flatMap { host, status in
+            status.apps.filter { PilotLightAgentLine.offered($0, covered: covered) }.map { name(of: $0.slug, on: host, apps: apps) }
+        }
+        return names.isEmpty ? nil : names
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
@@ -1331,46 +1348,54 @@ struct PilotLightOnTitle: View {
 
 struct PilotLightAppRow: View {
     let name: String
-    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`): with none, it says
-    /// it sent no notifications, above the line for the agent.
+    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`).
     let lines: [String]
-    let offersAgentLine: Bool
-    @State private var copied = false
-
-    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
-    /// from the app weren't refused this week: either says nothing of whether it sends them.
-    static func offersAgentLine(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
-        !covered && counts.refused == 0
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
-            ForEach(Array((lines.isEmpty ? [PilotLightCopy.sentNone] : lines).enumerated()), id: \.offset) { _, line in
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line).foregroundStyle(Color.secondaryText)
-            }
-            if offersAgentLine {
-                Button {
-                    UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
-                    copied = true
-                    AccessibilityNotification.Announcement("Copied").post()
-                } label: {
-                    Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .minimumHitArea()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel(copied ? "Copied" : "Copy a Line for Your Agent About \(name)")
-                .sensoryFeedback(.success, trigger: copied)
-                // Back to the button after two seconds, as the site's Copy does.
-                .task(id: copied) {
-                    guard copied else { return }
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// After Missed This Week, the apps that send no notifications, by name, and one button that
+/// copies the line asking the owner's agent to add them.
+struct PilotLightAgentLine: View {
+    let apps: [String]
+    @State private var copied = false
+
+    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
+    /// from the app weren't refused this week: either says nothing of whether it sends them.
+    static func offered(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
+        !covered && counts.refused == 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(PilotLightCopy.sentNone(apps)).font(.body)
+            Button {
+                UIPasteboard.general.string = PilotLightCopy.agentLine(apps: apps)
+                copied = true
+                AccessibilityNotification.Announcement("Copied").post()
+            } label: {
+                // The regular capsule pads its label 7 points above and below: this makes the
+                // capsule itself 44 points tall at the default text size, and it grows past that.
+                Label(copied ? "Copied" : PilotLightCopy.copyLine, systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .frame(minHeight: 30)
+            }
+            .buttonStyle(.bordered)
+            .sensoryFeedback(.success, trigger: copied)
+            // Back to the button after two seconds, as the site's Copy does.
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        }
     }
 }
 
@@ -1529,8 +1554,13 @@ enum PilotLightCopy {
     }
 
     static let missedHeading = "Missed This Week"
-    static let nothingMissed = "Nothing missed this week."
-    static let sentNone = "Sent no notifications this week."
+    static let nothingMissed = "Nothing missed."
+    static let copyLine = "Copy a Line for Your Agent"
+
+    /// Over the agent's line: the apps that sent no notifications, joined as a list.
+    static func sentNone(_ apps: [String]) -> String {
+        "\(apps.formatted(.list(type: .and))) sent no notifications this week. Your agent can add notifications to \(apps.count == 1 ? "it" : "them")."
+    }
 
     /// What the app missed over the week, a sentence for each count: none when it missed nothing.
     static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
@@ -1553,9 +1583,9 @@ enum PilotLightCopy {
         return lines
     }
 
-    /// For an app that doesn't notify yet, the line the owner gives their agent.
-    static func agentLine(app: String) -> String {
-        "Add Ovenlight notifications to \(app) for the moments someone should hear about, like a chore assigned to them."
+    /// For the apps that don't notify yet, the line the owner gives their agent.
+    static func agentLine(apps: [String]) -> String {
+        "Add Ovenlight notifications to \(apps.formatted(.list(type: .and))) for the moments someone should hear about, like a chore assigned to them."
     }
 
     static func guestPrompt(owner: String, app: String) -> String {
