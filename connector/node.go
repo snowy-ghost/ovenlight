@@ -30,6 +30,7 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tka"
 	"tailscale.com/tsnet"
 	"tailscale.com/wgengine/netstack"
@@ -64,8 +65,9 @@ type appNode struct {
 	srv    *tsnet.Server
 	logs   *restartingFile // backend.log, which close() closes so the node's directory can go
 	lc     *local.Client
-	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
-	lcStat func(ctx context.Context) (*ipnstate.Status, error)                          // lc.Status, for peers; tests stub it
+	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)     // lc.WhoIs; tests stub it
+	lcStat func(ctx context.Context) (*ipnstate.Status, error)                              // lc.Status, for peers; tests stub it
+	query  func(ctx context.Context, feature string) (*tailcfg.QueryFeatureResponse, error) // lc.QueryFeature; tests stub it
 	proxy  *httputil.ReverseProxy
 	copies *copies.Store // Keep Warm copies of the app (see copies.go)
 	ctx    context.Context
@@ -86,8 +88,11 @@ type appNode struct {
 	serving   bool
 	adminUp   bool
 	lastErr   string
-	cert      string // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
-	certErr   string // why the last try to get it failed
+	cert      string    // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
+	certErr   string    // why the last try to get it failed
+	https     string    // while the running node can't serve HTTPS: httpsAsking, httpsLink or httpsOff (see noteHTTPS)
+	httpsURL  string    // with httpsLink, Tailscale's link that turns HTTPS on for the tailnet
+	httpsAt   time.Time // when the last ask for that link ended without one
 	meta      *SiteManifest
 	metaErr   error
 	metaBegun uint64        // how many reads of the app refreshMeta has begun
@@ -331,7 +336,7 @@ func (n *appNode) start() error {
 		n.close()
 		return err
 	}
-	n.lc, n.whoIs, n.lcStat = lc, lc.WhoIs, lc.Status
+	n.lc, n.whoIs, n.lcStat, n.query = lc, lc.WhoIs, lc.Status, lc.QueryFeature
 	go n.watch()
 	go n.serve(443, n, func(up bool, errText string) { n.setServing(up, errText) })
 	go n.serve(policy.DefaultAdminPort, n.adminHandler(), func(up bool, _ string) {
@@ -411,7 +416,68 @@ func (n *appNode) refreshStatus() bool {
 	} else if lock, err := n.lc.TailnetLockStatus(ctx); err == nil {
 		n.applyLock(lock)
 	}
-	return n.applyStatus(st)
+	running := n.applyStatus(st)
+	n.noteHTTPS(st)
+	return running
+}
+
+// What a running node that can't serve HTTPS waits for, as status reports it.
+const (
+	httpsAsking = "asking" // the connector is asking Tailscale for the link that turns HTTPS on
+	httpsLink   = "link"   // Tailscale gave that link, and the node waits for the owner to accept it
+	httpsOff    = "off"    // no link came: the owner turns HTTPS on in the admin console, as before
+)
+
+// httpsRetry is how long an ask for the HTTPS link that ended without one waits before
+// the next.
+const httpsRetry = 5 * time.Minute
+
+// noteHTTPS asks Tailscale for the link that turns on HTTPS certificates for the tailnet,
+// as `tailscale serve` does, when the running node doesn't have them, so the owner needn't
+// find the admin console's DNS page. The link stays until the node has them. A node that
+// has them but can't serve HTTPS, as where MagicDNS is off, gets no link: `tailscale serve`
+// asks only for the "https" capability.
+func (n *appNode) noteHTTPS(st *ipnstate.Status) {
+	running := st.BackendState == "Running" && st.Self != nil && n.dev.TLSCert == nil
+	capable := running && st.Self.HasCap(tailcfg.CapabilityHTTPS)
+	served := capable && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case !running || served:
+		if n.https != "" && served {
+			n.logf("HTTPS certificates are on")
+		}
+		n.https, n.httpsURL = "", ""
+	case capable:
+		n.https, n.httpsURL = httpsOff, ""
+	case n.https == "" || n.https == httpsOff && time.Since(n.httpsAt) >= httpsRetry:
+		n.https = httpsAsking
+		go n.askHTTPS()
+	}
+}
+
+// askHTTPS asks Tailscale for the link that turns on HTTPS (see noteHTTPS).
+func (n *appNode) askHTTPS() {
+	ctx, cancel := context.WithTimeout(n.ctx, 30*time.Second)
+	defer cancel()
+	info, err := n.query(ctx, "serve")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.https != httpsAsking { // the node got HTTPS, or stopped running, meanwhile
+		return
+	}
+	switch {
+	case err != nil:
+		n.logf("couldn't ask Tailscale for the link that turns on HTTPS: %v", err)
+	case info.URL == "" || info.Complete:
+		n.logf("Tailscale gave no link to turn on HTTPS (complete %t): %q", info.Complete, info.Text)
+	default:
+		n.https, n.httpsURL = httpsLink, info.URL
+		n.logf("HTTPS certificates are off for the tailnet; this link turns them on: %s", info.URL)
+		return
+	}
+	n.https, n.httpsAt = httpsOff, time.Now()
 }
 
 // applyLock records what Tailnet Lock says of the running node, nil when it isn't
@@ -930,6 +996,8 @@ type NodeStatus struct {
 	Error     string     `json:"error,omitempty"`
 	Cert      string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
 	CertErr   string     `json:"certificateError,omitempty"` // why the last try to get it failed
+	HTTPS     string     `json:"https,omitempty"`            // running, it can't serve HTTPS yet: asking, link or off (see noteHTTPS)
+	HTTPSURL  string     `json:"httpsURL,omitempty"`         // with link, Tailscale's link that turns HTTPS on for the tailnet
 	LockSign  string     `json:"lockSign,omitempty"`         // locked out: the command that signs the node (see applyLock)
 	Lock      bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
 	LockedOut []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
@@ -963,6 +1031,7 @@ func (n *appNode) status() NodeStatus {
 		s.State = "needs-approval"
 	case n.backend == "Running":
 		s.State = "running"
+		s.HTTPS, s.HTTPSURL = n.https, n.httpsURL
 	case n.backend == "Stopped":
 		s.State = "stopped"
 	default:
