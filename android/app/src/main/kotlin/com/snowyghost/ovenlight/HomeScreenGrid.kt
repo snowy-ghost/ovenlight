@@ -570,7 +570,8 @@ private fun AppTile(
                     alpha = if (offline && !opensCopy) 0.5f else 1f
                 },
             )
-            if (offline) OfflineBadge(opensCopy, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
+            // One with no copy is only dimmed: TalkBack hears its state.
+            if (offline && opensCopy) CopyBadge(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
         }
         Spacer(Modifier.height(HomeGridLayout.labelGap.dp))
         Column(Modifier.alpha(if (labelShown) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -647,21 +648,18 @@ fun themeColor(hex: String?): Color? {
     return Color(0xFF000000.toInt() or value.toInt())
 }
 
-/**
- * The dot an offline app's icon gets on its top end corner, ringed so it reads on any icon, or
- * the copy's mark on a larger one when the app opens as its copy.
- */
+/** The copy's mark an offline app's icon gets on its top end corner when it opens as its copy, ringed so it reads on any icon. */
 @Composable
-private fun OfflineBadge(opensCopy: Boolean, modifier: Modifier = Modifier) {
+private fun CopyBadge(modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(if (opensCopy) 22.dp else 18.dp)
+            .size(22.dp)
             .background(MaterialTheme.colorScheme.surface, CircleShape)
             .padding(2.5.dp)
             .background(MaterialTheme.colorScheme.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (opensCopy) Icon(painterResource(CopyLabel.copyIcon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
+        Icon(painterResource(CopyLabel.copyIcon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
     }
 }
 

@@ -7,6 +7,10 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -274,6 +278,44 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
         assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
         assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Saved copy from "))
+    }
+
+    /**
+     * An offline tile with no copy is only dimmed, with no grey dot on its corner; one that opens
+     * its copy keeps the copy's mark. Counted in the outline color the dot was drawn in, against
+     * the same tile online.
+     */
+    @Test
+    fun testAnUnreachableTileHasNoDot() {
+        var offline by mutableStateOf(emptySet<UUID>())
+        var copies by mutableStateOf(emptyMap<UUID, Instant>())
+        var outline = 0
+        composeRule.setContent {
+            OvenlightTheme {
+                outline = androidx.compose.material3.MaterialTheme.colorScheme.outline.toArgb()
+                LauncherView(LauncherState(apps = listOf(garden), ownerEnabled = true, ownerState = NodeState.Ready, offline = offline, copies = copies))
+            }
+        }
+        fun outlined(): Int {
+            val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            var count = 0
+            fun near(a: Int, b: Int) = kotlin.math.abs(a - b) <= 4
+            for (x in 0 until pixels.width) for (y in 0 until pixels.height) {
+                val p = pixels.getPixel(x, y)
+                if (near(p shr 16 and 0xFF, outline shr 16 and 0xFF) && near(p shr 8 and 0xFF, outline shr 8 and 0xFF) && near(p and 0xFF, outline and 0xFF)) count++
+            }
+            return count
+        }
+        val online = outlined()
+        offline = setOf(garden.id)
+        composeRule.waitForIdle()
+        assertEquals("Can’t be reached", stateOf("Garden Log"))
+        val unreachable = outlined()
+        copies = mapOf(garden.id to Instant.now().minusSeconds(60))
+        composeRule.waitForIdle()
+        val copy = outlined()
+        assertTrue("no dot on the unreachable tile: $online, $unreachable", unreachable - online < 20)
+        assertTrue("the copy’s mark stays: $online, $copy", copy - online > 50)
     }
 
     /** A confirmation's message, the warning about what the step does, scrolls when the largest text leaves it too little room. */
