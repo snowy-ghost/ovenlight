@@ -300,6 +300,26 @@ func TestShareTakesTheFirstOwner(t *testing.T) {
 	}
 }
 
+// An expired stored token, met as the app is made shareable, ends in what to run, without
+// the token, and changes nothing.
+func TestShareSaysWhenTheTokenExpired(t *testing.T) {
+	const expired = "tskey-api-kWrong1-NOTTHETOKEN" // gitleaks:allow (a made-up test value)
+	d, f, state, _ := shareFixture(t, true, "")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	unshare(t, d)
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), tsapi.Credentials{Type: tsapi.TypeToken, Token: expired, BaseURL: f.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	shareSteps.shareable = wasShareSteps.shareable
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err == nil || !tsapi.IsUnauthorized(err) || !strings.Contains(err.Error(), "run `ovenlight auth set` with a new token") {
+		t.Errorf("share: %v", err)
+	}
+	if err != nil && strings.Contains(out+errOut+err.Error(), "NOTTHETOKEN") || len(f.PolicyWrites) != 0 || len(f.Keys) != 0 {
+		t.Error("quoted the token, or changed something")
+	}
+}
+
 // A name typed empty or as an option is refused before any setup.
 func TestShareRefusesATypedNameFirst(t *testing.T) {
 	for _, typed := range []string{"\n", "--group\n"} {

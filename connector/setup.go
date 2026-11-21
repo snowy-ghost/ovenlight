@@ -201,7 +201,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	defer cancel()
 	pol, err := s.api.GetPolicy(ctx)
 	if err != nil {
-		return false, err
+		return false, withAuthHint(err) // the first call with the stored credential, which may have expired
 	}
 	devices, err := s.api.Devices(ctx)
 	if err != nil {
