@@ -342,6 +342,41 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.Login(login)), presented)
     }
 
+    /** Before a sign-in, the Connect card undoes Use my own computers, and back on the welcome screen opens Join with invite. */
+    @Test
+    fun testTheConnectCardHasAWayBackToTheWelcomeScreen() {
+        val presented = mutableListOf<RootSheet>()
+        var stopped = 0
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc123")), stopOwner = { stopped++ }, present = { presented += it }))
+        composeRule.onNodeWithText("Not now").assertDoesNotExist()
+        composeRule.onNodeWithText("I have an invite instead").performClick()
+        assertEquals(1, stopped)
+        assertTrue(presented.single() is RootSheet.Join)
+    }
+
+    /** Someone with shared apps who turned it on only undoes it, and found apps going are confirmed first, as in Settings. */
+    @Test
+    fun testTheConnectCardsWayBackWithAppsAlreadyHere() {
+        val presented = mutableListOf<RootSheet>()
+        var stopped = 0
+        val login = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc123"))
+        var state by mutableStateOf(LauncherState(apps = listOf(guide), memberships = listOf(membership()), ownerEnabled = true, ownerState = login, stopOwner = { stopped++ }, present = { presented += it }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("I have an invite instead").assertDoesNotExist()
+        composeRule.onNodeWithText("Not now").performClick()
+        assertEquals(1, stopped)
+        assertTrue(presented.isEmpty())
+        state = state.copy(apps = listOf(guide, recipes))
+        composeRule.onNodeWithText("Not now").performClick()
+        assertEquals("only after the confirmation", 1, stopped)
+        composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
+        composeRule.onNodeWithText("Stop using my own computers").performClick()
+        assertEquals(2, stopped)
+        assertTrue(presented.isEmpty())
+        state = state.copy(signedInBefore = true)
+        composeRule.onNodeWithText("Not now").assertDoesNotExist()
+    }
+
     /** A phone that was connected, and didn't sign out, says its sign-in ended rather than greeting the owner again. */
     @Test
     fun testAnEndedSignInSaysSo() {

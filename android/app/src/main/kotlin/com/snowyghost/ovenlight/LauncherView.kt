@@ -132,6 +132,8 @@ data class LauncherState(
     /** Try again, after the owner's node failed. */
     val retry: () -> Unit = {},
     val enableOwner: () -> Unit = {},
+    /** Undoes [enableOwner] before a sign-in, as Settings' Stop using my own computers does. */
+    val stopOwner: () -> Unit = {},
     val move: (UUID, Int) -> Unit = { _, _ -> },
     val rename: (UUID, String) -> Unit = { _, _ -> },
     val refreshIcon: (UUID) -> Unit = {},
@@ -155,6 +157,12 @@ data class LauncherState(
 ) {
     /** Nothing saved yet: the welcome, in place of the grid. */
     val showsWelcome: Boolean get() = apps.isEmpty() && !ownerEnabled && memberships.isEmpty()
+
+    /** Apps found on the owner's computers, which [stopOwner] removes. */
+    val hasFoundApps: Boolean get() = apps.any { !it.isShared && it.discovered }
+
+    /** [stopOwner] would leave nothing saved, so the welcome comes back. */
+    val stoppingOwnerShowsWelcome: Boolean get() = memberships.isEmpty() && apps.all { !it.isShared && it.discovered }
 
     /** People & Sharing, for an owner who is connected and whose connectors Ovenlight found. */
     val showsSharing: Boolean get() = ownerEnabled && ownerState == NodeState.Ready && apps.any { !it.isShared && it.discovered }
@@ -236,6 +244,7 @@ fun LauncherView(model: AppModel) {
             open = model.router::open,
             retry = { scope.launch { nodes.restart() } },
             enableOwner = nodes::enableOwner,
+            stopOwner = { scope.launch { nodes.disableOwner() } },
             move = registry::move,
             rename = registry::rename,
             refreshIcon = { scope.launch { registry.refreshMetadata(it, refetchIcon = true) } },
@@ -496,11 +505,32 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
         // Once connected before, without a sign-out since, it says the sign-in ended.
         is NodeState.NeedsLogin -> {
             val again = state.signedInBefore
+            // Before the first sign-in, the way back from Use my own computers, as Settings' Stop using
+            // my own computers, with its confirmation when found apps would go. Back on the welcome
+            // screen, it opens Join with invite, as its label says.
+            var confirming by remember { mutableStateOf<(() -> Unit)?>(null) }
+            LaunchedEffect(state.covered) { if (state.covered) confirming = null }
+            val wayBack: @Composable ColumnScope.() -> Unit = {
+                if (!again) {
+                    val toWelcome = state.stoppingOwnerShowsWelcome
+                    val undo = {
+                        state.stopOwner()
+                        if (toWelcome) state.present(RootSheet.Join(JoinRequest()))
+                    }
+                    TextButton(onClick = { if (state.hasFoundApps) confirming = undo else undo() }, Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(stringResource(if (toWelcome) R.string.launcher_have_invite else R.string.not_now))
+                    }
+                }
+            }
             LauncherCard(
                 R.drawable.ic_lan, stringResource(if (again) R.string.launcher_sign_in_again_title else R.string.launcher_connect_title),
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
-                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, action = { connect(node.url) },
+                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, below = wayBack, action = { connect(node.url) },
             )
+            confirming?.let { undo ->
+                val stop = stringResource(R.string.settings_stop_using_my_own_computers)
+                Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
+            }
         }
         NodeState.AwaitingApproval -> LauncherCard(
             R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
