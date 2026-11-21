@@ -26,7 +26,8 @@ const noFollow = 0
 
 // shellCommand runs an app's command with cmd, which reads the line as typed, except that
 // $PORT and $HOST become cmd's %PORT% and %HOST%, so a command written for sh, as in the
-// guide, works here too.
+// guide, works here too. /v:off keeps a ! as typed, even inside quotes, on a computer
+// whose registry turns on delayed expansion, as a path with a ! in an account's name needs.
 func shellCommand(run string) *exec.Cmd {
 	cmd := exec.Command(os.Getenv("ComSpec"))
 	if cmd.Path == "" {
@@ -34,7 +35,7 @@ func shellCommand(run string) *exec.Cmd {
 	}
 	run = shVars.ReplaceAllString(run, "%${1}${2}%")
 	token, err := appToken()
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `/d /s /c "` + run + `"`, Token: syscall.Token(token)}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `/d /v:off /s /c "` + run + `"`, Token: syscall.Token(token)}
 	if err != nil {
 		cmd.Err = fmt.Errorf("Windows wouldn't give it a token without administrator rights: %w", err)
 	}
