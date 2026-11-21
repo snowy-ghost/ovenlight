@@ -1013,7 +1013,7 @@ struct PilotLightView: View {
         VStack(spacing: 4) {
             // Not in billing retry, where the relay takes no purchase.
             if store.coverage != .none {
-                Text(PilotLightCopy.isOn).font(.headline)
+                PilotLightOnTitle()
             }
             if offer == .status {
                 Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
@@ -1319,6 +1319,13 @@ struct PilotLightComputers: View {
     static func name(of slug: String, on host: String, apps: [WebApp]) -> String {
         OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name
             ?? apps.first { !$0.isShared && $0.slug == slug }?.name ?? slug
+    }
+}
+
+/// The covered screen's title, a heading for VoiceOver's headings rotor.
+struct PilotLightOnTitle: View {
+    var body: some View {
+        Text(PilotLightCopy.isOn).font(.headline).accessibilityAddTraits(.isHeader)
     }
 }
 

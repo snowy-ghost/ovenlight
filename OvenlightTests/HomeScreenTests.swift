@@ -355,6 +355,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
             ("When your computer sleeps, Pilot Light stays lit.", AnyView(PilotLightPitch())),
+            ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
         ]
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
