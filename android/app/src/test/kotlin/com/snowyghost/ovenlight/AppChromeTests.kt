@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -282,6 +284,25 @@ class AppChromeTests {
         Snapshot.sendApplyNotifications()
         composeRule.mainClock.advanceTimeByFrame()
         assertShown(recipes)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    /** A page that comes back live while Ovenlight's lock is up says nothing: TalkBack would read an app the lock hides. */
+    @Test
+    fun testLiveAgainSaysNothingWhileTheLockIsUp() {
+        val announcer = CopyAnnouncer()
+        val backLive = MutableStateFlow(0)
+        val locked = MutableStateFlow(true)
+        composeRule.setContent { LaunchedEffect(Unit) { announcer.sayLiveAgain(backLive, locked, "Recipe Box") } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        backLive.value = 1
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("", announcer.text)
+        locked.value = false
+        backLive.value = 2
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("Recipe Box is live again", announcer.text)
         composeRule.mainClock.autoAdvance = true
     }
 

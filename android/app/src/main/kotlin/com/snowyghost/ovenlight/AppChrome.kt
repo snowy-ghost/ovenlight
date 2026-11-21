@@ -971,7 +971,7 @@ fun AppChromeHost(
             was = made
         }
     }
-    LaunchedEffect(page) { page.backLive.drop(1).collect { launch { announcer.say(ConnectionCopy.liveAgain(app.name)) } } }
+    LaunchedEffect(page) { announcer.sayLiveAgain(page.backLive, model.lock.isLocked, app.name) }
     // And the reader sees it: "Live again" where the copy's label was, for a few seconds.
     var liveAgain by remember { mutableStateOf(false) }
     LaunchedEffect(page) {

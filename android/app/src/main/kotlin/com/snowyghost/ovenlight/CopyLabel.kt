@@ -39,7 +39,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.Instant
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /**
  * What the chrome says while a page shows its app's Keep Warm copy: when the copy was made,
@@ -127,6 +131,11 @@ class CopyAnnouncer {
         delay(5_000)
         if (text == words) text = ""
     }
+}
+
+/** Says each return to live after [backLive]'s first value, unless Ovenlight's lock is up ([locked]) and hides the app. */
+suspend fun CopyAnnouncer.sayLiveAgain(backLive: StateFlow<Int>, locked: StateFlow<Boolean>, app: String) = coroutineScope {
+    backLive.drop(1).collect { if (!locked.value) launch { say(ConnectionCopy.liveAgain(app)) } }
 }
 
 @Composable
