@@ -253,12 +253,13 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                         Text(SetUpComputer.approve)
                         StepButton(stringResource(R.string.launcher_open_machines)) { state.present(RootSheet.Approve) }
                     }
-                    SetUpStatus.Connecting -> {
-                        Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
-                        // The screen covers the launcher's pill, so an Off node gets Settings' Reconnect here.
-                        if (state.ownerState.isOff) StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
-                    }
+                    SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
                     SetUpStatus.Waiting, is SetUpStatus.Arrived -> Text(SetUpComputer.signedIn)
+                }
+                // The screen covers the launcher's pill, so it offers Reconnect where Settings does,
+                // until an app arrives and Open is the one thing to do.
+                if (state.ownerEnabled && arrived == null && state.ownerState.offersReconnect(signedIn = !hasNoAccount)) {
+                    StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
                 }
             }
             // The line is a polite live region, so TalkBack says the app arriving while the screen

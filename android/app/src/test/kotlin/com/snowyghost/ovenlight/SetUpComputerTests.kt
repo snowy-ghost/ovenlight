@@ -122,10 +122,14 @@ class SetUpComputerTests {
         val opened = mutableListOf<WebApp>()
         var enabled = 0
         var retried = 0
+        var noAccount by mutableStateOf(false)
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, retry = { retried += 1 }, enableOwner = { enabled += 1 }), onClose = {})
+                SetUpComputerScreen(
+                    state.copy(present = { presented += it }, open = { opened += it }, retry = { retried += 1 }, enableOwner = { enabled += 1 }),
+                    hasNoAccount = noAccount, onClose = {},
+                )
             }
         }
         composeRule.inEveryLook(look) {
@@ -139,13 +143,14 @@ class SetUpComputerTests {
         assertEquals(listOf("Step 1", SetUpComputer.openStep), row(SetUpComputer.openStep).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
         assertNull(stateOf(SetUpComputer.openStep))
 
-        // Owner mode off: the welcome's own action, and no way back to take.
+        // Owner mode off: the welcome's own action, and nothing to reconnect.
         node("Use my own computers").performClick()
         assertEquals(1, enabled)
-        composeRule.onNodeWithText("Stop using my own computers").assertDoesNotExist()
+        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
 
         val login = URI("https://login.tailscale.com/a/abc")
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(login))
+        noAccount = true
         node("Sign in").performClick()
         assertEquals(RootSheet.Login(login), presented.last())
 
@@ -154,19 +159,25 @@ class SetUpComputerTests {
         node("Open Machines page").performClick()
         assertEquals(RootSheet.Approve, presented.last())
 
+        // Reconnect where Settings offers it, in its words, since the screen covers the launcher's
+        // pill: on the way in, only at Off, where nothing else brings the node up.
         state = state.copy(ownerState = NodeState.Connecting)
         node(NodeState.Connecting.summary(lockedOut = false)).assertIsDisplayed()
         assertNull(stateOf(SetUpComputer.signInStep))
         composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
-
-        // Off, under a screen that covers the launcher's pill: Settings' Reconnect, in its words.
         state = state.copy(ownerState = NodeState.Idle)
         node(NodeState.Idle.summary(lockedOut = false)).assertIsDisplayed()
         node("Reconnect").performClick()
         assertEquals(1, retried)
+        // Signed in, at connecting or retrying too.
+        noAccount = false
+        state = state.copy(ownerState = NodeState.Retrying(1))
+        node("Reconnect").performClick()
+        assertEquals(2, retried)
 
         state = state.copy(ownerState = NodeState.Ready)
         node(SetUpComputer.signedIn).assertIsDisplayed()
+        node("Reconnect").assertIsDisplayed()
         assertEquals(SetUpComputer.done, stateOf(SetUpComputer.signInStep))
         assertNull(stateOf(SetUpComputer.publishStep))
         assertNull("before an arrival, nothing on the phone says the address was opened", stateOf(SetUpComputer.openStep))
@@ -178,6 +189,7 @@ class SetUpComputerTests {
         assertEquals(SetUpComputer.done, stateOf("Chores is on your phone"))
         // An app can't arrive before the address was opened, so the first step reads done too.
         assertEquals(SetUpComputer.done, stateOf(SetUpComputer.openStep))
+        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
         node("Open Chores").performClick()
         assertEquals(listOf(found), opened)
     }
