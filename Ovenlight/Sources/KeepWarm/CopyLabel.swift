@@ -12,6 +12,8 @@ struct CopyLabel: Equatable {
     var symbol = CopyLabel.copySymbol
     /// What tapping it does, for VoiceOver.
     var hint = "Says what the copy is, and offers Try Again."
+    /// Whether tapping it does anything: a button in the capsule, or plain text.
+    var isButton = true
 
     static let copySymbol = "clock.arrow.circlepath"
 
@@ -24,12 +26,13 @@ struct CopyLabel: Equatable {
         }
     }
 
-    private init(text: String, tag: String, symbol: String, hint: String) {
-        (self.text, self.tag, self.symbol, self.hint) = (text, tag, symbol, hint)
+    private init(text: String, tag: String, symbol: String) {
+        (self.text, self.tag, self.symbol, hint, isButton) = (text, tag, symbol, "", false)
     }
 
-    /// The app is live again, for the moment `WebCoordinator.liveAgain` lasts. Tapping it does nothing.
-    static let liveAgain = CopyLabel(text: ConnectionCopy.liveAgainTag, tag: ConnectionCopy.liveAgainTag, symbol: "checkmark.circle", hint: "")
+    /// The app is live again, for the moment `WebCoordinator.liveAgain` lasts: plain text, as
+    /// `wentLive` announces it.
+    static let liveAgain = CopyLabel(text: ConnectionCopy.liveAgainTag, tag: ConnectionCopy.liveAgainTag, symbol: "checkmark.circle")
 
     /// The chrome's label: the copy's, else the calls', else Live Again while it lasts.
     static func shown(copy: CopyLabel?, calls: CopyLabel?, liveAgain: Bool) -> CopyLabel? {
@@ -45,29 +48,37 @@ struct CopyLabel: Equatable {
     }
 }
 
-/// The capsule's part for its label. Tapping it says what the label means and offers Try Again.
+/// The capsule's part for its label. Tapping it says what the label means and offers Try Again,
+/// where it's a button (`CopyLabel.isButton`).
 struct CopyLabelButton: View {
     let label: CopyLabel
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            // In full when the capsule has room, else as the handle says it.
-            ViewThatFits(in: .horizontal) {
-                Label(label.text, systemImage: label.symbol)
-                Label(label.tag, systemImage: label.symbol)
+        Group {
+            if label.isButton {
+                Button(action: action) { content.contentShape(Rectangle()) }
+            } else {
+                content.accessibilityElement(children: .ignore)
             }
-            .font(.footnote.weight(.semibold))
-            .lineLimit(1)
-            .padding(.leading, 10)
-            .padding(.trailing, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
         .layoutPriority(1)
         .accessibilityLabel(label.text)
         .accessibilityHint(label.hint)
         .accessibilityShowsLargeContentViewer { Label(label.text, systemImage: label.symbol) }
+    }
+
+    private var content: some View {
+        // In full when the capsule has room, else as the handle says it.
+        ViewThatFits(in: .horizontal) {
+            Label(label.text, systemImage: label.symbol)
+            Label(label.tag, systemImage: label.symbol)
+        }
+        .font(.footnote.weight(.semibold))
+        .lineLimit(1)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .frame(minHeight: 44)
     }
 }
 

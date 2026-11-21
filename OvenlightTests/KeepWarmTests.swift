@@ -1099,7 +1099,7 @@ final class KeepWarmTrustTests: XCTestCase {
     }
 
     /// As the app goes live again, Live Again takes the label's spot, and only while no copy's
-    /// label or Can't reach is there.
+    /// label or Can't reach is there. It's plain text, where they're buttons.
     func testLiveAgainShowsInTheLabelsSpot() {
         let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
         let calls = CopyLabel(cantReach: nil, looking: false)
@@ -1109,6 +1109,9 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertNil(CopyLabel.shown(copy: nil, calls: nil, liveAgain: false))
         XCTAssertEqual(CopyLabel.shown(copy: copy, calls: nil, liveAgain: true), copy)
         XCTAssertEqual(CopyLabel.shown(copy: nil, calls: calls, liveAgain: true), calls)
+        XCTAssertFalse(CopyLabel.liveAgain.isButton)
+        XCTAssertTrue(copy.isButton)
+        XCTAssertTrue(calls.isButton)
     }
 
     /// The handle's tag keeps to the strip the docs leave it, at any text size.
