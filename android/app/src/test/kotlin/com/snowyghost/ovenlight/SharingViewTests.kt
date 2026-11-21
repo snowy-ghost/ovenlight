@@ -220,7 +220,7 @@ class SharingViewTests {
         show(state())
         text("Book Club").assertIsDisplayed()
         text("Online · 2 people").assertIsDisplayed()
-        text("Offline · Only you").assertIsDisplayed()
+        text("Can’t be reached · Only you").assertIsDisplayed()
         text("People").assertIsDisplayed()
         text(SharingList.taggedDevices(listOf(machine))!! + " Learn more").assertIsDisplayed()
         composeRule.onNodeWithText("Feedback").performClick()

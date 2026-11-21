@@ -251,7 +251,7 @@ class LauncherViewTests {
         assertEquals(4, columns())
         assertEquals(null, stateOf("Recipe Box"))
         assertEquals("New", stateOf(sharedTile))
-        assertEquals("Offline", stateOf("Garden Log"))
+        assertEquals("Can’t be reached", stateOf("Garden Log"))
         composeRule.onNodeWithText(ConnectionCopy.sharedBy("Riley"), useUnmergedTree = true).assertExists()
         tile(sharedTile).assert(SemanticsMatcher("click label Open") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open" })
         tile("Recipe Box").performClick()

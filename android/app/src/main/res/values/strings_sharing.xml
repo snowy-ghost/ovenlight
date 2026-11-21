@@ -9,7 +9,7 @@
     <string name="sharing_no_computers_detail">Your computers may be asleep or offline. Wake one, or run ovenlight doctor on it.</string>
     <string name="sharing_apps">Apps</string>
     <string name="sharing_online">Online</string>
-    <string name="sharing_offline">Offline</string>
+    <string name="sharing_offline">Can’t be reached</string>
     <string name="sharing_only_you">%1$s · Only you</string>
     <string name="sharing_not_shared_yet">%1$s · Not shared yet</string>
     <plurals name="sharing_people_count">
