@@ -437,6 +437,14 @@ class LauncherViewTests {
         assertEquals(3, switched)
     }
 
+    /** Over an open app, the approval card offers only Back to apps, on both phones. */
+    @Test
+    fun testTheApprovalOverAnAppOffersNoDifferentAccount() {
+        composeRule.setContent { OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.OwnerApproval, "pixel-9", {}, {}, {}) } }
+        composeRule.onNodeWithText("Back to apps").assertIsDisplayed()
+        composeRule.onNodeWithText("Use a different account").assertDoesNotExist()
+    }
+
     @Test
     fun testPendingInvites() {
         val presented = mutableListOf<RootSheet>()
