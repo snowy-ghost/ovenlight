@@ -2182,6 +2182,38 @@ final class StatusBarSideTests: XCTestCase {
     }
 }
 
+/// The handle's one-time tip.
+final class ChromeTipTests: XCTestCase {
+    /// It shows only once the page has loaded, with the chrome tucked so the handle is there,
+    /// VoiceOver off, the tip due and the app one that teaches it.
+    @MainActor
+    func testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
+        XCTAssertTrue(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: true, voiceOver: false))
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: false, tucked: true, voiceOver: false), "before the first load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: false, voiceOver: false), "the bar came back another way")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: true, loaded: true, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
+        XCTAssertFalse(AppChrome.showsTip(due: true, teaches: false, loaded: true, tucked: true, voiceOver: false), "a trial server's app")
+        XCTAssertFalse(AppChrome.showsTip(due: false, teaches: true, loaded: true, tucked: true, voiceOver: false), "closed for good")
+    }
+
+    /// A tap on the handle closes it for good, as its close button does; a pull brings the
+    /// chrome out and leaves it due.
+    @MainActor
+    func testTheHandlesTapOrItsCloseButtonClosesTheTipForGood() {
+        XCTAssertEqual(AppChrome.closesTip(handleTap: true), .actionPerformed)
+        XCTAssertNil(AppChrome.closesTip(handleTap: false), "a pull leaves it due")
+        XCTAssertTrue(AppChrome.isDue(.available))
+        XCTAssertFalse(AppChrome.isDue(.invalidated(.actionPerformed)), "the handle's tap")
+        XCTAssertFalse(AppChrome.isDue(.invalidated(.tipClosed)), "its close button")
+        XCTAssertFalse(AppChrome.isDue(.pending))
+    }
+
+    func testTheTipSaysWhatTheHandleDoes() {
+        XCTAssertEqual(ChromeTip().title, Text("Your Apps Are Up Here"))
+        XCTAssertEqual(ChromeTip().message, Text("Tap here to switch apps or open this app’s menu."))
+    }
+}
+
 final class StatusBarTintTests: XCTestCase {
     /// The band above a page with no theme color takes the page's background, in light and
     /// dark: WebKit reports a transparent view's under-page color as its own default.

@@ -45,11 +45,14 @@ final class PullHomeTests: XCTestCase {
         let page = app.webViews.firstMatch
 
         open(icon)
-        // The first open's tip about the handle, on a new install. Tapped away, it closes for good.
+        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't stay tucked away")
+        // The first open's tip points at the handle, on a new install, with the chrome tucked.
+        // Its close button closes it for good.
         if app.staticTexts["Your Apps Are Up Here"].waitForExistence(timeout: 5) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+            XCTAssertTrue(handle.exists, "the tip brought the chrome out")
+            app.buttons["Close"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Your Apps Are Up Here"].waitForNonExistence(timeout: 5), "the tip's close button didn't close it")
         }
-        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
         pullDown(page)
         XCTAssert(allApps.waitForExistence(timeout: 5), "a pull at the top of the page didn't bring the chrome out")
         XCTAssertFalse(icon.isHittable, "a pull on the page went home")

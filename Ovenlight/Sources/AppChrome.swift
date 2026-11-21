@@ -27,10 +27,10 @@ struct AppChromeActions {
 
 /// The open app's only native chrome: a small glass capsule at the top with the way home
 /// and the app's menu. An app opens with it tucked up under the status bar, leaving a small
-/// handle in the band at the top. While its one-time tip about the handle is due, it
-/// shows with the tip until the tip is closed. Tapping the handle or pulling down at the top
-/// of the page brings it back; scrolling down or touching the page hides it again. Pulling
-/// down on the handle or All Apps goes back to the launcher. With VoiceOver on it stays put.
+/// handle in the band at the top. Tapping the handle or pulling down at the top of the page
+/// brings it back; scrolling down or touching the page hides it again. Pulling down on the
+/// handle or All Apps goes back to the launcher. With VoiceOver on it stays put. Once a page
+/// has loaded, a one-time tip points at the tucked handle (`showsTip`).
 struct AppChrome: View {
     /// The handle's height, where the band at the top of the open app (`AppPage`) holds it
     /// below the top safe area.
@@ -73,17 +73,9 @@ struct AppChrome: View {
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Tucked away from the start. Only its tip brings it out on its own (see the tip's task).
+    /// Tucked away from the start, and never out on its own.
     @State private var isShown = false
-    /// Hide on its own once the app loads, until the user takes charge of the chrome.
-    @State private var autoHides = true
-    // Known from the start, so a loaded app reopened while the tip is due doesn't hide first.
     @State private var tipDue = ChromeTip().shouldDisplay
-    private var tipShowing: Bool { teachesHandle && tipDue }
-    /// The tip's popover is up. However it goes, by its close button or a tap outside, the
-    /// tip is closed for good: a popover tapped away would otherwise leave the tip due and the
-    /// pill out for the rest of the session.
-    @State private var tipPresented = false
     @State private var revealCount = 0
     private let tip = ChromeTip()
 
@@ -107,6 +99,17 @@ struct AppChrome: View {
                     .modifier(PullsDown(back: actions.home))
             }
         }
+        .overlay(alignment: .top) {
+            // Inline under the handle, not a popover: a popover would take the tap meant for
+            // the handle. Its arrow points up at the handle's mark, or at a tag hanging below it.
+            if Self.showsTip(due: tipDue, teaches: teachesHandle, loaded: isLoaded, tucked: !isShown, voiceOver: voiceOver) {
+                TipView(tip, arrowEdge: .top)
+                    .frame(maxWidth: 360)
+                    .padding(.horizontal, 16)
+                    .padding(.top, band + (label != nil && band == 0 ? AppChrome.handleReach : 0))
+                    .transition(.opacity)
+            }
+        }
         // The cover's pull starts only on the chrome (`PullsDown`). Where it fades instead, the
         // cover's own pulls stay off.
         .interactiveDismissDisabled(PullsDown.fades(reduceMotion: reduceMotion))
@@ -118,31 +121,26 @@ struct AppChrome: View {
                             onTouch: { hide() })
         )
         .sensoryFeedback(.impact(weight: .light), trigger: revealCount)
-        // Tucked away at once when the page has loaded and the tip is closed, so it never sits
-        // over the page on its own.
-        .onChange(of: isLoaded && autoHides && !tipShowing, initial: true) { _, due in
-            guard due else { return }
-            autoHides = false
-            hide()
-        }
         .task {
-            // Never closed from here either, so it shows over the next app.
-            guard teachesHandle else { return }
-            for await status in tip.statusUpdates {
-                if case .available = status {
-                    tipDue = true
-                    // While the tip is due, the chrome shows, so the tip can point at it.
-                    if !isShown { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { isShown = true } }
-                    tipPresented = true
-                } else {
-                    tipDue = false
-                    tipPresented = false
-                }
-            }
+            for await status in tip.statusUpdates { tipDue = Self.isDue(status) }
         }
-        .onChange(of: tipPresented) { _, presented in
-            if !presented, tipShowing { tip.invalidate(reason: .tipClosed) }
-        }
+    }
+
+    /// The handle's tip shows over an app that teaches it, once its page has first loaded,
+    /// while the chrome is tucked and VoiceOver is off, so there's a handle to point at.
+    static func showsTip(due: Bool, teaches: Bool, loaded: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
+        due && teaches && loaded && tucked && !voiceOver
+    }
+
+    static func isDue(_ status: Tips.Status) -> Bool {
+        if case .available = status { true } else { false }
+    }
+
+    /// What closes the tip for good as the chrome comes out: the handle's tap, which is what
+    /// it teaches. A pull doesn't, so the tip stays due and shows again as the chrome tucks
+    /// away. Its own close button closes it too (`TipView`).
+    static func closesTip(handleTap: Bool) -> Tips.InvalidationReason? {
+        handleTap ? .actionPerformed : nil
     }
 
     private var pill: some View {
@@ -226,46 +224,30 @@ struct AppChrome: View {
         }
         .foregroundStyle(.primary)
         .ovenlightGlass(in: Capsule(), interactive: true)
-        .simultaneousGesture(TapGesture().onEnded { autoHides = false })
-        // Stops growing where the system's bars do. The tip, outside the cap, keeps the
-        // reader's size.
+        // Stops growing where the system's bars do.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .popover(isPresented: $tipPresented, arrowEdge: .top) {
-            // A popover doesn't scroll: at the largest sizes the tip would lose its last lines.
-            ViewThatFits(in: .vertical) {
-                TipView(tip).tipBackground(.clear)
-                ScrollView { TipView(tip).tipBackground(.clear) }
-            }
-            .frame(idealWidth: 360)
-            .presentationCompactAdaptation(.popover)
-        }
         .frame(maxWidth: 320)
     }
 
+    /// `haptic` for the handle's tap, not a pull.
     private func reveal(haptic: Bool = true) {
         if !isShown {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { isShown = true }
             if haptic { revealCount += 1 }
         }
-        if haptic, teachesHandle { tip.invalidate(reason: .actionPerformed) }
-        autoHides = false
+        if teachesHandle, let reason = Self.closesTip(handleTap: haptic) { tip.invalidate(reason: reason) }
     }
 
     private func hide() {
-        guard isShown, !tipShowing else { return }
+        guard isShown else { return }
         withAnimation(.spring(duration: 0.3, bounce: 0)) { isShown = false }
-        autoHides = false
     }
 }
 
-/// Teaches, once, where the chrome goes when it hides.
+/// Teaches, once, what the tucked handle does. Never with VoiceOver on, where the bar stays put.
 struct ChromeTip: Tip {
     var title: Text { Text("Your Apps Are Up Here") }
-    // With VoiceOver on, the bar stays put, so there's no handle to tell about.
-    var message: Text? {
-        UIAccessibility.isVoiceOverRunning ? nil
-            : Text("Tap the handle to bring the controls back.")
-    }
+    var message: Text? { Text("Tap here to switch apps or open this app’s menu.") }
     var image: Image? { Image(systemName: "hand.tap") }
 }
 

@@ -3954,7 +3954,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// live page loaded: the page, its coordinator, and the window.
     private func openScreen(body: String) async throws -> (WKWebView, WebCoordinator, UIWindow, MembershipNode) {
         try await waitOutTheLaunchSweep()
-        // The handle's tip, due on a new install, would keep the chrome out under its popover.
+        // The handle's tip, due on a new install, would sit over the page's top once it loads.
         // TipKit takes the close a moment later: a screen that opens first shows the tip.
         ChromeTip().invalidate(reason: .actionPerformed)
         func closed() -> Bool { if case .invalidated = ChromeTip().status { true } else { false } }
