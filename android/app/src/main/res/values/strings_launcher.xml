@@ -18,9 +18,6 @@
     <string name="launcher_approve_body_spoken">Your Tailscale network asks you to approve each new device once. On the Machines page, find %1$s, open its three-dot menu and choose Approve. Ovenlight connects as soon as you do.</string>
     <string name="launcher_open_machines">Open Machines page</string>
 
-    <string name="launcher_connector">Ovenlight connector</string>
-    <string name="launcher_empty_footer">Apps you publish with the %1$s on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.</string>
-
     <string name="add_app_address">Address</string>
     <string name="add_app_add">Add</string>
     <string name="add_app_footer">Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.</string>

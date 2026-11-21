@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.camera.compose.CameraXViewfinder
@@ -739,15 +738,9 @@ object LauncherWelcome {
     const val inviteLeadIn = "Got an invite?"
     /** Over Use my own computers, as above. */
     const val ownAppsLeadIn = "Made your own apps?"
-    const val setUpFooter = "Want to make your own apps? Set up your computer at ovenlight.app"
-    const val share = "Share ovenlight.app"
-    const val setUp = "https://ovenlight.app"
-
-    /** The setup page through the Android Sharesheet, so it can be sent to that computer. */
-    fun shareSetUp(context: Context) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, setUp)
-        context.startOrFalse(Intent.createChooser(send, null).leavingOutShare(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    /** Over Set up my computer, as above. */
+    const val makerLeadIn = "Want to make your own apps?"
+    const val setUp = "Set up my computer"
 }
 
 /**
@@ -756,7 +749,7 @@ object LauncherWelcome {
  * when the largest font sizes don't fit.
  */
 @Composable
-fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
+fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, setUp: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
     val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
@@ -780,15 +773,9 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
                 Text(stringResource(R.string.use_my_own_computers))
             }
             Spacer(Modifier.height(24.dp))
-            val context = LocalContext.current
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    LauncherWelcome.setUpFooter, Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center,
-                )
-                IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = link)
-                }
+            Text(LauncherWelcome.makerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                Text(LauncherWelcome.setUp)
             }
         }
     }

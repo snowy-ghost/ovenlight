@@ -16,17 +16,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,9 +40,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,17 +101,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -242,7 +240,8 @@ fun HomeScreenGrid(
     /** Moves an app to an index in the list, and saves the order. */
     move: (UUID, Int) -> Unit,
     addApp: () -> Unit,
-    openLink: (String) -> Unit,
+    /** Set up my computer, under the grid until the owner has an app of their own. */
+    setUp: () -> Unit,
     modifier: Modifier = Modifier,
     /** A screen or an open app covers the grid: an open menu goes, or it would stay on top. */
     covered: Boolean = false,
@@ -493,9 +492,9 @@ fun HomeScreenGrid(
                 }
                 // Until the owner has an app of their own, beside apps someone shared too.
                 // Its text starts where the slot's icon does.
-                if (ownerEnabled && apps.none { !it.isShared }) {
+                if (HomeGridFooter.offersSetUp(ownerEnabled, apps)) {
                     val inset = layout.sideMargin + (layout.columnWidth - layout.iconSize) / 2
-                    EmptyGridFooter(lockedOut, openLink, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
+                    EmptyGridFooter(lockedOut, setUp, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
                 }
             }
         }
@@ -697,27 +696,28 @@ private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** Under the empty slot, or apps someone shared: where the owner's apps come from, with the connector linked, or what keeps them out. */
+/** The grid's foot until the owner has an app of their own (HomeScreenGrid.emptyFooter and offersSetUp on iPhone). */
+object HomeGridFooter {
+    /**
+     * For an owner none of whose apps are their own: one someone shared doesn't count, so a
+     * guest who turns owner sees it too.
+     */
+    fun offersSetUp(ownerEnabled: Boolean, apps: List<WebApp>): Boolean = ownerEnabled && apps.none { !it.isShared }
+
+    /** What keeps the owner's apps out, or where they come from. */
+    fun text(lockedOut: Boolean): String = if (lockedOut) ConnectionCopy.lockedOutDetail else "Your apps show up here once your computer is set up."
+}
+
+/** Under the empty slot, or apps someone shared: its words, and Set up my computer unless Tailnet Lock keeps the owner out. */
 @Composable
-private fun EmptyGridFooter(lockedOut: Boolean, openLink: (String) -> Unit, modifier: Modifier = Modifier) {
-    if (lockedOut) {
-        Text(ConnectionCopy.lockedOutDetail, style = MaterialTheme.typography.bodySmall, color = labelColor, modifier = modifier.fillMaxWidth())
-        return
-    }
-    val link = stringResource(R.string.launcher_connector)
-    val text = stringResource(R.string.launcher_empty_footer, link)
-    // Underlined, in the text's own color: on the light the ember measures 4.3:1 at worst, and 1.5:1 in the dark.
-    val annotated = remember(text, link) {
-        buildAnnotatedString {
-            append(text)
-            val start = text.indexOf(link)
-            if (start >= 0) {
-                addLink(
-                    LinkAnnotation.Url(AppLinks.ownComputersHelp, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { openLink(AppLinks.ownComputersHelp) },
-                    start, start + link.length,
-                )
+private fun EmptyGridFooter(lockedOut: Boolean, setUp: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(HomeGridFooter.text(lockedOut), style = MaterialTheme.typography.bodySmall, color = labelColor)
+        if (!lockedOut) {
+            // Its text starts with the words over it, past the button's own padding.
+            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = LocalOvenColors.current.overLightLink), contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(LauncherWelcome.setUp)
             }
         }
     }
-    Text(annotated, style = MaterialTheme.typography.bodySmall, color = labelColor, modifier = modifier.fillMaxWidth())
 }

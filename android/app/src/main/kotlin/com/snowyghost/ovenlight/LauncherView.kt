@@ -146,7 +146,6 @@ data class LauncherState(
     /** Leaves a guest membership: its apps, their data and its node. */
     val leave: (String) -> Unit = {},
     val problemReport: (WebApp) -> MailDraft? = { null },
-    val openLink: (String) -> Unit = {},
     /** The connector's view of one of the owner's apps (see [OwnerSharing.info]), for its menu's Share and People. */
     val sharing: (WebApp) -> Pair<OwnerSharing.Machine, AdminApp>? = { null },
     /** A menu opened: its People count and Share come up to date. */
@@ -256,7 +255,6 @@ fun LauncherView(model: AppModel) {
             remove = { id -> scope.launch { registry.apps.firstOrNull { it.id == id }?.let { model.guests.remove(it) } } },
             leave = { scope.launch { model.guests.leave(it) } },
             problemReport = { app -> MailDraft.problemReport(context, nodes, model.pool, app) },
-            openLink = { CustomTabs.open(context, URI(it), model.lifecycle) },
             sharing = remember(machines) { { app: WebApp -> model.sharing.info(app) } },
             refreshSharing = { scope.launch { model.refreshSharing() } },
             share = { machine, app -> model.composer.value = InviteComposer(machine, app) },
@@ -310,13 +308,13 @@ fun LauncherView(state: LauncherState) {
                 if (state.showsWelcome) {
                     LauncherWelcome(
                         join = { state.present(RootSheet.Join(JoinRequest())) }, useOwnComputers = state.enableOwner,
-                        modifier = Modifier.weight(1f),
+                        setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
                     )
                 } else {
                     HomeScreenGrid(
                         apps = state.apps, ownerEnabled = state.ownerEnabled, lockedOut = state.ownerLockedOut, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
-                        addApp = { state.present(RootSheet.AddApp) }, openLink = state.openLink,
+                        addApp = { state.present(RootSheet.AddApp) }, setUp = { state.present(RootSheet.SetUpComputer) },
                         modifier = Modifier.weight(1f), covered = state.covered, phoneOffline = state.phoneOffline,
                         header = {
                             TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
