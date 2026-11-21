@@ -2208,6 +2208,15 @@ final class ChromeTipTests: XCTestCase {
         XCTAssertFalse(AppChrome.isDue(.pending))
     }
 
+    /// The tip starts below the strip the handle reaches into the page, so the handle it points
+    /// at keeps its touches: under an island, beside a Home button's status bar, and on the Duo.
+    @MainActor
+    func testTheTipSitsBelowTheHandlesReach() {
+        for band: CGFloat in [0, 20, 40] {
+            XCTAssertGreaterThanOrEqual(AppChrome.tipTop(band: band), band + AppChrome.handleReach, "band \(band)")
+        }
+    }
+
     func testTheTipSaysWhatTheHandleDoes() {
         XCTAssertEqual(ChromeTip().title, Text("Your Apps Are Up Here"))
         XCTAssertEqual(ChromeTip().message, Text("Tap here to switch apps or open this app’s menu."))

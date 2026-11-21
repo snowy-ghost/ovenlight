@@ -101,12 +101,12 @@ struct AppChrome: View {
         }
         .overlay(alignment: .top) {
             // Inline under the handle, not a popover: a popover would take the tap meant for
-            // the handle. Its arrow points up at the handle's mark, or at a tag hanging below it.
+            // the handle. Its arrow points up at the handle.
             if Self.showsTip(due: tipDue, teaches: teachesHandle, loaded: isLoaded, tucked: !isShown, voiceOver: voiceOver) {
                 TipView(tip, arrowEdge: .top)
                     .frame(maxWidth: 360)
                     .padding(.horizontal, 16)
-                    .padding(.top, band + (label != nil && band == 0 ? AppChrome.handleReach : 0))
+                    .padding(.top, Self.tipTop(band: band))
                     .transition(.opacity)
             }
         }
@@ -131,6 +131,10 @@ struct AppChrome: View {
     static func showsTip(due: Bool, teaches: Bool, loaded: Bool, tucked: Bool, voiceOver: Bool) -> Bool {
         due && teaches && loaded && tucked && !voiceOver
     }
+
+    /// Where the tip starts below the top safe area: under the strip the handle reaches into
+    /// the page, so it never takes the handle's touches.
+    static func tipTop(band: CGFloat) -> CGFloat { band + handleReach }
 
     static func isDue(_ status: Tips.Status) -> Bool {
         if case .available = status { true } else { false }
