@@ -5261,6 +5261,19 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60), CopyMisses.Kind.old)
     }
 
+    /// An opening while the phone itself is offline counts nothing, missing copy or old: the
+    /// owner would hear it as their computer out of reach.
+    func testAnOpeningOnAnOfflinePhoneCountsNoMiss() throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-offline-miss-test") { nil }))
+        let made = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-11T14:02:07Z"))
+        XCTAssertNil(session.miss(now: made, online: false), "no copy counted")
+        try saveCopy(recipeBox, in: CopyStore.shared, id: app.dataStoreID, fetched: made)
+        XCTAssertNil(session.miss(now: made + CopyMisses.oldAfter + 60, online: false), "an old copy counted")
+        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60, online: true), CopyMisses.Kind.old)
+    }
+
     /// An app renamed while its view waits in the pool: its copy names it as it's named now.
     func testACopyNamesItsAppAsItsNamedNow() async throws {
         try await waitOutTheLaunchSweep()

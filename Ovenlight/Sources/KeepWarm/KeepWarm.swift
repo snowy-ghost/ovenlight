@@ -240,8 +240,11 @@ final class KeepWarmSession {
 
     /// What the owner hears of an opening where the copy would step in: none to show, or
     /// one older than a day (section 3 of the counts, `CopyMisses`). From the copy's stamp,
-    /// which `hasCopy` reads first: no copy is kept without the start page.
-    func miss(now: Date = .now) -> CopyMisses.Kind? {
+    /// which `hasCopy` reads first: no copy is kept without the start page. None while the phone
+    /// itself is offline, since the owner hears it as their computer out of reach: a later
+    /// opening with a network counts instead.
+    func miss(now: Date = .now, online: Bool = NetworkPath.shared.isSatisfied) -> CopyMisses.Kind? {
+        guard online else { return nil }
         guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return CopyMisses.Kind.none }
         return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
     }
