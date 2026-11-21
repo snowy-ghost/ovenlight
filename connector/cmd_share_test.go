@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -365,5 +366,40 @@ func TestYesPromptsDropTypedAhead(t *testing.T) {
 	})
 	if got != "Type yes to let your guests' phones keep one: <dropped>" {
 		t.Errorf("askYes: %q", got)
+	}
+}
+
+// Made shareable from share, through publish --shareable's own code answered yes, an app
+// gets no Keep Warm question; from publish itself it still does.
+func TestShareLeavesOutTheKeepWarmQuestion(t *testing.T) {
+	for _, ask := range []bool{false, true} {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+		f := tsapitest.New()
+		t.Cleanup(f.Close)
+		dir := t.TempDir()
+		p := &paths{config: filepath.Join(dir, "config", "config.json"), state: filepath.Join(dir, "state")} // no connector runs there
+		if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&Config{Owner: "alex@example.com", OwnerLabel: "Alex", Apps: []App{{Name: "Notes", Slug: "notes", Port: 1}}}).Save(p.config); err != nil {
+			t.Fatal(err)
+		}
+		wasTerminal, wasStdin := fromTerminal, os.Stdin
+		t.Cleanup(func() { fromTerminal, os.Stdin = wasTerminal, wasStdin })
+		fromTerminal = func() bool { return true }
+		r, w, _ := os.Pipe()
+		w.WriteString("yes\nyes\n")
+		w.Close()
+		os.Stdin = r
+		out, errOut, _ := captureOutput(t, func() error {
+			return publish([]string{"--config", p.config, "--state", p.state, "--slug", "notes", "--shareable"}, ask)
+		})
+		if len(f.PolicyWrites) != 1 || !strings.Contains(out, "Type yes to apply this change: ") {
+			t.Fatalf("ask %v: policy writes %d\n%s%s", ask, len(f.PolicyWrites), out, errOut)
+		}
+		if asked := strings.Contains(out, "Type yes to let your guests' phones keep one: "); asked != ask {
+			t.Errorf("ask %v: asked %v\n%s", ask, asked, out)
+		}
 	}
 }
