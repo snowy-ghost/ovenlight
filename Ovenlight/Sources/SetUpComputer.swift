@@ -3,9 +3,11 @@ import SwiftUI
 /// Something to open or run on a computer, handed across from the phone: the text, large and
 /// selectable, then Send to My Computer, which shares it (AirDrop, Messages, Mail), and Copy. An
 /// https address shows without its scheme in the title's size and goes as a link. Anything else
-/// is a command, in monospace, and goes as text.
+/// is a command, in monospace, and goes as text. Once there is nothing left to send, Send steps
+/// back for the button that is (`prominent`).
 struct ComputerHandoff: View {
     let text: String
+    var prominent = true
     @State private var copied = false
 
     private var address: URL? { Self.address(text) }
@@ -19,10 +21,11 @@ struct ComputerHandoff: View {
                 .textSelection(.enabled)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-            send
-                .buttonStyle(.ovenlightProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
+            Group {
+                if prominent { send.buttonStyle(.ovenlightProminent) } else { send.buttonStyle(.bordered) }
+            }
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
             Button(action: copy) {
                 Label(copied ? "Copied" : address == nil ? "Copy Command" : "Copy Address",
                       systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -111,6 +114,15 @@ enum SetUpStatus: Equatable {
         default: false
         }
     }
+
+    var arrival: WebApp? {
+        if case .arrived(let app) = self { return app }
+        return nil
+    }
+
+    /// Whether the phone sees the sheet's step (1 to 3) done. An app that arrived proves the
+    /// computer was set up too.
+    func done(_ step: Int) -> Bool { step == 2 ? signedIn : arrival != nil }
 }
 
 /// From the welcome screen or the owner's empty launcher: where to start on the computer, then
@@ -146,14 +158,14 @@ struct SetUpComputerSheet: View {
                         Text(Self.intro)
                             .foregroundStyle(Color.secondaryText)
                     }
-                    ComputerHandoff(text: AppLinks.setUp.absoluteString)
+                    ComputerHandoff(text: AppLinks.setUp.absoluteString, prominent: status.arrival == nil)
                     VStack(alignment: .leading, spacing: 22) {
-                        row(1, done: false) { Text(Self.openStep) }
-                        row(2, done: status.signedIn) {
+                        row(1, done: status.done(1)) { Text(Self.openStep) }
+                        row(2, done: status.done(2)) {
                             Text(Self.signInStep)
                             signInState(status)
                         }
-                        row(3, done: arrival(status) != nil) { publishState(status) }
+                        row(3, done: status.done(3)) { publishState(status) }
                     }
                     if Self.offersStop(node) {
                         Button(action: stop) { Text("Stop Using My Own Computers").minimumHitArea() }
@@ -171,7 +183,7 @@ struct SetUpComputerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.large])
-        .announcing(arrival(status).map { Self.arrived($0.name) }, shown: !lock.isLocked)
+        .announcing(status.arrival.map { Self.arrived($0.name) }, shown: !lock.isLocked)
         // As the Connect card's way back asks, in the words of the button tapped.
         .ownerRemovalConfirmation($stopping, signedIn: false) { Task { await node.disableOwner() } }
     }
@@ -181,11 +193,6 @@ struct SetUpComputerSheet: View {
 
     /// Settings' Reconnect, by Settings' rule, here under the sheet's cover.
     static func offersReconnect(_ node: NodeManager) -> Bool { node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) }
-
-    private func arrival(_ status: SetUpStatus) -> WebApp? {
-        if case .arrived(let app) = status { return app }
-        return nil
-    }
 
     /// One step: its number, or a check once the phone sees it done, then its words and what
     /// they lead to, read by VoiceOver as one element.
@@ -230,9 +237,15 @@ struct SetUpComputerSheet: View {
 
     @ViewBuilder
     private func publishState(_ status: SetUpStatus) -> some View {
-        if let app = arrival(status) {
+        if let app = status.arrival {
             Text(Self.arrived(app.name))
-            rowButton("Open \(app.name)") { router.open(app) }
+            // The one thing left to do, so the sheet's prominent button.
+            Button { router.open(app) } label: {
+                Text("Open \(app.name)").font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.ovenlightProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
         } else {
             Text(Self.publishStep)
             Text(Self.publishWait).foregroundStyle(Color.secondaryText)

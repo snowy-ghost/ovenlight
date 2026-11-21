@@ -313,6 +313,8 @@ final class SetUpComputerUITests: XCTestCase {
         try launch(ownerOn + ["-setUpComputer", "YES", "-arriveApp", "Chores"], until: sheet)
         let row = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Chores is on your phone")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step 1, done")).firstMatch.exists,
+                  "row 1 doesn't read as done")
         app.buttons["Open Chores"].tap()
         XCTAssert(app.descendants(matching: .any)["Connecting to Chores…"].waitForExistence(timeout: 5), "Open Chores didn't open it")
         XCTAssertFalse(sheet.exists, "the sheet stayed over the app")

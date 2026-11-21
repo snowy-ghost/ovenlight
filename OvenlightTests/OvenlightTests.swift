@@ -4660,6 +4660,14 @@ final class SetUpComputerTests: XCTestCase {
         XCTAssertEqual(SetUpComputerSheet.arrived("Chores"), "Chores is on your phone")
     }
 
+    /// Signing in checks the second step. An app that arrives checks all three.
+    func testSetUpChecksTheStepsThePhoneSeesDone() {
+        let steps = { (status: SetUpStatus) in [1, 2, 3].map(status.done) }
+        XCTAssertEqual(steps(.connecting), [false, false, false])
+        XCTAssertEqual(steps(.waiting), [false, true, false])
+        XCTAssertEqual(steps(.arrived(found)), [true, true, true])
+    }
+
     func testSharedAppsAloneKeepSetUpWaiting() {
         XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared]), .waiting)
         XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared, found]), .arrived(found))
