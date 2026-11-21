@@ -16,12 +16,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -255,8 +257,7 @@ class SetUpComputerTests {
     fun testShareOpensTheCommandThatStartsSharing() {
         composeRule.setContent { Looked(look.value) { ShareSetUpScreen("Budget", "budget", onClose = {}) } }
         composeRule.inEveryLook(look) {
-            // The title is in the top bar, above the scroll.
-            composeRule.onNodeWithText("Share Budget").assertIsDisplayed()
+            node("Share Budget").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             node(SetUpComputer.shareBody("Budget")).assertIsDisplayed()
             node("ovenlight share budget").assertIsDisplayed()
             node(SetUpComputer.shareFoot).assertIsDisplayed()
@@ -271,6 +272,24 @@ class SetUpComputerTests {
         val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
         assertEquals("ovenlight share budget", send.getStringExtra(Intent.EXTRA_TEXT))
         assertNull("a command has no subject", send.getStringExtra(Intent.EXTRA_SUBJECT))
+    }
+
+    /**
+     * At twice the text size every line of Share's screen wraps and scrolls, the title too (it
+     * heads the scrolling content rather than the fixed bar), and none runs off the screen or is
+     * cut short.
+     */
+    @Test
+    fun testTheShareScreenFitsAtTheLargestFont() {
+        composeRule.setContent { Looked(Look.LargeText) { ShareSetUpScreen("Recipe Box", "recipe-box", onClose = {}) } }
+        val screen = composeRule.onRoot().getUnclippedBoundsInRoot()
+        for (line in listOf("Share Recipe Box", SetUpComputer.shareBody("Recipe Box"), "ovenlight share recipe-box", "Send to my computer", "Copy command", SetUpComputer.shareFoot)) {
+            val bounds = composeRule.onNodeWithText(line, useUnmergedTree = true).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$line runs off the screen", bounds.left >= screen.left && bounds.right <= screen.right)
+            val layout = layoutOf(line)
+            assertFalse("$line is cut short", layout.didOverflowHeight)
+            assertEquals("$line is cut short", line.length, layout.getLineEnd(layout.lineCount - 1))
+        }
     }
 
     /** Both screens come back after process death, through the parcel the system keeps; no other screen does. */

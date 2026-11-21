@@ -228,8 +228,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
     val colors = MaterialTheme.colorScheme
     val status = SetUpStatus.of(state.ownerEnabled, state.ownerState, state.apps)
     var stopping by remember { mutableStateOf(false) }
-    HandoffScreen(SetUpComputer.title, barTitle = false, onClose) { snackbars ->
-        Text(SetUpComputer.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface)
+    HandoffScreen(SetUpComputer.title, onClose) { snackbars ->
         Text(SetUpComputer.intro, color = colors.onSurfaceVariant)
         ComputerHandoff(AppLinks.setUp, snackbars)
         Column {
@@ -313,7 +312,7 @@ private fun StepButton(label: String, action: () -> Unit) = FilledTonalButton(on
  * Ovenlight finds it so.
  */
 @Composable
-fun ShareSetUpScreen(appName: String, slug: String, onClose: () -> Unit) = HandoffScreen(SetUpComputer.shareTitle(appName), barTitle = true, onClose) { snackbars ->
+fun ShareSetUpScreen(appName: String, slug: String, onClose: () -> Unit) = HandoffScreen(SetUpComputer.shareTitle(appName), onClose) { snackbars ->
     Text(SetUpComputer.shareBody(appName))
     ComputerHandoff(SharingList.shareCommand(slug), snackbars)
     Text(SetUpComputer.shareFoot, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -322,11 +321,11 @@ fun ShareSetUpScreen(appName: String, slug: String, onClose: () -> Unit) = Hando
 /**
  * Set up my computer's screen, and Share's for an app that isn't shareable: a full screen with a
  * Close icon, as Join's, whose [content] gets the snackbars a copy speaks through below Android 13.
- * [barTitle]: the title goes in the bar, rather than heading the content.
+ * The title heads the content rather than the bar, so at any font size it wraps and scrolls.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HandoffScreen(title: String, barTitle: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(SnackbarHostState) -> Unit) {
+internal fun HandoffScreen(title: String, onClose: () -> Unit, content: @Composable ColumnScope.(SnackbarHostState) -> Unit) {
     val background = LocalOvenColors.current.groupedBackground
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbars = remember { SnackbarHostState() }
@@ -336,7 +335,7 @@ internal fun HandoffScreen(title: String, barTitle: Boolean, onClose: () -> Unit
         snackbarHost = { SnackbarHost(snackbars) },
         topBar = {
             TopAppBar(
-                title = { if (barTitle) Text(title) },
+                title = {},
                 navigationIcon = {
                     IconButton(onClick = onClose) {
                         Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close))
@@ -351,7 +350,10 @@ internal fun HandoffScreen(title: String, barTitle: Boolean, onClose: () -> Unit
             Column(
                 Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) { content(snackbars) }
+            ) {
+                Text(title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = MaterialTheme.colorScheme.onSurface)
+                content(snackbars)
+            }
         }
     }
 }
