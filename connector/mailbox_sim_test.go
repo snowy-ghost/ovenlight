@@ -77,7 +77,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tries: map[[32]byte]int64{}, grng: rand.New(rand.NewPCG(uint64(seed), 11)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
+		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, gapPuts: map[string]int{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -345,8 +345,10 @@ type sim struct {
 	starters map[string]*starter
 	forgot   map[string]bool // the starter names whose holds a lost ledger took with it
 	// gaps are the slots a start read a confirmed revocation for while the relay held another
-	// that landed unsaved over it, until the slot's next landing (see noteGap).
-	gaps map[string]bool
+	// that landed unsaved over it, until the slot's next landing (see noteGap), and gapPuts
+	// the index in puts of that unsaved one, read only while its slot is in gaps.
+	gaps    map[string]bool
+	gapPuts map[string]int
 	// lostSeqs is the seq the relay held for each box object as a ledger lost its word of it:
 	// while the relay holds no later one, a stale refusal under it is the lost ledger's.
 	lostSeqs map[string]int64
@@ -4809,7 +4811,7 @@ func (m *sim) noteGap(saved mailbox.Record) {
 		for i := len(m.puts) - 1; i >= 0; i-- {
 			if w := m.puts[i]; w.slot == key && w.stored() {
 				if revoking(w.kind) && w.unsaved && w.sum != s.Sum {
-					m.gaps[key] = true
+					m.gaps[key], m.gapPuts[key] = true, i
 					m.note("slot %s: the save holds a %s the relay's unsaved %s went over", w.who, s.Kind, w.kind)
 				}
 				break
@@ -5682,7 +5684,8 @@ func (m *sim) ledgerNames(name string) bool {
 // relay's state or the app holds back: more copies than a pace's share of the day's writes
 // covers, a day whose writes ran short (invariant 5 covers its 00:00), an index the relay
 // holds days ahead, an app that refuses the person or keeps them none, the residuals
-// watch's free leaves out, and the time the link had no room for it (see saturated).
+// watch's free leaves out (a gap only where it keeps an owner's phone's removal, see
+// removedBack), and the time the link had no room for it (see saturated).
 func (m *sim) converge(ran time.Duration) {
 	if m.mode != "" || len(m.failing) > 0 {
 		clear(m.behind)
@@ -5818,9 +5821,11 @@ func (m *sim) bodilessAt(slot string) bool {
 // a lifting off that landed unheard), and the phone has made no registration call
 // (register, not remove) with its key since both that removal's round began and the
 // connector's last start. A crash that lost the push.json save which forgot the
-// registration leads there, and the phone's next call since the start lifts it. A removal
-// sent while the connector held its registration and a call since the start earns
-// nothing. It reads the phone's calls, never the computer's clock.
+// registration leads there, and the phone's next call since the start lifts it. A lifting
+// off that landed in a gap leaves the save holding the removal, which the owner rule keeps
+// as sent: the walk reads past the unsaved revocation noteGap matched, until the slot's next
+// landing. A removal sent while the connector held its registration and a call since the
+// start earns nothing. It reads the phone's calls, never the computer's clock.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
 }
@@ -5840,7 +5845,7 @@ func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() s
 	var begun uint64
 	skipped := -1 // the start of the earliest window an off or a copy was skipped in
 	for i, w := range slices.Backward(m.puts) {
-		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !w.booked {
+		if w.slot != slot() || !w.counts || w.refused || w.busy || w.stale && !w.booked || m.gaps[w.slot] && i == m.gapPuts[w.slot] {
 			continue
 		}
 		if from := m.restoredFrom(i); w.kind != mailbox.KindRemoved && from >= 0 {
@@ -9332,6 +9337,14 @@ func TestMailboxSimulatorSettleCutsBeforeItsQuietHour(t *testing.T) {
 // 51, see settle).
 func TestMailboxSimulatorConvergesPastItsOwnStop(t *testing.T) {
 	newSim(t, 9741436).run()
+}
+
+// Seed 9760105's off lifting an owner's phone's removal lands while mailbox.json can't be
+// saved, and a crash and a start read the saved removal, which desire's owner rule keeps
+// until the phone's first registration since the start: convergence waits for that call
+// (item 54, see removedBack).
+func TestMailboxSimulatorOwnersLiftingOffInAGapWaitsForItsCall(t *testing.T) {
+	newSim(t, 9760105).run()
 }
 
 // carries takes a wake's record as the one the relay holds only when it is that very
