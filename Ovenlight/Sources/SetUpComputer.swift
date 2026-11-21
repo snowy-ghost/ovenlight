@@ -112,6 +112,7 @@ struct SetUpComputerSheet: View {
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var lock: LockManager
     @Environment(\.dismiss) private var dismiss
     @State private var stopping = false
 
@@ -161,7 +162,7 @@ struct SetUpComputerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.large])
-        .announcing(arrival(status).map { Self.arrived($0.name) })
+        .announcing(arrival(status).map { Self.arrived($0.name) }, shown: !lock.isLocked)
         // As the Connect card's way back asks, in the words of the button tapped.
         .ownerRemovalConfirmation($stopping, signedIn: false) { Task { await node.disableOwner() } }
     }
