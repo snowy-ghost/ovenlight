@@ -1113,6 +1113,7 @@ struct PilotLightView: View {
         // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
         // never shows through them, in light or dark.
         .subscriptionStoreControlBackground(Color(.systemBackground))
+        .opaqueBottomEdge()
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
@@ -1760,6 +1761,19 @@ struct SleepAlertSheet: View {
                 failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
             changed = Self.settled(changed, after: wanted, answer: SleepAlert(self.status ?? status))
+        }
+    }
+}
+
+private extension View {
+    /// On iOS 26 the pinned controls' soft scroll edge lets the page show through under them,
+    /// whatever their background: a hard edge covers it.
+    @ViewBuilder
+    func opaqueBottomEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            self
         }
     }
 }
