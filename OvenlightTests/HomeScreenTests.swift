@@ -405,6 +405,15 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertTrue(String(Grid.emptyFooter(lockedOut: false).characters).hasSuffix("run ovenlight doctor on its computer."))
     }
 
+    /// With no network the pill says the phone is offline, though the node still reads ready, a
+    /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
+    func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {
+        for state: NodeState in [.ready, .idle, .connecting, .failed("Can’t connect.")] {
+            let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
+            XCTAssertGreaterThan(pill.height, 0, "\(state)")
+        }
+    }
+
     /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.
     func testTheFailedPillsTryAgainTakesAWholeTap() throws {
         let retry = try frame(of: "Can’t connect. Try Again", in: TailnetStatusPill(state: .failed("Can’t connect."), retry: {}))

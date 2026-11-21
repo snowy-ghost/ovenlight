@@ -4175,7 +4175,7 @@ final class ConnectionStateTests: XCTestCase {
     func testTilesFlagOnlyTailnetAppsThatDidNotAnswer() {
         let coach = "interview-coach.tailabc123.ts.net"
         func offline(_ host: String = coach, node: NodeState = .ready, answers: [String: Bool]? = [coach: true]) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node, answers: answers)
+            NodeManager.isOffline(host: host, nodeState: node, answers: answers, online: true)
         }
         XCTAssertFalse(offline())
         XCTAssertFalse(offline("Interview-Coach.tailabc123.ts.net"), "hosts compare normalized")
@@ -4184,6 +4184,14 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertTrue(offline(answers: [:]), "what a node records when nothing was left to probe")
         XCTAssertFalse(offline(answers: nil), "nothing before the first probe")
         XCTAssertFalse(offline(node: .connecting, answers: [coach: false]), "the launcher shows the connection itself")
+    }
+
+    /// A phone with no network reaches none of its apps, though the node still reads ready and
+    /// every computer answered its last probe: each tile shows it before the tap.
+    func testTilesFlagEveryAppWhileThePhoneIsOffline() {
+        let coach = "interview-coach.tailabc123.ts.net"
+        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .ready, answers: [coach: true], online: false))
+        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
     }
 
     /// A sign-in that ended (it expired, or the phone left the account) says so, rather than

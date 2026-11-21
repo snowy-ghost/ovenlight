@@ -1745,13 +1745,15 @@ final class NodeManager: ObservableObject {
     /// Whether an app's tile shows its machine offline.
     func isOffline(_ app: WebApp) -> Bool {
         guard let node = node(for: app) else { return false }
-        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers)
+        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers, online: NetworkPath.shared.isSatisfied)
     }
 
     /// Tiles only speak up when something is wrong: a machine that didn't answer the last
-    /// probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-    /// shows that) or before the first probe.
-    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?) -> Bool {
+    /// probe, or wasn't online to be probed, or a phone with no network, which reaches none of
+    /// them whatever the node last heard. Otherwise nothing before the node is ready (the
+    /// launcher shows that) or before the first probe.
+    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?, online: Bool) -> Bool {
+        guard online else { return true }
         guard nodeState == .ready, let answers else { return false }
         return answers[Discovery.normalizedHost(host)] != true
     }
