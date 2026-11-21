@@ -148,7 +148,7 @@ func cmdShare(args []string) error {
 	for _, v := range []string{*to, *person, *group, *owner, *label} {
 		// A token pasted at the wrong prompt or flag would be saved and shown as a name.
 		if strings.HasPrefix(strings.TrimSpace(v), "tskey-") {
-			return errors.New("That looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one.")
+			return errors.New("that looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one.")
 		}
 	}
 	if *person == "" && *group == "" && (*to == "" || !*existing) { // before any setup, which would be for nothing
@@ -224,7 +224,7 @@ func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped b
 		return false, false, err
 	}
 	if (owner != "" || label != "") && cfg.Owner != "" { // publish's rule, before any question
-		return false, false, errors.New("--owner and --owner-label record the first owner; `ovenlight setup-sharing --owner` changes a recorded one")
+		return false, false, errors.New("--owner and --owner-label record the first owner, and one is recorded already: `ovenlight setup-sharing --owner` changes it")
 	}
 	app, ok := cfg.Find(slug)
 	_, credErr := loadCredentials(p.config)

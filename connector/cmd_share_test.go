@@ -275,7 +275,7 @@ func TestShareRefusesAKeyAsAName(t *testing.T) {
 			args = []string{tc.flag, " " + key}
 		}
 		out, errOut, err := shareCLI(t, d, state, args...)
-		if err == nil || err.Error() != "That looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one." {
+		if err == nil || err.Error() != "that looks like a Tailscale key, not a name. It was shown on your screen, so revoke it on Tailscale's Keys page and make a new one." {
 			t.Errorf("%s: %v", tc.flag, err)
 		}
 		if strings.Contains(out+errOut, "NOTTHETOKEN") || len(f.Keys) != 0 {

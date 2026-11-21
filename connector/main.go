@@ -745,7 +745,7 @@ func publish(args []string, askKeepWarm bool) error {
 		return err
 	}
 	if (*ownerFlag != "" || *labelFlag != "") && (!*shareable || cfg.Owner != "") {
-		return errors.New("--owner and --owner-label record the first owner, with --shareable; `ovenlight setup-sharing --owner` changes a recorded one")
+		return errors.New("--owner and --owner-label record the first owner, with --shareable, while none is recorded: `ovenlight setup-sharing --owner` changes a recorded one")
 	}
 	if found && existing.Shareable && existing.Port != app.Port && !*shareable && fromTerminal() {
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s.\n", app.Name, app.Port, startedWith(app))
