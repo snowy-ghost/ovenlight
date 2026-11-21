@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -329,5 +332,38 @@ func TestShareRefusesATypedNameFirst(t *testing.T) {
 		if _, _, err := shareCLI(t, d, state); err == nil {
 			t.Errorf("%q: no error", typed)
 		}
+	}
+}
+
+// Each yes prompt drops what was typed ahead once it shows, before it reads the answer.
+func TestYesPromptsDropTypedAhead(t *testing.T) {
+	was := discardTypedAhead
+	t.Cleanup(func() { discardTypedAhead = was })
+	discardTypedAhead = func() { fmt.Print("<dropped>") }
+	var out bytes.Buffer
+	run := &setupRun{in: bufio.NewReader(strings.NewReader("yes\n")), out: &out}
+	got, _, _ := captureOutput(t, func() error {
+		if !run.confirm("Type yes to apply this change: ") {
+			t.Error("confirm: no")
+		}
+		return nil
+	})
+	if out.String()+got != "Type yes to apply this change: <dropped>" {
+		t.Errorf("confirm: %q then %q", out.String(), got)
+	}
+	r, w, _ := os.Pipe()
+	w.WriteString("yes\n")
+	w.Close()
+	wasStdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = wasStdin })
+	os.Stdin = r
+	got, _, _ = captureOutput(t, func() error {
+		if !askYes("Type yes to let your guests' phones keep one: ") {
+			t.Error("askYes: no")
+		}
+		return nil
+	})
+	if got != "Type yes to let your guests' phones keep one: <dropped>" {
+		t.Errorf("askYes: %q", got)
 	}
 }

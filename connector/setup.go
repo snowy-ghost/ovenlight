@@ -77,9 +77,11 @@ func (s *setupRun) withTimeout(parent context.Context) (context.Context, context
 
 func (s *setupRun) printf(format string, args ...any) { fmt.Fprintf(s.out, format, args...) }
 
-// confirm asks for the word yes. Anything else, or end of input, is a no.
+// confirm asks for the word yes. Anything else, or end of input, is a no. A terminal hands
+// over a line per read, so s.in holds nothing typed after the last answer.
 func (s *setupRun) confirm(prompt string) bool {
 	s.printf("%s", prompt)
+	discardTypedAhead()
 	line, _ := s.in.ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
