@@ -793,6 +793,18 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
     AppMenuItem(close, stringResource(R.string.lock_ovenlight), R.drawable.ic_lock, action = actions.lock)
 }
 
+/** What tapping a copy's label shows. Try again is what it offers to do, so it takes the confirming place, and OK dismisses. */
+@Composable
+internal fun AboutCopyDialog(detail: String, tryAgain: () -> Unit, close: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(ConnectionCopy.copyTitle) },
+        text = { DialogText(detail) },
+        confirmButton = { TextButton(onClick = tryAgain) { Text(stringResource(R.string.try_again)) } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.ok)) } },
+    )
+}
+
 /** The handle's height, which the band at the top of an open app holds below [chromeTop] (AppHostView). */
 val ChromeHandleHeight = 20.dp
 
@@ -1042,17 +1054,13 @@ fun AppChromeHost(
     val made = copyMade
     if (aboutCopy && made != null) {
         CoversPage()
-        AlertDialog(
-            onDismissRequest = { aboutCopy = false },
-            title = { Text(ConnectionCopy.copyTitle) },
-            text = { DialogText(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
-            confirmButton = { TextButton(onClick = { aboutCopy = false }) { Text(stringResource(R.string.ok)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    aboutCopy = false
-                    page.reload()
-                }) { Text(stringResource(R.string.try_again)) }
+        AboutCopyDialog(
+            ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive),
+            tryAgain = {
+                aboutCopy = false
+                page.reload()
             },
+            close = { aboutCopy = false },
         )
     }
     if (aboutCalls) {

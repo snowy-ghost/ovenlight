@@ -436,6 +436,17 @@ class AppChromeTests {
         composeRule.checkAccessibility()
     }
 
+    /** The copy's dialog: Try again is its confirming button, on the end side, and OK dismisses. */
+    @Test
+    fun testTheCopysDialogConfirmsWithTryAgain() {
+        composeRule.setContent { Looked(look.value) { AboutCopyDialog("Detail", tryAgain = { done += "try again" }, close = { done += "close" }) } }
+        val tryAgain = composeRule.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        val ok = composeRule.onNodeWithText("OK").getUnclippedBoundsInRoot()
+        assertTrue("Try again sits after OK", tryAgain.left > ok.left)
+        composeRule.onNodeWithText("Try again").performClick()
+        assertEquals(listOf("try again"), done)
+    }
+
     /** Nothing a guest sees in the chrome or Send feedback names the network. */
     @Test
     fun testGuestsSeeNoNetworkName() {
