@@ -463,7 +463,7 @@ struct SharingAppView: View {
                         } else {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("To share it, run this on its computer:")
-                                Text(verbatim: "ovenlight publish --slug \(app.slug) --shareable")
+                                Text(verbatim: SharingCopy.shareCommand(app.slug))
                                     .font(.footnote.monospaced())
                                     .textSelection(.enabled)
                             }
