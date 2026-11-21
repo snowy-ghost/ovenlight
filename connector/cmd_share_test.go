@@ -369,8 +369,8 @@ func TestYesPromptsDropTypedAhead(t *testing.T) {
 	}
 }
 
-// Made shareable from share, through publish --shareable's own code answered yes, an app
-// gets no Keep Warm question; from publish itself it still does.
+// Made shareable by share's own step, publish --shareable's code answered yes, an app gets
+// no Keep Warm question; from publish itself it still does.
 func TestShareLeavesOutTheKeepWarmQuestion(t *testing.T) {
 	for _, ask := range []bool{false, true} {
 		t.Setenv("HOME", t.TempDir())
@@ -393,7 +393,10 @@ func TestShareLeavesOutTheKeepWarmQuestion(t *testing.T) {
 		w.Close()
 		os.Stdin = r
 		out, errOut, _ := captureOutput(t, func() error {
-			return publish([]string{"--config", p.config, "--state", p.state, "--slug", "notes", "--shareable"}, ask)
+			if !ask {
+				return wasShareSteps.shareable(p, "notes", "", "")
+			}
+			return cmdPublish([]string{"--config", p.config, "--state", p.state, "--slug", "notes", "--shareable"})
 		})
 		if len(f.PolicyWrites) != 1 || !strings.Contains(out, "Type yes to apply this change: ") {
 			t.Fatalf("ask %v: policy writes %d\n%s%s", ask, len(f.PolicyWrites), out, errOut)
