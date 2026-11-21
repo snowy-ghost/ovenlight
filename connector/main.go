@@ -49,7 +49,7 @@ Usage:
   ovenlight update off|on                         stop installing updates, or start again (it checks daily either way)
   ovenlight update now --index <file>             install the release a canary index names, at once (testing a release)
 
-Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which records you as the owner):
+Sharing (share sets it up: a Tailscale API access token the first time, then a yes to each app's policy change):
   ovenlight auth set                              reads the secret from stdin
   ovenlight auth status [--check]
   ovenlight auth remove
@@ -57,7 +57,8 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight setup-sharing --owner <login> [--owner-label <name>]   change the recorded owner
   ovenlight setup-sharing --rollback              restore the policy saved before the last change
   ovenlight setup-sharing --remove <slug>         take an unshared app's tags out of the policy
-  ovenlight share <slug> --to "<Name>"            invite link and QR code
+  ovenlight share <slug> [--to "<Name>"]          invite link and QR code (without --to, it asks who it's for)
+  ovenlight share <slug> ... --owner <login> [--owner-label <name>]   a first share that can't tell who owns the apps
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
   ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)
@@ -505,7 +506,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		}
 		if shareable {
 			if cfg.Owner == "" {
-				return fmt.Errorf("sharing isn't set up: run `ovenlight auth set`, then `ovenlight publish --slug %s --shareable` in a terminal", app.Slug)
+				return fmt.Errorf("sharing isn't set up: run `ovenlight share %s` in a terminal", app.Slug)
 			}
 			app.Shareable = true
 		}
@@ -789,7 +790,11 @@ func checkRetired(p *paths, slug string) error {
 	return nil
 }
 
-func cmdPublish(args []string) error {
+func cmdPublish(args []string) error { return publish(args, true) }
+
+// publish is the publish command. askKeepWarm asks, as an app becomes shareable, whether
+// guests' phones may keep a copy; share leaves that to the line after its invite.
+func publish(args []string, askKeepWarm bool) error {
 	fs, p := newFlags("publish")
 	port := fs.Int("port", 0, "local port the app listens on (127.0.0.1)")
 	name := fs.String("name", "", "app name shown in Ovenlight")
@@ -846,7 +851,7 @@ func cmdPublish(args []string) error {
 		return err
 	}
 	if (*ownerFlag != "" || *labelFlag != "") && (!*shareable || cfg.Owner != "") {
-		return errors.New("--owner and --owner-label record the first owner, with --shareable; `ovenlight setup-sharing --owner` changes a recorded one")
+		return errors.New("--owner and --owner-label record the first owner, with --shareable, while none is recorded: `ovenlight setup-sharing --owner` changes a recorded one")
 	}
 	if found && existing.Shareable && existing.Port != app.Port && !*shareable && fromTerminal() {
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s.\n", app.Name, app.Port, startedWith(app))
@@ -879,7 +884,7 @@ func cmdPublish(args []string) error {
 		}
 		// Becoming shareable is when guests' copies are worth deciding: like an invite, the
 		// owner's call, in a terminal.
-		if !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
+		if askKeepWarm && !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
 			fmt.Printf("\nKeep Warm: your phone keeps a copy of %s for when this computer can't be reached. Your guests' phones can keep "+
 				"one too, read-only, of what each of them opened. A guest you remove keeps theirs until Ovenlight on their phone "+
 				"learns of it, 30 days at most.\n", app.Name)
@@ -1387,7 +1392,7 @@ func cmdStatus(args []string) error {
 	s := out.Sharing
 	fmt.Println()
 	if s.Owner == "" {
-		fmt.Println("Sharing: not set up (ovenlight auth set, then ovenlight publish --slug <app> --shareable).")
+		fmt.Println("Sharing: not set up (ovenlight share <app> sets it up).")
 	} else {
 		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
 		if s.ReviewInvites > 0 {

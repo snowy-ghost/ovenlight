@@ -448,12 +448,22 @@ func lockConfig(path string, f func() error) error {
 
 // fromTerminal reports whether a person runs this command: an agent's shell has no
 // terminal on standard input.
-func fromTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+// A variable, so tests can run what a person runs.
+var fromTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// discardTypedAhead drops terminal input typed or pasted before a yes prompt showed, so
+// only an answer to the prompt answers it. A variable, so tests can see it called.
+var discardTypedAhead = func() {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		flushTerminalInput(os.Stdin.Fd())
+	}
+}
 
 // askYes asks the person at the terminal for the word yes. Anything else, or the end of
 // the input, is a no.
 func askYes(prompt string) bool {
 	fmt.Print(prompt)
+	discardTypedAhead()
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
