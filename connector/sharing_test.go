@@ -1514,7 +1514,7 @@ func TestNameTakenThroughAGroupLink(t *testing.T) {
 
 // The QR code draws only with the 256-color cube's black (16) and white (231), which a
 // terminal theme leaves alone, and resets after each row: never with the sixteen basic
-// colors a theme remaps, which left one light theme's code grey on grey.
+// colors a theme remaps, which can leave the code grey on grey.
 func TestQRDrawsWithTheCubesBlackAndWhite(t *testing.T) {
 	var buf bytes.Buffer
 	if err := writeQR(&buf, joinPage+"#v=2&key=k"); err != nil {
@@ -1534,11 +1534,6 @@ func TestQRDrawsWithTheCubesBlackAndWhite(t *testing.T) {
 	for code := range seen {
 		if !allowed[code] {
 			t.Errorf("draws with \\x1b[%sm", code)
-		}
-	}
-	for _, basic := range []string{"[30", "[40", "[97", "[107"} {
-		if strings.Contains(out, basic) {
-			t.Errorf("draws with the basic color %s", basic)
 		}
 	}
 	if seen["0"] == 0 || seen["38;5;16;48;5;16"] == 0 || seen["38;5;231;48;5;231"] == 0 {
