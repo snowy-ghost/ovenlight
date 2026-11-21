@@ -58,7 +58,8 @@ struct LauncherView: View {
                 menu(for: app)
             } preview: { app in
                 AppPreviewCard(app: app, icon: registry.icon(for: app),
-                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app)))
+                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app),
+                                                          phoneOffline: !network.isSatisfied))
                     // The menu is open: bring its People count and Share up to date.
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
@@ -209,7 +210,7 @@ struct LauncherView: View {
               let label = TailnetBanner.wayBack(signedInBefore: node.owner.magicDNSSuffixSeen != nil, toWelcome: undoLandsOnWelcome)
         else { return nil }
         return (label, {
-            if registry.apps.contains(where: { !$0.isShared && $0.discovered }) { undoingOwner = true } else { undoOwner() }
+            if OwnerApprovalPrompt.asksFirst(registry.apps) { undoingOwner = true } else { undoOwner() }
         })
     }
 
@@ -310,7 +311,12 @@ struct OwnerApprovalPrompt: View {
     static let machinesPage = URL(string: "https://console.tailscale.com/admin/machines")!
 
     let approve: () -> Void
+    /// The launcher's card offers Use a Different Account. Over an open app, Back to Apps is
+    /// the way out instead.
+    var offersDifferentAccount = true
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @State private var confirming = false
 
     var body: some View {
         let name = Text(node.deviceName).bold()
@@ -334,14 +340,25 @@ struct OwnerApprovalPrompt: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             // Signed in with the wrong account, the way out: back to the Connect card.
-            Button { Task { await node.useDifferentAccount() } } label: {
-                Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
-            }
-            .buttonStyle(.borderless)
+            if offersDifferentAccount { differentAccountButton }
         }
+        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
 
+    private var differentAccountButton: some View {
+        Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+            Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
+
     static let differentAccount = "Use a Different Account"
+
+    /// Whether undoing the owner's sign-in asks first: the apps found on the owner's computers
+    /// would go with their data.
+    static func asksFirst(_ apps: [WebApp]) -> Bool { apps.contains { !$0.isShared && $0.discovered } }
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
@@ -610,6 +627,7 @@ final class SafariController: SFSafariViewController {
 
 struct AppTile: View {
     @EnvironmentObject private var registry: AppRegistry
+    @ObservedObject private var network = NetworkPath.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let app: WebApp
     var namespace: Namespace.ID?
@@ -651,7 +669,7 @@ struct AppTile: View {
 
     private var offlineValue: String? {
         guard isOffline else { return nil }
-        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? ConnectionCopy.cantBeReached
+        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? AppPreviewCard.noCopy(phoneOffline: !network.isSatisfied)
     }
 
     /// The name, after a blue dot while the app is new, as the Home Screen marks newly
@@ -671,11 +689,14 @@ struct AppPreviewCard: View {
     var badge: String?
 
     /// The tile's badge in words: it opens as its copy, made then, or its computer can't be
-    /// reached. Nil for a tile with no badge.
-    static func badge(offline: Bool, copyMade: Date?, now: Date = .now) -> String? {
+    /// reached, or the phone is offline. Nil for a tile with no badge.
+    static func badge(offline: Bool, copyMade: Date?, phoneOffline: Bool, now: Date = .now) -> String? {
         guard offline else { return nil }
-        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? ConnectionCopy.cantBeReached
+        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? noCopy(phoneOffline: phoneOffline)
     }
+
+    /// An offline tile with no copy: the phone is offline, or else its computer can't be reached.
+    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offline : ConnectionCopy.cantBeReached }
 
     var body: some View {
         VStack(spacing: 14) {

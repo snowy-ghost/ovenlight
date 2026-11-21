@@ -3325,13 +3325,20 @@ final class PilotLightActivationTests: XCTestCase {
     /// of a full phone line, and says nothing of a pause that ends within 5 minutes.
     func testAMailboxPausedForTheDayWarns() throws {
         XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[{"slug":"chores","phoneLimit":1}]}"#),
-                       "The computer with Chores won’t send new copies until 12\u{202F}AM, since it reached Pilot Light’s limit for copies.")
+                       "The computer with Chores won’t send new copies until 12\u{202F}AM. It has sent as many as Pilot Light takes for now.")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:24:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "4 minutes away")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:25:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "5 minutes away")
         XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T22:30:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#, apps: []),
-                       "One of your computers won’t send new copies until 10:30\u{202F}PM, since it reached Pilot Light’s limit for copies.")
+                       "One of your computers won’t send new copies until 10:30\u{202F}PM. It has sent as many as Pilot Light takes for now.")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "a pause that's over")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
+    }
+
+    /// A subscriber sees that Pilot Light is on and their computers before what it does; anyone
+    /// else sees what it does first.
+    func testASubscriberSeesStatusBeforeThePitch() {
+        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .pitch])
+        XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
     }
 }
 

@@ -119,11 +119,13 @@ struct TailnetStatusPill: View {
                 if !Task.isCancelled { withAnimation(.smooth) { busyAWhile = true } }
             }
             // A failure is said as it shows. Connecting stays quiet.
-            .announcing(failure, shown: shown)
+            .announcing(Self.failure(state, offline: offline), shown: shown)
     }
 
-    private var failure: String? {
-        if case .failed(let message) = state { message } else { nil }
+    /// The failure the pill shows, said as it shows: none while it says Offline in its place.
+    static func failure(_ state: NodeState, offline: Bool) -> String? {
+        guard !offline || state.isStuck, case .failed(let message) = state else { return nil }
+        return message
     }
 
     @ViewBuilder private var pill: some View {

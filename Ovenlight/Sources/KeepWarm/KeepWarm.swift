@@ -240,8 +240,11 @@ final class KeepWarmSession {
 
     /// What the owner hears of an opening where the copy would step in: none to show, or
     /// one older than a day (section 3 of the counts, `CopyMisses`). From the copy's stamp,
-    /// which `hasCopy` reads first: no copy is kept without the start page.
-    func miss(now: Date = .now) -> CopyMisses.Kind? {
+    /// which `hasCopy` reads first: no copy is kept without the start page. None while the phone
+    /// itself is offline, since the owner hears it as their computer out of reach: a later
+    /// opening with a network counts instead.
+    func miss(now: Date = .now, online: Bool? = nil) -> CopyMisses.Kind? {
+        guard online ?? NetworkPath.shared.isSatisfied else { return nil }
         guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return CopyMisses.Kind.none }
         return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
     }
@@ -491,15 +494,15 @@ extension ConnectionCopy {
 
     /// `appDown` when the computer answers and the app on it is what doesn't.
     static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
-        let seeing = { (what: String) in "you’re seeing a saved copy of \(what) from \(copyTime(made, now: now)). You can look around, but changes won’t save until" }
+        let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes won’t save until"
         if offline {
-            return "This \(device) is offline, so \(seeing(app)) you’re back online."
+            return "This \(device) is offline, so \(seeing) you’re back online."
         }
         if appDown {
-            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing("it")) it’s back."
+            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing) it’s back."
         }
         let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) can’t be reached, so \(seeing(app)) it’s back."
+        return "\(whose) can’t be reached, so \(seeing) it’s back."
     }
 }
 

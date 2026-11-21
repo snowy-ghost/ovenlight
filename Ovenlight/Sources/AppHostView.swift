@@ -524,7 +524,7 @@ struct NodeActionOverlay: View {
                     .accessibilityAddTraits(.isHeader)
                 primary("Sign In", action: connect)
             case .ownerApproval:
-                OwnerApprovalPrompt(approve: connect)
+                OwnerApprovalPrompt(approve: connect, offersDifferentAccount: false)
             case .failed(let message):
                 symbol("exclamationmark.triangle")
                 Text(message)

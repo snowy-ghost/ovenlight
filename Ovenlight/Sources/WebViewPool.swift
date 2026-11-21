@@ -1326,7 +1326,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Can't reach goes, and VoiceOver hears the app is live again.
     private func wentLive() {
         backLive += 1
-        guard webView?.window != nil else { return }
+        guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
         show(notice: ConnectionCopy.liveAgainNotice, said: ConnectionCopy.liveAgain(app.name))
     }
 

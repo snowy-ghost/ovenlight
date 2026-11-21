@@ -129,9 +129,9 @@ enum JoinPhase: Equatable {
     }
 
     /// The taken name while `typed` is still it, for the name field to say and Join to wait on.
-    /// The connector matches names regardless of case (`sameName`).
+    /// By the connector's own match (`GuestPerson.sameName`).
     func taken(by typed: String?) -> String? {
-        guard case .nameTaken(let name) = self, let typed, typed.compare(name, options: .caseInsensitive) == .orderedSame else { return nil }
+        guard case .nameTaken(let name) = self, let typed, GuestPerson.sameName(typed, name) else { return nil }
         return name
     }
 }

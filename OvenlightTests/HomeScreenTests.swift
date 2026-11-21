@@ -134,6 +134,7 @@ final class FooterContrastTests: XCTestCase {
         let environment = EnvironmentValues()
         XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#FFD60A")), in: environment), AppIconView.darkLetter)
         XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#1C3D5A")), in: environment), .white)
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#E91E63")), in: environment), .white, "white reads at 3:1 on it")
     }
 
     private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
@@ -314,6 +315,11 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     /// The element VoiceOver reads as `label`.
     private func element<Root: View>(_ label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> NSObject {
+        try XCTUnwrap(find(label, in: root), "no \(label)", file: file, line: line)
+    }
+
+    /// The same, or nil when the screen has none.
+    private func find<Root: View>(_ label: String, in root: Root) throws -> NSObject? {
         func find(_ element: NSObject) -> NSObject? {
             if element.isAccessibilityElement, element.accessibilityLabel == label { return element }
             let count = element.accessibilityElementCount()
@@ -323,7 +329,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             for child in (element as? UIView)?.subviews ?? [] { if let found = find(child) { return found } }
             return nil
         }
-        return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
+        return find(try show(root).view)
     }
 
     private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
@@ -341,6 +347,20 @@ final class TapAndVoiceOverTests: XCTestCase {
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
         }
+    }
+
+    /// The approval over an open app leaves the way out to Back to Apps: Use a Different
+    /// Account stays on the launcher's card.
+    func testTheApprovalOverAnAppOffersNoDifferentAccount() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let overlay = NodeActionOverlay(appName: "Book Club", action: .ownerApproval, connect: {}, retry: {}, close: {})
+            .environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find("Back to Apps", in: overlay))
+        XCTAssertNil(try find(OwnerApprovalPrompt.differentAccount, in: overlay))
+        let card = OwnerApprovalPrompt(approve: {}).environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find(OwnerApprovalPrompt.differentAccount, in: card), "gone from the launcher's card too")
     }
 
     /// Settings' lock row is one control named for the lock, its choice the value, as the
@@ -418,6 +438,8 @@ final class TapAndVoiceOverTests: XCTestCase {
             let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
             XCTAssertGreaterThan(pill.height, 0, "\(state)")
         }
+        XCTAssertNil(TailnetStatusPill.failure(.failed("Can’t connect."), offline: true), "a failure said under Offline")
+        XCTAssertEqual(TailnetStatusPill.failure(.failed("Can’t connect."), offline: false), "Can’t connect.")
     }
 
     /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.
