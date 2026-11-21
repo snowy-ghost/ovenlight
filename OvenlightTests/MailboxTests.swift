@@ -3248,7 +3248,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightTip.line(for: ["a": .tooOld, "b": try status([["slug": "chores", "missing": 2, "old": 1]])], name: name),
                        PilotLightCopy.cardMissed(app: "Chores", count: 3))
         guard case .status(let decoded) = try status([waited]) else { return XCTFail() }
-        XCTAssertEqual(PilotLightCopy.counts(decoded.apps[0]), "Sam waited 10 minutes to join.")
+        XCTAssertEqual(PilotLightCopy.missedLines(decoded.apps[0]), ["Sam waited 10 minutes to join."])
     }
 
     /// The line for the owner's agent asks for notifications only while Pilot Light is off
@@ -3267,7 +3267,7 @@ final class PilotLightActivationTests: XCTestCase {
         let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
             "active": false, "apps": [["slug": "recipes", "waits": [["name": "Sam", "seconds": 25, "at": "2026-10-23T18:30:00Z"]]]],
         ]))
-        XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "Sam waited less than a minute to join.")
+        XCTAssertEqual(PilotLightCopy.missedLines(status.apps[0]), ["Sam waited less than a minute to join."])
     }
 
     /// A wait counts from 0 up to the connector's longest, 8 days, as the connector counts one,
@@ -3276,7 +3276,7 @@ final class PilotLightActivationTests: XCTestCase {
         for (seconds, line) in [("9223372036854775807", "Sam waited 8 days to join."), ("-9223372036854775808", "Sam waited less than a minute to join.")] {
             let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(
                 #"{"active":false,"apps":[{"slug":"recipes","waits":[{"name":"Sam","seconds":\#(seconds),"at":"2026-10-23T18:30:00Z"}]}]}"#.utf8))
-            XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), line, seconds)
+            XCTAssertEqual(PilotLightCopy.missedLines(status.apps[0]), [line], seconds)
         }
     }
 
@@ -3285,10 +3285,49 @@ final class PilotLightActivationTests: XCTestCase {
     func testAHeldBackNotificationIsCountedNotMissed() throws {
         let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(
             #"{"active":true,"apps":[{"slug":"chores","refused":0,"phoneLimit":3,"waits":[],"missing":0,"old":0,"copiesOff":0}]}"#.utf8))
-        XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "3 notifications not delivered.")
+        XCTAssertEqual(PilotLightCopy.missedLines(status.apps[0]), ["3 notifications weren’t delivered."])
         XCTAssertFalse(status.apps[0].missed)
         let one = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"apps":[{"slug":"chores","phoneLimit":1}]}"#.utf8))
-        XCTAssertEqual(PilotLightCopy.counts(one.apps[0]), "1 notification not delivered.")
+        XCTAssertEqual(PilotLightCopy.missedLines(one.apps[0]), ["1 notification wasn’t delivered."])
+    }
+
+    /// Each count the computer sends is its own sentence, in the singular for one.
+    func testEachMissedCountIsItsOwnSentence() throws {
+        func lines(_ app: [String: Any]) throws -> [String] {
+            let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": [app]]))
+            return PilotLightCopy.missedLines(status.apps[0])
+        }
+        XCTAssertEqual(try lines(["slug": "a", "missing": 1]), ["Opened once with no saved copy."])
+        XCTAssertEqual(try lines(["slug": "a", "missing": 3]), ["Opened 3 times with no saved copy."])
+        XCTAssertEqual(try lines(["slug": "a", "old": 1]), ["Opened once with an old copy."])
+        XCTAssertEqual(try lines(["slug": "a", "old": 3]), ["Opened 3 times with an old copy."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification wasn’t sent."])
+        XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications weren’t sent."])
+        XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
+        XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by people it keeps no copy for."])
+        XCTAssertEqual(try lines(["slug": "a", "copiesOff": 2]), ["Opened 2 times by people it keeps no copy for."])
+        XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Too large to send through Pilot Light."])
+        XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
+        XCTAssertEqual(try lines(["slug": "a", "refused": 4, "missing": 1, "old": 3, "waits": [["name": "Sam", "seconds": 7200]]]),
+                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications weren’t sent.", "Sam waited 2 hours to join."])
+    }
+
+    /// Missed This Week leaves out an app that missed nothing, and has no heading before any
+    /// computer has said.
+    func testMissedThisWeekLeavesOutAppsThatMissedNothing() throws {
+        func status(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": apps])))
+        }
+        XCTAssertNil(PilotLightComputers.missed([:]))
+        XCTAssertNil(PilotLightComputers.missed(["a": .tooOld]), "no computer has counted")
+        XCTAssertEqual(PilotLightComputers.missed(["a": try status([["slug": "budget"], ["slug": "chores"]])])?.count, 0, "nothing missed anywhere")
+        let missed = try XCTUnwrap(PilotLightComputers.missed([
+            "a": try status([["slug": "budget"], ["slug": "chores", "refused": 4]]),
+            "b": try status([["slug": "recipes", "missing": 1]]),
+            "c": .tooOld,
+        ]))
+        XCTAssertEqual(missed.map(\.id), ["a/chores", "b/recipes"])
+        XCTAssertEqual(missed.map(\.lines), [["4 notifications weren’t sent."], ["Opened once with no saved copy."]])
     }
 
     private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {

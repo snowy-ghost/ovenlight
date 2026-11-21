@@ -1159,9 +1159,9 @@ struct NotificationsOff: View {
 }
 
 /// Each of the owner's computers: one too old for Pilot Light, by its apps, the one thing
-/// wrong with its Pilot Light now (`warning`), and each app's counts of what it missed, with
-/// the line to give the owner's agent. While Pilot Light is on, each also has its sleep
-/// alert's row.
+/// wrong with its Pilot Light now (`warning`) and, while Pilot Light is on, its sleep alert's
+/// row. Then, under Missed This Week, each app that missed something, with the line to give
+/// the owner's agent.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
@@ -1189,12 +1189,21 @@ struct PilotLightComputers: View {
                         if withAlert.contains(host) {
                             sleepAlertRow(status, host: host, named: withAlert.count > 1)
                         }
-                        ForEach(status.apps, id: \.slug) { counts in
-                            PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
-                                             offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
-                        }
                     case nil:
                         EmptyView()
+                    }
+                }
+                if let missed = Self.missed(computers) {
+                    Text(PilotLightCopy.missedHeading)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 6)
+                    if missed.isEmpty {
+                        Text(PilotLightCopy.nothingMissed).foregroundStyle(Color.secondaryText)
+                    }
+                    ForEach(missed) { row in
+                        PilotLightAppRow(name: Self.name(of: row.counts.slug, on: row.host, apps: apps), lines: row.lines,
+                                         offersAgentLine: PilotLightAppRow.offersAgentLine(row.counts, covered: covered))
                     }
                 }
             }
@@ -1205,6 +1214,29 @@ struct PilotLightComputers: View {
             // The row goes when Pilot Light lapses, and the sheet goes with it.
             .onChange(of: withAlert) { _, hosts in
                 if let open = alertSheet, !hosts.contains(open.id) { alertSheet = nil }
+            }
+        }
+    }
+
+    /// An app that missed something this week, on the computer whose connector is `host`.
+    struct Missed: Identifiable {
+        let host: String
+        let counts: PilotLightStatus.AppCounts
+        let lines: [String]
+        var id: String { host + "/" + counts.slug }
+    }
+
+    /// Under Missed This Week, by computer: each app that missed something, and none that
+    /// missed nothing. Nil until a computer has said, so the heading waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+        let statuses = computers.keys.sorted().compactMap { host -> (String, PilotLightStatus)? in
+            if case .status(let status) = computers[host] { (host, status) } else { nil }
+        }
+        guard !statuses.isEmpty else { return nil }
+        return statuses.flatMap { host, status in
+            status.apps.compactMap { counts in
+                let lines = PilotLightCopy.missedLines(counts)
+                return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
             }
         }
     }
@@ -1285,7 +1317,8 @@ struct PilotLightComputers: View {
 
 struct PilotLightAppRow: View {
     let name: String
-    let counts: PilotLightStatus.AppCounts
+    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`).
+    let lines: [String]
     let offersAgentLine: Bool
     @State private var copied = false
 
@@ -1298,7 +1331,9 @@ struct PilotLightAppRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
-            Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line).foregroundStyle(Color.secondaryText)
+            }
             if offersAgentLine {
                 Button {
                     UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
@@ -1477,24 +1512,26 @@ enum PilotLightCopy {
         "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and saw an old copy or none. With Pilot Light, they’d have seen the latest."
     }
 
-    /// A factual line of what the app missed over the week.
-    static func counts(_ counts: PilotLightStatus.AppCounts) -> String {
-        func times(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
-        var parts: [String] = []
-        if counts.refused > 0 { parts.append(times(counts.refused, "notification not sent", "notifications not sent")) }
-        if counts.phoneLimit > 0 { parts.append(times(counts.phoneLimit, "notification not delivered", "notifications not delivered")) }
+    static let missedHeading = "Missed This Week"
+    static let nothingMissed = "Nothing missed this week."
+
+    /// What the app missed over the week, a sentence for each count: none when it missed nothing.
+    static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
+        func opened(_ n: Int) -> String { n == 1 ? "Opened once" : "Opened \(n) times" }
+        func notifications(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 notification \(one)" : "\(n) notifications \(many)" }
+        var lines: [String] = []
+        if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
+        if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
+        if counts.refused > 0 { lines.append(notifications(counts.refused, "wasn’t sent.", "weren’t sent.")) }
+        if counts.phoneLimit > 0 { lines.append(notifications(counts.phoneLimit, "wasn’t delivered.", "weren’t delivered.")) }
         for wait in counts.waits {
             let waited = wait.seconds < 60 ? "less than a minute"
                 : Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
-            parts.append("\(wait.name) waited \(waited) to join")
+            lines.append("\(wait.name) waited \(waited) to join.")
         }
-        if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
-        if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
-        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by someone the app keeps no copy for", "openings by people the app keeps no copy for")) }
-        if counts.tooLarge { parts.append("too large to send through Pilot Light") }
-        guard !parts.isEmpty else { return "Nothing missed this week." }
-        let line = parts.joined(separator: ", ")
-        return line.prefix(1).uppercased() + line.dropFirst() + "."
+        if counts.copiesOff > 0 { lines.append("\(opened(counts.copiesOff)) by people it keeps no copy for.") }
+        if counts.tooLarge { lines.append("Too large to send through Pilot Light.") }
+        return lines
     }
 
     /// For an app that doesn't notify yet, the line the owner gives their agent.
