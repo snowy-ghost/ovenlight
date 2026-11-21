@@ -234,13 +234,26 @@ class SetUpComputerTests {
         node(SetUpComputer.publishWait).assertIsDisplayed()
     }
 
+    /** Copy puts the start page on the clipboard (Android's pasteboard), and the share command, each as text. */
     @Test
-    fun testCopyAndSendHandTheAddressAcross() {
-        var closed = 0
-        composeRule.setContent { Looked(Look.Light) { SetUpComputerScreen(LauncherState(), onClose = { closed += 1 }) } }
+    fun testCopyPutsTheAddressOrTheCommandOnThePasteboard() {
+        var share by mutableStateOf(false)
+        composeRule.setContent {
+            Looked(Look.Light) { if (share) ShareSetUpScreen("Budget", "budget", onClose = {}) else SetUpComputerScreen(LauncherState(), onClose = {}) }
+        }
         node("Copy address").performClick()
         composeRule.waitForIdle()
         assertEquals(AppLinks.setUp, clip())
+        share = true
+        node("Copy command").performClick()
+        composeRule.waitForIdle()
+        assertEquals("ovenlight share budget", clip())
+    }
+
+    @Test
+    fun testSendHandsTheAddressAcross() {
+        var closed = 0
+        composeRule.setContent { Looked(Look.Light) { SetUpComputerScreen(LauncherState(), onClose = { closed += 1 }) } }
         node("Send to my computer").performClick()
         val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
@@ -262,7 +275,7 @@ class SetUpComputerTests {
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
     }
 
-    /** Share for an app that isn't shareable: the one command, sent or copied exactly. */
+    /** Share for an app that isn't shareable: the one command, sent exactly. */
     @Test
     fun testShareOpensTheCommandThatStartsSharing() {
         composeRule.setContent { Looked(look.value) { ShareSetUpScreen("Budget", "budget", onClose = {}) } }
@@ -273,9 +286,6 @@ class SetUpComputerTests {
             node(SetUpComputer.shareFoot).assertIsDisplayed()
             composeRule.checkAccessibility()
         }
-        node("Copy command").performClick()
-        composeRule.waitForIdle()
-        assertEquals("ovenlight share budget", clip())
         node("Send to my computer").performClick()
         val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
         @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
