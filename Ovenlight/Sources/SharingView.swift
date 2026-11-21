@@ -354,7 +354,7 @@ private struct SharingAppRow: View {
     }
 
     private var summary: String {
-        let state = app.online ? "Online" : "Offline"
+        let state = app.online ? "Online" : ConnectionCopy.cantBeReached
         guard app.shareable else { return "\(state) · Only you" }
         return "\(state) · " + (app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people")
     }

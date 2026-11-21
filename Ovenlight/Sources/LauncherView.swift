@@ -603,7 +603,7 @@ struct AppTile: View {
 
     private var offlineValue: String? {
         guard isOffline else { return nil }
-        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? "Offline"
+        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? ConnectionCopy.cantBeReached
     }
 
     /// The name, after a blue dot while the app is new, as the Home Screen marks newly
