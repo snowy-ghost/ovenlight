@@ -118,10 +118,11 @@ class SetUpComputerTests {
         val presented = mutableListOf<RootSheet>()
         val opened = mutableListOf<WebApp>()
         var enabled = 0
+        var retried = 0
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }), onClose = {})
+                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, retry = { retried += 1 }, enableOwner = { enabled += 1 }), onClose = {})
             }
         }
         composeRule.inEveryLook(look) {
@@ -153,6 +154,13 @@ class SetUpComputerTests {
         state = state.copy(ownerState = NodeState.Connecting)
         node(NodeState.Connecting.summary(lockedOut = false)).assertIsDisplayed()
         assertNull(stateOf(SetUpComputer.signInStep))
+        composeRule.onNodeWithText("Reconnect").assertDoesNotExist()
+
+        // Off, under a screen that covers the launcher's pill: Settings' Reconnect, in its words.
+        state = state.copy(ownerState = NodeState.Idle)
+        node(NodeState.Idle.summary(lockedOut = false)).assertIsDisplayed()
+        node("Reconnect").performClick()
+        assertEquals(1, retried)
 
         state = state.copy(ownerState = NodeState.Ready)
         node(SetUpComputer.signedIn).assertIsDisplayed()
