@@ -1095,6 +1095,9 @@ struct PilotLightView: View {
             }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
+        // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
+        // never shows through them, in light or dark.
+        .subscriptionStoreControlBackground(Color(.systemBackground))
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
