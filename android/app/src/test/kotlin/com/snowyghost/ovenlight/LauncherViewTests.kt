@@ -37,6 +37,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -649,6 +650,30 @@ class LauncherViewTests {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = false, ownerState = NodeState.Idle))
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    /** A tile's touch-and-hold menu says what its badge means, and only when it has one, in the words TalkBack reads for the tile. */
+    @Test
+    fun testAPreviewSaysWhatItsTilesBadgeMeans() {
+        val now = Instant.now()
+        val made = now.minusSeconds(60)
+        val cant = "Can’t be reached"
+        assertEquals(ConnectionCopy.copyFrom(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
+        assertEquals(cant, ConnectionCopy.badge(true, null, phoneOffline = false, cant, hours24 = false, now = now))
+        assertEquals("the phone is what’s offline", "You’re offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
+        assertNull("no badge on the tile", ConnectionCopy.badge(false, made, phoneOffline = false, cant, hours24 = false, now = now))
+        var state by mutableStateOf(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(garden.id)))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        tile("Recipe Box").performTouchInput { longClick() }
+        composeRule.onNodeWithText(recipes.host).assertIsDisplayed()
+        composeRule.onNodeWithText(cant).assertDoesNotExist()
+        state = state.copy(covered = true)
+        composeRule.waitForIdle()
+        state = state.copy(covered = false)
+        tile("Garden Log").performTouchInput { longClick() }
+        composeRule.onNodeWithText(cant).assertIsDisplayed()
+        state = state.copy(phoneOffline = true)
+        composeRule.onNode(hasText("You’re offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
     @Test

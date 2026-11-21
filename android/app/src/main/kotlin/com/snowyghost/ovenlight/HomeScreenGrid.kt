@@ -422,7 +422,7 @@ fun HomeScreenGrid(
                     val openLabel = stringResource(R.string.open)
                     val menuLabel = stringResource(R.string.launcher_show_menu)
                     val newLabel = stringResource(R.string.launcher_new)
-                    val offlineLabel = if (phoneOffline) ConnectionCopy.offline else stringResource(R.string.launcher_offline)
+                    val cantBeReached = stringResource(R.string.launcher_offline)
                     val hours24 = hours24()
                     order.forEachIndexed { index, app ->
                         key(app.id) {
@@ -467,7 +467,7 @@ fun HomeScreenGrid(
                                     .focusable()
                                     .clearAndSetSemantics {
                                         contentDescription = app.sharedBy?.let { "${app.name}, ${ConnectionCopy.sharedBy(it)}" } ?: app.name
-                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) copyMade?.let { ConnectionCopy.copyFrom(it, hours24 = hours24) } ?: offlineLabel else null)
+                                        val states = listOfNotNull(if (app.isNew) newLabel else null, ConnectionCopy.badge(isOffline, copyMade, phoneOffline, cantBeReached, hours24))
                                         if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                                         onClick(label = openLabel) { open(app); true }
                                         onLongClick(label = menuLabel) { menuFor = app.id; true }

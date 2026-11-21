@@ -533,6 +533,17 @@ class KeepWarmSession(
 /** The label over a page that shows a copy, in the chrome's pill. */
 fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Saved copy from ${copyTime(made, now, hours24)}"
 
+/**
+ * What an app tile's badge means, in words: TalkBack's state for the tile, and the last line of
+ * its menu's header for a person who sees only the badge. Null for a tile with no badge.
+ */
+fun ConnectionCopy.badge(appOffline: Boolean, copyMade: Instant?, phoneOffline: Boolean, cantBeReached: String, hours24: Boolean, now: Instant = Instant.now()): String? = when {
+    !appOffline -> null
+    copyMade != null -> copyFrom(copyMade, now, hours24)
+    phoneOffline -> offline
+    else -> cantBeReached
+}
+
 /** The same, short enough for the chrome's handle: the time, or the day without its year. */
 fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
 
