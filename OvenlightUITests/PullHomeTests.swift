@@ -251,22 +251,37 @@ final class SetUpComputerUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         await MainActor.run { app = XCUIApplication() }
+        // Face ID, enrolled, so the lock a launch over saved apps brings takes a match.
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, 1)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+        notify_cancel(token)
     }
 
     override func tearDown() async throws {
         await MainActor.run { app?.terminate() }
     }
 
-    /// Launches Ovenlight with no apps, past a new install's ask to send notifications, until
-    /// `shown` shows.
+    /// Launches Ovenlight over `apps`, past a new install's ask to send notifications and the
+    /// lock, until `shown` shows.
     @MainActor
-    private func launch(_ arguments: [String], until shown: XCUIElement) throws {
-        try saveApps([], for: app)
+    private func launch(_ arguments: [String], apps: [[String: Any]] = [], until shown: XCUIElement) throws {
+        try saveApps(apps, for: app)
         app.launchArguments = arguments
         app.launch()
         let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
-        for _ in 0..<20 where !shown.exists {
-            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() }
+        let locked = app.otherElements["Ovenlight is locked"]
+        for _ in 0..<40 where !shown.exists {
+            if asks.firstMatch.exists {
+                asks.firstMatch.buttons["Allow"].tap()
+            } else if locked.exists {
+                notify_post("com.apple.BiometricKit_Sim.pearl.match")
+                // An ask answered meanwhile took the launch's Face ID away: the button asks again.
+                if !locked.waitForNonExistence(timeout: 2), app.buttons["Unlock with Face ID"].exists {
+                    app.buttons["Unlock with Face ID"].tap()
+                }
+            }
             _ = shown.waitForExistence(timeout: 0.5)
         }
         XCTAssert(shown.exists, "\(shown) didn't show")
@@ -312,5 +327,26 @@ final class SetUpComputerUITests: XCTestCase {
         app.buttons["Open Chores"].tap()
         XCTAssert(app.descendants(matching: .any)["Connecting to Chores…"].waitForExistence(timeout: 5), "Open Chores didn't open it")
         XCTAssertFalse(sheet.exists, "the sheet stayed over the app")
+    }
+
+    /// Budget, which the sharing fixture's computer reports as not shareable: its Share is
+    /// enabled and opens the one command, and Copy Command says it copied.
+    @MainActor
+    func testShareOnAnAppThatIsntShareableOpensTheCommand() throws {
+        func found(_ name: String, _ host: String) -> [String: Any] {
+            ["id": UUID().uuidString, "name": name, "startURL": "https://\(host).tail0000.ts.net/",
+             "dataStoreID": UUID().uuidString, "discovered": true, "isNew": false]
+        }
+        let budget = app.buttons["Budget"]
+        try launch(ownerOn + ["-sharingFixture", "YES"], apps: [found("Book Club", "book-club"), found("Budget", "budget")], until: budget)
+        budget.press(forDuration: 1.2)
+        let share = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Share…")).firstMatch
+        XCTAssert(share.waitForExistence(timeout: 5), "no Share in Budget's menu")
+        XCTAssert(share.isEnabled, "Share is disabled")
+        share.tap()
+        XCTAssert(app.descendants(matching: .any)["Share Budget"].waitForExistence(timeout: 5), "the share sheet didn't open")
+        XCTAssert(app.staticTexts["ovenlight share budget"].exists, "the sheet doesn't name the command")
+        app.buttons["Copy Command"].tap()
+        XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy Command didn't say so")
     }
 }
