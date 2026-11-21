@@ -3388,6 +3388,23 @@ final class PilotLightActivationTests: XCTestCase {
         return count(host.view)
     }
 
+    /// While a computer's warning says its phone line is full, the footnote's phone line, which
+    /// says the same, is left out. Every other state keeps it.
+    func testTheLimitFootnoteHidesWhileTheLimitWarningShows() throws {
+        func computer(_ json: String) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(json.utf8)))
+        }
+        let full = try computer(#"{"active":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#)
+        XCTAssertFalse(PilotLightView.showsPhoneLine(["a": full]))
+        XCTAssertFalse(PilotLightView.showsPhoneLine(["a": full, "b": try computer(#"{"active":true,"apps":[{"slug":"notes"}]}"#)]), "one computer's is enough")
+        XCTAssertTrue(PilotLightView.showsPhoneLine([:]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": .tooOld]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":true,"apps":[{"slug":"chores"}]}"#)]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":true,"sleepPhoneLimit":3,"apps":[]}"#)]), "the sleep alert's own line")
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":false,"refused":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#)]),
+                      "the refused purchase's warning shows instead")
+    }
+
     private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {
         let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(json.utf8))
         return PilotLightComputers.warning(status, apps: apps, now: Date(timeIntervalSince1970: 1_793_640_000),

@@ -1057,12 +1057,21 @@ struct PilotLightView: View {
         // The phone line is small print of its own, under the encryption line.
         VStack(spacing: 8) {
             Text(PilotLightPitch.footnote)
-            Text(PilotLightPitch.phoneLine)
+            if Self.showsPhoneLine(store.computers) { Text(PilotLightPitch.phoneLine) }
         }
         .font(.footnote)
         .foregroundStyle(Color.secondaryText)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
+    }
+
+    /// The phone line's small print, left out while a computer's warning says its line is full,
+    /// which says it already.
+    static func showsPhoneLine(_ computers: [String: PilotLightStore.Computer], now: Date = .now) -> Bool {
+        !computers.values.contains { computer in
+            guard case .status(let status) = computer else { return false }
+            return PilotLightComputers.warning(status, apps: [], now: now) == PilotLightCopy.phoneLineFull(status.computer, apps: [])
+        }
     }
 
     /// The store's controls draw a white label on their tint whatever the appearance, so they
