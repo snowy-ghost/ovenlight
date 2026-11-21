@@ -97,7 +97,7 @@ func TestHTTPSOnAsksNothing(t *testing.T) {
 	}
 	res := publishWait(n)
 	began := time.Now()
-	waitHTTPS(p, res, func(url string) { t.Errorf("showed a link: %s", url) })
+	waitHTTPS(p, res, func(url string, _ bool) { t.Errorf("showed a link: %s", url) })
 	if took := time.Since(began); took > 500*time.Millisecond || res.State != "running" || httpsFallback(res) != nil {
 		t.Errorf("after %v: state %s, fallback %+v", took, res.State, httpsFallback(res))
 	}
@@ -133,7 +133,7 @@ func TestHTTPSLinkThenOn(t *testing.T) {
 		time.Sleep(1500 * time.Millisecond) // the node's next try to serve
 		n.setServing(true, "")
 	}()
-	waitHTTPS(p, res, func(url string) { shown = append(shown, url) })
+	waitHTTPS(p, res, func(url string, _ bool) { shown = append(shown, url) })
 	if res.State != "serving" || len(shown) != 1 || shown[0] != consentURL || httpsFallback(res) != nil {
 		t.Errorf("state %s, links shown %q, fallback %+v", res.State, shown, httpsFallback(res))
 	}
@@ -154,7 +154,7 @@ func TestHTTPSLinkNotAccepted(t *testing.T) {
 	res := publishWait(n)
 	shown := 0
 	began := time.Now()
-	waitHTTPS(p, res, func(string) { shown++ })
+	waitHTTPS(p, res, func(string, bool) { shown++ })
 	if took := time.Since(began); shown != 1 || res.State != "running" || took > 10*time.Second {
 		t.Fatalf("shown %d times, state %s, after %v", shown, res.State, took)
 	}
@@ -202,7 +202,7 @@ func TestHTTPSNoLinkFallsBack(t *testing.T) {
 			}
 			res := publishWait(n)
 			began := time.Now()
-			waitHTTPS(p, res, func(url string) { t.Errorf("showed a link: %s", url) })
+			waitHTTPS(p, res, func(url string, _ bool) { t.Errorf("showed a link: %s", url) })
 			if c := httpsFallback(res); time.Since(began) > 5*time.Second || c == nil || c.URL != consoleDNS {
 				t.Errorf("after %v, fallback %+v", time.Since(began), c)
 			}
@@ -278,15 +278,15 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "")
 	t.Setenv("SSH_TTY", "")
 	t.Setenv("DISPLAY", ":0")
-	out, _, _ := captureOutput(t, func() error { showHTTPSLink(consentURL); return nil })
+	out, _, _ := captureOutput(t, func() error { showHTTPSLink(consentURL, true); return nil })
 	if !strings.Contains(out, "\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nWaiting for HTTPS to turn on...\n") ||
 		len(started) != 1 || started[0][len(started[0])-1] != consentURL {
 		t.Fatalf("printed %q, started %q", out, started)
 	}
 
 	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
-	out, _, _ = captureOutput(t, func() error { showHTTPSLink(consentURL); return nil })
-	if !strings.Contains(out, consentURL) || len(started) != 1 {
+	out, _, _ = captureOutput(t, func() error { showHTTPSLink(consentURL, false); return nil }) // nothing waits at it
+	if !strings.Contains(out, consentURL) || strings.Contains(out, "Waiting") || len(started) != 1 {
 		t.Errorf("over SSH: printed %q, started %q", out, started)
 	}
 	t.Setenv("SSH_CONNECTION", "")
@@ -468,8 +468,9 @@ func TestHTTPSLinkWithoutWaiting(t *testing.T) {
 	res := publishWait(n)
 	var shown []string
 	began := time.Now()
-	waitHTTPS(p, res, func(url string) { shown = append(shown, url) })
-	if took := time.Since(began); took > 500*time.Millisecond || len(shown) != 1 || !res.node.HTTPSNoWait {
+	waited := true
+	waitHTTPS(p, res, func(url string, wait bool) { shown, waited = append(shown, url), wait })
+	if took := time.Since(began); took > 500*time.Millisecond || len(shown) != 1 || waited || !res.node.HTTPSNoWait {
 		t.Errorf("after %v, shown %q, %+v", took, shown, res.node)
 	}
 }

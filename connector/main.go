@@ -668,13 +668,13 @@ func waitLogin(p *paths, res *publishResult) {
 	}
 }
 
-// waitHTTPS waits for the node publish found running to serve HTTPS, calling link once
-// with Tailscale's link that turns HTTPS on when the node has one (see noteHTTPS). It
+// waitHTTPS waits for the node publish found running to serve HTTPS, calling link once,
+// with whether publish waits there, with Tailscale's link that turns HTTPS on when the node has one (see noteHTTPS). It
 // waits up to httpsAskWait for that link, then up to httpsWait for the owner to accept
 // it, unless Tailscale says nothing waits at the link, and then up to httpsAskWait for
 // the node to serve. It stops at once when there's nothing to ask, or HTTPS is already
 // on, for publish's wait for the certificate.
-func waitHTTPS(p *paths, res *publishResult, link func(url string)) {
+func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
 	shown, accepted := false, false
 	for deadline := time.Now().Add(httpsAskWait); res.State == "running" && time.Now().Before(deadline); res.refresh(p) {
 		switch st := res.node; {
@@ -682,7 +682,7 @@ func waitHTTPS(p *paths, res *publishResult, link func(url string)) {
 			return
 		case st.HTTPS == httpsLink && !shown:
 			shown = true
-			link(st.HTTPSURL)
+			link(st.HTTPSURL, !st.HTTPSNoWait)
 			if st.HTTPSNoWait {
 				return
 			}

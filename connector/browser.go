@@ -41,8 +41,11 @@ func openBrowser(link string) bool {
 }
 
 // showHTTPSLink gives the owner Tailscale's link that turns HTTPS on, printed, and opened
-// in the browser when one opens.
-func showHTTPSLink(link string) {
-	fmt.Printf("\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  %s\nWaiting for HTTPS to turn on...\n", link)
+// in the browser when one opens, saying publish waits when it does.
+func showHTTPSLink(link string, wait bool) {
+	fmt.Printf("\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  %s\n", link)
+	if wait {
+		fmt.Println("Waiting for HTTPS to turn on...")
+	}
 	openBrowser(link)
 }
