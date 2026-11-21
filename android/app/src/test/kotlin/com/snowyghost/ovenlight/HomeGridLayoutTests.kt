@@ -68,6 +68,7 @@ class HomeGridLayoutTests {
         assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#1C3D5A")!!))
         assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(lightOven.ember))
         assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#336699")!!))
+        assertEquals("white reads at 3:1 on its top", androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#E91E63")!!))
         assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#FFF59D")!!))
         assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#ffffff")!!))
     }
