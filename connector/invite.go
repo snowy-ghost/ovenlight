@@ -65,7 +65,9 @@ func (l InviteLink) String() string { return joinPage + "#" + l.query() }
 func (l InviteLink) AppLink() string { return "ovenlight://join?" + l.query() }
 
 // writeQR draws the text as a QR code with half-block characters, two modules per
-// character row, in explicit black on white so it scans on dark and light terminals.
+// character row, in black on white from the 256-color cube (16 and 231), so it scans
+// on dark and light terminals: a theme remaps the sixteen basic colors (30 to 37, 90 to
+// 97 and their backgrounds), which can leave grey on grey, and leaves the cube alone.
 func writeQR(w io.Writer, text string) error {
 	code, err := qr.Encode(text, qr.L)
 	if err != nil {
@@ -84,12 +86,12 @@ func writeQR(w io.Writer, text string) error {
 		b.WriteString("  ")
 		for x := -quiet; x < size+quiet; x++ {
 			top, bottom := dark(x, y), dark(x, y+1)
-			fg, bg := "97", "107" // white
+			fg, bg := "38;5;231", "48;5;231" // white
 			if top {
-				fg = "30"
+				fg = "38;5;16"
 			}
 			if bottom {
-				bg = "40"
+				bg = "48;5;16"
 			}
 			fmt.Fprintf(&b, "\x1b[%s;%sm▀", fg, bg)
 		}
