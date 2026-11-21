@@ -1325,8 +1325,8 @@ object PilotLightCopy {
     const val COPIED = "Copied"
     const val CHANNEL = "Pilot Light"
 
-    /** What TalkBack reads for each app's Copy a line button, so the buttons differ. */
-    fun copyLineAbout(app: String) = "$COPY_LINE about $app"
+    /** What TalkBack reads for Copy a line, naming the apps the line is about. */
+    fun copyLineAbout(apps: List<String>) = "$COPY_LINE about ${listed(apps)}"
 
     fun plan(basePlan: String) = when (basePlan) {
         "yearly" -> "Yearly"
@@ -1411,10 +1411,7 @@ object PilotLightCopy {
     const val MISSED = "Missed this week"
 
     /** Under [MISSED] when no app has any [counts]. */
-    const val NOTHING_MISSED = "Nothing missed this week."
-
-    /** Under the name of an app with no [counts] that keeps its row for [COPY_LINE]. */
-    const val SENT_NONE = "Sent no notifications this week."
+    const val NOTHING_MISSED = "Nothing missed."
 
     /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
     fun counts(counts: PilotLightStatus.AppCounts): List<String> {
@@ -1500,6 +1497,13 @@ object PilotLightCopy {
         return "In the computer’s own time ($offset)"
     }
 
-    /** For an app that doesn't notify yet, the line the owner gives their agent. */
-    fun agentLine(app: String) = "Add Ovenlight notifications to $app for the moments someone should hear about, like a chore assigned to them."
+    /** Above [COPY_LINE], for the apps that sent no notifications this week, in the list's order. */
+    fun agentOffer(apps: List<String>) =
+        "${listed(apps)} sent no notifications this week. Your agent can add notifications to ${if (apps.size == 1) "it" else "them"}."
+
+    /** For the apps that don't notify yet, the line the owner gives their agent. */
+    fun agentLine(apps: List<String>) = "Add Ovenlight notifications to ${listed(apps)} for the moments someone should hear about, like a chore assigned to them."
+
+    /** "Budget, Recipes, and Notes", in English like the rest of the copy. */
+    private fun listed(apps: List<String>): String = android.icu.text.ListFormatter.getInstance(Locale.US).format(apps)
 }

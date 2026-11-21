@@ -121,63 +121,109 @@ class PilotLightScreenTests {
     }
 
     /**
-     * What was missed sits under one "Missed this week" heading, each count on its own line,
-     * leaving out the apps that missed nothing and have no line for the agent (Pilot Light is
-     * on), and says so once when none did.
+     * What was missed sits under one "Missed this week" heading, each count on its own line, with
+     * no row for an app that missed nothing, with Pilot Light off or on, and no button in any row.
+     * "Nothing missed." stands in for the rows when no app missed anything.
      */
     @Test
     fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
         val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club")))
+        val active = mutableStateOf(false)
         composeRule.setContent {
             Looked(look.value) {
                 val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
-                PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, computers = computers), onBack = {})
+                PilotLightScreen(PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(yearly), computers = computers), onBack = {})
             }
         }
-        inEveryLook {
-            assertShows(PilotLightCopy.MISSED, "recipes", "Opened 3 times with no saved copy.", "Opened once with an old copy.")
-            assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
-        }
-        composeRule.onNodeWithText(PilotLightCopy.MISSED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
-        assertTrue(top(PilotLightCopy.MISSED) < top("recipes"))
-        assertTrue("each count on its own line", top("Opened 3 times with no saved copy.") < top("Opened once with an old copy."))
-        apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
-        inEveryLook {
-            assertShows(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED)
-            assertLacks("recipes", "book-club", PilotLightCopy.COPY_LINE, PilotLightCopy.SENT_NONE)
+        fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
+        for (on in listOf(false, true)) {
+            active.value = on
+            apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club"))
+            inEveryLook {
+                assertShows(PilotLightCopy.MISSED, "recipes", "Opened 3 times with no saved copy.", "Opened once with an old copy.")
+                assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
+            }
+            composeRule.onNodeWithText(PilotLightCopy.MISSED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            assertTrue(top(hasText(PilotLightCopy.MISSED)) < top(hasText("recipes")))
+            assertTrue("each count on its own line", top(hasText("Opened 3 times with no saved copy.")) < top(hasText("Opened once with an old copy.")))
+            // No button from the heading to what follows the list: the agent's block, or the pitch while Pilot Light is on.
+            val listEnd = top(hasText(if (on) PilotLightCopy.HEADLINE else "recipes and book-club sent no notifications this week. Your agent can add notifications to them."))
+            val buttons = composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
+            for (i in buttons.fetchSemanticsNodes().indices) {
+                val buttonTop = buttons[i].getUnclippedBoundsInRoot().top
+                assertTrue("no button in the list", buttonTop < top(hasText(PilotLightCopy.MISSED)) || buttonTop > listEnd)
+            }
+            apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
+            inEveryLook { assertShows(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED) }
+            composeRule.onAllNodesWithText(PilotLightCopy.NOTHING_MISSED).assertCountEquals(1)
+            assertLacks("recipes", "book-club")
         }
     }
 
     /**
-     * An app that missed nothing keeps its row while the line for the agent is offered for it:
-     * "Sent no notifications this week." under its name, then the button. "Nothing missed this
-     * week." shows once, above the rows, only when no row has missed lines.
+     * The apps that sent no notifications this week share one block after the list: a paragraph
+     * naming them in the list's order, joined as English lists are, then one Copy a line button,
+     * whose copied line names the same apps. An app with misses that qualifies keeps its row and
+     * is named too; a covered app, or one whose notifications were refused, is not.
      */
     @Test
-    fun testAnAppThatSentNoNotificationsKeepsItsAgentLine() {
-        val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club", missing = 2)))
+    fun testAppsThatSentNoNotificationsShareOneAgentLine() {
+        val names = mapOf("budget" to "Budget", "recipes" to "Recipes", "notes" to "Notes", "chores" to "Chores")
+        val apps = mutableStateOf(listOf<PilotLightStatus.AppCounts>())
+        val active = mutableStateOf(false)
         composeRule.setContent {
             Looked(look.value) {
-                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
-                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+                val computers = mapOf("budget.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
+                PilotLightScreen(
+                    PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(yearly), computers = computers, name = { slug, _ -> names.getValue(slug) }),
+                    onBack = {},
+                )
             }
         }
-        inEveryLook {
-            assertShows("recipes", PilotLightCopy.SENT_NONE, "book-club", "Opened 2 times with no saved copy.")
-            assertLacks(PilotLightCopy.NOTHING_MISSED)
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(android.content.ClipboardManager::class.java)
+        fun copied(): String {
+            composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+            return clipboard.primaryClip?.getItemAt(0)?.text.toString()
         }
-        composeRule.onAllNodesWithText(PilotLightCopy.SENT_NONE).assertCountEquals(1)
         fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
-        val button = hasContentDescription(PilotLightCopy.copyLineAbout("recipes"))
-        assertTrue(top(hasText("recipes")) < top(hasText(PilotLightCopy.SENT_NONE)))
-        assertTrue("then the button", top(hasText(PilotLightCopy.SENT_NONE)) < top(button))
-        apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
-        inEveryLook { assertShows(PilotLightCopy.NOTHING_MISSED, "recipes", "book-club") }
-        composeRule.onAllNodesWithText(PilotLightCopy.NOTHING_MISSED).assertCountEquals(1)
-        composeRule.onAllNodesWithText(PilotLightCopy.SENT_NONE).assertCountEquals(2)
-        composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(2)
-        assertTrue("above the rows", top(hasText(PilotLightCopy.NOTHING_MISSED)) < top(hasText("recipes")))
+        val add = " for the moments someone should hear about, like a chore assigned to them."
+        val cases = listOf(
+            listOf("budget", "recipes", "notes") to ("Budget, Recipes, and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget, Recipes, and Notes$add"),
+            listOf("budget", "notes") to ("Budget and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget and Notes$add"),
+            listOf("notes") to ("Notes sent no notifications this week. Your agent can add notifications to it." to "Add Ovenlight notifications to Notes$add"),
+        )
+        for ((slugs, expected) in cases) {
+            apps.value = slugs.map { PilotLightStatus.AppCounts(it) }
+            val (paragraph, line) = expected
+            inEveryLook { assertShows(PilotLightCopy.NOTHING_MISSED, paragraph, PilotLightCopy.COPY_LINE) }
+            composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+            composeRule.onNodeWithContentDescription("Copy a line for your agent about ${line.removePrefix("Add Ovenlight notifications to ").removeSuffix(add)}").assertExists()
+            assertTrue("after the list", top(hasText(PilotLightCopy.NOTHING_MISSED)) < top(hasText(paragraph)))
+            assertTrue("the button under the paragraph", top(hasText(paragraph)) < top(hasText(PilotLightCopy.COPY_LINE)))
+            assertTrue("before the footnote", top(hasText(PilotLightCopy.COPY_LINE)) < top(hasText(PilotLightCopy.FOOTNOTE)))
+            assertEquals(line, copied())
+            composeRule.mainClock.advanceTimeBy(2_100)
+            for (slug in slugs) assertLacks(names.getValue(slug))
+        }
+        // Recipes missed something and qualifies: its row stays, with no button, and it's named.
+        // Chores was refused, and so already sends notifications.
+        apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 2), PilotLightStatus.AppCounts("chores", refused = 1), PilotLightStatus.AppCounts("notes"))
+        val both = "Recipes and Notes sent no notifications this week. Your agent can add notifications to them."
+        inEveryLook { assertShows("Recipes", "Opened 2 times with no saved copy.", "Chores", both) }
+        assertLacks(PilotLightCopy.NOTHING_MISSED)
+        composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+        assertTrue("the row, then the block", top(hasText("Opened 2 times with no saved copy.")) < top(hasText(both)))
+        assertEquals("Add Ovenlight notifications to Recipes and Notes$add", copied())
+        composeRule.mainClock.advanceTimeBy(2_100)
+        // No app qualifies: every one was refused, then Pilot Light covers them.
+        apps.value = listOf(PilotLightStatus.AppCounts("chores", refused = 1))
+        assertLacks(PilotLightCopy.COPY_LINE)
+        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
+        apps.value = listOf(PilotLightStatus.AppCounts("notes"), PilotLightStatus.AppCounts("budget"))
+        assertShows(PilotLightCopy.COPY_LINE)
+        active.value = true
+        assertLacks(PilotLightCopy.COPY_LINE)
+        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
     }
 
     /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -327,7 +327,7 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
 /**
  * Each of the owner's computers: one too old for Pilot Light, or with what the relay holds
  * back from it (see [PilotLightCopy.warning]), by its apps, its Sleep alert row while Pilot
- * Light is on, and each app's counts of what it missed, with the line to give the owner's agent.
+ * Light is on, and each app's counts of what it missed, then one line to give the owner's agent.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -360,43 +360,44 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                 null -> {}
             }
         }
-        // What to ask the owner's agent for, while Pilot Light is off, unless notifications from
-        // the app were refused this week, so it already sends them.
-        fun offersLine(counts: PilotLightStatus.AppCounts) = !state.active && counts.refused == 0
-        // What each computer's apps missed, under one heading, leaving out the apps that missed
-        // nothing unless the line for the agent is offered for them.
-        val rows = hosts.flatMap { host ->
-            (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty()
-                .map { Triple(host, it, PilotLightCopy.counts(it)) }.filter { it.third.isNotEmpty() || offersLine(it.second) }
-        }
+        val apps = hosts.flatMap { host -> (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty().map { host to it } }
+        // What each computer's apps missed, under one heading: an app that missed nothing has no row.
+        val rows = apps.map { (host, counts) -> state.name(counts.slug, host) to PilotLightCopy.counts(counts) }.filter { it.second.isNotEmpty() }
+        // The apps to ask the owner's agent about, while Pilot Light is off, leaving out any whose
+        // notifications were refused this week, which already sends them.
+        val sendNone = apps.filter { (_, counts) -> !state.active && counts.refused == 0 }.map { (host, counts) -> state.name(counts.slug, host) }
         if (hosts.any { state.computers[it] is PilotLightComputer.Status }) {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(PilotLightCopy.MISSED, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                if (rows.all { it.third.isEmpty() }) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                for ((host, counts, lines) in rows) {
-                    val name = state.name(counts.slug, host)
-                    var copied by remember(host, counts.slug) { mutableStateOf(false) }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(PilotLightCopy.MISSED, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                    if (rows.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for ((name, lines) in rows) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleSmall)
+                            for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (sendNone.isNotEmpty()) {
+                    var copied by remember(sendNone) { mutableStateOf(false) }
                     // Back to Copy a line, so a second copy is announced again.
                     LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(name, style = MaterialTheme.typography.titleSmall)
-                        for (line in lines.ifEmpty { listOf(PilotLightCopy.SENT_NONE) }) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (offersLine(counts)) {
-                            OutlinedButton(
-                                onClick = {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
-                                    copied = true
-                                },
-                                // Each app's button names its app; once copied, it reads Copied.
-                                modifier = Modifier.semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(name) },
-                            ) {
-                                Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
-                                Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
-                            }
-                        }
+                    Spacer(Modifier.height(24.dp))
+                    Text(PilotLightCopy.agentOffer(sendNone), style = MaterialTheme.typography.bodyMedium)
+                    // Tonal, since an outline in the dark scheme stays under 3:1 against the page.
+                    FilledTonalButton(
+                        onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText(PilotLightCopy.COPY_LINE, PilotLightCopy.agentLine(sendNone)))
+                            copied = true
+                        },
+                        // Names its apps; once copied, it reads Copied.
+                        modifier = Modifier.padding(top = 12.dp).semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(sendNone) },
+                    ) {
+                        Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
+                        Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
                     }
                 }
             }
