@@ -1403,7 +1403,7 @@ enum PilotLightCopy {
     }
 
     static func cardWaited(guest: String, app: String) -> String {
-        "\(guest) tapped your invite to \(app) while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
+        "\(guest) tapped your invite to \(app) while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
     }
 
     static func cardRefused(app: String, count: Int) -> String {
@@ -1413,7 +1413,7 @@ enum PilotLightCopy {
     }
 
     static func cardMissed(app: String, count: Int) -> String {
-        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer was asleep, with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and saw an old copy or none. With Pilot Light, they’d have seen the latest."
     }
 
     /// A factual line of what the app missed over the week.
