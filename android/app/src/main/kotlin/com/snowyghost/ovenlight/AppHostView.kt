@@ -373,7 +373,7 @@ private val insideBars: WindowInsets
  * spinner with "Connecting…" only after a beat, so fast loads never show one.
  */
 @Composable
-private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
+internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
     var spinner by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(700)

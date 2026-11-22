@@ -629,7 +629,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
  * so, with the way to Settings, and starts once the camera is allowed there.
  */
 @Composable
-private fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
+internal fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
     Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Light icons on the camera's black, in light mode too.
         FullScreenDialogBars(dark = true)
