@@ -2573,7 +2573,7 @@ class NodeManagerTests {
                 assertEquals(at, "Connecting", state.summary(lockedOut = false, nodes.signInPending))
                 assertFalse(at, state.offersReconnect(signedIn = true, nodes.signInPending))
                 assertEquals(at, NotConnectedStep.Busy, NotConnectedStep.of(nodes.ownerEnabled.value, state, nodes.signInPending))
-                assertEquals(at, NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(state, recipes, nodes.ownerEnabled.value, signInPending = nodes.signInPending))
+                assertNull("$at: an app connects, with no card", NodeActionOverlay.action(state, recipes, nodes.ownerEnabled.value, signInPending = nodes.signInPending))
             }
             if (netmap) clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
             advanceTimeBy(2_000)

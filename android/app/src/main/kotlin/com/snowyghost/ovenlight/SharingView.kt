@@ -652,7 +652,8 @@ internal fun Unavailable(title: String, detail: String? = null, button: String? 
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
         }
         // The next step, as the launcher's cards offer it.
-        if (busy) CircularProgressIndicator(Modifier.padding(top = 24.dp))
+        // In the button's height, so nothing moves as one gives way to the other.
+        if (busy) Box(Modifier.padding(top = 24.dp).heightIn(min = 56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         button?.let {
             Button(onClick = onStep, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(it, style = MaterialTheme.typography.titleMedium)

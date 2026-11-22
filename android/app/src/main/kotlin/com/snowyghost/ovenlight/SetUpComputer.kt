@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -239,8 +240,8 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
 /**
  * From the welcome screen or the owner's empty launcher: where to start on the computer, then
  * what the phone can see of the rest, as three steps. Close always goes back. Before a sign-in
- * ([hasNoAccount], as Settings decides) and with none under way, Stop using my own computers at the
- * foot takes owner mode back, without opening Join. A signed-in owner can use a different account,
+ * ([hasNoAccount], as Settings decides), with none under way or once Tailscale's page has closed on
+ * one, Stop using my own computers at the foot takes owner mode back, without opening Join. A signed-in owner can use a different account,
  * or sign out in Settings, each of which confirms when found apps would go.
  */
 @Composable
@@ -268,8 +269,9 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
             SetUpStep(1, done = arrived != null, SetUpComputer.openStep)
             SetUpStep(2, done = status.signedIn, SetUpComputer.signInStep) {
                 when {
-                    // Connect my computer's button, with Cancel beside it while its sign-in waits.
-                    state.signInPending || status == SetUpStatus.UseOwnComputers || status is SetUpStatus.SignIn -> {
+                    // Connect my computer's button, with Cancel beside it while its sign-in waits. Once
+                    // Tailscale's page has closed on a sign-in it took, it is connecting, as in Settings.
+                    (state.signInPending && !state.ownerState.landed) || status == SetUpStatus.UseOwnComputers || status is SetUpStatus.SignIn -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SignInButtonView(stringResource(R.string.app_sign_in), button, state.signIn)
                             if (button != SignInButton.Idle) TextButton(onClick = state.cancelSignIn) { Text(stringResource(R.string.cancel)) }
@@ -303,7 +305,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                 if (arrived == null) Text(SetUpComputer.publishWait)
             }
         }
-        if (hasNoAccount && !state.signInPending) {
+        if (hasNoAccount && (!state.signInPending || state.ownerState.landed)) {
             TextButton(onClick = { if (state.hasFoundApps) stopping = true else state.stopOwner() }, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(stringResource(R.string.settings_stop_using_my_own_computers))
             }
@@ -423,9 +425,12 @@ internal fun HandoffScreen(
             )
         },
     ) { bars ->
-        Box(Modifier.fillMaxSize().padding(bars).consumeWindowInsets(bars), contentAlignment = Alignment.TopCenter) {
+        // With no bar pinned, the words scroll under the navigation bar and end clear of it.
+        val edges = if (pinned != null) bars else PaddingValues(top = bars.calculateTopPadding())
+        val belowBars = if (pinned != null) Modifier else Modifier.navigationBarsPadding()
+        Box(Modifier.fillMaxSize().padding(edges).consumeWindowInsets(edges), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.verticalScroll(scroll).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                Modifier.verticalScroll(scroll).widthIn(max = 640.dp).fillMaxWidth().then(belowBars).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Text(title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = MaterialTheme.colorScheme.onSurface)

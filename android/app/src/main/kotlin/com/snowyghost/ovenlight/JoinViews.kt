@@ -776,15 +776,20 @@ enum class SignInButton {
             stage == NodeManager.SignInStage.Slow -> Slow
             else -> Starting
         }
+
+        /** Busy, it says Tailscale is opening, or once Tailscale's page has closed on a sign-in it took ([NodeState.landed]), connecting, as any node does. */
+        fun busyWords(landed: Boolean): String = if (landed) ConnectionCopy.connecting else LauncherWelcome.starting
     }
 }
 
 /**
- * The sign-in button: a light haptic on the tap, then a spinner and [LauncherWelcome.starting]
+ * The sign-in button: a light haptic on the tap, then a spinner and its [SignInButton.busyWords]
  * at the same size, which can't be tapped again, then Try again once it fails.
  */
 @Composable
-internal fun SignInButtonView(label: String, button: SignInButton, signIn: () -> Unit, modifier: Modifier = Modifier, textStyle: TextStyle = LocalTextStyle.current) {
+internal fun SignInButtonView(
+    label: String, button: SignInButton, signIn: () -> Unit, modifier: Modifier = Modifier, textStyle: TextStyle = LocalTextStyle.current, landed: Boolean = false,
+) {
     val haptics = LocalHapticFeedback.current
     val tonal = ButtonDefaults.filledTonalButtonColors()
     FilledTonalButton(
@@ -805,7 +810,7 @@ internal fun SignInButtonView(label: String, button: SignInButton, signIn: () ->
         }
         val text = when (button) {
             SignInButton.Idle -> label
-            SignInButton.Starting, SignInButton.Slow -> LauncherWelcome.starting
+            SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(landed)
             SignInButton.Failed -> stringResource(R.string.try_again)
         }
         Text(text, style = textStyle, textAlign = TextAlign.Center)
@@ -832,7 +837,7 @@ internal fun SignInLine(button: SignInButton, modifier: Modifier = Modifier, col
  */
 @Composable
 fun LauncherWelcome(
-    join: () -> Unit, signIn: () -> Unit, cancel: () -> Unit, button: SignInButton, setUp: () -> Unit, modifier: Modifier = Modifier,
+    join: () -> Unit, signIn: () -> Unit, cancel: () -> Unit, button: SignInButton, setUp: () -> Unit, modifier: Modifier = Modifier, landed: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
@@ -857,7 +862,7 @@ fun LauncherWelcome(
             Spacer(Modifier.height(40.dp))
             Text(LauncherWelcome.ownerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            SignInButtonView(LauncherWelcome.connect, button, signIn, wide.heightIn(min = 56.dp), MaterialTheme.typography.titleMedium)
+            SignInButtonView(LauncherWelcome.connect, button, signIn, wide.heightIn(min = 56.dp), MaterialTheme.typography.titleMedium, landed)
             // The slow or failure line's slot, kept while empty so the block never jumps when it shows.
             val line = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.lineHeight.toDp() }
             Row(Modifier.padding(top = 8.dp).heightIn(min = line), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

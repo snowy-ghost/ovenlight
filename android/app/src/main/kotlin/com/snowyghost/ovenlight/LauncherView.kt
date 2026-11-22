@@ -415,7 +415,7 @@ fun LauncherView(state: LauncherState) {
                     LauncherWelcome(
                         join = state::join, signIn = state.signIn, cancel = state.cancelSignIn,
                         button = SignInButton.of(state.signInStage, state.phoneOffline),
-                        setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
+                        setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f), landed = state.ownerState.landed,
                     )
                 } else PullToRefreshBox(state.refreshing, state.refresh, Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                     // Drags and edits stop the grid's scrolling, which is what the pull follows, so they never start one.
@@ -724,7 +724,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
                 when (button) {
                     SignInButton.Idle -> stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect)
-                    SignInButton.Starting, SignInButton.Slow -> LauncherWelcome.starting
+                    SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(state.ownerState.landed)
                     SignInButton.Failed -> stringResource(R.string.try_again)
                 },
                 modifier, busy = button.busy,

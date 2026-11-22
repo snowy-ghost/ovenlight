@@ -516,17 +516,19 @@ class GuestCleanupTests {
     }
 
     /**
-     * Android only: a sign-in control took before its netmap covers an owner's app as the sign-in
-     * while its wait runs, busy there, and as Couldn't connect with Try again past it, over a page
-     * or not. With owner mode off no wait ran, so it is the sign-in. A guest's app never shows it.
+     * Android only: a sign-in control took before its netmap shows an owner's app as connecting
+     * while its wait runs, the placeholder before a page, and as Couldn't connect with Try again
+     * past it, over a page or not. With owner mode off no wait ran, so it is the sign-in. A guest's
+     * app never shows it.
      */
     @Test
-    fun testALandedSignInCoversAnAppAsTheSignInThenCouldntConnect() {
+    fun testALandedSignInShowsAnAppConnectingThenCouldntConnect() {
         val landed = NodeState.NeedsLogin(null)
         val own = app("coach.tailabc123.ts.net", null)
         val shared = app(echo, "a").copy(sharedBy = "Riley")
+        assertEquals(Cover.Placeholder, Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Waiting, landed, own, ownerEnabled = true, signInPending = true) { "" })
         for (overPage in listOf(false, true)) {
-            assertEquals("over a page: $overPage", NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage, signInPending = true))
+            assertNull("over a page: $overPage", NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage, signInPending = true))
             assertEquals(
                 "over a page: $overPage", NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage),
             )

@@ -96,9 +96,9 @@ object NodeActionOverlay {
      * [overPage]: the app shows a page that loaded, live or its copy, whose Try again restarts a
      * failed node (the copy's, or a live page's under Can't reach), so a failure shows nothing
      * over it. A stuck node, which no Try again restarts, still shows its words and Back to Apps.
-     * A sign-in control took before its netmap ([NodeState.landed]) is the sign-in, busy, while
-     * its wait runs ([signInPending]), and Couldn't connect after, whose Try again waits again.
-     * With owner mode off no wait ran, so it is the sign-in.
+     * A sign-in control took before its netmap ([NodeState.landed]) shows nothing while its wait
+     * runs ([signInPending]), as a node that is connecting, and Couldn't connect after, whose Try
+     * again waits again. With owner mode off no wait ran, so it is the sign-in.
      */
     fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false, signInPending: Boolean = false): Action? {
         if (overPage && state is NodeState.Failed && !state.isStuck) return null
@@ -107,7 +107,7 @@ object NodeActionOverlay {
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
         }
         return when {
-            state.landed && ownerEnabled && !signInPending -> Action.Failed(ConnectionCopy.couldNotConnect)
+            state.landed && ownerEnabled -> if (signInPending) null else Action.Failed(ConnectionCopy.couldNotConnect)
             state is NodeState.NeedsLogin -> Action.SignIn
             state == NodeState.Idle && !ownerEnabled -> Action.SignIn
             state == NodeState.AwaitingApproval -> Action.OwnerApproval
@@ -468,8 +468,14 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
             )
             is NodeActionOverlay.Action.Failed -> {
                 val stuck = NodeState.Failed(action.message).isStuck
+                // Couldn't connect says what the launcher's card does.
+                val body = when {
+                    stuck -> ConnectionCopy.stuckBody
+                    action.message == ConnectionCopy.couldNotConnect -> stringResource(R.string.launcher_failed_body)
+                    else -> null
+                }
                 LauncherCard(
-                    R.drawable.ic_warning, title, if (stuck) AnnotatedString(ConnectionCopy.stuckBody) else null,
+                    R.drawable.ic_warning, title, body?.let { AnnotatedString(it) },
                     stringResource(R.string.try_again).takeUnless { stuck }, card, container, back, retry,
                 )
             }

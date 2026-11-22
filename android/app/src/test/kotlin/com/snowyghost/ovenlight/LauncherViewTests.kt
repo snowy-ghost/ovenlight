@@ -813,9 +813,9 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Use a different account").assertDoesNotExist()
     }
 
-    /** Android only: over an app, the sign-in a landed login waits on is busy, as the launcher's card is, and takes no tap. */
+    /** Android only: over an app, the sign-in is busy while its page opens, as the launcher's card is, and takes no tap. */
     @Test
-    fun testACoversSignInIsBusyWhileALandedLoginWaits() {
+    fun testACoversSignInIsBusyWhileItsPageOpens() {
         var connects = 0
         var busy by mutableStateOf(true)
         composeRule.setContent { OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", { connects++ }, {}, {}, busy = busy) } }
@@ -827,6 +827,33 @@ class LauncherViewTests {
         composeRule.onNodeWithText(LauncherWelcome.starting).assertDoesNotExist()
         composeRule.onNode(hasText("Sign in") and hasClickAction()).assertIsEnabled().performClick()
         assertEquals(1, connects)
+    }
+
+    /**
+     * Once Tailscale's page has closed on a sign-in it took, the welcome's and the Connect card's
+     * busy button says Connecting, as a node that is connecting does; past the mark, Couldn't
+     * connect over an app says what the launcher's card does.
+     */
+    @Test
+    fun testALandedSignInSaysConnecting() {
+        val landed = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting)
+        var state by mutableStateOf(landed)
+        var cover by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme {
+                if (cover) NodeActionCard(recipes, NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), "pixel-9", {}, {}, {}) else LauncherView(state)
+            }
+        }
+        for ((place, shown) in listOf("the welcome" to landed, "the Connect card" to landed.copy(ownerWasEnabled = true))) {
+            state = shown
+            composeRule.onNode(hasText(ConnectionCopy.connecting) and hasClickAction()).assertIsNotEnabled()
+            composeRule.onNodeWithText(LauncherWelcome.starting).assertDoesNotExist()
+            state = shown.copy(ownerState = NodeState.Starting)
+            composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction()).assertIsNotEnabled()
+            assertTrue(place, composeRule.onAllNodes(hasText(ConnectionCopy.connecting) and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        }
+        cover = true
+        composeRule.onNodeWithText("Your apps show up here once this phone reaches Tailscale.").assertIsDisplayed()
     }
 
     @Test

@@ -279,23 +279,22 @@ class SetUpComputerTests {
     }
 
     /**
-     * Android only: a sign-in control took, with no netmap yet, waits on step 2's busy button with
-     * Cancel and no Try again, and past the wait's mark says Couldn't connect with Reconnect.
+     * Android only: a sign-in control took, with no netmap yet, says step 2 is connecting, as
+     * Settings does, with no button and nothing to cancel, and Stop using my own computers at the
+     * foot; past the wait's mark it says Couldn't connect with Reconnect.
      */
     @Test
-    fun testALandedSignInWaitsBusyThenOffersReconnect() {
-        var cancels = 0
+    fun testALandedSignInConnectsThenOffersReconnect() {
         var retried = 0
         var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting))
         composeRule.setContent {
-            Looked(Look.Light) { SetUpComputerScreen(state.copy(cancelSignIn = { cancels++ }, retry = { retried++ }), hasNoAccount = true, onClose = {}) }
+            Looked(Look.Light) { SetUpComputerScreen(state.copy(retry = { retried++ }), hasNoAccount = true, onClose = {}) }
         }
-        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).performScrollTo().assertIsNotEnabled()
-        for (absent in listOf("Try again", "Reconnect", ConnectionCopy.couldNotConnect, "Stop using my own computers")) {
+        node("Connecting").assertIsDisplayed()
+        node("Stop using my own computers").assertIsDisplayed()
+        for (absent in listOf("Opening Tailscale…", ConnectionCopy.connecting, "Sign in", "Cancel", "Try again", "Reconnect", ConnectionCopy.couldNotConnect)) {
             composeRule.onNodeWithText(absent).assertDoesNotExist()
         }
-        node("Cancel").performClick()
-        assertEquals(1, cancels)
 
         state = state.copy(signInStage = NodeManager.SignInStage.None)
         node(ConnectionCopy.couldNotConnect).assertIsDisplayed()
