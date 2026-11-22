@@ -73,7 +73,7 @@ class SetUpComputerDeviceTests {
         shoot("setup-step2-signed-in", scrollTo = "Use a different account") {
             SetUpComputerScreen(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = account), onClose = {})
         }
-        shoot("launcher-finding-card") { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Connecting)) }
+        shoot("launcher-finding-card") { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Connecting, signedInBefore = true)) }
         val signedIn = LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = account, ownerLooked = true)
         shoot("launcher-signed-in-card") { LauncherView(signedIn) }
         val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))

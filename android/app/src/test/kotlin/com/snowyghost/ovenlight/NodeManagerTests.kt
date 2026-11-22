@@ -1655,9 +1655,9 @@ class NodeManagerTests {
         if (closedPage) {
             assertEquals(NodeManager.SignInStage.PageOpen, nodes.signInStage.value)
             // Still signing in: nothing ends it.
-            nodes.signInPageClosed(NodeState.Connecting)
+            nodes.signInPageClosed(NodeState.Connecting, nodes.signInPage)
             assertTrue(nodes.signInPending)
-            nodes.signInPageClosed(nodes.owner.state.value)
+            nodes.signInPageClosed(nodes.owner.state.value, nodes.signInPage)
         } else {
             assertTrue(opened.isEmpty())
             nodes.cancelSignIn()
@@ -1701,10 +1701,50 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
         advanceTimeBy(2_500)
-        nodes.signInPageClosed(nodes.owner.state.value)
+        nodes.signInPageClosed(nodes.owner.state.value, nodes.signInPage)
         runCurrent()
         assertTrue("signed in", nodes.ownerEnabled.value)
         assertFalse(nodes.signInPending)
+    }
+
+    /** A page closed after a newer tap opened another can't undo that tap: only the newest page's close backs out. */
+    @Test
+    fun testAnOldPagesCloseLeavesANewerTapAlone() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val opened = mutableListOf<URI>()
+        nodes.onSignInPage = { opened += it; true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        val first = nodes.signInPage
+        // Closed, and tapped again inside the old page's wait.
+        nodes.signIn()
+        runCurrent()
+        assertEquals(2, opened.size)
+        nodes.signInPageClosed(NodeState.NeedsLogin(URI(signInPage)), first)
+        runCurrent()
+        assertTrue("the newer tap's sign-in goes on", nodes.signInPending)
+        assertTrue(nodes.ownerEnabled.value)
+        nodes.signInPageClosed(nodes.owner.state.value, nodes.signInPage)
+        runCurrent()
+        assertFalse(nodes.signInPending)
+        assertFalse("off again, as before the first tap", nodes.ownerEnabled.value)
+    }
+
+    /** A computer with Tailscale and no connector never answers: the first look at ready still counts, so the launcher stops looking. */
+    @Test
+    fun testTheFirstLookCountsWhenNoComputerAnswers() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(500)
+        assertFalse(nodes.owner.looked.value)
+        advanceTimeBy(30_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertNull("no computer answered", nodes.owner.answers.value)
+        assertTrue(nodes.owner.looked.value)
     }
 
     /** No page by 8 seconds says it's slow, and none by 30 offers Try again, which starts over and still undoes the first tap's owner mode. */

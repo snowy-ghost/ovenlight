@@ -327,6 +327,13 @@ class MembershipNode(
     private val mutableAnswers = MutableStateFlow<Map<String, Boolean>?>(null)
     val answers: StateFlow<Map<String, Boolean>?> = mutableAnswers
 
+    /**
+     * The node has looked at its computers once ready, whatever came back: [answers] stays null
+     * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
+     */
+    private val mutableLooked = MutableStateFlow(false)
+    val looked: StateFlow<Boolean> = mutableLooked
+
     /** For a guest: the app hosts to probe, its apps and the invites being claimed. */
     var guestHosts: () -> List<String> = { emptyList() }
 
@@ -623,6 +630,7 @@ class MembershipNode(
             registeredWith = null
             preferences.remove(onlineReportedKey)
             mutableAnswers.value = null
+            mutableLooked.value = false
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
             // A view made since the start, by a tap meanwhile, goes too: none outlives the logout.
@@ -779,10 +787,12 @@ class MembershipNode(
         if (outcome.reachable || hosts.isEmpty()) {
             if (isOwner && mutableDiscovered.value != outcome.apps) mutableDiscovered.value = outcome.apps
             send(NodeEvent.Reachable)
+            mutableLooked.value = true
             onAnswers()
         } else {
             send(NodeEvent.Unreachable)
             val state = mutableState.value
+            if (state == NodeState.Ready) mutableLooked.value = true
             if (state is NodeState.Retrying) {
                 delay(min(500.0 * 2.0.pow(state.attempt - 1), 4_000.0).toLong())
             } else if (state == NodeState.Ready && isOwner && mutableDiscovered.value != outcome.apps) {
@@ -800,6 +810,7 @@ class MembershipNode(
         // A node stopped or logged out meanwhile: its answers, and the apps it found, are gone with it.
         if (current != generation) return
         record(outcome, hosts)
+        mutableLooked.value = true
         if (outcome.reachable && isOwner && mutableDiscovered.value != outcome.apps) mutableDiscovered.value = outcome.apps
         if (outcome.reachable || hosts.isEmpty()) onAnswers()
         if (isOwner || !silence.record(hosts, outcome.reachable, heard = canHear())) return
@@ -1088,6 +1099,10 @@ class NodeManager(
 
     private var signInWait: Job? = null
 
+    /** Counts the sign-in pages [signIn] has opened, so the close of one a newer tap replaced undoes nothing ([signInPageClosed]). */
+    var signInPage = 0
+        private set
+
     /**
      * Connect my computer, or Try again: owner mode on, and the first sign-in page the owner's
      * node reports after this opens by itself ([onSignInPage]). Settings' switch calls
@@ -1123,7 +1138,12 @@ class NodeManager(
                     state is NodeState.Failed -> mutableSignInStage.value = SignInStage.Failed
                     mutableSignInStage.value == SignInStage.PageOpen -> Unit
                     state is NodeState.NeedsLogin ->
-                        if (onSignInPage(state.url)) mutableSignInStage.value = SignInStage.PageOpen else endSignIn()
+                        if (onSignInPage(state.url)) {
+                            signInPage += 1
+                            mutableSignInStage.value = SignInStage.PageOpen
+                        } else {
+                            endSignIn()
+                        }
                 }
             }
         }
@@ -1141,11 +1161,13 @@ class NodeManager(
     }
 
     /**
-     * Back from the sign-in's own page, with the node's state once it has had its time to say:
-     * still at its sign-in, or stopped, the person backed out ([cancelSignIn]). Every other
-     * state ends the wait by itself.
+     * Back from the sign-in's own page [page] ([signInPage] as it closed), with the node's state
+     * once it has had its time to say: still at its sign-in, or stopped, the person backed out
+     * ([cancelSignIn]). Every other state ends the wait by itself, and a page a newer tap
+     * opened since leaves that tap's sign-in alone.
      */
-    fun signInPageClosed(state: NodeState) {
+    fun signInPageClosed(state: NodeState, page: Int) {
+        if (page != signInPage) return
         if (mutableSignInStage.value == SignInStage.PageOpen && (state is NodeState.NeedsLogin || state == NodeState.Idle)) cancelSignIn()
     }
 

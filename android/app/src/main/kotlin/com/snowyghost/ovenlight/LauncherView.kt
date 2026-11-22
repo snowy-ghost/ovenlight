@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +93,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -127,7 +130,7 @@ data class LauncherState(
     val signInStage: NodeManager.SignInStage = NodeManager.SignInStage.None,
     /** Owner mode was on before Connect my computer ([NodeManager.ownerWasEnabled]). */
     val ownerWasEnabled: Boolean = false,
-    /** The owner's node has looked for apps since it came up ([MembershipNode.answers]). */
+    /** The owner's node has looked for apps once ready, whatever came back ([MembershipNode.looked]). */
     val ownerLooked: Boolean = false,
     val memberships: List<Membership> = emptyList(),
     /** Invites being accepted this session. */
@@ -185,9 +188,12 @@ data class LauncherState(
     /** Nothing saved yet: the welcome, in place of the grid, and through Connect my computer's sign-in from it. */
     val showsWelcome: Boolean get() = apps.isEmpty() && memberships.isEmpty() && (!ownerEnabled || signInPending && !ownerWasEnabled)
 
-    /** The owner's card above the grid ([OwnerEmptyState.of]), none while Connect my computer's sign-in is under way. */
+    /** The owner's card above the grid ([OwnerEmptyState.of]), none while the welcome stays up through Connect my computer's sign-in. */
     val ownerCard: OwnerEmptyState?
-        get() = if (signInPending) null else OwnerEmptyState.of(ownerEnabled, ownerState, ownerLockedOut, apps, ownerLooked)
+        get() = if (signInPending && !ownerWasEnabled) null else OwnerEmptyState.of(ownerEnabled, ownerState, ownerHasAccount, ownerLockedOut, apps, ownerLooked)
+
+    /** The owner's node is signed in to an account, or was before and is coming back ([NodeManager.ownerHasNoAccount]). */
+    val ownerHasAccount: Boolean get() = ownerStatus?.account != null || signedInBefore
 
     /** Join with invite, which ends a sign-in under way first. */
     fun join() {
@@ -275,6 +281,7 @@ fun LauncherView(model: AppModel) {
     val ownerState by nodes.owner.state.collectAsState()
     val ownerStatus by nodes.owner.status.collectAsState()
     val ownerAnswers by nodes.owner.answers.collectAsState()
+    val ownerLooked by nodes.owner.looked.collectAsState()
     val signInStage by nodes.signInStage.collectAsState()
     val refreshing by model.launcherRefresh.refreshing.collectAsState()
     val online by TailnetCore.online.collectAsState()
@@ -317,7 +324,7 @@ fun LauncherView(model: AppModel) {
             phoneOffline = !online,
             signInStage = signInStage,
             ownerWasEnabled = nodes.ownerWasEnabled,
-            ownerLooked = ownerAnswers != null,
+            ownerLooked = ownerLooked,
             memberships = memberships,
             phases = phases,
             // The join screen's question (JoinFlowView), so the banner and the screen agree on an app already here.
@@ -601,11 +608,12 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
  * or for an owner connected with apps.
  */
 sealed interface OwnerEmptyState {
-    data class Connect(val url: URI) : OwnerEmptyState
+    /** Sign in: Tailscale's page at [url], or with none yet, Connect my computer's sign-in ([NodeManager.signIn]), which starts the node again if it must. */
+    data class Connect(val url: URI?) : OwnerEmptyState
 
     data object Approve : OwnerEmptyState
 
-    /** Signed in, the node not ready or its first look not in. */
+    /** Signed in, the node not ready or its first look since it was not back. */
     data object Finding : OwnerEmptyState
 
     /** Ready, and no app of the owner's yet. */
@@ -615,13 +623,15 @@ sealed interface OwnerEmptyState {
     data object LockedOut : OwnerEmptyState
 
     companion object {
-        fun of(ownerEnabled: Boolean, state: NodeState, lockedOut: Boolean, apps: List<WebApp>, looked: Boolean): OwnerEmptyState? = when {
+        fun of(ownerEnabled: Boolean, state: NodeState, hasAccount: Boolean, lockedOut: Boolean, apps: List<WebApp>, looked: Boolean): OwnerEmptyState? = when {
             !ownerEnabled -> null
             state is NodeState.NeedsLogin -> Connect(state.url)
             state == NodeState.AwaitingApproval -> Approve
             // One someone shared doesn't count, so a guest who turns owner sees the card too.
             apps.any { !it.isShared } -> null
             lockedOut -> LockedOut
+            // Starting, stopped or failed before any account: the step is still the sign-in.
+            !hasAccount -> Connect(null)
             state == NodeState.Ready && looked -> SignedIn
             else -> Finding
         }
@@ -682,11 +692,22 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
                     }
                 }
             }
+            // With no page yet, Connect my computer's sign-in, its button busy as on the welcome.
+            val button = if (card.url == null) SignInButton.of(state.signInStage, state.phoneOffline) else SignInButton.Idle
             LauncherCard(
                 R.drawable.ic_lan, stringResource(if (again) R.string.launcher_sign_in_again_title else R.string.launcher_connect_title),
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
-                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), modifier, below = wayBack,
-                action = { state.present(RootSheet.Login(card.url)) },
+                when (button) {
+                    SignInButton.Idle -> stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect)
+                    SignInButton.Starting, SignInButton.Slow -> LauncherWelcome.starting
+                    SignInButton.Failed -> stringResource(R.string.try_again)
+                },
+                modifier, busy = button.busy,
+                below = {
+                    SignInLine(button, Modifier.align(Alignment.CenterHorizontally), textAlign = TextAlign.Center)
+                    wayBack()
+                },
+                action = { card.url?.let { state.present(RootSheet.Login(it)) } ?: state.signIn() },
             )
             confirming?.let { undo ->
                 val stop = stringResource(R.string.settings_stop_using_my_own_computers)
@@ -788,6 +809,8 @@ internal fun LauncherCard(
     spoken: String? = null,
     /** Small print under [body]. */
     footnote: String? = null,
+    /** The button's work is under way: a spinner, and it can't be tapped again. */
+    busy: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = container), modifier = modifier.fillMaxWidth()) {
@@ -807,7 +830,16 @@ internal fun LauncherCard(
             }
             footnote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             button?.let {
-                Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                val filled = ButtonDefaults.buttonColors()
+                Button(
+                    onClick = { if (!busy) action() }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !busy,
+                    // Busy, it looks as it did: only the spinner says so, as the welcome's sign-in button.
+                    colors = filled.copy(disabledContainerColor = filled.containerColor, disabledContentColor = filled.contentColor),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Text(it, style = MaterialTheme.typography.titleMedium)
                 }
             }

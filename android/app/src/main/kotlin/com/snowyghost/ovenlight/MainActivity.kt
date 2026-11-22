@@ -207,10 +207,11 @@ class MainActivity : ComponentActivity() {
         model.router.sheet.value = null
         if (open !is RootSheet.Login) return
         val owner = model.nodes.owner
+        val page = model.nodes.signInPage
         returning?.cancel()
         returning = lifecycleScope.launch {
             val state = withTimeoutOrNull(10_000) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle && !it.isBusy } } ?: owner.state.value
-            model.nodes.signInPageClosed(state)
+            model.nodes.signInPageClosed(state, page)
             val router = model.router
             val clear = router.sheet.value.let { it == null || it == RootSheet.SetUpComputer }
             if (state == NodeState.AwaitingApproval && clear && router.openApp.value == null) router.present(RootSheet.Approve)

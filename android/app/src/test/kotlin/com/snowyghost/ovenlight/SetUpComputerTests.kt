@@ -90,7 +90,7 @@ class SetUpComputerTests {
     /** The Signed In card, with its Set up my computer, shows until the owner has an app of their own, beside apps someone shared. */
     @Test
     fun testTheEmptyOwnerLauncherOffersSetUp() {
-        fun card(owner: Boolean, apps: List<WebApp>) = OwnerEmptyState.of(owner, NodeState.Ready, lockedOut = false, apps, looked = true)
+        fun card(owner: Boolean, apps: List<WebApp>) = OwnerEmptyState.of(owner, NodeState.Ready, hasAccount = true, lockedOut = false, apps, looked = true)
         assertEquals(OwnerEmptyState.SignedIn, card(true, emptyList()))
         assertEquals("a guest who turns owner sees it", OwnerEmptyState.SignedIn, card(true, listOf(shared)))
         assertNull(card(true, listOf(shared, found)))

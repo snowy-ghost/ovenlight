@@ -69,6 +69,7 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -203,7 +204,11 @@ class LauncherViewTests {
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
         composeRule.onNodeWithText("Couldn’t connect.", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
-        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).assertIsNotEnabled()
+        val busy = composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction())
+        busy.assertIsNotEnabled()
+        busy.performClick()
+        composeRule.runOnIdle { busy.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() }
+        assertEquals("a busy button takes no second activation, TalkBack's included", 0, signIns)
         composeRule.onNodeWithContentDescription("How to set up your computer").assertDoesNotExist()
         composeRule.onNodeWithText(LauncherWelcome.slow).assertDoesNotExist()
         composeRule.onNodeWithText("Cancel").performClick()
@@ -296,35 +301,91 @@ class LauncherViewTests {
     @Test
     fun testEveryCombinationShowsOneCardUntilTheOwnersFirstApp() {
         val login = URI("https://login.tailscale.com/a/1")
+        val failed = NodeState.Failed("Couldn’t connect.")
+        val stuck = NodeState.Failed(ConnectionCopy.stuck)
+        val connect = OwnerEmptyState.Connect(null)
+        // owner mode, node, account, Tailnet Lock, apps, first look back: the card, written out by hand.
+        data class Row(val on: Boolean, val state: NodeState, val account: Boolean, val locked: Boolean, val apps: List<WebApp>, val looked: Boolean, val card: OwnerEmptyState?)
+        val rows = listOf(
+            Row(false, NodeState.Idle, false, false, emptyList(), false, null),
+            Row(false, NodeState.NeedsLogin(login), false, false, emptyList(), false, null),
+            Row(false, NodeState.Ready, true, false, emptyList(), true, null),
+            Row(true, NodeState.Idle, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Starting, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Connecting, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Retrying(1), false, false, emptyList(), false, connect),
+            Row(true, failed, false, false, emptyList(), false, connect),
+            Row(true, stuck, false, false, emptyList(), false, connect),
+            Row(true, failed, false, false, listOf(guide), true, connect),
+            Row(true, NodeState.NeedsLogin(login), false, false, emptyList(), false, OwnerEmptyState.Connect(login)),
+            Row(true, NodeState.NeedsLogin(login), true, false, listOf(recipes), true, OwnerEmptyState.Connect(login)),
+            Row(true, NodeState.AwaitingApproval, true, false, emptyList(), false, OwnerEmptyState.Approve),
+            Row(true, NodeState.AwaitingApproval, true, false, listOf(recipes), false, OwnerEmptyState.Approve),
+            Row(true, NodeState.Idle, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Starting, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Connecting, true, false, emptyList(), true, OwnerEmptyState.Finding),
+            Row(true, NodeState.Retrying(2), true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Finding),
+            Row(true, NodeState.Ready, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Ready, true, false, emptyList(), true, OwnerEmptyState.SignedIn),
+            Row(true, NodeState.Ready, true, false, listOf(guide), true, OwnerEmptyState.SignedIn),
+            Row(true, NodeState.Ready, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
+            Row(true, NodeState.Connecting, true, true, emptyList(), false, OwnerEmptyState.LockedOut),
+            Row(true, NodeState.Ready, true, false, listOf(recipes), true, null),
+            Row(true, NodeState.Ready, true, false, listOf(guide, recipes), false, null),
+            Row(true, NodeState.Ready, true, true, listOf(recipes), true, null),
+            Row(true, failed, false, false, listOf(recipes), false, null),
+        )
+        for (row in rows) assertEquals(row.toString(), row.card, OwnerEmptyState.of(row.on, row.state, row.account, row.locked, row.apps, row.looked))
+
+        // And no combination with owner mode on and no app of the owner's goes without a card.
         val states = listOf(
             NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(1), NodeState.NeedsLogin(login),
-            NodeState.AwaitingApproval, NodeState.Ready, NodeState.Failed("Couldn’t connect."), NodeState.Failed(ConnectionCopy.stuck),
+            NodeState.AwaitingApproval, NodeState.Ready, failed, stuck,
         )
-        for (enabled in listOf(false, true)) for (state in states) for (lockedOut in listOf(false, true))
-            for (apps in listOf(emptyList(), listOf(guide), listOf(recipes), listOf(guide, recipes))) for (looked in listOf(false, true)) {
-                val card = OwnerEmptyState.of(enabled, state, lockedOut, apps, looked)
-                val case = "on: $enabled, $state, locked out: $lockedOut, apps: ${apps.map { it.name }}, looked: $looked"
-                val expected = when {
-                    !enabled -> null
-                    state is NodeState.NeedsLogin -> OwnerEmptyState.Connect(login)
-                    state == NodeState.AwaitingApproval -> OwnerEmptyState.Approve
-                    recipes in apps -> null
-                    lockedOut -> OwnerEmptyState.LockedOut
-                    state == NodeState.Ready && looked -> OwnerEmptyState.SignedIn
-                    else -> OwnerEmptyState.Finding
-                }
-                assertEquals(case, expected, card)
-            }
+        for (state in states) for (account in listOf(false, true)) for (locked in listOf(false, true))
+            for (apps in listOf(emptyList(), listOf(guide))) for (looked in listOf(false, true))
+                assertNotNull("$state, account: $account, locked out: $locked, apps: ${apps.map { it.name }}, looked: $looked", OwnerEmptyState.of(true, state, account, locked, apps, looked))
+    }
+
+    /**
+     * Before any account, a failed or starting node's card is the sign-in, not a search: its
+     * button runs Connect my computer, and busy, ignores a second tap and TalkBack's activation.
+     */
+    @Test
+    fun testTheConnectCardSignsInWhileNoPageIsUp() {
+        var signIns = 0
+        var state by mutableStateOf(
+            LauncherState(ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), ownerWasEnabled = true, signIn = { signIns++ }),
+        )
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Looking for your apps…").assertDoesNotExist()
+        composeRule.onNodeWithText("Connect your computers").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect").performClick()
+        assertEquals(1, signIns)
+
+        state = state.copy(ownerState = NodeState.Starting, signInStage = NodeManager.SignInStage.Starting)
+        composeRule.checkAccessibility()
+        val busy = composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction())
+        busy.assertIsNotEnabled()
+        busy.performClick()
+        composeRule.runOnIdle { busy.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() }
+        assertEquals("a busy button takes no second activation", 1, signIns)
+
+        state = state.copy(signInStage = NodeManager.SignInStage.Failed)
+        composeRule.onNodeWithText(LauncherWelcome.failed).assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsEnabled().performClick()
+        assertEquals(2, signIns)
     }
 
     /** An owner with apps sees a card only for a step to take: a sign-in or an approval. */
     @Test
     fun testAnOwnerWithAppsSeesOnlySignInAndApproval() {
         val login = URI("https://login.tailscale.com/a/1")
-        assertEquals(OwnerEmptyState.Connect(login), OwnerEmptyState.of(true, NodeState.NeedsLogin(login), false, listOf(recipes), looked = true))
-        assertEquals(OwnerEmptyState.Approve, OwnerEmptyState.of(true, NodeState.AwaitingApproval, false, listOf(recipes), looked = true))
-        assertNull(OwnerEmptyState.of(true, NodeState.Ready, true, listOf(recipes), looked = true))
-        assertNull(OwnerEmptyState.of(false, NodeState.NeedsLogin(login), false, listOf(recipes), looked = true))
+        assertEquals(OwnerEmptyState.Connect(login), OwnerEmptyState.of(true, NodeState.NeedsLogin(login), hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertEquals(OwnerEmptyState.Approve, OwnerEmptyState.of(true, NodeState.AwaitingApproval, hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertNull(OwnerEmptyState.of(true, NodeState.Ready, hasAccount = true, lockedOut = true, listOf(recipes), looked = true))
+        assertNull(OwnerEmptyState.of(false, NodeState.NeedsLogin(login), hasAccount = false, lockedOut = false, listOf(recipes), looked = true))
     }
 
     @Test
@@ -343,7 +404,7 @@ class LauncherViewTests {
     fun testOwnersEmptyGrid() {
         val presented = mutableListOf<RootSheet>()
         var node by mutableStateOf<NodeState>(NodeState.Ready)
-        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = node, ownerLooked = true, present = { presented += it })) } }
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = node, signedInBefore = true, ownerLooked = true, present = { presented += it })) } }
         composeRule.checkAccessibility()
         composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
         composeRule.onNodeWithText("Add app").performClick()
@@ -352,7 +413,7 @@ class LauncherViewTests {
         assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
         val cards = mapOf(
             NodeState.Idle to "Looking for your apps…", NodeState.Starting to "Looking for your apps…", NodeState.Connecting to "Looking for your apps…",
-            NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Connect your computers",
+            NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Sign in again",
             NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Looking for your apps…",
             NodeState.Failed(ConnectionCopy.stuck) to "Looking for your apps…",
         )
@@ -389,8 +450,8 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
         composeRule.onNodeWithText("Use a different account").performClick()
         assertEquals(1, switched)
-        // No account read yet: no footnote rather than a blank one.
-        state = state.copy(ownerStatus = null)
+        // No account read yet, though signed in before: no footnote rather than a blank one.
+        state = state.copy(ownerStatus = null, signedInBefore = true)
         composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
         composeRule.onNodeWithText("Signed in as", substring = true).assertDoesNotExist()
     }
@@ -398,7 +459,7 @@ class LauncherViewTests {
     /** The first app of the owner's to arrive takes the card's place, and TalkBack is told it's here. */
     @Test
     fun testTheCardGoesAsTheFirstAppArrives() {
-        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerLooked = true))
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true, ownerLooked = true))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
         composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Recipe Box is on your phone").assertDoesNotExist()
@@ -419,7 +480,7 @@ class LauncherViewTests {
             """{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}""",
         )
         var status by mutableStateOf(lockedOut)
-        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status, ownerLooked = true)) } }
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status, signedInBefore = true, ownerLooked = true)) } }
         composeRule.checkAccessibility()
         val detail =
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."

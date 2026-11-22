@@ -787,9 +787,12 @@ internal fun SignInButtonView(label: String, button: SignInButton, signIn: () ->
     val haptics = LocalHapticFeedback.current
     val tonal = ButtonDefaults.filledTonalButtonColors()
     FilledTonalButton(
+        // Disabled alone still lets an accessibility service's click through.
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-            signIn()
+            if (!button.busy) {
+                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                signIn()
+            }
         },
         modifier, enabled = !button.busy,
         // Waiting, it looks as it did: only the spinner says it's busy.
