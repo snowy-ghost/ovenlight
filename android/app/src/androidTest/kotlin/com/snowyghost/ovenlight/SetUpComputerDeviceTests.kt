@@ -61,7 +61,10 @@ class SetUpComputerDeviceTests {
                 composeRule.saveShot("$name-${look.value.name.lowercase()}")
             }
         }
-        fun welcome(stage: NodeManager.SignInStage) = LauncherState(ownerEnabled = stage != NodeManager.SignInStage.None, ownerState = NodeState.Starting, signInStage = stage)
+        fun welcome(stage: NodeManager.SignInStage): LauncherState {
+            val tapped = stage != NodeManager.SignInStage.None
+            return LauncherState(ownerEnabled = tapped, ownerState = if (tapped) NodeState.Starting else NodeState.Idle, signInStage = stage)
+        }
         shoot("welcome-idle") { LauncherView(welcome(NodeManager.SignInStage.None)) }
         shoot("welcome-starting") { LauncherView(welcome(NodeManager.SignInStage.Starting)) }
         shoot("welcome-slow") { LauncherView(welcome(NodeManager.SignInStage.Slow)) }
