@@ -3448,6 +3448,20 @@ final class AdminAPITests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.data(forKey: "ownerComputerListings"), "Sign Out forgets the listing")
     }
 
+    /// After a relaunch, a computer that doesn't answer the first pass keeps its saved listing,
+    /// so its next answer still removes what it stopped listing.
+    func testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"], pc = ["coach.t.ts.net": "coach"]
+        defaults.ownerComputerListings = [last(mac), last(pc)]
+        let first = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: defaults.ownerComputerListings)
+        XCTAssertEqual(first.gone, [])
+        defaults.ownerComputerListings = first.listed
+        let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
+        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: defaults.ownerComputerListings).gone, ["notes.t.ts.net"])
+    }
+
     /// An unpublished app goes as Remove App takes it, a shared app and one added by its
     /// address stay, and publishing it again brings it back: it isn't dismissed.
     @MainActor

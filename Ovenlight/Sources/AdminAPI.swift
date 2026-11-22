@@ -932,7 +932,8 @@ final class OwnerSharing: ObservableObject {
     /// That computer is the one from before whose hosts its answer shares, when exactly one is.
     /// Silence and doubt take nothing: a computer that didn't answer keeps what it listed, an
     /// answer with an entry that didn't read leaves the one before, and a first answer, or one
-    /// that shares hosts with two computers from before, has nothing to compare.
+    /// that shares hosts with two computers from before, has nothing to compare. A computer's
+    /// last app never goes: only app nodes answer, and unpublishing it takes its node down.
     nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing]) -> (gone: Set<String>, listed: [LastListing]) {
         let named = Set(answers.flatMap { [$0.adminHost] + $0.hosts.keys })
         let matches = answers.map { answer in
