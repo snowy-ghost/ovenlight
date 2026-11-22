@@ -607,6 +607,13 @@ final class FitTests: XCTestCase {
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
         let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
         try await assertPlansFit(paid)
+        // At rest the terms end 16 above the bar's hard edge, 16 above the plans, and the small
+        // print's first line is wholly under the bar, so the page shows it goes on.
+        let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar")
+        let smallPrint = try await frames("Everything Pilot Light sends", in: paid).map(\.minY).min() ?? 0
+        XCTAssertGreaterThanOrEqual(smallPrint, bar, "the small print starts under the bar")
         paid.isHidden = true
 
         // The same while the computers are read, and with a purchase waiting for approval.

@@ -1191,6 +1191,8 @@ struct PilotLightView: View {
         .subscriptionStoreControlBackground(Color.groupedBackground)
         // Opaque under that bar, so the page scrolling past never shows through it.
         .opaqueBottomEdge()
+        // The hard edge hides that the page goes on: the scroll bar shows it once.
+        .scrollIndicatorsFlash(onAppear: true)
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
@@ -1743,12 +1745,12 @@ struct PilotLightPitch: View {
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 24
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             Text(Self.headline)
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Self.rows, id: \.title) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: row.symbol)
