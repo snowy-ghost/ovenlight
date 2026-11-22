@@ -29,13 +29,14 @@ struct LauncherView: View {
     }
 
     var body: some View {
-        let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
+        // Connect My Computer keeps the welcome up until the person is signed in or backs out.
+        let welcome = registry.apps.isEmpty && (!node.ownerEnabled || node.signInHoldsWelcome) && GuestManager.shared.shownMemberships.isEmpty
         let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, lockedOut: node.owner.isLockedOut,
+                TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? node.state : .idle, lockedOut: node.owner.isLockedOut,
                                   offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }

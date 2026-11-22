@@ -632,58 +632,108 @@ struct PendingInvitesBanner: View {
 }
 
 /// The launcher before anything is set up. Nothing here assumes the person runs their own
-/// machines: a friend who got an invite starts here too, and never sees a sign-in.
+/// computers: a friend who got an invite starts here too, and the guest's group comes first.
+/// The owner's group is Connect My Computer, one tap to Tailscale's sign-in, and the way to
+/// start on the computer for someone who hasn't.
 struct LauncherWelcome: View {
     @EnvironmentObject private var node: NodeManager
+    @ObservedObject private var network = NetworkPath.shared
     let join: () -> Void
     let setUp: () -> Void
 
     static let title = "Welcome to Ovenlight"
-    // Each path says whose it is, just above its button.
+    // Each group says whose it is, just above its button.
     static let guestLead = "Got an invite?"
-    static let ownerLead = "Made your own apps?"
-    static let makerLead = "Want to make your own apps?"
+    static let ownerLead = "Make your own apps?"
+    static let howLead = "Not set up yet? "
+    static let howLink = "Here’s How"
+    static let howLabel = "How to set up your computer"
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
         ViewThatFits(in: .vertical) {
-            content
+            RatioPlacement { content }
             ScrollView { content.padding(.vertical, 24) }
         }
         .frame(maxHeight: .infinity)
     }
 
     private var content: some View {
-        VStack(spacing: 10) {
+        let shown = SignInShown.of(node.signInIntent, offline: !network.isSatisfied)
+        return VStack(spacing: 0) {
             Text(Self.title)
-                .font(.display(.title2))
+                .font(.display(.title))
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 8) {
-                lead(Self.guestLead)
-                Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
-                    .font(.headline)
-                    .buttonStyle(.ovenlightProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                lead(Self.ownerLead)
-                    .padding(.top, 14)
-                Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
-                    .tint(Color.overLightLink)
-                // Turns nothing on: Close comes back to this screen as it was.
-                lead(Self.makerLead)
-                    .padding(.top, 14)
-                Button(action: setUp) { Text("Set Up My Computer").minimumHitArea() }
-                    .tint(Color.overLightLink)
+            lead(Self.guestLead)
+                .padding(.top, 32)
+            Button {
+                // An invite instead: the sign-in under way goes first.
+                node.cancelSignIn()
+                join()
+            } label: {
+                Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity)
             }
-            .padding(.top, 14)
+            .font(.headline)
+            .buttonStyle(.ovenlightProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .padding(.top, 8)
+            lead(Self.ownerLead)
+                .padding(.top, 40)
+            SignInButton(title: SignInCopy.connect, shown: shown, action: node.signIn)
+                .font(.headline)
+                .controlSize(.large)
+                .padding(.top, 8)
+            if let line = shown.line {
+                SignInLine(line: line, shown: shown, color: .overLight).padding(.top, 8)
+            }
+            Group {
+                if shown == .idle {
+                    Button(action: setUp) {
+                        (Text(Self.howLead) + Text(Self.howLink).fontWeight(.semibold).foregroundStyle(Color.overLightLink))
+                            .minimumHitArea()
+                    }
+                    .foregroundStyle(Color.overLight)
+                    .accessibilityLabel(Self.howLabel)
+                } else {
+                    Button(action: node.cancelSignIn) { Text(SignInCopy.cancel).minimumHitArea() }
+                        .fontWeight(.semibold)
+                        .tint(Color.overLightLink)
+                }
+            }
+            .font(.subheadline)
+            .padding(.top, 12)
         }
+        .frame(maxWidth: 440)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
     }
 
     private func lead(_ text: String) -> some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(Color.overLight)
+    }
+}
+
+/// Places its one view with the space left over split 1.4 to 1 above and below, at least 24
+/// each: the welcome's block sits a little below the middle, in the light's cone and in reach.
+struct RatioPlacement: Layout {
+    var above: CGFloat = 1.4
+    var below: CGFloat = 1
+    var minimum: CGFloat = 24
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height ?? 0
+        return CGSize(width: proposal.width ?? 0, height: max(proposal.height ?? 0, height + 2 * minimum))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let size = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        let spare = max(bounds.height - size.height, 2 * minimum)
+        let top = max(minimum, spare * above / (above + below))
+        view.place(at: CGPoint(x: bounds.minX, y: bounds.minY + top), proposal: ProposedViewSize(width: bounds.width, height: size.height))
     }
 }

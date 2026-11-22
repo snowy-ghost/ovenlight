@@ -295,9 +295,10 @@ final class SetUpComputerUITests: XCTestCase {
     func testSetUpMyComputerOpensFromTheWelcomeAndCloses() throws {
         let title = app.staticTexts["Welcome to Ovenlight"]
         try launch(["-ownTailnetEnabled", "NO"], until: title)
-        let join = app.buttons["Join with Invite"], setUp = app.buttons["Set Up My Computer"]
-        XCTAssertLessThan(join.frame.minY, app.buttons["Use My Own Computers"].frame.minY)
-        XCTAssertLessThan(join.frame.minY, setUp.frame.minY, "Join with Invite isn't first")
+        let join = app.buttons["Join with Invite"], setUp = app.buttons["How to set up your computer"]
+        XCTAssertLessThan(join.frame.minY, app.buttons["Connect My Computer"].frame.minY)
+        XCTAssertLessThan(app.buttons["Connect My Computer"].frame.minY, setUp.frame.minY, "Join with Invite isn't first")
+        XCTAssertFalse(app.buttons["Use My Own Computers"].exists, "the welcome names the step, not the mode")
 
         setUp.tap()
         XCTAssert(app.staticTexts["Set Up Your Computer"].waitForExistence(timeout: 5), "the sheet didn't open")
@@ -306,6 +307,29 @@ final class SetUpComputerUITests: XCTestCase {
         app.buttons["Close"].tap()
         XCTAssert(title.waitForExistence(timeout: 5), "Close didn't come back to the welcome screen")
         XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
+    }
+
+    /// Connect My Computer in one tap: it works in place on the welcome screen, with Join with
+    /// Invite still live and Cancel where the link was, then gives up with Try Again; Cancel
+    /// puts the screen back as it was. The refused control address keeps Tailscale's page away
+    /// (the page itself shows only against real control).
+    @MainActor
+    func testConnectMyComputerWorksInPlaceAndCancelGoesBack() throws {
+        let title = app.staticTexts["Welcome to Ovenlight"]
+        try launch(["-ownTailnetEnabled", "NO", "-controlURL", "http://127.0.0.1:9"], until: title)
+        let connect = app.buttons["Connect My Computer"], join = app.buttons["Join with Invite"], how = app.buttons["How to set up your computer"]
+        let working = app.buttons["Opening Tailscale…"], tryAgain = app.buttons["Try Again"], cancel = app.buttons["Cancel"]
+        connect.tap()
+        XCTAssert(working.waitForExistence(timeout: 3) || tryAgain.exists, "the button didn't start working")
+        XCTAssert(cancel.exists, "Cancel didn't take the link's place")
+        XCTAssertFalse(how.exists)
+        XCTAssert(title.exists && join.isHittable, "the welcome left, or Join with Invite went dead")
+        XCTAssert(tryAgain.waitForExistence(timeout: 40), "it never gave up")
+        XCTAssert(app.staticTexts["Couldn’t reach Tailscale. Check your connection."].exists)
+        cancel.tap()
+        XCTAssert(connect.waitForExistence(timeout: 5) && how.waitForExistence(timeout: 5), "Cancel didn't put the screen back")
+        XCTAssertFalse(cancel.exists)
+        XCTAssert(title.exists, "Cancel left owner mode on")
     }
 
     /// The moment row 3 turns: the sheet is open when discovery finds Chores (DEBUG's `-arriveApp`,
