@@ -1228,12 +1228,8 @@ struct PilotLightComputers: View {
     let apps: [WebApp]
     /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
     let covered: Bool
-    /// The computer whose sleep alert sheet is open.
-    @State private var alertSheet: AlertSheet?
-
-    private struct AlertSheet: Identifiable {
-        let id: String
-    }
+    /// The computer whose sleep alert page is pushed, by admin host.
+    @State private var alertPage: String?
 
     var body: some View {
         let hosts = computers.keys.sorted(), withAlert = Self.withSleepAlert(computers, covered: covered)
@@ -1276,10 +1272,11 @@ struct PilotLightComputers: View {
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
-            .sheet(item: $alertSheet) { SleepAlertSheet(host: $0.id, apps: names(on: $0.id)) }
-            // The row goes when Pilot Light lapses, and the sheet goes with it.
+            // Pushed in the Pilot Light screen's own stack, as its chevron says.
+            .navigationDestination(item: $alertPage) { SleepAlertPage(host: $0, apps: names(on: $0)) }
+            // The row goes when Pilot Light lapses, and the page goes with it.
             .onChange(of: withAlert) { _, hosts in
-                if let open = alertSheet, !hosts.contains(open.id) { alertSheet = nil }
+                if let open = alertPage, !hosts.contains(open) { alertPage = nil }
             }
         }
     }
@@ -1361,7 +1358,7 @@ struct PilotLightComputers: View {
         let value = Text(SleepAlert(status).row(watched: status.watched)).foregroundStyle(Color.secondaryText)
         let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
             .accessibilityHidden(true)
-        return Button { alertSheet = AlertSheet(id: host) } label: {
+        return Button { alertPage = host } label: {
             // The value beside the label while it fits, under it after, as `SecondaryValueStyle`.
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline) {
@@ -1766,7 +1763,7 @@ struct PilotLightHowItWorks: View {
 /// and the quiet hours. Each change goes to the computer at once, one after another, and
 /// its answer is what shows. While the computer can't be reached the settings show
 /// read-only, since its connector holds them.
-struct SleepAlertSheet: View {
+struct SleepAlertPage: View {
     let host: String
     /// The computer's apps, to name it by when its connector gives no name.
     let apps: [String]
@@ -1798,16 +1795,12 @@ struct SleepAlertSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let status { form(status) } else { ProgressView() }
-            }
-            .navigationTitle(PilotLightCopy.sleepAlertTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        Group {
+            if let status { form(status) } else { ProgressView() }
         }
-        .presentationDetents([.large])
-        // The computer now answers on another host, or the owner signed out: it closes, as on Android.
+        .navigationTitle(PilotLightCopy.sleepAlertTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        // The computer now answers on another host, or the owner signed out: it goes back, as on Android.
         .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
     }
 

@@ -4,6 +4,7 @@ import Network
 import os
 import StoreKitTest
 import protocol SwiftUI.View
+import struct SwiftUI.NavigationStack
 import struct SwiftUI.ObservedObject
 import class SwiftUI.UIHostingController
 import UserNotifications
@@ -3653,7 +3654,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     /// Only what changed goes, so a change on another of the owner's phones meanwhile stays.
     @MainActor
-    func testTheSleepAlertSheetSavesAPartialChange() async throws {
+    func testTheSleepAlertPageSavesAPartialChange() async throws {
         func body(_ old: SleepAlert, _ new: SleepAlert) -> String? { SleepAlert.change(from: old, to: new).map { String(decoding: $0, as: UTF8.self) } }
         let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
         XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
@@ -3734,7 +3735,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// With notifications off, the sheet says so with a way to Settings, as the Pilot Light
     /// screen does, though the computer is away and its own settings can't change.
     @MainActor
-    func testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() async throws {
+    func testTheSleepAlertPageOpensSettingsWhileNotificationsAreOff() async throws {
         let host = "sheet.tailabc123.ts.net", pilot = PilotLightStore.shared, push = PushRegistration.shared
         pilot.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": true]))], proof: "apple:jws", asked: pilot.alertAnswers)
         push.authorizationRead(.denied)
@@ -3744,7 +3745,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: SleepAlertSheet(host: host, apps: ["Chores"]))
+        window.rootViewController = UIHostingController(rootView: SleepAlertPage(host: host, apps: ["Chores"]))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func find(_ label: String, in object: NSObject) -> NSObject? {
@@ -3763,15 +3764,15 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
     }
 
-    /// The sheet closes as Pilot Light lapses, since its row goes, and stays closed when it
-    /// comes back.
+    /// The page opens pushed, not as a sheet, goes back as Pilot Light lapses, since its row
+    /// goes, and stays closed when it comes back.
     @MainActor
-    func testTheSleepAlertSheetClosesAsPilotLightLapses() async throws {
+    func testTheSleepAlertPageClosesAsPilotLightLapses() async throws {
         final class Cover: ObservableObject { @Published var covered = true }
         struct Host: View {
             @ObservedObject var cover: Cover
             let computers: [String: PilotLightStore.Computer]
-            var body: some View { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) }
+            var body: some View { NavigationStack { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) } }
         }
         let host = "lapse.tailabc123.ts.net", cover = Cover()
         let computers = [host: PilotLightStore.Computer.status(try status(["active": true, "alerts": true, "alertsDefault": false]))]
@@ -3800,30 +3801,28 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         let row = try XCTUnwrap(button, "no sleep alert row")
         row.accessibilityActivate()
-        func presented() async throws -> Bool {
-            for _ in 0..<40 where root.presentedViewController == nil && hosting.presentedViewController == nil {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return root.presentedViewController != nil || hosting.presentedViewController != nil
+        // Pushed in the screen's own stack, not a sheet.
+        func stack(_ controller: UIViewController) -> UINavigationController? {
+            controller as? UINavigationController ?? controller.children.lazy.compactMap(stack).first
         }
-        let opened = try await presented()
-        XCTAssertTrue(opened, "the sheet never opened")
+        func shown() -> Bool { (stack(hosting)?.viewControllers.count ?? 0) > 1 }
+        for _ in 0..<40 where !shown() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(shown(), "the page never opened")
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "it opened as a sheet")
         cover.covered = false
-        for _ in 0..<60 where root.presentedViewController != nil || hosting.presentedViewController != nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet stayed open after Pilot Light lapsed")
+        for _ in 0..<60 where shown() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(shown(), "the page stayed open after Pilot Light lapsed")
         cover.covered = true
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet came back with Pilot Light")
+        XCTAssertFalse(shown(), "the page came back with Pilot Light")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer
     /// listed offline shows them read-only, and says when they can change.
     @MainActor
     func testTheSheetIsReadOnlyWhileTheComputerIsAway() async throws {
-        XCTAssertTrue(SleepAlertSheet.unanswered(AdminError.unreachable))
-        XCTAssertFalse(SleepAlertSheet.unanswered(AdminError.failed("bad quiet hours")))
+        XCTAssertTrue(SleepAlertPage.unanswered(AdminError.unreachable))
+        XCTAssertFalse(SleepAlertPage.unanswered(AdminError.failed("bad quiet hours")))
         XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac", apps: []), "Change these while Riley’s Mac is online.")
         XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: ["Chores", "Recipes"]),
                        "Change these while the computer with Chores and Recipes is online.")
@@ -3841,13 +3840,13 @@ final class PilotLightSleepAlertTests: XCTestCase {
             try await store.changeAlerts(change, on: host, session: URLSession(configuration: lost))
             XCTFail("an unanswered change went through")
         } catch {
-            XCTAssertTrue(SleepAlertSheet.unanswered(error))
+            XCTAssertTrue(SleepAlertPage.unanswered(error))
         }
         // An edit made while a save was out stays for the next save, which sends the failed one too.
         let first = SleepAlert(on: true, isDefault: false, quiet: nil), later = SleepAlert(on: true, isDefault: false, quiet: .overnight)
-        XCTAssertEqual(SleepAlertSheet.settled(later, after: first, answer: first), later)
-        XCTAssertNil(SleepAlertSheet.settled(first, after: first, answer: first), "the computer's answer shows again")
-        XCTAssertNil(SleepAlertSheet.settled(nil, after: first, answer: first))
+        XCTAssertEqual(SleepAlertPage.settled(later, after: first, answer: first), later)
+        XCTAssertNil(SleepAlertPage.settled(first, after: first, answer: first), "the computer's answer shows again")
+        XCTAssertNil(SleepAlertPage.settled(nil, after: first, answer: first))
     }
 
     /// An edit made from a default status goes nowhere once another phone pins the switch, and
@@ -3857,7 +3856,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         let wanted = SleepAlert(on: true, isDefault: true, quiet: nil)
         XCTAssertNil(SleepAlert.change(from: pinned, to: wanted), "a default switch is never sent")
         XCTAssertNotEqual(wanted, pinned)
-        XCTAssertNil(SleepAlertSheet.settled(wanted, after: wanted, answer: pinned))
+        XCTAssertNil(SleepAlertPage.settled(wanted, after: wanted, answer: pinned))
     }
 
     /// A quiet window the connector would refuse waits for the next save, and its reason stays
@@ -3867,14 +3866,14 @@ final class PilotLightSleepAlertTests: XCTestCase {
         for from in ["07:00", "07:30"] {
             let wanted = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: from, to: "07:00"))
             XCTAssertNil(SleepAlert.change(from: computer, to: wanted), "a window the connector would refuse isn't sent")
-            let shown = try XCTUnwrap(SleepAlertSheet.settled(wanted, after: wanted, answer: computer), from)
+            let shown = try XCTUnwrap(SleepAlertPage.settled(wanted, after: wanted, answer: computer), from)
             XCTAssertEqual(shown.quiet, wanted.quiet)
             XCTAssertNotNil(shown.quiet?.problem)
         }
         // Saved with the switch it rode along with: the window waits on top of the new answer.
         let both = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: "07:00", to: "07:00"))
         let answer = SleepAlert(on: true, isDefault: false, quiet: nil)
-        XCTAssertEqual(SleepAlertSheet.settled(both, after: both, answer: answer), both)
+        XCTAssertEqual(SleepAlertPage.settled(both, after: both, answer: answer), both)
     }
 
     /// The locale decides how a phone shows times, never how it sends them: Arabic and Persian
@@ -3914,7 +3913,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
             try await store.changeAlerts(change, on: host, session: StubProtocol.session())
             XCTFail("a refused change went through")
         } catch {
-            XCTAssertFalse(SleepAlertSheet.unanswered(error))
+            XCTAssertFalse(SleepAlertPage.unanswered(error))
             XCTAssertEqual(AdminError.message(for: error), "Quiet hours can't be longer than 23 hours")
         }
         XCTAssertEqual(store.computers[host], .status(last))
