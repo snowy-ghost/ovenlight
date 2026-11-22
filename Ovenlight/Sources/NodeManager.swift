@@ -379,8 +379,6 @@ final class MembershipNode: ObservableObject {
     /// The next look comes a minute after the last: that one had a host that didn't answer, or
     /// something since asked for it (`lookSoon`).
     private(set) var lastProbeMissed = false
-    /// Every host this node has looked at.
-    private var seenHosts: Set<String> = []
     /// Each host's looks in a row that missed it from its first (`Discovery.misses`).
     private var misses: [String: Int] = [:]
     private var loginLostPolls = 0
@@ -778,7 +776,6 @@ final class MembershipNode: ObservableObject {
             answers = nil
             hasLooked = false
             discovered = []
-            seenHosts = []
             misses = [:]
             loggingOut = nil
         }
@@ -907,11 +904,9 @@ final class MembershipNode: ObservableObject {
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
         let watched = isOwner
-            ? Discovery.watchedHosts(hosts, in: status, found: Set(discovered.map(\.host)), apps: launcherApps(), seenBefore: seenHosts)
+            ? Discovery.watchedHosts(hosts, in: status, found: Set(discovered.map(\.host)), apps: launcherApps(), misses: misses)
             : Set(hosts)
-        // Seen only by a look whose path worked: one that failed outright says nothing of them.
-        if isOwner, outcome.reachable { seenHosts.formUnion(hosts) }
-        if isOwner { misses = Discovery.misses(misses, hosts: hosts, answered: outcome.answered) }
+        if isOwner, !pulled { misses = Discovery.misses(misses, hosts: hosts, answered: outcome.answered) }
         lastProbeMissed = watched.contains { outcome.answered[$0] != true }
         stale.looked(answered: outcome.reachable)
         onLooked(Set(outcome.answered.filter(\.value).keys))
