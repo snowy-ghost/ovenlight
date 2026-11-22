@@ -92,16 +92,16 @@ enum Discovery {
         }
     }
 
-    /// Among an owner's probed hosts, those whose silence brings another look: shareable app
-    /// nodes (by their tag), hosts of apps already found (a private app's node is untagged),
-    /// and hosts still owed a sooner look (`misses`, `missWait`). Found is the node's last look
-    /// or a launcher tile the owner's own discovery added, which a miss doesn't take away. A
-    /// laptop or TV without a connector misses through its sooner looks, and then no more.
+    /// Among an owner's probed hosts, those whose silence brings another look in a minute:
+    /// shareable app nodes (by their tag), hosts of apps already found (a private app's node
+    /// is untagged), and hosts this look sees for the first time. Found is the node's last
+    /// look or a launcher tile the owner's own discovery added, which a miss doesn't take
+    /// away. A laptop or TV without a connector misses once, and then no more.
     static func watchedHosts(_ hosts: [String], in status: TailnetStatus?, found: Set<String>, apps: [WebApp],
-                             misses: [String: Int]) -> Set<String> {
+                             seenBefore: Set<String>) -> Set<String> {
         let tagged = taggedHosts(in: status)
         let found = found.union(apps.filter { $0.discovered && !$0.isShared }.map { normalizedHost($0.host) })
-        return Set(hosts).filter { tagged.contains($0) || found.contains($0) || misses[$0] ?? 0 <= soonerLooks }
+        return Set(hosts).filter { tagged.contains($0) || found.contains($0) || !seenBefore.contains($0) }
     }
 
     /// The owner's online machines that could run a connector. Phones and tablets can't,
@@ -148,9 +148,9 @@ enum Discovery {
 
     /// Each host's looks in a row that missed it from its first, up to the last sooner one
     /// (`missWait`), and past them once it answers: its sooner looks come once, whatever the
-    /// other hosts did. Every look the node makes itself counts, one that heard nothing at all
-    /// too: a first-run owner's computer has no connector, so none of their looks hears
-    /// anything until their first app's node answers. A pull's look doesn't count.
+    /// other hosts did. Every look counts, one that heard nothing at all too: a first-run
+    /// owner's computer has no connector, so none of their looks hears anything until their
+    /// first app's node answers.
     static func misses(_ before: [String: Int], hosts: [String], answered: [String: Bool]) -> [String: Int] {
         var after = before
         for host in hosts where before[host] ?? 0 <= soonerLooks {

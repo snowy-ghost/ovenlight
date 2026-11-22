@@ -610,13 +610,6 @@ struct TailscaleSheet: View {
         return page
     }
 
-    /// The node took the login and waits for its first network map: still at `.needsLogin`,
-    /// which only the map moves on, with the page dropped.
-    static func stillLanding(_ state: NodeState, _ landing: Bool) -> Bool {
-        guard case .needsLogin = state else { return false }
-        return landing
-    }
-
     /// A node the sign-in just started, which may still reach the approval: the status is
     /// read once a second, so it lags what the page said.
     static func mayReachApproval(_ state: NodeState) -> Bool {
@@ -632,20 +625,16 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
-    /// A login that landed holds the wait past `wait`: NeedsLogin with no page, after this page
-    /// (`TailnetStatus.holdsLogin(afterPage:)`), until the state moves on or the node fails.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
-                           waiting wait: Duration = .seconds(5),
-                           landing: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
-        let landing = landing ?? { NodeManager.shared.owner.status?.needsLoginWithNoPage == true }
+                           waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
         SafariData.holds += 1
         // The page that left, so its wait can't undo a newer tap's.
         let page = NodeManager.shared.signInIntent.page
         return Task {
             defer { SafariData.holds -= 1 }
             let deadline = ContinuousClock.now + wait
-            while mayReachApproval(state()) && ContinuousClock.now < deadline || stillLanding(state(), landing()) {
+            while mayReachApproval(state()), ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             // A page Connect My Computer opened, closed with no account signed in, takes back
@@ -985,7 +974,13 @@ struct AddAppView: View {
                 } else {
                     Section {
                         Text(AppAddress.beforeConnected(ownerEnabled: node.ownerEnabled, state: node.state))
-                        if case .needsLogin(let url) = node.state {
+                        // The welcome's one tap, from the launcher where the sign-in shows.
+                        if !node.ownerEnabled {
+                            Button("Connect My Computer") {
+                                dismiss()
+                                node.signIn()
+                            }
+                        } else if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
                             Button(ConnectionCopy.approveDevice) { router.present(.approve) }
@@ -997,8 +992,6 @@ struct AddAppView: View {
             .ovenlightGroupedBackground()
             .navigationTitle("Add App")
             .navigationBarTitleDisplayMode(.inline)
-            // Add App is for owner mode, which shows it: it goes with it.
-            .onChange(of: node.ownerEnabled) { if !node.ownerEnabled { dismiss() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 if ownerSuffix != nil {

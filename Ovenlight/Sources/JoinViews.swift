@@ -28,23 +28,10 @@ struct JoinFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var guests = GuestManager.shared
 
-    /// Cancel while leaving abandons a join that hasn't started: no invite yet, one that can't be
-    /// used, or one not yet joined (`offersCancel(phase:alreadyAdded:)`). Done otherwise.
-    private var offersCancel: Bool {
-        guard case .success(let invite) = request.invite else { return true }
-        let added = if case .alreadyAdded = guests.preflight(invite) { true } else { false }
-        return Self.offersCancel(phase: guests.phase(for: invite), alreadyAdded: added)
-    }
-
-    /// Cancel before a join runs, or after it stopped (failed, or a group name taken), when
-    /// leaving gives it up. Once it runs Done only closes the sheet: the join goes on, and the
-    /// page's own Stop Joining stops it. An app already here, or joined, has nothing to give up.
-    static func offersCancel(phase: JoinPhase?, alreadyAdded: Bool) -> Bool {
-        switch phase {
-        case nil: !alreadyAdded
-        case .failed, .nameTaken: true
-        case .joining, .claiming, .joined: false
-        }
+    /// Joined: nothing is left to abandon, so Done. Until then leaving abandons the join: Cancel.
+    private var joined: Bool {
+        guard case .success(let invite) = request.invite, case .joined = guests.phase(for: invite) else { return false }
+        return true
     }
 
     var body: some View {
@@ -76,10 +63,10 @@ struct JoinFlowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ovenlightGroupedBackground()
             .toolbar {
-                if offersCancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                } else {
+                if joined {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

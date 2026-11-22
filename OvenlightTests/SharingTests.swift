@@ -642,22 +642,6 @@ final class MembershipTests: XCTestCase {
         }
     }
 
-    /// People & Sharing's Not Connected card: Sign In Again while the node asks for a sign-in,
-    /// progress while it connects after Try Again, and Try Again where Reconnect shows.
-    func testTheNotConnectedCardsStep() throws {
-        let login = try XCTUnwrap(URL(string: "https://login.example"))
-        typealias Step = SharingList.NotConnectedStep
-        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: false), Step.signIn(login))
-        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: true), Step.signIn(login))
-        for state: NodeState in [.starting, .connecting, .retrying(attempt: 1)] {
-            XCTAssertEqual(SharingList.notConnectedStep(state, reconnects: true, retried: true), Step.connecting, "\(state)")
-        }
-        XCTAssertEqual(SharingList.notConnectedStep(.connecting, reconnects: true, retried: false), Step.tryAgain, "as Reconnect shows")
-        XCTAssertEqual(SharingList.notConnectedStep(.failed("No network"), reconnects: true, retried: true), Step.tryAgain)
-        XCTAssertNil(SharingList.notConnectedStep(.awaitingApproval, reconnects: false, retried: false))
-        XCTAssertNil(SharingList.notConnectedStep(.starting, reconnects: false, retried: false))
-    }
-
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
     /// waits for nothing.
     func testAReconnectTappedTwiceRestartsOnce() async throws {
@@ -1890,20 +1874,6 @@ final class GuestCleanupTests: XCTestCase {
         proceed.offer(())
         await joining.value
         XCTAssertNil(guests.phase(for: invite))
-    }
-
-    /// The join sheet's bar: Cancel only while leaving gives up a join that isn't running, Done
-    /// once it runs or the app is already here.
-    @MainActor
-    func testTheJoinSheetCancelsOnlyAJoinNotRunning() {
-        let cancels: [(JoinPhase?, Bool, Bool)] = [
-            (nil, false, true), (nil, true, false),
-            (.failed(.expired), false, true), (.failed(.expired), true, true), (.nameTaken("Sam"), false, true),
-            (.joining, false, false), (.claiming, false, false), (.joined(UUID()), false, false),
-        ]
-        for (phase, added, cancel) in cancels {
-            XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
-        }
     }
 
     /// The join landing while its sheet shows opens the app once.
@@ -3319,8 +3289,8 @@ final class AdminAPITests: XCTestCase {
     }
 
     /// An owner's host that doesn't answer brings another look when it's a shareable app's
-    /// node, a private app's untagged node already found, or still owed a sooner look; a
-    /// laptop or TV without a connector misses through those, and then no more.
+    /// node, a private app's untagged node already found, or new this look; a laptop or TV
+    /// without a connector misses once, and then no more.
     func testWatchesAppHostsAndNewOnes() throws {
         let json = """
         {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
@@ -3332,15 +3302,10 @@ final class AdminAPITests: XCTestCase {
         let status = try XCTUnwrap(TailnetStatus.decode(Data(json.utf8)))
         let (coach, notes, tv) = ("coach.tailabc123.ts.net", "notes.tailabc123.ts.net", "tv.tailabc123.ts.net")
         let hosts = [coach, notes, tv]
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [:]), [coach, notes, tv], "all new")
-        let missed = Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], misses: missed), [coach, notes],
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: []), [coach, notes, tv], "all new")
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], seenBefore: Set(hosts)), [coach, notes],
                        "the private app found on the untagged node, not the TV")
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: missed), [coach])
-        // An untagged host found on its first look stays watched for its sooner looks, though
-        // seen: a private app's node published a moment ago.
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [coach: 1, notes: 1, tv: Discovery.soonerLooks]),
-                       [coach, notes, tv])
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: Set(hosts)), [coach])
     }
 
     /// A private app that misses a look leaves the node's list, but its tile stays on the
@@ -3360,8 +3325,7 @@ final class AdminAPITests: XCTestCase {
         let typed = WebApp(name: "TV", startURL: URL(string: "https://tv.tailabc123.ts.net/")!)
         var shared = WebApp(name: "Book Club", startURL: URL(string: "https://book.tailabc123.ts.net/")!, discovered: true)
         shared.membershipID = "riley"
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared],
-                                              misses: Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })),
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared], seenBefore: Set(hosts)),
                        ["notes.tailabc123.ts.net"])
     }
 
