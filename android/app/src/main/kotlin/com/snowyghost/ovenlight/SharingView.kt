@@ -304,8 +304,9 @@ data class SharingState(
     val feedbackSeen: Instant? = null,
     val seeFeedback: (Instant) -> Unit = {},
     val refresh: suspend () -> Unit = {},
-    /** Starts the owner's node again, the step past Not connected, while [offersRetry]; null otherwise. */
-    val retry: (() -> Unit)? = null,
+    /** The step past Not connected ([NotConnectedStep.of]), and what its tap does. */
+    val notConnected: NotConnectedStep? = null,
+    val takeStep: (NotConnectedStep) -> Unit = {},
     val refreshIfStale: suspend () -> Unit = {},
     val client: (OwnerSharing.Machine) -> AdminClient? = { null },
     /** The screen lock again, before anything that changes who can open an app (see UnlockPrompt.confirm). */
@@ -333,10 +334,34 @@ data class SharingState(
         refresh()
         return problem
     }
+}
+
+/** The step past People & sharing's Not connected, by the owner's node, as the launcher's card offers it. */
+sealed interface NotConnectedStep {
+    /** At its sign-in: one tap to the page. */
+    data class SignIn(val url: URI) : NotConnectedStep
+
+    /** Waiting for its approval: the Machines page. */
+    data object Approve : NotConnectedStep
+
+    /** On its way, or a sign-in control took before its netmap ([NodeState.NeedsLogin] with no URL): progress. */
+    data object Busy : NotConnectedStep
+
+    /** Off or failed ([NodeState.isOff]): Try again. */
+    data object TryAgain : NotConnectedStep
+
+    /** Stuck, which only a relaunch ends: what to do, with no button. */
+    data object Stuck : NotConnectedStep
 
     companion object {
-        /** [retry] is offered with owner mode on and the node off or failed ([NodeState.isOff]): never on its way, nor stuck, which only a relaunch ends. */
-        fun offersRetry(ownerEnabled: Boolean, ownerState: NodeState) = ownerEnabled && ownerState.isOff
+        fun of(ownerEnabled: Boolean, state: NodeState): NotConnectedStep? = when {
+            !ownerEnabled || state == NodeState.Ready -> null
+            state is NodeState.NeedsLogin -> state.url?.let(::SignIn) ?: Busy
+            state == NodeState.AwaitingApproval -> Approve
+            state.isStuck -> Stuck
+            state.isOff -> TryAgain
+            else -> Busy
+        }
     }
 }
 
@@ -375,7 +400,15 @@ fun sharingState(model: AppModel): SharingState {
             }
         },
         refresh = { sharing.refresh(model.registry.apps) },
-        retry = if (SharingState.offersRetry(ownerEnabled, ownerState)) ({ scope.launch { model.nodes.restart() } }) else null,
+        notConnected = NotConnectedStep.of(ownerEnabled, ownerState),
+        takeStep = { step ->
+            when (step) {
+                is NotConnectedStep.SignIn -> model.router.present(RootSheet.Login(step.url))
+                NotConnectedStep.Approve -> model.router.present(RootSheet.Approve)
+                NotConnectedStep.TryAgain -> scope.launch { model.nodes.restart() }
+                NotConnectedStep.Busy, NotConnectedStep.Stuck -> Unit
+            }
+        },
         refreshIfStale = { sharing.refreshIfStale(model.registry.apps) },
         client = sharing::client,
         confirm = { reason -> activity?.confirmOwner(reason) ?: false },
@@ -492,7 +525,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
     GroupedScreen(stringResource(R.string.launcher_people_sharing), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             when {
-                !state.isAvailable -> Unavailable(stringResource(R.string.sharing_not_connected), stringResource(R.string.sharing_not_connected_detail), state.retry)
+                !state.isAvailable -> NotConnected(state)
                 state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 machines.isEmpty() -> Unavailable(stringResource(R.string.sharing_no_computers), state.problem ?: stringResource(R.string.sharing_no_computers_detail))
             }
@@ -595,18 +628,33 @@ internal fun AdminAppIcon(state: SharingState, app: AdminApp) {
     AppIconView(tile, image, 40.dp)
 }
 
-/** When there's nothing to list: what, and why or what to do. */
+/** Not connected, with the step past it ([NotConnectedStep]): a stuck node says what to do instead of why. */
 @Composable
-internal fun Unavailable(title: String, detail: String? = null, retry: (() -> Unit)? = null) {
+private fun NotConnected(state: SharingState) {
+    val step = state.notConnected
+    val detail = if (step == NotConnectedStep.Stuck) ConnectionCopy.stuckBody else stringResource(R.string.sharing_not_connected_detail)
+    val button = when (step) {
+        is NotConnectedStep.SignIn -> stringResource(R.string.app_sign_in)
+        NotConnectedStep.Approve -> stringResource(R.string.launcher_open_machines)
+        NotConnectedStep.TryAgain -> stringResource(R.string.try_again)
+        NotConnectedStep.Busy, NotConnectedStep.Stuck, null -> null
+    }
+    Unavailable(stringResource(R.string.sharing_not_connected), detail, button, busy = step == NotConnectedStep.Busy, onStep = { step?.let(state.takeStep) })
+}
+
+/** When there's nothing to list: what, and why or what to do, with the next step's [button] or progress while [busy]. */
+@Composable
+internal fun Unavailable(title: String, detail: String? = null, button: String? = null, busy: Boolean = false, onStep: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
         }
-        // The next step, as the launcher's Couldn't connect card offers it.
-        retry?.let {
-            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
+        // The next step, as the launcher's cards offer it.
+        if (busy) CircularProgressIndicator(Modifier.padding(top = 24.dp))
+        button?.let {
+            Button(onClick = onStep, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(it, style = MaterialTheme.typography.titleMedium)
             }
         }
     }

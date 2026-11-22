@@ -348,7 +348,7 @@ class FitPassShots {
 
     @Test
     fun testSharingNotConnected() {
-        show { SharingScreen(sharing.copy(isAvailable = false, retry = {}), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
+        show { SharingScreen(sharing.copy(isAvailable = false, notConnected = NotConnectedStep.TryAgain), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
         shot("sharing-not-connected")
     }
 

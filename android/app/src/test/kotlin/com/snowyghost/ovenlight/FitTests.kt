@@ -143,7 +143,7 @@ class FitTests {
                 { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(mac)), manage = {}), onBack = {}) },
                 PilotLightCopy.SLEEP_ALERT, listOf(hasText("Alert me when", substring = true)),
             ),
-            Triple({ SharingScreen(sharing.copy(isAvailable = false, retry = {}), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }, null, listOf(hasText("Try again"))),
+            Triple({ SharingScreen(sharing.copy(isAvailable = false, notConnected = NotConnectedStep.TryAgain), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }, null, listOf(hasText("Try again"))),
             Triple({ AddAppDialog(ownerSuffix = "tail1.ts.net", ownerState = NodeState.Ready, add = {}, present = {}, onClose = {}) }, null, listOf(hasText("Add"))),
         )
         for ((content, tap, actions) in screens) {

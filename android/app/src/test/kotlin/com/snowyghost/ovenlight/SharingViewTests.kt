@@ -151,28 +151,48 @@ class SharingViewTests {
         refresh = { refreshes += 1 },
     )
 
-    /** Not connected, with the node off: the page offers Try again, which starts it; on its way, it offers nothing. */
+    /**
+     * Not connected offers the step past it by the owner's node, as the launcher's cards do: the
+     * sign-in page in one tap, the Machines page for an approval, Try again for a node that's off or
+     * failed, progress while it's on its way, and for a stuck one what to do with no button.
+     */
     @Test
-    fun testNotConnectedOffersTryAgain() {
-        var tries = 0
-        var retry: (() -> Unit)? by mutableStateOf({ tries++ })
-        composeRule.setContent { OvenlightTheme { SharingScreen(state().copy(isAvailable = false, retry = retry), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) } }
-        composeRule.onNodeWithText("Try again").performClick()
-        assertEquals(1, tries)
-        retry = null
-        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+    fun testNotConnectedOffersTheStepPastIt() {
+        val page = URI("https://login.tailscale.com/a/1")
+        val taken = mutableListOf<NotConnectedStep>()
+        var step: NotConnectedStep? by mutableStateOf(NotConnectedStep.SignIn(page))
+        composeRule.setContent {
+            OvenlightTheme { SharingScreen(state().copy(isAvailable = false, notConnected = step, takeStep = { taken += it }), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
+        }
+        for ((shown, button) in listOf(NotConnectedStep.SignIn(page) to "Sign in", NotConnectedStep.Approve to "Open Machines page", NotConnectedStep.TryAgain to "Try again")) {
+            step = shown
+            composeRule.onNodeWithText(button).performClick()
+            assertEquals(shown, taken.removeAt(taken.lastIndex))
+            composeRule.onNodeWithText("Ovenlight needs to be connected to your computers to manage sharing.").assertExists()
+        }
+        for (shown in listOf(NotConnectedStep.Busy, NotConnectedStep.Stuck, null)) {
+            step = shown
+            composeRule.onNode(hasClickAction() and (hasText("Sign in") or hasText("Open Machines page") or hasText("Try again"))).assertDoesNotExist()
+            composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).let { if (shown == NotConnectedStep.Busy) it.assertExists() else it.assertDoesNotExist() }
+            composeRule.onNodeWithText(ConnectionCopy.stuckBody).let { if (shown == NotConnectedStep.Stuck) it.assertExists() else it.assertDoesNotExist() }
+        }
+        assertEquals(emptyList<NotConnectedStep>(), taken)
     }
 
-    /** Try again is offered for a node that's off or failed with owner mode on: not on its way, not stuck, not with owner mode off. */
+    /** The step by the owner's node: none while owner mode is off or the node is ready. */
     @Test
-    fun testTryAgainIsOfferedOnlyForANodeItCanStart() {
+    fun testNotConnectedsStepFollowsTheOwnersNode() {
+        val page = URI("https://login.tailscale.com/a/1")
         val cases = listOf(
-            NodeState.Idle to true, NodeState.Failed(ConnectionCopy.couldNotStart) to true, NodeState.Failed(ConnectionCopy.stuck) to false,
-            NodeState.Starting to false, NodeState.Connecting to false, NodeState.Ready to false, NodeState.AwaitingApproval to false,
+            NodeState.NeedsLogin(page) to NotConnectedStep.SignIn(page), NodeState.NeedsLogin(null) to NotConnectedStep.Busy,
+            NodeState.AwaitingApproval to NotConnectedStep.Approve, NodeState.Idle to NotConnectedStep.TryAgain,
+            NodeState.Failed(ConnectionCopy.couldNotStart) to NotConnectedStep.TryAgain, NodeState.Failed(ConnectionCopy.stuck) to NotConnectedStep.Stuck,
+            NodeState.Starting to NotConnectedStep.Busy, NodeState.Connecting to NotConnectedStep.Busy, NodeState.Retrying(1) to NotConnectedStep.Busy,
+            NodeState.Ready to null,
         )
-        for ((state, offered) in cases) {
-            assertEquals("$state", offered, SharingState.offersRetry(ownerEnabled = true, state))
-            assertEquals("$state, owner mode off", false, SharingState.offersRetry(ownerEnabled = false, state))
+        for ((state, step) in cases) {
+            assertEquals("$state", step, NotConnectedStep.of(ownerEnabled = true, state))
+            assertNull("$state, owner mode off", NotConnectedStep.of(ownerEnabled = false, state))
         }
     }
 
