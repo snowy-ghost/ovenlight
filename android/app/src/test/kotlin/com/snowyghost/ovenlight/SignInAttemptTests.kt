@@ -30,46 +30,75 @@ class SignInAttemptTests {
         "~open+" to SignInAttempt(SignInStage.PageOpen, offered = true, keptAlive = true, quiet = true),
     )
 
+    /** Begun with owner mode already on, which a back-out leaves on. */
+    private val flagged = mapOf(
+        "!start" to SignInAttempt(SignInStage.Starting, ownerWasEnabled = true),
+        "!~start" to SignInAttempt(SignInStage.Starting, quiet = true, ownerWasEnabled = true),
+    )
+
     private val effects = mapOf("offer" to Effect.OfferPage, "back" to Effect.BackOut)
 
     /**
      * `*` the page has been offered, `+` it opened with the keep-alive, `~` begun from an app's
-     * Connect cover, and closeN back from a kept-alive page with N polls since that still read
-     * the sign-in; after a slash, what the manager does.
+     * Connect cover, `!` begun with owner mode on, and closeN back from a kept-alive page with N
+     * polls since that read no login; after a slash, what the manager does. Tapped! and OnCover!
+     * are the taps with owner mode on.
      */
     private val table = listOf(
-        //          Tapped  OnCover  PageArrived     Opened   KeptAlive PageGone Returned Cancelled  Over  NodeFailed  Slow     Limit      StillAt    SurfaceGone
-        "none       start   ~start   none            none     none      none     none     none       none  none        none     none       none       none",
-        "start      start   ~start   start*/offer    start    start     start    start    none/back  none  failed      slow     start      start      start",
-        "start*     start   ~start   start*          open     open+     none     start*   none/back  none  failed*     slow*    start*     start*     start*",
-        "slow       start   ~start   slow*/offer     slow     slow      slow     slow     none/back  none  failed      slow     failed     slow       slow",
-        "slow*      start   ~start   slow*           open     open+     none     slow*    none/back  none  failed*     slow*    failed*    slow*      slow*",
-        "failed     start   ~start   failed*/offer   failed   failed    failed   failed   none/back  none  failed      failed   failed     failed     failed",
-        "failed*    start   ~start   failed*         open     open+     none     failed*  none/back  none  failed*     failed*  failed*    failed*    failed*",
-        "open       start   ~start   open            open     open      none     none     none/back  none  failed*     open     open       open       open",
-        "open+      start   ~start   open+           open+    open+     none     close0   none/back  none  failed*     open+    open+      open+      open+",
-        "close0     start   ~start   close0          close0   close0    close0   close0   none/back  none  none/back   close0   close0     close1     close0",
-        "close1     start   ~start   close1          close1   close1    close1   close1   none/back  none  none/back   close1   close1     close2     close1",
-        "close2     start   ~start   close2          close2   close2    close2   close2   none/back  none  none/back   close2   close2     none/back  close2",
-        "~start     start   ~start   ~start*/offer   ~start   ~start    ~start   ~start   none/back  none  none/back   ~slow    ~start     ~start     none/back",
-        "~start*    start   ~start   ~start*         ~open    ~open+    none     ~start*  none/back  none  none/back   ~slow*   ~start*    ~start*    none/back",
-        "~slow      start   ~start   ~slow*/offer    ~slow    ~slow     ~slow    ~slow    none/back  none  none/back   ~slow    none/back  ~slow      none/back",
-        "~slow*     start   ~start   ~slow*          ~open    ~open+    none     ~slow*   none/back  none  none/back   ~slow*   none/back  ~slow*     none/back",
-        "~open      start   ~start   ~open           ~open    ~open     none     none     none/back  none  none/back   ~open    ~open      ~open      ~open",
-        "~open+     start   ~start   ~open+          ~open+   ~open+    none     close0   none/back  none  none/back   ~open+   ~open+     ~open+     ~open+",
+        //          Tapped  OnCover  PageArrived     Opened   KeptAlive PageGone Returned Cancelled  Over  NodeFailed  Slow     Limit      StillAt    Holds     SurfaceGone Tapped!  OnCover!
+        "none       start   ~start   none            none     none      none     none     none       none  none        none     none       none       none      none        !start   !~start",
+        "start      start   ~start   start*/offer    start    start     start    start    none/back  none  failed      slow     start      start      start     start       start    ~start",
+        "start*     start   ~start   start*          open     open+     none     start*   none/back  none  failed*     slow*    start*     start*     start*    start*      start    ~start",
+        "slow       start   ~start   slow*/offer     slow     slow      slow     slow     none/back  none  failed      slow     failed     slow       slow      slow        start    ~start",
+        "slow*      start   ~start   slow*           open     open+     none     slow*    none/back  none  failed*     slow*    failed*    slow*      slow*     slow*       start    ~start",
+        "failed     start   ~start   failed*/offer   failed   failed    failed   failed   none/back  none  failed      failed   failed     failed     failed    failed      start    ~start",
+        "failed*    start   ~start   failed*         open     open+     none     failed*  none/back  none  failed*     failed*  failed*    failed*    failed*   failed*     start    ~start",
+        "open       start   ~start   open            open     open      none     none     none/back  none  failed*     open     open       open       open      open        start    ~start",
+        "open+      start   ~start   open+           open+    open+     none     close0   none/back  none  failed*     open+    open+      open+      open+     open+       start    ~start",
+        "close0     start   ~start   close0          close0   close0    close0   close0   none/back  none  none/back   close0   close0     close1     none      close0      start    ~start",
+        "close1     start   ~start   close1          close1   close1    close1   close1   none/back  none  none/back   close1   close1     close2     none      close1      start    ~start",
+        "close2     start   ~start   close2          close2   close2    close2   close2   none/back  none  none/back   close2   close2     none/back  none      close2      start    ~start",
+        "~start     start   ~start   ~start*/offer   ~start   ~start    ~start   ~start   none/back  none  none/back   ~slow    ~start     ~start     ~start    none/back   start    ~start",
+        "~start*    start   ~start   ~start*         ~open    ~open+    none     ~start*  none/back  none  none/back   ~slow*   ~start*    ~start*    ~start*   none/back   start    ~start",
+        "~slow      start   ~start   ~slow*/offer    ~slow    ~slow     ~slow    ~slow    none/back  none  none/back   ~slow    none/back  ~slow      ~slow     none/back   start    ~start",
+        "~slow*     start   ~start   ~slow*          ~open    ~open+    none     ~slow*   none/back  none  none/back   ~slow*   none/back  ~slow*     ~slow*    none/back   start    ~start",
+        "~open      start   ~start   ~open           ~open    ~open     none     none     none/back  none  none/back   ~open    ~open      ~open      ~open     ~open       start    ~start",
+        "~open+     start   ~start   ~open+          ~open+   ~open+    none     close0   none/back  none  none/back   ~open+   ~open+     ~open+     ~open+    ~open+      start    ~start",
     )
 
     @Test
     fun testEveryPhaseMeetsEveryEvent() {
         assertEquals(states.keys, table.map { it.split(Regex(" +")).first() }.toSet())
+        val columns = Event.entries.map { it to false } + listOf(Event.Tapped to true, Event.TappedOnCover to true)
         for (row in table) {
             val cells = row.split(Regex(" +"))
-            assertEquals(row, Event.entries.size + 1, cells.size)
+            assertEquals(row, columns.size + 1, cells.size)
             val from = states.getValue(cells.first())
-            for ((event, cell) in Event.entries.zip(cells.drop(1))) {
-                val next = states.getValue(cell.substringBefore('/'))
+            for ((column, cell) in columns.zip(cells.drop(1))) {
+                val (event, ownerOn) = column
+                val next = (states + flagged).getValue(cell.substringBefore('/'))
                 val effect = if ('/' in cell) effects.getValue(cell.substringAfter('/')) else Effect.None
-                assertEquals("${cells.first()} on $event", next to effect, from.on(event))
+                assertEquals("${cells.first()} on $event, owner mode on: $ownerOn", next to effect, from.on(event, ownerOn))
+            }
+        }
+    }
+
+    /**
+     * Begun with owner mode on, an attempt makes every move it would have made otherwise, still
+     * marked, but a back-out only ends it: it undoes only what its tap turned on.
+     */
+    @Test
+    fun testABackOutUndoesOnlyWhatTheTapTurnedOn() {
+        for ((name, from) in states - "none") {
+            val marked = from.copy(ownerWasEnabled = true)
+            for (event in Event.entries) for (ownerOn in listOf(false, true)) {
+                val (next, effect) = from.on(event, ownerOn)
+                val expected = when {
+                    effect == Effect.BackOut -> SignInAttempt() to Effect.None
+                    next.stage == SignInStage.None -> next to effect
+                    else -> next.copy(ownerWasEnabled = true) to effect
+                }
+                assertEquals("!$name on $event, owner mode on: $ownerOn", expected, marked.on(event, ownerOn))
             }
         }
     }

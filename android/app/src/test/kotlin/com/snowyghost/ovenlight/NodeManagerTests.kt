@@ -2022,6 +2022,122 @@ class NodeManagerTests {
         assertTrue(nodes.ownerEnabled.value)
     }
 
+    /** Signs in to a kept-alive page and returns from it, the node at its sign-in until [after] says otherwise. */
+    private suspend fun TestScope.closedPage(clients: FakeClients, nodes: NodeManager, after: String? = null) {
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = true)
+        after?.let { clients.status[Membership.ownerID] = it }
+        nodes.signInPageClosed()
+    }
+
+    private fun assertSignedInStill(clients: FakeClients, nodes: NodeManager, what: String) {
+        assertTrue("$what: owner mode on", nodes.ownerEnabled.value)
+        assertTrue("$what: nothing logged out", clients.nodes.none { it.loggedOut })
+    }
+
+    /**
+     * Signed in and the page closed by hand while the node still connects, its probes unanswered:
+     * the attempt is over, so Join with invite's cancel afterwards leaves the login alone.
+     */
+    @Test
+    fun testAPageClosedWhileTheNodeConnectsKeepsTheLogin() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        closedPage(clients, nodes, after = status("Running", self = ownerSelf, peers = laptop))
+        fun connecting() = nodes.owner.state.value.let { it == NodeState.Connecting || it is NodeState.Retrying }
+        repeat(30) { if (!connecting()) advanceTimeBy(100) }
+        assertTrue("still connecting", connecting())
+        assertFalse(nodes.signInPending)
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertSignedInStill(clients, nodes, "cancel after")
+    }
+
+    /** A node already past its sign-in ends the attempt as it starts connecting, before its probes answer, so a Cancel then logs nothing out. */
+    @Test
+    fun testANodeConnectingEndsTheAttempt() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.signIn()
+        fun connecting() = nodes.owner.state.value.let { it == NodeState.Connecting || it is NodeState.Retrying }
+        repeat(30) { if (!connecting()) advanceTimeBy(100) }
+        assertTrue("still connecting", connecting())
+        assertFalse(nodes.signInPending)
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertSignedInStill(clients, nodes, "cancel while connecting")
+    }
+
+    /**
+     * Back from the page to a node whose poll fails as Stopped, which a node only reaches once it
+     * holds a login: the poll ends the attempt before its failure could back out.
+     */
+    @Test
+    fun testAFailureAfterTheCloseKeepsALogin() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        closedPage(clients, nodes, after = """{"BackendState":"Stopped","HaveNodeKey":true}""")
+        advanceTimeBy(1_100)
+        assertTrue(nodes.owner.state.value is NodeState.Failed)
+        assertFalse(nodes.signInPending)
+        advanceTimeBy(1_500)
+        assertSignedInStill(clients, nodes, "stopped")
+    }
+
+    /** A back-out reads the node first: Cancel the moment after a sign-in reached it logs nothing out. */
+    @Test
+    fun testCancelReadsTheNodeBeforeLoggingOut() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = false)
+        // No poll has read it yet.
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "cancel")
+    }
+
+    /** The third poll since the close read the sign-in, and the read just after has a login: the back-out logs nothing out. */
+    @Test
+    fun testAStalePollBacksNothingOutOfANodeThatSignedIn() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        closedPage(clients, nodes)
+        val flipAt = clients.statusReads + SIGN_IN_CLOSE_POLLS + 1
+        clients.onStatus = { if (clients.statusReads == flipAt) clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","HaveNodeKey":true}""" }
+        advanceTimeBy(5_000)
+        assertTrue("the read came", clients.statusReads >= flipAt)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "stale poll")
+    }
+
+    /** Back from the page with the node closed under it and stuck, its saved state holding a login: the back-out leaves owner mode on. */
+    @Test
+    fun testABackOutWithTheNodeClosedReadsItsSavedState() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        closedPage(clients, nodes)
+        File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText("""{"_machinekey":"bWs=","_current-profile":"cA==","profile-a1":"cA=="}""")
+        io.holding = true
+        backgroundScope.launch { nodes.owner.stop() }
+        advanceTimeBy(20_100)
+        assertTrue(nodes.owner.state.value.isStuck)
+        assertFalse(nodes.signInPending)
+        io.release()
+        advanceTimeBy(1_500)
+        assertSignedInStill(clients, nodes, "closed node")
+    }
+
     /**
      * A kept-alive close waits for the node's polls, not a clock: a sign-in that reaches the node
      * two polls after the close, on a slow network, still backs nothing out.
