@@ -31,6 +31,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -120,6 +121,7 @@ private const val STEP_LIMIT_MILLIS = 20_000L
 /** How long Connect my computer waits for the sign-in page before it says it's slow, and before it gives up. */
 const val SIGN_IN_SLOW_MILLIS = 8_000L
 const val SIGN_IN_LIMIT_MILLIS = 30_000L
+const val SIGN_IN_CLOSE_MILLIS = 2_000L
 
 /**
  * Inputs to the state machine: lifecycle calls, the node's backend state, and the result of the
@@ -1102,6 +1104,62 @@ class NodeManager(
     /** Where a sign-in begun by [signIn] has got to, [SignInStage.None] when none is. */
     enum class SignInStage { None, Starting, Slow, Failed, PageOpen }
 
+    /**
+     * A sign-in begun by [signIn], as one value: its [stage], whether its page has gone to the
+     * screen ([offered], so no other is), and whether the open page went with Ovenlight's
+     * keep-alive ([keptAlive], so the node's state at its close is current). [on] is all it
+     * does: the manager and the activity feed it events and carry out what it returns. A
+     * recreated activity feeds it nothing, since the attempt lives here, beyond the activity.
+     */
+    data class SignInAttempt(val stage: SignInStage = SignInStage.None, val offered: Boolean = false, val keptAlive: Boolean = false) {
+        enum class Event {
+            /** Connect my computer, or Try again. */
+            Tapped,
+            /** The node, heard from since the tap, asks for its sign-in. */
+            PageArrived,
+            /** The page is on the screen, without or with Ovenlight's keep-alive. */
+            Opened, OpenedKeptAlive,
+            /** The page went without reaching the screen, or its sheet was replaced or closed, before or after its tab opened. */
+            PageGone,
+            /** Back from the page's tab. */
+            Returned,
+            /** Cancel, or Join with invite. */
+            Cancelled,
+            /** The node is past its sign-in, or owner mode went off. */
+            Over,
+            NodeFailed,
+            /** The 8 and 30 second marks. */
+            Slow, Limit,
+        }
+
+        /** Offer the page, or back out (owner mode off again, unless it was on before the tap) at once or unless the node signs in within 2 seconds. */
+        enum class Effect { None, OfferPage, BackOut, BackOutUnlessSignedIn }
+
+        fun on(event: Event): Pair<SignInAttempt, Effect> {
+            val waiting = stage == SignInStage.Starting || stage == SignInStage.Slow || stage == SignInStage.Failed
+            val same = this to Effect.None
+            val ended = SignInAttempt() to Effect.None
+            return when (event) {
+                Event.Tapped -> SignInAttempt(SignInStage.Starting) to Effect.None
+                Event.PageArrived -> if (waiting && !offered) copy(offered = true) to Effect.OfferPage else same
+                Event.Opened, Event.OpenedKeptAlive -> if (waiting && offered) copy(stage = SignInStage.PageOpen, keptAlive = event == Event.OpenedKeptAlive) to Effect.None else same
+                Event.PageGone -> if (offered) ended else same
+                Event.Returned -> when {
+                    stage != SignInStage.PageOpen -> same
+                    keptAlive -> SignInAttempt() to Effect.BackOutUnlessSignedIn
+                    else -> ended
+                }
+                Event.Cancelled -> if (stage != SignInStage.None) SignInAttempt() to Effect.BackOut else same
+                Event.Over -> ended
+                Event.NodeFailed -> if (stage != SignInStage.None) copy(stage = SignInStage.Failed, keptAlive = false) to Effect.None else same
+                Event.Slow -> if (stage == SignInStage.Starting) copy(stage = SignInStage.Slow) to Effect.None else same
+                Event.Limit -> if (stage == SignInStage.Slow) copy(stage = SignInStage.Failed) to Effect.None else same
+            }
+        }
+    }
+
+    private var attempt = SignInAttempt()
+
     private val mutableSignInStage = MutableStateFlow(SignInStage.None)
     val signInStage: StateFlow<SignInStage> = mutableSignInStage
 
@@ -1114,21 +1172,14 @@ class NodeManager(
 
     /**
      * Shows Tailscale's sign-in page, and says whether it could (the app model sets this). The
-     * wait goes on until [signInPageOpened] or [signInPageNotShown] says where it went.
+     * wait goes on until [signInPageOpened] or [signInPageGone] says where it went.
      */
     var onSignInPage: (URI) -> Boolean = { false }
 
     private var signInWait: Job? = null
 
-    /** Counts the sign-in pages [signIn] has opened, so the close of one a newer tap replaced undoes nothing ([signInPageClosed]). */
-    var signInPage = 0
-        private set
-
-    /** [onSignInPage] took this sign-in's page, which is on its way to the screen: no other is offered. */
-    private var pageOffered = false
-
-    /** The open page went with Ovenlight's keep-alive, so the node's state at its close is current ([signInPageClosed]). */
-    private var pageKeptAlive = false
+    /** A kept-alive close's 2 seconds for the node to sign in before owner mode goes off again, which a new tap ends. */
+    private var backingOut: Job? = null
 
     /**
      * Connect my computer, or Try again: owner mode on, and the first sign-in page the owner's
@@ -1139,20 +1190,20 @@ class NodeManager(
      */
     fun signIn() {
         signInWait?.cancel()
-        if (!signInPending) ownerWasEnabled = mutableOwnerEnabled.value
+        if (!signInPending && backingOut?.isActive != true) ownerWasEnabled = mutableOwnerEnabled.value
+        backingOut?.cancel()
         val before = owner.state.value
         val running = mutableOwnerEnabled.value
         val retry = running && (before is NodeState.Failed || before == NodeState.Idle)
         if (!running) enableOwner()
-        pageOffered = false
-        mutableSignInStage.value = SignInStage.Starting
+        feed(SignInAttempt.Event.Tapped)
         signInWait = scope.launch {
             if (retry) launch { owner.restart() }
             launch {
                 delay(SIGN_IN_SLOW_MILLIS)
-                mutableSignInStage.compareAndSet(SignInStage.Starting, SignInStage.Slow)
+                feed(SignInAttempt.Event.Slow)
                 delay(SIGN_IN_LIMIT_MILLIS - SIGN_IN_SLOW_MILLIS)
-                mutableSignInStage.compareAndSet(SignInStage.Slow, SignInStage.Failed)
+                feed(SignInAttempt.Event.Limit)
             }
             // What the node said before a tap that starts it, an old failure or an old page, is
             // left behind until it says something else. With it running, a page it shows opens at once.
@@ -1160,12 +1211,12 @@ class NodeManager(
             combine(mutableOwnerEnabled, owner.state, ::Pair).collect { (enabled, state) ->
                 if (state != before) heard = true
                 when {
-                    !enabled -> endSignIn()
+                    !enabled -> feed(SignInAttempt.Event.Over)
                     !heard -> Unit
-                    state == NodeState.Ready || state == NodeState.AwaitingApproval -> endSignIn()
-                    state is NodeState.Failed -> mutableSignInStage.value = SignInStage.Failed
-                    pageOffered -> Unit
-                    state is NodeState.NeedsLogin -> if (onSignInPage(state.url)) pageOffered = true else endSignIn()
+                    state == NodeState.Ready || state == NodeState.AwaitingApproval -> feed(SignInAttempt.Event.Over)
+                    state is NodeState.Failed -> feed(SignInAttempt.Event.NodeFailed)
+                    state is NodeState.NeedsLogin ->
+                        if (feed(SignInAttempt.Event.PageArrived) == SignInAttempt.Effect.OfferPage && !onSignInPage(state.url)) feed(SignInAttempt.Event.PageGone)
                 }
             }
         }
@@ -1176,45 +1227,49 @@ class NodeManager(
      * with owner mode off before the tap it is off again ([disableOwner]).
      */
     fun cancelSignIn() {
-        if (!signInPending) return
-        val undo = !ownerWasEnabled
-        endSignIn()
-        if (undo) scope.launch { disableOwner() }
+        feed(SignInAttempt.Event.Cancelled)
     }
 
     /**
-     * Back from the sign-in's own page [page] ([signInPage] as it closed): the wait ends at once.
-     * With the node still at its sign-in, or stopped, the person backed out ([cancelSignIn]), but
-     * only when the page went with the keep-alive: without it Android may have frozen Ovenlight
-     * behind the page, and a node that hasn't heard of a sign-in yet says the same, so owner mode
-     * stays on with the Connect card. A page a newer tap opened since leaves that tap's sign-in alone.
+     * Back from the sign-in's page: the wait ends at once. With the node at its sign-in, or
+     * stopped, for 2 seconds more, the person backed out ([cancelSignIn]), but only when the
+     * page went with the keep-alive: without it Android may have frozen Ovenlight behind the
+     * page, and a node that hasn't heard of a sign-in yet says the same, so owner mode stays on
+     * with the Connect card.
      */
-    fun signInPageClosed(state: NodeState, page: Int) {
-        if (page != signInPage || mutableSignInStage.value != SignInStage.PageOpen) return
-        if (pageKeptAlive && (state is NodeState.NeedsLogin || state == NodeState.Idle)) cancelSignIn() else endSignIn()
+    fun signInPageClosed() {
+        feed(SignInAttempt.Event.Returned)
     }
 
     /** The page [onSignInPage] took is on the screen, [keptAlive] when it went with Ovenlight's keep-alive. */
     fun signInPageOpened(keptAlive: Boolean) {
-        if (!pageOffered) return
-        signInPage += 1
-        pageKeptAlive = keptAlive
-        mutableSignInStage.value = SignInStage.PageOpen
+        feed(if (keptAlive) SignInAttempt.Event.OpenedKeptAlive else SignInAttempt.Event.Opened)
     }
 
     /**
      * The page [onSignInPage] took went without reaching the screen (no browser to show it, or
-     * another screen in its place): the wait ends, owner mode left on for the Connect card.
+     * another screen in its place), or its sheet went while it was open: the wait ends, owner
+     * mode left on for the Connect card.
      */
-    fun signInPageNotShown() {
-        if (pageOffered && mutableSignInStage.value != SignInStage.PageOpen) endSignIn()
+    fun signInPageGone() {
+        feed(SignInAttempt.Event.PageGone)
     }
 
-    private fun endSignIn() {
-        pageOffered = false
-        mutableSignInStage.value = SignInStage.None
-        signInWait?.cancel()
-        signInWait = null
+    /** Moves the attempt on by [event] and carries out what that asks, but for the offer, which the caller makes. */
+    private fun feed(event: SignInAttempt.Event): SignInAttempt.Effect {
+        val (next, effect) = attempt.on(event)
+        attempt = next
+        mutableSignInStage.value = next.stage
+        if (next.stage == SignInStage.None) signInWait?.cancel()
+        if (ownerWasEnabled) return effect
+        when (effect) {
+            SignInAttempt.Effect.BackOut -> scope.launch { disableOwner() }
+            SignInAttempt.Effect.BackOutUnlessSignedIn -> backingOut = scope.launch {
+                withTimeoutOrNull(SIGN_IN_CLOSE_MILLIS) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle } } ?: disableOwner()
+            }
+            else -> Unit
+        }
+        return effect
     }
 
     /**

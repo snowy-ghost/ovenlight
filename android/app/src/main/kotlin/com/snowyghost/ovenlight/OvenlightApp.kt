@@ -508,8 +508,8 @@ class AppModel(context: Context) {
             router.sheet.collect { sheet ->
                 val tab = sheet is RootSheet.Login || sheet == RootSheet.Approve
                 val wasTab = previous is RootSheet.Login || previous == RootSheet.Approve
-                // The sign-in's page, gone without reaching its tab, ends its wait.
-                if ((previous as? RootSheet.Login)?.signIn == true && sheet != previous) nodes.signInPageNotShown()
+                // The sign-in's page, gone before or after its tab opened, ends its wait; one a newer tap put in its place is that tap's.
+                if ((previous as? RootSheet.Login)?.signIn == true && (sheet as? RootSheet.Login)?.signIn != true) nodes.signInPageGone()
                 when {
                     tab -> tabOverSetUp = previous == RootSheet.SetUpComputer || wasTab && tabOverSetUp
                     sheet == null && wasTab && tabOverSetUp && router.openApp.value == null -> {

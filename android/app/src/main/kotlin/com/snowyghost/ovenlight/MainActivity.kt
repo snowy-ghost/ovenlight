@@ -212,10 +212,11 @@ class MainActivity : ComponentActivity() {
      */
     private fun returnedFromTab() {
         val open = model.openTab ?: return
+        // Before the sheet closes, whose close alone would end the wait without backing out.
+        if (open is RootSheet.Login) model.nodes.signInPageClosed()
         model.router.sheet.value = null
         if (open !is RootSheet.Login) return
         val owner = model.nodes.owner
-        model.nodes.signInPageClosed(owner.state.value, model.nodes.signInPage)
         returning?.cancel()
         returning = lifecycleScope.launch {
             val state = withTimeoutOrNull(10_000) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle && !it.isBusy } } ?: return@launch
