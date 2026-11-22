@@ -189,6 +189,16 @@ class FitPassShots {
         shot("settings-before-sign-in")
     }
 
+    /** A sign-in Tailscale took, before its netmap: connecting while it waits, Couldn’t connect past the mark. */
+    @Test
+    fun testSettingsLanded() {
+        var pending by mutableStateOf(true)
+        show { SettingsScreen(SettingsState(version = "1.1.0 (40)", owner = OwnerSettings(NodeState.NeedsLogin(null), hasNoAccount = true, deviceName = "pixel-9", signInPending = pending)), onClose = {}) }
+        shot("settings-landed-busy")
+        pending = false
+        shot("settings-landed-past-mark")
+    }
+
     @Test
     fun testAddApp() {
         show { AddAppDialog(ownerSuffix = "tail1.ts.net", ownerState = NodeState.Ready, add = {}, present = {}, onClose = {}) }
@@ -329,8 +339,16 @@ class FitPassShots {
 
     @Test
     fun testNodeCardSignIn() {
-        show { Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) { NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", {}, {}, {}) } }
+        var action by mutableStateOf<NodeActionOverlay.Action>(NodeActionOverlay.Action.SignIn)
+        var busy by mutableStateOf(false)
+        show { Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) { NodeActionCard(recipes, action, "pixel-9", {}, {}, {}, busy = busy) } }
         shot("node-card-sign-in")
+        // A sign-in Tailscale took: busy while it waits, Couldn’t connect past the mark.
+        busy = true
+        shot("node-card-landed-busy")
+        busy = false
+        action = NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect)
+        shot("node-card-landed-past-mark")
     }
 
     @Test
@@ -348,18 +366,29 @@ class FitPassShots {
 
     @Test
     fun testSharingNotConnected() {
-        show { SharingScreen(sharing.copy(isAvailable = false, notConnected = NotConnectedStep.TryAgain), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
+        var step by mutableStateOf<NotConnectedStep>(NotConnectedStep.TryAgain)
+        show { SharingScreen(sharing.copy(isAvailable = false, notConnected = step), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
         shot("sharing-not-connected")
+        // A sign-in Tailscale took and still waiting; past the mark it is Try again, as above.
+        step = NotConnectedStep.Busy
+        shot("sharing-not-connected-landed-busy")
     }
 
     @Test
     fun testSetUp() {
         val signedIn = LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true, ownerStatus = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},""")))
         var state by mutableStateOf(signedIn)
-        show { SetUpComputerScreen(state, onClose = {}) }
+        var noAccount by mutableStateOf(false)
+        show { SetUpComputerScreen(state, hasNoAccount = noAccount, onClose = {}) }
         shot("setup")
         state = signedIn.copy(apps = listOf(recipes))
         shot("setup-arrived")
+        // A sign-in Tailscale took, before its netmap: busy while it waits, Couldn’t connect with Reconnect past the mark.
+        noAccount = true
+        state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting)
+        shot("setup-landed-busy")
+        state = state.copy(signInStage = NodeManager.SignInStage.None)
+        shot("setup-landed-past-mark")
     }
 
     @Test

@@ -2606,7 +2606,7 @@ class NodeManagerTests {
      * a new page, a restart refuses, and only a backend state past NeedsLogin ends it.
      */
     @Test
-    fun testARenewalThatLandedWaitsLikeAFirstSignIn() = runTest {
+    fun testARenewalThatLandsWaitsAsAFirstSignInDoes() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val opened = mutableListOf<URI>()
