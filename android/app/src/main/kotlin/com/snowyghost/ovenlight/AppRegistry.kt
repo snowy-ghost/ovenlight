@@ -226,11 +226,12 @@ class AppRegistry(
 
     /**
      * Removes the app and deletes everything it stored (cookies, storage, caches, and files
-     * waiting to be saved). Discovery won't add one of the owner's own apps back.
+     * waiting to be saved). Unless [dismiss] is off, as for an app its computer no longer
+     * publishes, discovery won't add one of the owner's own apps back.
      */
-    suspend fun remove(id: UUID) = withContext(NonCancellable) {
+    suspend fun remove(id: UUID, dismiss: Boolean = true) = withContext(NonCancellable) {
         val app = apps.firstOrNull { it.id == id } ?: return@withContext
-        if (!app.isShared) dismissedHosts = dismissedHosts + Discovery.normalizedHost(app.host)
+        if (dismiss && !app.isShared) dismissedHosts = dismissedHosts + Discovery.normalizedHost(app.host)
         remove(listOf(app))
     }
 

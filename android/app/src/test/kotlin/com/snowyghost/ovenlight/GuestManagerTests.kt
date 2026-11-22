@@ -446,6 +446,47 @@ class GuestManagerTests {
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
     }
 
+    /**
+     * An app its computer no longer publishes leaves the owner's phone as a guest's does when
+     * sharing ends: it closes, its data goes, and the person is told once. Its host isn't
+     * dismissed, so publishing it again brings the tile back.
+     */
+    @Test
+    fun testARepublishedAppComesBack() = runTest {
+        val wiped = mutableListOf<String>()
+        val s = setup(wiping = { wiped += it })
+        val found = DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1))
+        s.registry.mergeDiscovered(listOf(found))
+        val app = s.registry.apps.single()
+        s.router.open(app)
+        s.router.appAppeared()
+        s.guests.unpublished(listOf(app))
+        s.guests.unpublished(listOf(app))
+        runCurrent()
+        assertNull("the app closes", s.router.openApp.value)
+        assertTrue(s.registry.apps.isEmpty())
+        assertEquals(listOf("clear ${app.dataStoreID}", "delete ${app.dataStoreID}"), wiped)
+        assertNull("the notice waits for the app to go", s.guests.notice.value)
+        s.router.appDismissed()
+        assertEquals(Notice.unpublished(listOf("Notes")).message, s.guests.notice.value?.message)
+        s.guests.notice.value = null
+        s.guests.showWaitingNotice()
+        assertNull("said once", s.guests.notice.value)
+
+        s.registry.mergeDiscovered(listOf(found))
+        assertEquals(listOf("Notes"), s.registry.apps.map { it.name })
+    }
+
+    @Test
+    fun testTheUnpublishedNoticesWords() {
+        val one = Notice.unpublished(listOf("Notes"))
+        assertEquals("Notes is no longer published", one.title)
+        assertEquals("Your computer no longer publishes Notes, so Ovenlight removed it and everything it stored on this phone. Publish it again to bring it back here.", one.message)
+        val two = Notice.unpublished(listOf("Notes", "Coach"))
+        assertEquals("Apps no longer published", two.title)
+        assertEquals("Your computer no longer publishes Notes and Coach, so Ovenlight removed them and everything they stored on this phone. Publish one again to bring it back here.", two.message)
+    }
+
     /** Stopping sharing deletes the app's data store, and the copy kept with it, at once (KeepWarmTests has the copy). */
     @Test
     fun testRemovingASharedAppDeletesItsDataStore() = runTest {

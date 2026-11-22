@@ -341,6 +341,13 @@ object ConnectionCopy {
         return "$owner stopped sharing ${listed(apps)} with you, so Ovenlight removed $them stored on this phone."
     }
 
+    fun unpublishedTitle(apps: List<String>) = apps.singleOrNull()?.let { "$it is no longer published" } ?: "Apps no longer published"
+    fun unpublished(apps: List<String>): String {
+        val them = if (apps.size == 1) "it and everything it" else "them and everything they"
+        val again = if (apps.size == 1) "it" else "one"
+        return "Your computer no longer publishes ${listed(apps)}, so Ovenlight removed $them stored on this phone. Publish $again again to bring it back here."
+    }
+
     /** After a move closed the copy on screen. With no name from the connector, the person goes unnamed. */
     fun movedTitle(name: String?) = "Now shared as ${name ?: "another person"}"
     fun moved(app: String, owner: String, name: String?) =

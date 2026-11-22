@@ -625,6 +625,27 @@ class GuestManager(
         }
     }
 
+    /**
+     * Takes the owner's apps off this phone that their computer no longer publishes
+     * ([OwnerSharing.unpublished]), as [accessEnded] takes a guest's: closes them, wipes their
+     * data and says so once. Their hosts stay undismissed, so publishing one again brings it back.
+     */
+    fun unpublished(apps: List<WebApp>) {
+        val gone = apps.filter { app -> app.id !in unpublishing && registry.apps.any { it.id == app.id } }
+        if (gone.isEmpty()) return
+        log("unpublished ${gone.joinToString(", ") { it.host }}")
+        unpublishing += gone.map { it.id }
+        closePages(gone)
+        scope.launch {
+            for (app in gone) registry.remove(app.id, dismiss = false)
+            unpublishing -= gone.map { it.id }.toSet()
+            show(Notice.unpublished(gone.map { it.name }))
+        }
+    }
+
+    /** Apps [unpublished] is taking off, so a second pass before they're gone says nothing again. */
+    private val unpublishing = mutableSetOf<UUID>()
+
     /** An app added from the starter copy of an invite still waiting in its membership. */
     private fun isWaitingStarter(app: WebApp): Boolean {
         val invite = app.starterInvite ?: return false

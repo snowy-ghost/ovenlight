@@ -497,6 +497,7 @@ class AppModel(context: Context) {
                 pool.appClosed(open = app?.id)
             }
         }
+        sharing.onUnpublished = guests::unpublished
         // Connect my computer opens Tailscale's sign-in over the screen it was tapped on, the
         // welcome or Set up my computer, and over nothing else (see NodeManager.signIn).
         nodes.onSignInPage = { url ->

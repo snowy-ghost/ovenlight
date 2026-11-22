@@ -795,7 +795,7 @@ class AdminClient(val host: String, private val session: Send) {
         }
     }
 
-    suspend fun apps(): List<AdminApp> = send("GET", "/v1/apps") { AdminAPI.decodeEach(AdminApp.decoder, it).elements }
+    suspend fun apps(): EachDecoded<AdminApp> = send("GET", "/v1/apps") { AdminAPI.decodeEach(AdminApp.decoder, it) }
     suspend fun guests(): AdminGuestList = send("GET", "/v1/guests") { AdminAPI.decode(AdminGuestList.decoder, it) }
     suspend fun feedback(limit: Int = 100): List<AdminFeedback> = send("GET", "/v1/feedback?limit=$limit") { AdminAPI.decodeEach(AdminFeedback.decoder, it).elements }
     suspend fun screenshot(id: String): ByteArray = raw("GET", AdminAPI.path("/v1/feedback/", id) + "/screenshot")
@@ -884,6 +884,9 @@ class OwnerSharing(
     /** The admin API goes over the owner's node, so it needs the owner connected. */
     val isAvailable: Boolean get() = nodes.ownerIsConnected
 
+    /** The owner's apps a pass found their computer no longer publishes ([unpublished]), to take off this phone. */
+    var onUnpublished: (List<WebApp>) -> Unit = {}
+
     /** A client for [machine]'s admin API, through the owner's node. */
     fun client(machine: Machine): AdminClient? = client(machine.adminHost)
 
@@ -945,6 +948,7 @@ class OwnerSharing(
         val asked = mutableSetOf<String>()
         val failures = mutableListOf<String>()
         val failedHosts = mutableMapOf<String, AdminError>()
+        val answers = mutableMapOf<String, EachDecoded<AdminApp>>()
         fun failed(host: String, error: AdminError) {
             log("admin $host: $error")
             failures += error.message
@@ -959,7 +963,8 @@ class OwnerSharing(
                 if (host in covered) continue
                 listings[host]?.fold(
                     onSuccess = { listedApps ->
-                        val listing = vouched(listedApps, owners)
+                        answers[host] = listedApps
+                        val listing = vouched(listedApps.elements, owners)
                         covered += host
                         covered += listing.covered
                         listed += Machine(adminHost = host, apps = listing.apps)
@@ -994,6 +999,7 @@ class OwnerSharing(
         // which was asked nothing, while no answer covers any of its apps: one app node can stay
         // offline after its app is unpublished while the computer answers on another. One that
         // answered on another host doesn't, nor one no longer among the owner's computers.
+        val gone = unpublished(mutableMachines.value, answers, apps)
         val asleep = owners - nodes.ownersOnlineHosts
         val answered = found.flatMap { it.hosts }.toSet()
         val kept = mutableMachines.value.mapNotNull { machine ->
@@ -1004,6 +1010,7 @@ class OwnerSharing(
             machine.copy(apps = apps, problem = error.message)
         }
         mutableMachines.value = found + kept
+        if (gone.isNotEmpty()) onUnpublished(gone)
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if (found.isNotEmpty() || failures.isEmpty()) lastRefresh = now()
         mutableProblem.value = when {
@@ -1064,6 +1071,28 @@ class OwnerSharing(
         fun vouched(listed: List<AdminApp>, ownersHosts: Set<String>): Listing {
             val covered = listed.mapNotNull { it.host }.toSet().intersect(ownersHosts)
             return Listing(listed.filter { app -> app.host?.let { it in covered } ?: true }, covered)
+        }
+
+        /**
+         * The owner's apps that [answers], this pass's listings by the host each came from, show
+         * unpublished: a computer that answered no longer lists an app it listed the last time it
+         * answered ([before]), by host or by slug, and no answer lists its host. Only apps found
+         * on the owner's computers, never one shared with this phone or added by hand. Nothing on
+         * silence or doubt: no answer, a computer's first answer, one that matches two computers
+         * of last time, or any entry that couldn't be read, which might be the app.
+         */
+        fun unpublished(before: List<Machine>, answers: Map<String, EachDecoded<AdminApp>>, apps: List<WebApp>): List<WebApp> {
+            if (answers.values.any { it.skipped.isNotEmpty() }) return emptyList()
+            val listed = answers.flatMap { (host, answer) -> answer.elements.mapNotNull { it.host } + host }.toSet()
+            val gone = mutableSetOf<String>()
+            for ((host, answer) in answers) {
+                val hosts = answer.elements.mapNotNull { it.host }.toSet() + host
+                val last = before.filter { machine -> machine.hosts.any { it in hosts } }.singleOrNull() ?: continue
+                // A stopped app is listed with no address, by its slug.
+                val slugs = answer.elements.map { it.slug }.toSet()
+                gone += last.apps.filter { it.slug !in slugs }.mapNotNull { it.host }.filter { it !in listed }
+            }
+            return apps.filter { !it.isShared && it.discovered && Discovery.normalizedHost(it.host) in gone }
         }
 
         /**

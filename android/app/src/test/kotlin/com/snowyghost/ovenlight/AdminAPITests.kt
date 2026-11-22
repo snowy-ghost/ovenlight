@@ -369,6 +369,50 @@ class AdminAPITests {
         )
     }
 
+    /**
+     * The owner's app is unpublished when a computer that answered no longer lists it, by host or
+     * slug, and no other answer does. Never on silence or doubt.
+     */
+    @Test
+    fun testAnUnpublishedAppIsOneItsComputerStoppedListing() {
+        fun app(slug: String, url: Boolean = true) = AdminApp(slug = slug, name = slug, url = if (url) "https://$slug.t.ts.net/" else null, online = true)
+        fun answer(vararg apps: AdminApp, skipped: List<Int> = emptyList()) = EachDecoded(apps.toList(), skipped)
+        fun phone(slug: String) = WebApp(name = slug, startURL = URI("https://$slug.t.ts.net/"), discovered = true)
+        val coach = phone("coach")
+        val notes = phone("notes")
+        val echo = phone("echo")
+        val phoneApps = listOf(coach, notes, echo, WebApp(name = "web", startURL = URI("https://web.t.ts.net/")), WebApp(name = "shared", startURL = URI("https://shared.t.ts.net/"), discovered = true, membershipID = "m1"))
+        val mac = OwnerSharing.Machine(adminHost = "notes.t.ts.net", apps = listOf(app("coach"), app("notes"), app("web"), app("shared")))
+        val pc = OwnerSharing.Machine(adminHost = "echo.t.ts.net", apps = listOf(app("echo")))
+        val before = listOf(mac, pc)
+        val cases = listOf(
+            Triple("coach unpublished", mapOf("notes.t.ts.net" to answer(app("notes"), app("web"), app("shared"))), listOf(coach)),
+            Triple("answered on another host", mapOf("coach.t.ts.net" to answer(app("coach"), app("web"), app("shared"))), listOf(notes)),
+            Triple("only found apps: one added by hand or shared stays", mapOf("notes.t.ts.net" to answer(app("notes"))), listOf(coach)),
+            Triple("everything still listed", mapOf("notes.t.ts.net" to answer(app("coach"), app("notes"), app("web"), app("shared"))), emptyList()),
+            Triple("a stopped app is listed by its slug", mapOf("notes.t.ts.net" to answer(app("coach", url = false), app("notes"), app("web"), app("shared"))), emptyList()),
+            Triple("another computer lists it now", mapOf("notes.t.ts.net" to answer(app("notes")), "echo.t.ts.net" to answer(app("echo"), app("coach"))), emptyList<WebApp>()),
+            Triple("an entry that couldn't be read might be it", mapOf("notes.t.ts.net" to answer(app("notes"), skipped = listOf(1))), emptyList()),
+            Triple("one unreadable answer anywhere is doubt", mapOf("notes.t.ts.net" to answer(app("notes")), "echo.t.ts.net" to answer(app("echo"), skipped = listOf(0))), emptyList()),
+            Triple("both computers, each against its own last answer", mapOf("notes.t.ts.net" to answer(app("notes"), app("web"), app("shared")), "echo.t.ts.net" to answer(app("echo"), app("other"))), listOf(coach)),
+            Triple("a first answer has nothing to compare", mapOf("new.t.ts.net" to answer(app("new"))), emptyList()),
+        )
+        for ((case, answers, gone) in cases) assertEquals(case, gone, OwnerSharing.unpublished(before, answers, phoneApps))
+        // One that answers sharing hosts with both computers of last time: which one it is, is doubt.
+        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, mapOf("notes.t.ts.net" to answer(app("notes"), app("echo"))), phoneApps))
+        assertEquals("with nothing known, nothing goes", emptyList<WebApp>(), OwnerSharing.unpublished(emptyList(), mapOf("notes.t.ts.net" to answer(app("notes"))), phoneApps))
+    }
+
+    /** A computer that doesn't answer, or whose answer fails, removes nothing, though another computer answers. */
+    @Test
+    fun testAComputerThatDoesntAnswerRemovesNothing() {
+        fun app(slug: String) = AdminApp(slug = slug, name = slug, url = "https://$slug.t.ts.net/", online = true)
+        val apps = listOf("coach", "notes", "echo").map { WebApp(name = it, startURL = URI("https://$it.t.ts.net/"), discovered = true) }
+        val before = listOf(OwnerSharing.Machine(adminHost = "notes.t.ts.net", apps = listOf(app("coach"), app("notes"))), OwnerSharing.Machine(adminHost = "echo.t.ts.net", apps = listOf(app("echo"))))
+        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, emptyMap(), apps))
+        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, mapOf("echo.t.ts.net" to EachDecoded(listOf(app("echo")))), apps))
+    }
+
     /** A connector marks commands with backticks, which the phone would show as they are: every message it sends loses them as it's read. */
     @Test
     fun testConnectorMessagesLoseTheirBackticks() {
