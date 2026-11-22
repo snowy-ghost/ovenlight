@@ -501,7 +501,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
                     for (app in machine.apps) {
                         row(app.slug) { shape ->
                             SettingsRow(
-                                shape, app.name, supporting = appSummary(app), leading = { AdminAppIcon(state, app) },
+                                shape, app.name, supporting = appSummary(app, connected = state.isAvailable), leading = { AdminAppIcon(state, app) },
                                 onClick = { open(SharingPage.App(machine.id, app.slug)) },
                             )
                         }
@@ -554,12 +554,11 @@ internal fun withCommand(text: String, command: String) = buildAnnotatedString {
 
 /** "Online · 2 people", or who it's for when it isn't shareable. */
 @Composable
-private fun appSummary(app: AdminApp): String {
-    val state = stringResource(if (app.online) R.string.sharing_online else R.string.sharing_offline)
-    return when {
-        !app.shareable -> stringResource(R.string.sharing_only_you, state)
-        app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet, state)
-        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
+private fun appSummary(app: AdminApp, connected: Boolean): String {
+    val people = when {
+        !app.shareable -> stringResource(R.string.sharing_only_you)
+        app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet)
+        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), app.guests)
     }
 }
 

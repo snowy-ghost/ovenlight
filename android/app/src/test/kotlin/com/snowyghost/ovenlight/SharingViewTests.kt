@@ -280,6 +280,19 @@ class SharingViewTests {
         text("You · Book Club · 2 hours ago").assertIsDisplayed()
     }
 
+    /** Not connected, the last answer's apps keep their names and who they're for, but not whether they're online, which no one knows now. */
+    @Test
+    fun testNotConnectedRowsDropTheirReachability() {
+        show(state().copy(isAvailable = false))
+        text("Not connected").assertIsDisplayed()
+        text("Book Club").assertIsDisplayed()
+        text("2 people").assertIsDisplayed()
+        text("Only you").assertIsDisplayed()
+        composeRule.onNodeWithText("Online", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Can’t be reached", substring = true).assertDoesNotExist()
+        text("People").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingSaysWhyItsEmpty() {
         show(state(emptyList()).copy(isAvailable = false))

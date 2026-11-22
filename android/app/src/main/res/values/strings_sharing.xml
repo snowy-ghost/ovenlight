@@ -10,11 +10,11 @@
     <string name="sharing_apps">Apps</string>
     <string name="sharing_online">Online</string>
     <string name="sharing_offline">Can’t be reached</string>
-    <string name="sharing_only_you">%1$s · Only you</string>
-    <string name="sharing_not_shared_yet">%1$s · Not shared yet</string>
+    <string name="sharing_only_you">Only you</string>
+    <string name="sharing_not_shared_yet">Not shared yet</string>
     <plurals name="sharing_people_count">
-        <item quantity="one">%1$s · 1 person</item>
-        <item quantity="other">%1$s · %2$d people</item>
+        <item quantity="one">1 person</item>
+        <item quantity="other">%1$d people</item>
     </plurals>
     <string name="sharing_people">People</string>
     <string name="sharing_feedback">Feedback</string>
