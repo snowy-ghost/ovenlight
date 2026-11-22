@@ -1892,6 +1892,20 @@ final class GuestCleanupTests: XCTestCase {
         var opened: [UUID] = []
         let watch = router.$openApp.compactMap { $0?.id }.sink { opened.append($0) }
         defer { watch.cancel() }
+    /// The join sheet's bar: Cancel only while leaving gives up a join that isn't running, Done
+    /// once it runs or the app is already here.
+    @MainActor
+    func testTheJoinSheetCancelsOnlyAJoinNotRunning() {
+        let cancels: [(JoinPhase?, Bool, Bool)] = [
+            (nil, false, true), (nil, true, false),
+            (.failed(.expired), false, true), (.failed(.expired), true, true), (.nameTaken("Sam"), false, true),
+            (.joining, false, false), (.claiming, false, false), (.joined(UUID()), false, false),
+        ]
+        for (phase, added, cancel) in cancels {
+            XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
+        }
+    }
+
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
             .environmentObject(registry).environmentObject(router))
