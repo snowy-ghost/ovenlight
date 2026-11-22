@@ -974,7 +974,13 @@ struct AddAppView: View {
                 } else {
                     Section {
                         Text(AppAddress.beforeConnected(ownerEnabled: node.ownerEnabled, state: node.state))
-                        if case .needsLogin(let url) = node.state {
+                        // The welcome's one tap, from the launcher where the sign-in shows.
+                        if !node.ownerEnabled {
+                            Button("Connect My Computer") {
+                                dismiss()
+                                node.signIn()
+                            }
+                        } else if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
                             Button(ConnectionCopy.approveDevice) { router.present(.approve) }
