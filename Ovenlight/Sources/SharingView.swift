@@ -258,11 +258,14 @@ struct SharingList: View {
     var body: some View {
         List {
             if !sharing.isAvailable {
-                ContentUnavailableView {
-                    Label("Not Connected", systemImage: "network.slash")
-                } description: {
-                    FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
-                } actions: {
+                // Try Again sits below the view rather than in its actions, where a list row
+                // pushes the symbol out of the card.
+                VStack(spacing: 0) {
+                    ContentUnavailableView {
+                        Label("Not Connected", systemImage: "network.slash")
+                    } description: {
+                        FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
+                    }
                     // The step, as Settings' Reconnect offers it.
                     if node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) {
                         Button { Task { await node.owner.restart() } } label: {
@@ -271,6 +274,7 @@ struct SharingList: View {
                         .buttonStyle(.ovenlightProminent)
                         .buttonBorderShape(.capsule)
                         .controlSize(.large)
+                        .padding([.horizontal, .bottom], 20)
                     }
                 }
                 .ovenlightRows()
