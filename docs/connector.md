@@ -237,18 +237,32 @@ ovenlight publish --slug recipe-box --keep-warm everyone
   command when it does.
 - `off`: none.
 
-`status` shows any app that isn't on the default, and `share` says with each invite whose
-phones keep a copy. `check` warns, and says why, when no phone can keep a copy of the
-app's start page ([app-contract.md](app-contract.md#keep-warm-copies) lists what a copy
-never keeps). The connector
-keeps each person's copy, and the paths they used, in the `copies` folder of its state
-directory. It deletes both when the person is removed, when the setting no longer covers
-them, when you unpublish the app, or when you uninstall the connector (see
-[Uninstall](#uninstall)). A copy also goes
-once it's 30 days old, a path once the person hasn't used it for 30 days, and both once
-the person hasn't opened the app for 30 days. Each phone keeps its copy, yours as well as
-a guest's, until Ovenlight there next goes online and learns of it, 30 days at most by
-that phone's own clock ([security.md](security.md#keep-warm)).
+Each app also has a limit on how long a phone keeps its copy: 30 days, or as few as 2 if
+you choose. Every new copy starts the days again. A phone gets one each time it reaches
+the app, and with Pilot Light at least daily while your computer is awake and the app
+answers, so the days run out only on a phone that has gone that long without one:
+
+```sh
+ovenlight publish --slug recipe-box --keep-warm-days 7
+```
+
+Publishing again without it keeps the limit, and `--keep-warm-days 30` sets the default
+back. Only a terminal can lengthen it while Keep Warm is `everyone`. A phone takes a new
+limit with its next copy, and until then keeps the one its current copy came with.
+
+`status` shows any app that isn't on the default setting or limit, and `share` says with
+each invite whose phones keep a copy. `check` warns, and says why, when no phone can keep
+a copy of the app's start page ([app-contract.md](app-contract.md#keep-warm-copies) lists
+what a copy never keeps). The connector keeps each person's copy, and the paths they
+used, in the `copies` folder of its state directory. It deletes both when the person is
+removed, when the setting no longer covers them, when you unpublish the app, or when you
+uninstall the connector (see [Uninstall](#uninstall)). A copy also goes once it's 30 days
+old, a path once the person hasn't used it for 30 days, and both once the person hasn't
+opened the app for 30 days. Each phone keeps its copy, yours as well as a guest's, until
+Ovenlight there next goes online and learns of it, and never past the limit that copy
+came with, by that phone's own clock ([security.md](security.md#keep-warm)). So a guest
+you remove while their phone is offline can keep their copy that long, and shortening the
+limit first doesn't change that.
 
 ### Keep an app running
 
@@ -498,11 +512,11 @@ run, and [security.md](security.md#later-changes) has the details.
 
 Renaming your tailnet changes every app's address. Guests' phones keep the old ones, so
 every shared app stops opening live for them with nothing to say why. A phone that holds
-a copy of one may open that copy instead, read-only and never updated, until it's 30 days
-old, since the app at its new address is never asked for it again. Invites sent before
-the rename name the old addresses too, so send each guest a new one. Your own phone adds
-each app at its new address, and its tiles for the old ones stop opening live, so
-remove those.
+a copy of one may open that copy instead, read-only and never updated, until the app's
+Keep Warm limit runs out, since the app at its new address is never asked for it again.
+Invites sent before the rename name the old addresses too, so send each guest a new one.
+Your own phone adds each app at its new address, and its tiles for the old ones stop
+opening live, so remove those.
 
 ### If your tailnet uses Tailnet Lock
 
@@ -904,7 +918,7 @@ into, and the connector refuses such a folder for the app list too
 - `ovenlight publish --slug <slug> --keep-warm owner|everyone|off`: whose phones keep a
   copy of the app for when this computer can't be reached ([Keep Warm](#keep-warm)).
 - `ovenlight publish --slug <slug> --keep-warm-days <2-30>`: how many days phones keep
-  their copy of the app without reaching this computer, 30 unless you set fewer
+  their copy of the app without a new one, 30 unless you set fewer
   ([Keep Warm](#keep-warm)).
 - `ovenlight notify <slug> (--to <person> | --everyone) --title <text> [--body <text>]
   [--path <path>] [--json]`: sends a notification, which Pilot Light's servers deliver,

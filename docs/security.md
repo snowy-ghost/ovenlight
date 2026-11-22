@@ -538,19 +538,22 @@ kept as carefully as the app's own:
   phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends or the app is unpublished,
-  when the connector says there's none, and after 30 days without a new one. The phone
-  counts those 30 days on its own clock from when it fetched the copy. A copy from the
-  mailbox counts from when the app's computer made it, if that's earlier, so that
-  computer's clock running behind shortens the copy's 30 days by as much, and running
-  ahead can lengthen them by up to as much, but never by more than how old the copy was,
-  from when its computer made it, when the phone took it. `ovenlight doctor` warns of
-  either once the clock is more than a day off the relay's. The phone keeps a copy only
-  while its clock reads between a day before the moment it counts from and 30 days after,
-  so each time someone sets the clock back, the copy stays that much longer. One whose
-  page is open as its 30 days end stays until that page closes or comes on screen again,
-  or Ovenlight next comes to the front, so nothing is taken away mid-read. One whose 30
-  days end while the phone is locked can wait for it to be unlocked, then goes when a
-  fetch ends or Ovenlight comes to the front. It still holds only what the app's computer
+  when the connector says there's none, and once it has gone without a new one for its
+  app's limit: 30 days, unless the owner set as few as 2
+  ([connector.md](connector.md#keep-warm)). Each copy carries the limit its app had when
+  it was made, so a change reaches a phone with its next copy. The phone counts those
+  days on its own clock from when it fetched the copy. A copy from the mailbox counts
+  from when the app's computer made it, if that's earlier, so that computer's clock
+  running behind shortens the copy's time by as much, and running ahead can lengthen it
+  by up to as much, but never by more than how old the copy was, from when its computer
+  made it, when the phone took it. `ovenlight doctor` warns of either once the clock is
+  more than a day off the relay's. The phone keeps a copy only while its clock reads
+  between a day before the moment it counts from and its limit after that moment, so each
+  time someone sets the clock back, the copy stays that much longer. One whose page is
+  open as its time ends stays until that page closes or comes on screen again, or
+  Ovenlight next comes to the front, so nothing is taken away mid-read. One whose time
+  ends while the phone is locked can wait for it to be unlocked, then goes when a fetch
+  ends or Ovenlight comes to the front. It still holds only what the app's computer
   already sent that phone. On iPhone it's readable only while the phone is unlocked. On
   Android, the copy and each of its bodies are sealed (AES-GCM, each under its own name)
   with a key in Android Keystore. From Android 15 that key works only while the phone is
@@ -562,7 +565,7 @@ kept as carefully as the app's own:
   whether it's waiting on the relay or staged while the phone is locked, it opens with
   the phone's push key for the app, which works from the first unlock after a restart, on
   both phones. A guest keeps their copy until Ovenlight on their phone next goes online
-  and learns of it, 30 days at most by its clock.
+  and learns of it, for its copy's limit at most, by its clock.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 

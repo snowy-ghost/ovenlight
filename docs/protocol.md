@@ -226,16 +226,19 @@ minute is handed out again instead. The owner gets one, and the app's guests do 
 owner runs `ovenlight publish --slug <slug> --keep-warm everyone`:
 
 ```json
-{"version": 1, "made": "2026-10-11T14:02:07Z", "whoami": {"role": "guest", "user": "Sam", "userId": "guest:7c2e91a4d0", "app": "interview-coach", "appName": "Interview Coach", "owner": "Riley"},
+{"version": 1, "made": "2026-10-11T14:02:07Z", "maxAge": 2592000, "whoami": {"role": "guest", "user": "Sam", "userId": "guest:7c2e91a4d0", "app": "interview-coach", "appName": "Interview Coach", "owner": "Riley"},
  "entries": [{"path": "/", "status": 200, "headers": {"Content-Type": "text/html; charset=utf-8"}, "body": "<sha256>", "size": 5120}]}
 ```
 
-`whoami` is what `whoami` answers this person. Each entry is a path with its query, the
-status (a 2xx or a redirect), the headers a copy keeps, and the body's SHA-256 and size.
-[app-contract.md](app-contract.md#keep-warm-copies) says which paths a copy keeps and how
-they age. If the app refuses this person a start page they opened, or answers it with
-something a copy can't keep, and still does 10 minutes later, the answer is 404
-`not_found`, as it is once the person hasn't opened the app for 30 days.
+`maxAge` is how many seconds the phone may keep the copy, the app's Keep Warm limit (30
+days, or fewer, as few as 2, if the owner set one), and a phone keeps it no longer than
+30 days whatever it says. `whoami` is what `whoami` answers this person. Each entry is a
+path with its query, the status (a 2xx or a redirect), the headers a copy keeps, and the
+body's SHA-256 and size. [app-contract.md](app-contract.md#keep-warm-copies) says which
+paths a copy keeps and how they age. If the app refuses this person a start page they
+opened, or answers it with something a copy can't keep, and still does 10 minutes later,
+the answer is 404 `not_found`, as it is once the person hasn't opened the app for 30
+days.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
@@ -530,26 +533,26 @@ invite).
 
 A link with `sign` has a starter copy in Pilot Light's mailbox, under a name and key
 derived from the SHA-256 of the link's `key` and its `host`, and sealed with the
-signature first, then the manifest's JSON. The manifest is a copy's, with `kind`
-`starter`, `expires` (the invite's expiry, claim grace included) and `invite`, the ID of
-the invite it was made for. The phone opens a starter only when the link's `host` is
-among its tailnet peers, the signature checks with `sign`, and `kind`, `host` and
-`invite` are the link's. A guest's tag reaches only the owner's app nodes, so a `host`
-made up by someone relaying the link gets no starter. Anyone holding two links to one app
-could seal one's signed starter again under the other's key, and only `invite` tells them
-apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one and one
-sealed again under another invite's key, which the phone refuses.
+signature first, then the manifest's JSON. The manifest is a copy's, `maxAge` included,
+with `kind` `starter`, `expires` (the invite's expiry, claim grace included) and
+`invite`, the ID of the invite it was made for. The phone opens a starter only when the
+link's `host` is among its tailnet peers, the signature checks with `sign`, and `kind`,
+`host` and `invite` are the link's. A guest's tag reaches only the owner's app nodes, so
+a `host` made up by someone relaying the link gets no starter. Anyone holding two links
+to one app could seal one's signed starter again under the other's key, and only `invite`
+tells them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one
+and one sealed again under another invite's key, which the phone refuses.
 
 Before the link exists, the connector writes an empty starter at the name, with no
-entries, which the phone opens as none. The relay gives a name to the first connector
-that writes it, and the link gets `sign` only if the relay took this one. A starter's
-`Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and at most 92
-days after the name was taken. The hold runs by the relay's clock, so while the relay
-hasn't answered the connector since it started, the connector first sends the relay an
-empty batch of messages to learn that clock. That counts as one message against the
-purchase's 100 a minute and 2,000 a day. Once the invite closes, goes to someone else or
-loses Keep Warm, the connector writes the empty starter there at its next round, and the
-name holds it until the hold ends.
+entries or `maxAge`, which the phone opens as none. The relay gives a name to the first
+connector that writes it, and the link gets `sign` only if the relay took this one. A
+starter's `Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and
+at most 92 days after the name was taken. The hold runs by the relay's clock, so while
+the relay hasn't answered the connector since it started, the connector first sends the
+relay an empty batch of messages to learn that clock. That counts as one message against
+the purchase's 100 a minute and 2,000 a day. Once the invite closes, goes to someone else
+or loses Keep Warm, the connector writes the empty starter there at its next round, and
+the name holds it until the hold ends.
 
 ## Joining, on the phone
 
@@ -646,12 +649,12 @@ one someone shared, when its host is a `ts.net` name:
   tapped link, when it holds that page. One shown because the app is down or its pages
   won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
-  data is cleared, when sharing ends, and after 30 days without a new one, by the phone's
-  own clock ([security.md](security.md#keep-warm)). One whose page is open as its 30 days
-  end stays until that page closes or comes on screen again, or Ovenlight next comes to
-  the front. Then it goes, once no fetch is writing a new one, and an app on screen shows
-  what it shows with no copy. On Android, if the key that seals copies stops working, the
-  next fetch deletes every copy and makes a new key.
+  data is cleared, when sharing ends, and once it has gone its `maxAge` (30 days at most)
+  without a new one, by the phone's own clock ([security.md](security.md#keep-warm)). One
+  whose page is open as that time ends stays until that page closes or comes on screen
+  again, or Ovenlight next comes to the front. Then it goes, once no fetch is writing a
+  new one, and an app on screen shows what it shows with no copy. On Android, if the key
+  that seals copies stops working, the next fetch deletes every copy and makes a new key.
 
 ## Pilot Light, on the phone
 
