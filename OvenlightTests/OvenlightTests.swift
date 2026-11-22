@@ -5324,6 +5324,66 @@ final class SignInIntentTests: XCTestCase {
         XCTAssertFalse(TailscaleSheet.stillLanding(.connecting, true), "the state moved on")
     }
 
+    /// The owner's node asks for a sign-in page by itself only when it reports a node key (one
+    /// that expired or was deleted) and has offered no page in this run. Asking regenerates the
+    /// key: a node with none has its first page under way, or a login control accepted.
+    @MainActor
+    func testOnlyANodeWithAKeyAsksForASignInPage() {
+        let keyed = TailnetStatus.decode(Data(#"{"BackendState":"NeedsLogin","HaveNodeKey":true}"#.utf8))!
+        let cases: [(String, TailnetStatus, NodeState, Bool)] = [
+            ("a key that expired", keyed, .starting, true),
+            ("no key yet, its first page under way", status("NeedsLogin"), .starting, false),
+            ("a key that expired, its new login landed", keyed, .needsLogin(login), false),
+            ("a first login that landed", landed, .needsLogin(login), false),
+        ]
+        for (name, status, state, asks) in cases {
+            var count = 0
+            for _ in 0..<10 { count = MembershipNode.loginLostPolls(after: count, status, state) }
+            XCTAssertEqual(MembershipNode.asksForSignInPage(atPoll: count), asks, name)
+        }
+    }
+
+    /// A login that landed with the page out shows the busy state, not an idle Connect My
+    /// Computer, with the slow line and then the failure line from the landing on. Neither the
+    /// page closing nor the 30 s mark undoes anything, and the page's wait ends at the mark.
+    /// Try Again then starts the node over rather than reopen the page the login used.
+    @MainActor
+    func testALoginThatLandedShowsProgressUntilTheMark() async throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending || node.state != .idle, "the owner's node runs")
+        defer {
+            node.pretend(status: nil)
+            node.pretend(fresh: nil)
+            nodes.pretend(signIn: SignInIntent())
+            nodes.pretend(ownerEnabled: false)
+        }
+        _ = pageOut(nodes)
+        node.pretend(status: landed)
+        node.pretend(fresh: landed)
+        XCTAssertEqual(SignInShown.of(nodes.signInIntent, offline: false), .starting, "a login that landed showed an idle button")
+        let started = try XCTUnwrap(nodes.signInIntent.started)
+        var sheet: RootSheet?
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        let closing = TailscaleSheet.signInLeft(binding, state: { [login] in .needsLogin(login) }, router: Router(), over: nil,
+                                                waiting: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertTrue(nodes.ownerEnabled, "the page closing undid a login that landed")
+        XCTAssertTrue(nodes.signInHoldsWelcome)
+
+        var mark = nodes.signInIntent
+        mark.tick(now: started + SignInIntent.slowAfter)
+        XCTAssertEqual(SignInShown.of(mark, offline: false), .slow)
+        mark.tick(now: started + SignInIntent.givesUpAfter)
+        XCTAssertEqual(SignInShown.of(mark, offline: false), .failed)
+        nodes.pretend(signIn: mark)
+        let ended = await FirstResult<Bool>.ended(closing) { try? await Task.sleep(for: .seconds(2)) }
+        XCTAssertTrue(ended, "the page's wait outlived the 30 s mark")
+        XCTAssertTrue(nodes.ownerEnabled, "the mark undid a login that landed")
+        XCTAssertTrue(nodes.signInHoldsWelcome, "the failure line left the welcome")
+        XCTAssertEqual(mark.start(ownerEnabled: true, state: .needsLogin(login), now: started + .seconds(31)), .restart,
+                       "Try Again reopened the page the login used")
+    }
+
     /// A tap while a back-out asks the node inherits owner mode off, so backing out of it
     /// turns owner mode off too.
     func testATapDuringABackOutKeepsOwnerModeOff() {

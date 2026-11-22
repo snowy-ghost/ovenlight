@@ -632,13 +632,13 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
-    /// A login that landed holds the wait past `wait`: NeedsLogin with no page, after this page
-    /// (`TailnetStatus.holdsLogin(afterPage:)`), until the state moves on or the node fails.
+    /// A login that landed holds the wait past `wait` (`SignInIntent.landed`), until the state
+    /// moves on, the node fails, or the attempt's `givesUpAfter` mark.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
                            waiting wait: Duration = .seconds(5),
                            landing: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
-        let landing = landing ?? { NodeManager.shared.owner.status?.needsLoginWithNoPage == true }
+        let landing = landing ?? { NodeManager.shared.signInIntent.isLanding }
         SafariData.holds += 1
         // The page that left, so its wait can't undo a newer tap's.
         let page = NodeManager.shared.signInIntent.page

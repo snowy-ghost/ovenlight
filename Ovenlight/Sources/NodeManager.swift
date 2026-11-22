@@ -199,6 +199,10 @@ struct TailnetStatus: Decodable, Equatable {
 
     var backendState: String
     var authURL: String
+    /// The node has a saved node key. Tailscale's core saves one only with the node's first
+    /// network map, so a node signing in for the first time has none, even once control took
+    /// the login. One that expired or was deleted is kept.
+    var haveNodeKey: Bool
     var selfNode: Peer?
     var peers: [Peer]
     var users: [String: User]
@@ -208,7 +212,7 @@ struct TailnetStatus: Decodable, Equatable {
     var health: [String]
 
     enum CodingKeys: String, CodingKey {
-        case backendState = "BackendState", authURL = "AuthURL", selfNode = "Self", peers = "Peer"
+        case backendState = "BackendState", authURL = "AuthURL", haveNodeKey = "HaveNodeKey", selfNode = "Self", peers = "Peer"
         case users = "User", tailnet = "CurrentTailnet", health = "Health"
     }
 
@@ -216,6 +220,7 @@ struct TailnetStatus: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         backendState = try c.decodeIfPresent(String.self, forKey: .backendState) ?? "NoState"
         authURL = try c.decodeIfPresent(String.self, forKey: .authURL) ?? ""
+        haveNodeKey = try c.decodeIfPresent(Bool.self, forKey: .haveNodeKey) ?? false
         selfNode = try c.decodeIfPresent(Peer.self, forKey: .selfNode)
         // In key order: a dictionary's order differs from one decode to the next, and the same
         // status must compare equal, or every poll would redraw.
@@ -839,13 +844,11 @@ final class MembershipNode: ObservableObject {
     /// tsnet asks for a sign-in page only as the node starts, so an owner node whose key
     /// expires while it runs would wait at NeedsLogin with no page. After some polls like
     /// that it asks (`asksForSignInPage`), and the page shows up in the status as at first
-    /// sign-in.
+    /// sign-in. Asking regenerates the key and starts the login over, so it's only for a node
+    /// that has a key (`loginLostPolls`).
     private func watchOwnerLogin(_ status: TailnetStatus) {
         // A phone deleted from the account reads as NeedsLogin, as an expired key does, so it gets Sign In Again and nothing is wiped.
-        // A node that offered a page in this run stays at `.needsLogin` until its first network
-        // map: its login landed, and asking for another page then would only get in its way.
-        let landing = if case .needsLogin = state { true } else { false }
-        loginLostPolls = status.needsLoginWithNoPage && !landing ? loginLostPolls + 1 : 0
+        loginLostPolls = Self.loginLostPolls(after: loginLostPolls, status, state)
         guard Self.asksForSignInPage(atPoll: loginLostPolls),
               let request = localAPIRequest("login-interactive", method: "POST", timeout: 5) else { return }
         log.notice("owner: needs a login and has no sign-in page, asking for one")
@@ -856,6 +859,16 @@ final class MembershipNode: ObservableObject {
     /// none: every ten, so an ask that failed, or whose page never came, goes again. Longer
     /// than a guest's count, since the first sign-in's own page can take a few seconds.
     static func asksForSignInPage(atPoll count: Int) -> Bool { count > 0 && count.isMultiple(of: 10) }
+
+    /// The owner's polls in a row that found its node at NeedsLogin with no page and a key that
+    /// expired or was deleted, `count` before this one. A node with no key has its first page
+    /// under way, or a first login control took (`TailnetStatus.haveNodeKey`). A node that
+    /// offered a page in this run stays at `.needsLogin` until its first network map: its login
+    /// landed, an expired key's included, and asking for another page would drop it.
+    static func loginLostPolls(after count: Int, _ status: TailnetStatus, _ state: NodeState) -> Int {
+        let landing = if case .needsLogin = state { true } else { false }
+        return status.needsLoginWithNoPage && status.haveNodeKey && !landing ? count + 1 : 0
+    }
 
     /// Counts polls that found an app host missing from the peers of a connected node; any
     /// poll that can't tell starts the count over.
@@ -1516,6 +1529,8 @@ struct SignInIntent: Equatable {
     /// since then is a login that landed (`TailnetStatus.holdsLogin(afterPage:)`). A failure
     /// keeps it.
     private(set) var offeredPage = false
+    /// Since `landed`.
+    private(set) var landing = false
 
     var isPending: Bool { phase != nil }
     /// From the tap until signed in or backed out, for someone who had owner mode off.
@@ -1529,12 +1544,14 @@ struct SignInIntent: Equatable {
         if phase == .starting || phase == .slow { return .none }
         let retry = phase == .failed
         if phase == nil, !pageOut { ownerWasEnabled = ownerEnabled && !backingOut }
-        if ownerEnabled, case .needsLogin(let url) = state {
+        // Try Again on a login that landed starts over: its page is used.
+        if !landing, ownerEnabled, case .needsLogin(let url) = state {
             open(url)
             return .none
         }
         phase = .starting
         started = now
+        landing = false
         let effect: Effect = if !ownerEnabled { .turnOn } else if retry { .restart } else if case .failed = state { .restart } else { .none }
         // A node started now has offered no page yet.
         if effect != .none { offeredPage = false }
@@ -1555,6 +1572,21 @@ struct SignInIntent: Equatable {
         default: break
         }
     }
+
+    /// The node dropped the page it offered, with no account yet: control took the login, and
+    /// the node waits for its first network map (`TailnetStatus.holdsLogin(afterPage:)`). The
+    /// tap's busy state comes back from `now`, with its slow and failure lines, until the state
+    /// moves on (`NodeManager`), the node fails, or `givesUpAfter`. Closing the page meanwhile
+    /// backs nothing out, and neither does the failure.
+    mutating func landed(now: ContinuousClock.Instant) {
+        guard offeredPage, pageOut, phase == nil else { return }
+        phase = .starting
+        started = now
+        landing = true
+    }
+
+    /// A login landing, short of the failure (`landed`).
+    var isLanding: Bool { landing && phase != .failed }
 
     mutating func tick(now: ContinuousClock.Instant) {
         guard let started, isPending, phase != .failed else { return }
@@ -1595,6 +1627,7 @@ struct SignInIntent: Equatable {
         pageOut = true
         page = UUID()
         offeredPage = true
+        landing = false
     }
 }
 
@@ -1635,11 +1668,17 @@ final class NodeManager: ObservableObject {
         observers["signIn"] = owner.$state.sink { [weak self] state in
             MainActor.assumeIsolated { self?.followSignIn(state) }
         }
-        // A sign-in is over the moment the node holds a login, whatever its phase.
+        // A sign-in is over the moment the node holds a login, whatever its phase, and shows
+        // its progress once the login lands.
         observers["signedIn"] = owner.$status.sink { [weak self] status in
             MainActor.assumeIsolated {
-                guard let self, status?.holdsLogin == true, self.signInIntent != SignInIntent() else { return }
-                self.endSignIn()
+                guard let self, let status, self.signInIntent != SignInIntent() else { return }
+                if status.holdsLogin {
+                    self.endSignIn()
+                } else if status.needsLoginWithNoPage, !self.signInIntent.isPending {
+                    self.signInIntent.landed(now: .now)
+                    if self.signInIntent.isPending { self.runSignInClock() }
+                }
             }
         }
         observers["memberships"] = memberships.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -1783,6 +1822,11 @@ final class NodeManager: ObservableObject {
         case .restart: Task { await owner.restart() }
         case .none, .turnOff: break
         }
+        runSignInClock()
+    }
+
+    /// The slow line, then the failure, from the attempt's start.
+    private func runSignInClock() {
         signInClock?.cancel()
         guard signInPending else { return }
         signInClock = Task { [weak self] in
