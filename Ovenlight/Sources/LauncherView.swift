@@ -315,8 +315,6 @@ struct OwnerApprovalPrompt: View {
     /// the way out instead.
     var offersDifferentAccount = true
     @EnvironmentObject private var node: NodeManager
-    @EnvironmentObject private var registry: AppRegistry
-    @State private var confirming = false
 
     var body: some View {
         let name = Text(node.deviceName).bold()
@@ -340,25 +338,34 @@ struct OwnerApprovalPrompt: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             // Signed in with the wrong account, the way out: back to the Connect card.
-            if offersDifferentAccount { differentAccountButton }
+            if offersDifferentAccount { DifferentAccountButton() }
         }
-        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
-
-    private var differentAccountButton: some View {
-        Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
-            Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
-        }
-        .buttonStyle(.borderless)
-    }
-
-    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
 
     static let differentAccount = "Use a Different Account"
 
     /// Whether undoing the owner's sign-in asks first: the apps found on the owner's computers
     /// would go with their data.
     static func asksFirst(_ apps: [WebApp]) -> Bool { apps.contains { !$0.isShared && $0.discovered } }
+}
+
+/// Use a Different Account: back to the sign-in with owner mode kept on, asking first when apps
+/// found on the computers would go.
+struct DifferentAccountButton: View {
+    var fullWidth = true
+    @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @State private var confirming = false
+
+    var body: some View {
+        Button { if OwnerApprovalPrompt.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+            Text(OwnerApprovalPrompt.differentAccount).frame(maxWidth: fullWidth ? .infinity : nil).minimumHitArea()
+        }
+        .buttonStyle(.borderless)
+        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
+    }
+
+    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
@@ -440,6 +447,9 @@ struct TailscaleSheet: View {
             while mayReachApproval(state()), ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(250))
             }
+            // A page Connect My Computer opened, closed with no account signed in, takes back
+            // what the tap turned on.
+            NodeManager.shared.signInPageLeft()
             guard shown == 0 else { return }
             signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
             let handedOn = ContinuousClock.now

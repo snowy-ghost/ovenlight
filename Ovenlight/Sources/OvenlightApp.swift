@@ -580,6 +580,12 @@ struct RootView: View {
             overlay.update(isLocked: lock.isLocked, isActive: Self.countsAsActive(phase))
             if phase == .active { Task { await lock.didBecomeActive() } }
         }
+        // The page Connect My Computer waited for, once nothing is presented or on its way, so it
+        // takes its turn after any sheet or app. The setup sheet takes it first, over itself.
+        .onChange(of: node.signInIntent.login) { _, url in
+            guard url != nil else { return }
+            router.afterClear { if let url = node.takeSignInLogin() { router.present(.login(url)) } }
+        }
         // Copies the mailbox brought while the iPhone was locked open now.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await MailboxRefresh.finishStaged() }

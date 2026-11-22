@@ -4851,3 +4851,122 @@ final class LauncherWelcomeTests: XCTestCase {
         XCTAssertEqual(LauncherWelcome.makerLead, "Want to make your own apps?")
     }
 }
+
+/// Connect My Computer: one tap to Tailscale's sign-in, and a clean way back.
+final class SignInIntentTests: XCTestCase {
+    private let login = URL(string: "https://login.tailscale.com/a/abc123")!
+    private let start = ContinuousClock.now
+
+    func testItOpensTheFirstPageOnceAndNotForTheSettingsSwitch() {
+        var settings = SignInIntent()
+        settings.follow(.needsLogin(login))
+        XCTAssertNil(settings.take(), "the switch alone opens nothing")
+
+        var intent = SignInIntent()
+        XCTAssertEqual(intent.start(ownerEnabled: false, state: .idle, now: start), .turnOn)
+        XCTAssertTrue(intent.isPending)
+        XCTAssertTrue(intent.holdsWelcome)
+        intent.follow(.starting)
+        intent.follow(.needsLogin(login))
+        XCTAssertFalse(intent.isPending)
+        XCTAssertEqual(intent.take(), login)
+        XCTAssertNil(intent.take(), "taken once")
+        intent.follow(.needsLogin(URL(string: "https://login.tailscale.com/a/def456")!))
+        XCTAssertNil(intent.take(), "a later page is Settings' or the card's to open")
+    }
+
+    func testANodeAlreadyAskingOpensAtOnce() {
+        var intent = SignInIntent()
+        XCTAssertEqual(intent.start(ownerEnabled: true, state: .needsLogin(login), now: start), .none)
+        XCTAssertEqual(intent.take(), login)
+        XCTAssertFalse(intent.holdsWelcome, "owner mode was on: the launcher was already showing")
+    }
+
+    func testCancelUndoesOnlyWhatTheTapTurnedOn() {
+        var off = SignInIntent()
+        _ = off.start(ownerEnabled: false, state: .idle, now: start)
+        XCTAssertEqual(off.cancel(ownerEnabled: true), .turnOff)
+        XCTAssertEqual(off, SignInIntent())
+
+        var on = SignInIntent()
+        _ = on.start(ownerEnabled: true, state: .idle, now: start)
+        XCTAssertEqual(on.cancel(ownerEnabled: true), .none, "owner mode was on before the tap")
+        var idle = SignInIntent()
+        XCTAssertEqual(idle.cancel(ownerEnabled: true), .none, "nothing under way: nothing to undo")
+    }
+
+    func testClosingThePageBacksOutUnlessSignedIn() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        intent.follow(.needsLogin(login))
+        _ = intent.take()
+        XCTAssertTrue(intent.holdsWelcome, "the welcome stays while the page is out")
+        XCTAssertEqual(intent.pageLeft(signedIn: false, ownerEnabled: true), .turnOff)
+
+        var signedIn = SignInIntent()
+        _ = signedIn.start(ownerEnabled: false, state: .idle, now: start)
+        signedIn.follow(.needsLogin(login))
+        XCTAssertEqual(signedIn.pageLeft(signedIn: true, ownerEnabled: true), .none)
+        XCTAssertFalse(signedIn.holdsWelcome)
+    }
+
+    func testItSaysSlowAtEightSecondsAndGivesUpAtThirty() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        intent.tick(now: start + .seconds(7))
+        XCTAssertEqual(intent.phase, .starting)
+        intent.tick(now: start + .seconds(8))
+        XCTAssertEqual(intent.phase, .slow)
+        intent.tick(now: start + .seconds(30))
+        XCTAssertEqual(intent.phase, .failed)
+        XCTAssertEqual(SignInShown.of(intent, offline: false), .failed)
+
+        // Try Again starts the node over and still undoes the first tap's owner mode.
+        XCTAssertEqual(intent.start(ownerEnabled: true, state: .starting, now: start + .seconds(31)), .restart)
+        XCTAssertEqual(intent.cancel(ownerEnabled: true), .turnOff)
+    }
+
+    func testAFailedNodeOrNoNetworkGivesUpAtOnce() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        XCTAssertEqual(SignInShown.of(intent, offline: true), .failed)
+        intent.follow(.failed(ConnectionCopy.stuck))
+        XCTAssertEqual(intent.phase, .failed)
+    }
+
+    /// The manager hands the node's first page to the screen once, and never one the node
+    /// asks for without the tap.
+    @MainActor
+    func testTheNodesFirstPageReachesTheScreenOnce() throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending || node.state != .idle, "the owner's node runs")
+        defer { node.pretend(.stop) }
+        node.pretend(.backend(state: "NeedsLogin", authURL: login))
+        XCTAssertNil(nodes.takeSignInLogin(), "no tap: nothing opens")
+        node.pretend(.stop)
+
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: true, state: .idle, now: start)
+        nodes.pretend(signIn: intent)
+        node.pretend(.start)
+        node.pretend(.backend(state: "NeedsLogin", authURL: login))
+        XCTAssertFalse(nodes.signInPending)
+        XCTAssertEqual(nodes.takeSignInLogin(), login)
+        XCTAssertNil(nodes.takeSignInLogin())
+        nodes.cancelSignIn()
+    }
+
+    /// Join with Invite cancels the sign-in first, through the same call as Cancel.
+    @MainActor
+    func testJoinCancelsTheSignIn() throws {
+        let nodes = NodeManager.shared
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending, "the owner's node runs")
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: true, state: .idle, now: start)
+        nodes.pretend(signIn: intent)
+        XCTAssertTrue(nodes.signInPending)
+        nodes.cancelSignIn()
+        XCTAssertFalse(nodes.signInPending)
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+}

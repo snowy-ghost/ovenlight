@@ -1389,6 +1389,104 @@ struct StaleSigns: Decodable {
 
 /// Every membership's node: the owner's own tailnet (when the owner uses Ovenlight with their
 /// own machines) and one guest node per owner whose invite this iPhone accepted.
+/// One tap from Connect My Computer, or the setup sheet's Sign In, to Tailscale's sign-in page:
+/// owner mode on, then the node's first sign-in page opens by itself. Backing out (Cancel, Join
+/// with Invite, or the page closed with no account signed in) undoes only what the tap turned
+/// on. What to start or stop is the caller's (`NodeManager.signIn`).
+struct SignInIntent: Equatable {
+    enum Phase: Equatable {
+        case starting
+        /// Past `slowAfter` with no page.
+        case slow
+        /// Past `givesUpAfter`, or the node failed: Try Again.
+        case failed
+    }
+
+    enum Effect: Equatable { case none, turnOn, restart, turnOff }
+
+    static let slowAfter: Duration = .seconds(8)
+    static let givesUpAfter: Duration = .seconds(30)
+
+    /// Set from the tap until the node's first sign-in page.
+    private(set) var phase: Phase?
+    private(set) var ownerWasEnabled = false
+    private(set) var started: ContinuousClock.Instant?
+    /// The page the node gave, until a screen takes it.
+    private(set) var login: URL?
+    /// The page is out, waiting for a screen or on one, until it closes.
+    private(set) var pageOut = false
+
+    var isPending: Bool { phase != nil }
+    /// From the tap until signed in or backed out, for someone who had owner mode off.
+    var holdsWelcome: Bool { (isPending || pageOut) && !ownerWasEnabled }
+
+    /// The tap, or Try Again. A node already asking for a sign-in has its page out at once.
+    mutating func start(ownerEnabled: Bool, state: NodeState, now: ContinuousClock.Instant) -> Effect {
+        let retry = phase == .failed
+        if phase == nil, !pageOut { ownerWasEnabled = ownerEnabled }
+        if ownerEnabled, case .needsLogin(let url) = state {
+            open(url)
+            return .none
+        }
+        phase = .starting
+        started = now
+        if !ownerEnabled { return .turnOn }
+        if retry { return .restart }
+        if case .failed = state { return .restart }
+        return .none
+    }
+
+    /// The owner's node moved on.
+    mutating func follow(_ state: NodeState) {
+        guard isPending else { return }
+        switch state {
+        case .needsLogin(let url): open(url)
+        // Signed in already: nothing to open.
+        case .ready, .awaitingApproval: self = SignInIntent()
+        case .failed: phase = .failed
+        default: break
+        }
+    }
+
+    mutating func tick(now: ContinuousClock.Instant) {
+        guard let started, isPending, phase != .failed else { return }
+        if now - started >= Self.givesUpAfter {
+            phase = .failed
+        } else if now - started >= Self.slowAfter {
+            phase = .slow
+        }
+    }
+
+    mutating func cancel(ownerEnabled: Bool) -> Effect {
+        guard isPending || pageOut else { return .none }
+        let undo = !ownerWasEnabled && ownerEnabled
+        self = SignInIntent()
+        return undo ? .turnOff : .none
+    }
+
+    mutating func take() -> URL? {
+        defer { login = nil }
+        return login
+    }
+
+    /// The page closed. Signed in, the tap's work is done; otherwise it backs out.
+    mutating func pageLeft(signedIn: Bool, ownerEnabled: Bool) -> Effect {
+        guard pageOut, !isPending else { return .none }
+        if signedIn {
+            self = SignInIntent()
+            return .none
+        }
+        return cancel(ownerEnabled: ownerEnabled)
+    }
+
+    private mutating func open(_ url: URL) {
+        phase = nil
+        started = nil
+        login = url
+        pageOut = true
+    }
+}
+
 @MainActor
 final class NodeManager: ObservableObject {
     static let shared = NodeManager()
@@ -1421,6 +1519,9 @@ final class NodeManager: ObservableObject {
             .init(controlURL: NodeManager.ownerControlURL, authKey: NodeManager.debugAuthKey, hostName: NodeManager.hostName)
         }
         observe(owner)
+        observers["signIn"] = owner.$state.sink { [weak self] state in
+            MainActor.assumeIsolated { self?.followSignIn(state) }
+        }
         observers["memberships"] = memberships.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Every membership has its node from the moment it's saved, so views only look nodes up.
         observers["guests"] = memberships.$memberships.sink { [weak self] memberships in
@@ -1516,6 +1617,7 @@ final class NodeManager: ObservableObject {
     /// else is saved. Guest nodes are untouched.
     func disableOwner() async {
         ownerEnabled = false
+        endSignIn()
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         // The mark goes first: a force quit between the two writes leaves it with owner mode
         // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
@@ -1536,6 +1638,78 @@ final class NodeManager: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         await forgetOwner()
     }
+
+    // MARK: One tap to Tailscale's sign-in
+
+    /// Connect My Computer, or the setup sheet's Sign In, under way (`SignInIntent`).
+    @Published private(set) var signInIntent = SignInIntent()
+    /// From the tap until the node's first sign-in page: the welcome screen stays up meanwhile.
+    var signInPending: Bool { signInIntent.isPending }
+    /// Owner mode was on before the tap: backing out leaves it on.
+    var ownerWasEnabled: Bool { signInIntent.ownerWasEnabled }
+    /// The welcome screen stays, with no status pill or Connect card, from the tap until the
+    /// person is signed in or backs out.
+    var signInHoldsWelcome: Bool { signInIntent.holdsWelcome && ownerHasNoAccount }
+    private var signInClock: Task<Void, Never>?
+
+    /// Turns owner mode on and opens Tailscale's sign-in by itself as soon as the node has its
+    /// page (`takeSignInLogin`). Again after a failure, Try Again: it starts the node over.
+    /// Settings' switch never comes here, so turning it on there opens nothing.
+    func signIn() {
+        switch signInIntent.start(ownerEnabled: ownerEnabled, state: state, now: .now) {
+        case .turnOn: enableOwner()
+        case .restart: Task { await owner.restart() }
+        case .none, .turnOff: break
+        }
+        signInClock?.cancel()
+        guard signInPending else { return }
+        signInClock = Task { [weak self] in
+            for limit in [SignInIntent.slowAfter, SignInIntent.givesUpAfter] {
+                guard let started = self?.signInIntent.started else { return }
+                try? await Task.sleep(until: started + limit)
+                guard !Task.isCancelled else { return }
+                self?.signInIntent.tick(now: .now)
+            }
+        }
+    }
+
+    /// Cancel, and Join with Invite tapped meanwhile: undoes only what the tap turned on.
+    func cancelSignIn() {
+        let effect = signInIntent.cancel(ownerEnabled: ownerEnabled)
+        signInClock?.cancel()
+        if effect == .turnOff { Task { await disableOwner() } }
+    }
+
+    /// The sign-in page the tap brought, for the screen that shows it; nil once one has taken it.
+    func takeSignInLogin() -> URL? { signInIntent.take() }
+
+    /// The sign-in page closed and its node settled (`TailscaleSheet.signInLeft`): with no
+    /// account signed in, what the tap turned on goes, as with Cancel. A node past its sign-in
+    /// counts as signed in before its first status names the account.
+    func signInPageLeft() {
+        let signedIn = switch state {
+        case .needsLogin, .idle, .failed: !ownerHasNoAccount
+        default: true
+        }
+        let effect = signInIntent.pageLeft(signedIn: signedIn, ownerEnabled: ownerEnabled)
+        if effect == .turnOff { Task { await disableOwner() } }
+    }
+
+    private func followSignIn(_ state: NodeState) {
+        guard signInIntent.isPending else { return }
+        signInIntent.follow(state)
+        if !signInIntent.isPending { signInClock?.cancel() }
+    }
+
+    private func endSignIn() {
+        signInIntent = SignInIntent()
+        signInClock?.cancel()
+    }
+
+    #if DEBUG
+    /// For tests: a sign-in under way, as `signIn` leaves it, with nothing started.
+    func pretend(signIn intent: SignInIntent) { signInIntent = intent }
+    #endif
 
     /// Logs the owner's node out and forgets it, then the apps found on the owner's computers,
     /// and lets it start again: now if Use My Own Computers is on by then, since one tapped

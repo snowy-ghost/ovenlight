@@ -83,7 +83,7 @@ struct ComputerHandoff: View {
 /// What the Set Up My Computer sheet's second and third rows show, from owner mode, the owner's
 /// node and the apps, all of which Ovenlight keeps already: the sheet stores nothing of its own.
 enum SetUpStatus: Equatable {
-    /// Owner mode is off: Use My Own Computers, as on the welcome screen.
+    /// Owner mode is off: Sign In, as Connect My Computer on the welcome screen.
     case useOwnComputers
     case signIn(URL)
     case approve
@@ -127,8 +127,9 @@ enum SetUpStatus: Equatable {
 
 /// From the welcome screen or the owner's empty launcher: where to start on the computer, then
 /// what the phone can see of the rest. Close always goes back, and until an account signs in,
-/// Stop Using My Own Computers at the foot takes back a tap on Use My Own Computers. A signed-in
-/// owner signs out in Settings, which asks first.
+/// Stop Using My Own Computers at the foot takes back owner mode. A signed-in owner signs out in
+/// Settings, which asks first, or uses a different account here. Tailscale's pages open over
+/// the sheet, which is still there after them, at its step 2.
 struct SetUpComputerSheet: View {
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
@@ -136,6 +137,9 @@ struct SetUpComputerSheet: View {
     @EnvironmentObject private var lock: LockManager
     @Environment(\.dismiss) private var dismiss
     @State private var stopping = false
+    /// Tailscale's sign-in or Machines page, over the sheet.
+    @State private var tailscale: RootSheet?
+    @ObservedObject private var network = NetworkPath.shared
 
     static let title = "Set Up Your Computer"
     static let intro = "Your apps run on your own computer, and Ovenlight opens them here. On that computer, open:"
@@ -186,10 +190,27 @@ struct SetUpComputerSheet: View {
         .announcing(status.arrival.map { Self.arrived($0.name) }, shown: !lock.isLocked)
         // As the Connect card's way back asks, in the words of the button tapped.
         .ownerRemovalConfirmation($stopping, signedIn: false) { Task { await node.disableOwner() } }
+        // The sheet is up and settled by the time a page comes: it presents over the sheet, which
+        // nothing else presents over, so it can't meet another presentation.
+        .sheet(item: $tailscale) { page in
+            switch page {
+            case .login(let url): TailscaleSheet(signIn: url, sheet: $tailscale)
+            default: TailscaleSheet(signIn: nil, sheet: $tailscale)
+            }
+        }
+        .onAppear { takeLogin() }
+        .onChange(of: node.signInIntent.login) { takeLogin() }
+        // Closed while the tap waits for Tailscale: as Cancel.
+        .onDisappear { if node.signInPending { node.cancelSignIn() } }
     }
 
-    /// As Settings and the Connect card's way back offer it: only while no account is signed in.
-    static func offersStop(_ node: NodeManager) -> Bool { node.ownerHasNoAccount }
+    private func takeLogin() {
+        if let url = node.takeSignInLogin() { tailscale = .login(url) }
+    }
+
+    /// As Settings and the Connect card's way back offer it: only while no account is signed in,
+    /// and not while a sign-in is under way, whose Cancel is the way back.
+    static func offersStop(_ node: NodeManager) -> Bool { node.ownerHasNoAccount && !node.signInPending }
 
     /// Settings' Reconnect, by Settings' rule, here under the sheet's cover.
     static func offersReconnect(_ node: NodeManager) -> Bool { node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) }
@@ -219,19 +240,42 @@ struct SetUpComputerSheet: View {
 
     @ViewBuilder
     private func signInState(_ status: SetUpStatus) -> some View {
-        switch status {
-        case .useOwnComputers:
-            rowButton("Use My Own Computers") { node.enableOwner() }
-        case .signIn(let url):
-            rowButton("Sign In") { router.present(.login(url)) }
-        case .approve:
-            Text(Self.approve).foregroundStyle(Color.secondaryText)
-            rowButton("Open Machines Page") { router.present(.approve) }
-        case .connecting:
-            Text(node.summary).foregroundStyle(Color.secondaryText)
-            if Self.offersReconnect(node) { rowButton("Reconnect") { Task { await node.owner.restart() } } }
-        case .waiting, .arrived:
-            Text("Signed in").foregroundStyle(Color.secondaryText)
+        let shown = SignInShown.of(node.signInIntent, offline: !network.isSatisfied)
+        if shown != .idle {
+            signInButton(shown)
+        } else {
+            switch status {
+            case .useOwnComputers, .signIn:
+                signInButton(shown)
+            case .approve:
+                Text(Self.approve).foregroundStyle(Color.secondaryText)
+                rowButton("Open Machines Page") { tailscale = .approve }
+            case .connecting:
+                Text(node.summary).foregroundStyle(Color.secondaryText)
+                if Self.offersReconnect(node) { rowButton("Reconnect") { Task { await node.owner.restart() } } }
+            case .waiting, .arrived:
+                Text(Self.signedIn(node.status?.account?.loginName)).foregroundStyle(Color.secondaryText)
+                DifferentAccountButton(fullWidth: false)
+            }
+        }
+    }
+
+    /// The account once the node has read it; until then, that it's signed in.
+    static func signedIn(_ account: String?) -> String { account.map { "Signed in as \($0)" } ?? "Signed in" }
+
+    /// Step 2's Sign In, with Cancel beside it while it works or after it gives up.
+    private func signInButton(_ shown: SignInShown) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                SignInButton(title: SignInCopy.signIn, shown: shown, fullWidth: false, action: node.signIn)
+                    .fontWeight(.semibold)
+                if shown != .idle {
+                    Button(SignInCopy.cancel, action: node.cancelSignIn)
+                        .buttonStyle(.borderless)
+                        .minimumHitArea()
+                }
+            }
+            if let line = shown.line { SignInLine(line: line, shown: shown) }
         }
     }
 
@@ -266,5 +310,86 @@ struct SetUpComputerSheet: View {
         } else {
             Task { await node.disableOwner() }
         }
+    }
+}
+
+/// The words of the one-tap sign-in, on the welcome screen and at the setup sheet's step 2.
+enum SignInCopy {
+    static let connect = "Connect My Computer"
+    static let signIn = "Sign In"
+    static let starting = "Opening Tailscale…"
+    static let slow = "This can take a moment on a slow connection."
+    static let failed = "Couldn’t reach Tailscale. Check your connection."
+    static let tryAgain = "Try Again"
+    static let cancel = "Cancel"
+}
+
+/// What the sign-in button shows of `SignInIntent`: the phone offline is a failure at once.
+enum SignInShown: Equatable {
+    case idle, starting, slow, failed
+
+    static func of(_ intent: SignInIntent, offline: Bool) -> SignInShown {
+        guard let phase = intent.phase else { return .idle }
+        if offline || phase == .failed { return .failed }
+        return phase == .slow ? .slow : .starting
+    }
+
+    /// The line under the button.
+    var line: String? {
+        switch self {
+        case .slow: SignInCopy.slow
+        case .failed: SignInCopy.failed
+        case .idle, .starting: nil
+        }
+    }
+
+    var isWorking: Bool { self == .starting || self == .slow }
+}
+
+/// Connect My Computer, or Sign In: a light tap, then a spinner and the starting words at the
+/// same size until Tailscale's page opens, and Try Again once it gives up.
+struct SignInButton: View {
+    let title: String
+    let shown: SignInShown
+    var fullWidth = true
+    let action: () -> Void
+    @State private var taps = 0
+
+    var body: some View {
+        Button {
+            taps += 1
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                // Small, so the button keeps its height.
+                if shown.isWorking { ProgressView().controlSize(.small) }
+                Text(shown.isWorking ? SignInCopy.starting : shown == .failed ? SignInCopy.tryAgain : title)
+            }
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(Color.overLightLink)
+        // Working, it reads as working, not dimmed: the tap just can't come again.
+        .allowsHitTesting(!shown.isWorking)
+        .accessibilityAddTraits(shown.isWorking ? .updatesFrequently : [])
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+    }
+}
+
+/// The slow or failure line under the sign-in button, said as it appears.
+struct SignInLine: View {
+    let line: String
+    let shown: SignInShown
+    /// The quieter text's color where the line sits.
+    var color = Color.secondaryText
+
+    var body: some View {
+        Group {
+            if shown == .failed { ProblemLabel(line) } else { Text(line).foregroundStyle(color) }
+        }
+        .font(.footnote)
+        .fixedSize(horizontal: false, vertical: true)
+        .announcing(line)
     }
 }
