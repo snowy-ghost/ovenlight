@@ -60,14 +60,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -256,7 +262,7 @@ fun HomeScreenGrid(
     val measurer = rememberTextMeasurer()
     val (labelLines, sharedByLine) = remember(measurer, density, typography, largeText) {
         fun height(text: String, style: TextStyle) = with(density) { measurer.measure(text, style).size.height.toDp() }.value
-        height(if (largeText) "A\nA" else "A", typography.bodySmall) to height("A", typography.labelSmall)
+        height(if (largeText) "A\nA" else "A", typography.bodySmall) to height("A", typography.bodySmall)
     }
     var drag by remember { mutableStateOf<IconDrag?>(null) }
     var menuFor by remember { mutableStateOf<UUID?>(null) }
@@ -552,15 +558,16 @@ private fun AppTile(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val ring = if (focused) Modifier.border(2.dp, colors.primary, AppIconShape) else Modifier
         Box(Modifier.size(iconSize).graphicsLayer { scaleX = scale; scaleY = scale }.then(ring)) {
+            val paused = offline && !opensCopy
             AppIconView(
                 app, image, iconSize,
                 Modifier.graphicsLayer {
                     shadowElevation = elevation.toPx()
                     shape = AppIconShape
-                    alpha = if (offline && !opensCopy) 0.5f else 1f
-                },
+                    alpha = if (paused) 0.6f else 1f
+                }.then(if (paused) Modifier.grayscale() else Modifier),
             )
-            // One with no copy is only dimmed: TalkBack hears its state.
+            // One with no copy is only greyed, as Android shows a paused app: TalkBack hears its state.
             if (offline && opensCopy) CopyBadge(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
         }
         Spacer(Modifier.height(HomeGridLayout.labelGap.dp))
@@ -581,7 +588,7 @@ private fun AppTile(
             app.sharedBy?.let { owner ->
                 // Over the light, secondary text stays faint, so higher contrast, and the dark, take the label's color.
                 val color = if (LocalHighContrast.current || isSystemInDarkTheme()) label else colors.onSurfaceVariant
-                Text(ConnectionCopy.sharedBy(owner), style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(ConnectionCopy.sharedBy(owner), style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -594,6 +601,18 @@ private fun AppTile(
  */
 private val labelColor: Color
     @Composable get() = if (isSystemInDarkTheme()) Color.White else MaterialTheme.colorScheme.onSurface
+
+/** Draws its content without color, as the launcher shows a paused app's icon. */
+private fun Modifier.grayscale(): Modifier = drawWithCache {
+    val paint = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
+    onDrawWithContent {
+        drawIntoCanvas { canvas ->
+            canvas.saveLayer(Rect(Offset.Zero, size), paint)
+            drawContent()
+            canvas.restore()
+        }
+    }
+}
 
 /** An app's icon: its cached image, or a monogram on its theme color (the ember without one). */
 @Composable
