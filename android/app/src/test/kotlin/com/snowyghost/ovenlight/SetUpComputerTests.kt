@@ -200,7 +200,7 @@ class SetUpComputerTests {
      * Stop using my own computers shows at the foot only before a sign-in, as Settings and the
      * Connect card's way back decide, asking first when found apps would go; a signed-in owner
      * signs out in Settings, which confirms. Reconnect shows where Settings offers it, since the
-     * screen covers the launcher's pill, until an app arrives.
+     * screen covers the launcher's pill, except beside a ready node's check and once an app arrives.
      */
     @Test
     fun testSetUpOffersStopBeforeASignInAndReconnectAsSettingsDoes() {
@@ -230,7 +230,9 @@ class SetUpComputerTests {
         }
         node("Reconnect").performClick()
         assertEquals(1, retried)
-        state = state.copy(ownerState = NodeState.Ready, apps = listOf(found))
+        state = state.copy(ownerState = NodeState.Ready)
+        assertFalse("a ready node's check stands alone", offers("Reconnect"))
+        state = state.copy(apps = listOf(found))
         assertFalse("an arrival leaves Open the one thing to do", offers("Reconnect"))
 
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc")))

@@ -251,7 +251,15 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
     var stopping by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
     val button = SignInButton.of(state.signInStage, state.phoneOffline)
-    HandoffScreen(SetUpComputer.title, onClose) { snackbars ->
+    // Once an app arrives, Open it is the screen's one action, pinned below while the steps scroll.
+    val open: (@Composable ColumnScope.() -> Unit)? = arrived?.let { app ->
+        {
+            Button(onClick = { state.open(app) }, Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(SetUpComputer.open(app.name), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+    HandoffScreen(SetUpComputer.title, onClose, bottomBar = open) { snackbars ->
         Text(SetUpComputer.intro, color = colors.onSurfaceVariant)
         // Once an app arrives, Open it is the screen's main action.
         ComputerHandoff(AppLinks.setUp, snackbars, secondary = arrived != null)
@@ -281,9 +289,9 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                         }
                     }
                 }
-                // The screen covers the launcher's pill, so it offers Reconnect where Settings does,
-                // until an app arrives and Open is the one thing to do.
-                if (state.ownerEnabled && arrived == null && state.ownerState.offersReconnect(signedIn = !hasNoAccount)) {
+                // The screen covers the launcher's pill, so it offers Reconnect where Settings does, but
+                // not beside a ready node's check, where it reads as a fault, nor once Open is pinned.
+                if (state.ownerEnabled && arrived == null && state.ownerState != NodeState.Ready && state.ownerState.offersReconnect(signedIn = !hasNoAccount)) {
                     StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
                 }
             }
@@ -292,7 +300,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
             // there (after an unlock, a rotation or process death) has nothing to say.
             val arrivesHere = remember { status !is SetUpStatus.Arrived }
             SetUpStep(3, done = arrived != null, arrived?.name?.let(SetUpComputer::arrived) ?: SetUpComputer.publishStep, live = arrivesHere) {
-                if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name), prominent = true) { state.open(arrived) }
+                if (arrived == null) Text(SetUpComputer.publishWait)
             }
         }
         if (hasNoAccount && !state.signInPending) {
@@ -331,7 +339,7 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
             if (done) stateDescription = SetUpComputer.done
             if (live) liveRegion = LiveRegionMode.Polite
         }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Centered on the words' first line at any text size, so it never floats beside a wrapped step.
@@ -358,15 +366,7 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
 }
 
 @Composable
-private fun StepButton(label: String, prominent: Boolean = false, action: () -> Unit) =
-    if (prominent) {
-        // Open {name}, the arrival's main action: as wide and tall as Send above it, within the step.
-        // A 40dp button carries 4dp of air inside its 48dp touch target that this one doesn't, so
-        // the padding keeps the same gap under the words as the other steps' buttons.
-        Button(onClick = action, Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 56.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
-    } else {
-        FilledTonalButton(onClick = action) { Text(label) }
-    }
+private fun StepButton(label: String, action: () -> Unit) = FilledTonalButton(onClick = action) { Text(label) }
 
 /**
  * Share, for an app that isn't shareable yet: the one command that starts sharing on its
@@ -383,18 +383,33 @@ fun ShareSetUpScreen(appName: String, slug: String, onClose: () -> Unit) = Hando
 /**
  * Set up my computer's screen, and Share's for an app that isn't shareable: a full screen with a
  * Close icon, as Join's, whose [content] gets the snackbars a copy speaks through below Android 13.
- * The title heads the content rather than the bar, so at any font size it wraps and scrolls.
+ * The title heads the content rather than the bar, so at any font size it wraps and scrolls. A
+ * [bottomBar] is pinned under the scroll ([PinnedBar]), or ends it at the largest text ([pinsBar]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HandoffScreen(title: String, onClose: () -> Unit, content: @Composable ColumnScope.(SnackbarHostState) -> Unit) {
+internal fun HandoffScreen(
+    title: String,
+    onClose: () -> Unit,
+    bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.(SnackbarHostState) -> Unit,
+) {
     val background = LocalOvenColors.current.groupedBackground
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbars = remember { SnackbarHostState() }
+    val scroll = rememberScrollState()
+    val pinned = bottomBar.takeIf { pinsBar() }
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection).semantics { paneTitle = title },
         containerColor = background,
         snackbarHost = { SnackbarHost(snackbars) },
+        bottomBar = {
+            if (pinned != null) {
+                PinnedBar(scroll, background) {
+                    Column(Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, content = pinned)
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {},
@@ -410,11 +425,13 @@ internal fun HandoffScreen(title: String, onClose: () -> Unit, content: @Composa
     ) { bars ->
         Box(Modifier.fillMaxSize().padding(bars).consumeWindowInsets(bars), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                Modifier.verticalScroll(scroll).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Text(title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = MaterialTheme.colorScheme.onSurface)
                 content(snackbars)
+                // Unpinned, it ends the scroll, inside the content's own margins.
+                if (bottomBar != null && pinned == null) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = bottomBar)
             }
         }
     }
