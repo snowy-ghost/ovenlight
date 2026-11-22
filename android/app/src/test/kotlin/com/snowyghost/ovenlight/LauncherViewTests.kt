@@ -859,6 +859,12 @@ class LauncherViewTests {
         composeRule.onAllNodesWithText("Try again").assertCountEquals(1)
         state = state.copy(phoneOffline = true)
         composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
+        // Beside a stuck node's card too.
+        state = state.copy(ownerState = NodeState.Failed(ConnectionCopy.stuck))
+        composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
+        state = state.copy(phoneOffline = false)
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertDoesNotExist()
     }
 
     @Test
