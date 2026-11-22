@@ -325,7 +325,10 @@ class LauncherViewTests {
             Row(true, NodeState.Starting, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Connecting, true, false, emptyList(), true, OwnerEmptyState.Finding),
             Row(true, NodeState.Retrying(2), true, false, emptyList(), false, OwnerEmptyState.Finding),
-            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Finding),
+            Row(true, failed, true, false, emptyList(), true, connect),
+            Row(true, stuck, true, false, emptyList(), false, connect),
+            Row(true, failed, true, false, listOf(guide), false, connect),
+            Row(true, failed, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
             Row(true, NodeState.Ready, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Ready, true, false, emptyList(), true, OwnerEmptyState.SignedIn),
             Row(true, NodeState.Ready, true, false, listOf(guide), true, OwnerEmptyState.SignedIn),
@@ -414,8 +417,8 @@ class LauncherViewTests {
         val cards = mapOf(
             NodeState.Idle to "Looking for your apps…", NodeState.Starting to "Looking for your apps…", NodeState.Connecting to "Looking for your apps…",
             NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Sign in again",
-            NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Looking for your apps…",
-            NodeState.Failed(ConnectionCopy.stuck) to "Looking for your apps…",
+            NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Sign in again",
+            NodeState.Failed(ConnectionCopy.stuck) to "Sign in again",
         )
         for ((state, card) in cards) {
             node = state

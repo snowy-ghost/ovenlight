@@ -613,7 +613,7 @@ sealed interface OwnerEmptyState {
 
     data object Approve : OwnerEmptyState
 
-    /** Signed in, the node not ready or its first look since it was not back. */
+    /** Signed in, the node on its way to ready or its first look since not back. */
     data object Finding : OwnerEmptyState
 
     /** Ready, and no app of the owner's yet. */
@@ -630,8 +630,9 @@ sealed interface OwnerEmptyState {
             // One someone shared doesn't count, so a guest who turns owner sees the card too.
             apps.any { !it.isShared } -> null
             lockedOut -> LockedOut
-            // Starting, stopped or failed before any account: the step is still the sign-in.
-            !hasAccount -> Connect(null)
+            // Starting, stopped or failed before any account: the step is still the sign-in. A
+            // node that failed with one waits for nothing, so its card's button starts it again.
+            !hasAccount || state is NodeState.Failed -> Connect(null)
             state == NodeState.Ready && looked -> SignedIn
             else -> Finding
         }
