@@ -431,7 +431,7 @@ class PageEdges(
 
     /** A web page in a Custom Tab, an excursion, or in Claude's app ([openInClaude]); true when it opened. */
     private fun openSite(url: URI, theirs: Boolean): Boolean =
-        openInClaude(url, theirs) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
+        openInClaude(url, theirs) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle) != CustomTabs.Opened.Failed
 
     /**
      * Fix with Claude's composer or a box's Add to Claude ([NavigationPolicy.opensInClaude]) straight to Claude's app, in

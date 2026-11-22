@@ -1611,6 +1611,7 @@ class NodeManagerTests {
         assertTrue(nodes.signInPending)
         advanceTimeBy(1_500)
         assertEquals(listOf(URI(signInPage)), opened)
+        nodes.signInPageOpened(keptAlive = true)
         assertEquals(NodeManager.SignInStage.PageOpen, nodes.signInStage.value)
         clients.status[Membership.ownerID] = status("NeedsLogin", authURL = "https://login.tailscale.com/a/4d5e6f")
         advanceTimeBy(2_500)
@@ -1653,10 +1654,7 @@ class NodeManagerTests {
         nodes.signIn()
         advanceTimeBy(1_500)
         if (closedPage) {
-            assertEquals(NodeManager.SignInStage.PageOpen, nodes.signInStage.value)
-            // Still signing in: nothing ends it.
-            nodes.signInPageClosed(NodeState.Connecting, nodes.signInPage)
-            assertTrue(nodes.signInPending)
+            nodes.signInPageOpened(keptAlive = true)
             nodes.signInPageClosed(nodes.owner.state.value, nodes.signInPage)
         } else {
             assertTrue(opened.isEmpty())
@@ -1684,7 +1682,11 @@ class NodeManagerTests {
         assertFalse("nothing under way: nothing to undo", idle.ownerEnabled.value || idle.signInPending)
     }
 
-    /** Closing the sign-in page with the node still at its sign-in backs out as Cancel does; signed in, it undoes nothing. */
+    /**
+     * Closing the sign-in page with the node still at its sign-in backs out as Cancel does, once
+     * the page went with Ovenlight's keep-alive, so that state is current; signed in, it undoes
+     * nothing.
+     */
     @Test
     fun testClosingThePageBacksOutUnlessSignedIn() = runTest {
         for (wasOn in listOf(false, true)) {
@@ -1699,6 +1701,7 @@ class NodeManagerTests {
         clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
         nodes.signIn()
         advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = true)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
         advanceTimeBy(2_500)
         nodes.signInPageClosed(nodes.owner.state.value, nodes.signInPage)
@@ -1717,11 +1720,13 @@ class NodeManagerTests {
         clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
         nodes.signIn()
         advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = true)
         val first = nodes.signInPage
         // Closed, and tapped again inside the old page's wait.
         nodes.signIn()
         runCurrent()
         assertEquals(2, opened.size)
+        nodes.signInPageOpened(keptAlive = true)
         nodes.signInPageClosed(NodeState.NeedsLogin(URI(signInPage)), first)
         runCurrent()
         assertTrue("the newer tap's sign-in goes on", nodes.signInPending)
@@ -1794,7 +1799,6 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         assertTrue("Try again started the node", failed.owner.isRunning)
         assertEquals(listOf(URI(signInPage)), opened)
-        assertEquals(NodeManager.SignInStage.PageOpen, failed.signInStage.value)
     }
 
     /**
@@ -1831,5 +1835,63 @@ class NodeManagerTests {
         assertEquals(listOf("cancel", "present"), order)
         assertFalse(nodes.signInPending)
         assertFalse(nodes.ownerEnabled.value)
+    }
+
+    /**
+     * The page the node reports is on its way until it is on the screen: Opening Tailscale goes
+     * on, counted as no page yet. One that never gets there (no browser, or another screen in its
+     * place) ends the wait with owner mode left on for the Connect card, and isn't offered again.
+     */
+    @Test
+    fun testTheWaitGoesOnUntilThePageIsOnTheScreen() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val opened = mutableListOf<URI>()
+        nodes.onSignInPage = { opened += it; true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        assertEquals(1, opened.size)
+        assertEquals(NodeManager.SignInStage.Starting, nodes.signInStage.value)
+        assertEquals(0, nodes.signInPage)
+        nodes.signInPageNotShown()
+        runCurrent()
+        assertFalse(nodes.signInPending)
+        assertTrue(nodes.ownerEnabled.value)
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = "https://login.tailscale.com/a/later")
+        advanceTimeBy(5_000)
+        assertEquals(1, opened.size)
+        // Once the page is up, the call for one that never got there is late, and changes nothing.
+        nodes.signIn()
+        runCurrent()
+        nodes.signInPageOpened(keptAlive = true)
+        nodes.signInPageNotShown()
+        assertEquals(NodeManager.SignInStage.PageOpen, nodes.signInStage.value)
+    }
+
+    /**
+     * A close ends the wait at once, whatever the node says. Owner mode goes off again only when
+     * the page went with Ovenlight's keep-alive: without it Android may have frozen Ovenlight
+     * behind the page, so a node still at its sign-in may be one that hasn't heard yet, and owner
+     * mode stays on with the Connect card.
+     */
+    @Test
+    fun testAClosedPageUndoesOwnerModeOnlyWhenKeptAlive() = runTest {
+        for (keptAlive in listOf(true, false)) {
+            for (state in listOf<NodeState>(NodeState.NeedsLogin(URI(signInPage)), NodeState.Connecting)) {
+                val clients = FakeClients()
+                val nodes = manager(clients)
+                nodes.onSignInPage = { true }
+                clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+                nodes.signIn()
+                advanceTimeBy(1_500)
+                nodes.signInPageOpened(keptAlive)
+                nodes.signInPageClosed(state, nodes.signInPage)
+                runCurrent()
+                val undone = keptAlive && state is NodeState.NeedsLogin
+                assertFalse("$keptAlive $state", nodes.signInPending)
+                assertEquals("$keptAlive $state", !undone, nodes.ownerEnabled.value)
+            }
+        }
     }
 }

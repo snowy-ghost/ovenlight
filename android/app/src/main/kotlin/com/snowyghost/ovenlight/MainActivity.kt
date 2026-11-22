@@ -92,7 +92,9 @@ class MainActivity : ComponentActivity() {
         // replays.
         val handled = savedInstanceState?.getBoolean(HANDLED_LAUNCH) ?: false
         if (!handled && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
-        // A screen kept through process death comes back, unless something is already up.
+        // A screen kept through process death comes back, unless something is already up. The
+        // sign-in's tab is none of them: back out of it after process death behind it, and no
+        // sign-in is waiting to undo, so owner mode stays on with the Connect card.
         RootSheet.restored(savedInstanceState)?.let { if (model.router.sheet.value == null) model.router.present(it) }
         setContent { Root(model, onUnlock = { lifecycleScope.launch { lock.unlock(unlockPrompt) } }) }
     }
@@ -191,30 +193,32 @@ class MainActivity : ComponentActivity() {
         if (model.router.sheet.value?.id != sheet.id || lock.isLocked.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         model.openTab = sheet
         model.router.sheetAppeared()
-        if (!CustomTabs.open(this, url, model.lifecycle, keepAlive = true)) {
+        val opened = CustomTabs.open(this, url, model.lifecycle, keepAlive = true)
+        if (opened == CustomTabs.Opened.Failed) {
             model.openTab = null
             model.router.sheet.value = null
             model.router.sheetDismissed()
+        } else if (sheet is RootSheet.Login && sheet.signIn) {
+            model.nodes.signInPageOpened(keptAlive = opened == CustomTabs.Opened.KeptAlive)
         }
     }
 
     /**
      * Back from the tab, closed or left behind: its sheet closes at once, so Connect can open it
-     * again. Android may have frozen Ovenlight meanwhile, so the node gets up to 10 seconds to say
+     * again, and Connect my computer's wait ends at once ([NodeManager.signInPageClosed]).
+     * Android may have frozen Ovenlight meanwhile, so the node gets up to 10 seconds to say
      * where the sign-in got: still waiting for approval goes on to the Machines page, as on iOS,
-     * unless something else has been opened since (Set up my computer, brought back, is no
-     * other); still at the sign-in after Connect my computer, the person backed out.
+     * unless something else has been opened since (Set up my computer, brought back, is no other).
      */
     private fun returnedFromTab() {
         val open = model.openTab ?: return
         model.router.sheet.value = null
         if (open !is RootSheet.Login) return
         val owner = model.nodes.owner
-        val page = model.nodes.signInPage
+        model.nodes.signInPageClosed(owner.state.value, model.nodes.signInPage)
         returning?.cancel()
         returning = lifecycleScope.launch {
-            val state = withTimeoutOrNull(10_000) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle && !it.isBusy } } ?: owner.state.value
-            model.nodes.signInPageClosed(state, page)
+            val state = withTimeoutOrNull(10_000) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle && !it.isBusy } } ?: return@launch
             val router = model.router
             val clear = router.sheet.value.let { it == null || it == RootSheet.SetUpComputer }
             if (state == NodeState.AwaitingApproval && clear && router.openApp.value == null) router.present(RootSheet.Approve)

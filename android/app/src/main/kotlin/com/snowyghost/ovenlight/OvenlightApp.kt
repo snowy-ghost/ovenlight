@@ -503,7 +503,7 @@ class AppModel(context: Context) {
         nodes.onSignInPage = { url ->
             val sheet = router.sheet.value
             val clear = router.openApp.value == null && (sheet == null || sheet == RootSheet.SetUpComputer)
-            if (clear) router.present(RootSheet.Login(url))
+            if (clear) router.present(RootSheet.Login(url, signIn = true))
             clear
         }
         // A Tailscale page opened over Set up my computer, the sign-in or the Machines page,
@@ -515,6 +515,8 @@ class AppModel(context: Context) {
             router.sheet.collect { sheet ->
                 val tab = sheet is RootSheet.Login || sheet == RootSheet.Approve
                 val wasTab = previous is RootSheet.Login || previous == RootSheet.Approve
+                // The sign-in's page, gone without reaching its tab, ends its wait.
+                if ((previous as? RootSheet.Login)?.signIn == true && sheet != previous) nodes.signInPageNotShown()
                 when {
                     tab -> tabOverSetUp = previous == RootSheet.SetUpComputer || wasTab && tabOverSetUp
                     sheet == null && wasTab && tabOverSetUp && router.openApp.value == null -> {
@@ -526,7 +528,12 @@ class AppModel(context: Context) {
                 previous = sheet
             }
         }
-        scope.launch { nodes.signInStage.collect { connectBrowser(context, nodes.owner.state.value) } }
+        scope.launch {
+            nodes.signInStage.collect { stage ->
+                if (stage == NodeManager.SignInStage.None) router.signInEnded(tabOpen = openTab != null)
+                connectBrowser(context, nodes.owner.state.value)
+            }
+        }
         // The sign-in page closes once the sign-in is over (see NodeState.endsSignIn).
         scope.launch {
             nodes.owner.state.collect { state ->
@@ -822,6 +829,11 @@ class Router(
         sheetOnScreen = true
     }
 
+    /** Connect my computer's sign-in is over: its page, unless already open in a tab ([tabOpen]), no longer opens. */
+    fun signInEnded(tabOpen: Boolean) {
+        if (!tabOpen && (sheet.value as? RootSheet.Login)?.signIn == true) sheet.value = null
+    }
+
     /** Both may also come when one item replaces another; the new one is still up then. */
     fun appDismissed() {
         if (openApp.value == null) appOnScreen = false
@@ -1010,8 +1022,8 @@ sealed class RootSheet {
         override val id: String get() = "join ${request.id}"
     }
 
-    /** Tailscale's sign-in page for the owner's node. */
-    data class Login(val url: URI) : RootSheet() {
+    /** Tailscale's sign-in page for the owner's node, [signIn] when Connect my computer's sign-in opened it ([NodeManager.onSignInPage]). */
+    data class Login(val url: URI, val signIn: Boolean = false) : RootSheet() {
         override val id: String get() = "login $url"
     }
 

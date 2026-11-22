@@ -1094,7 +1094,10 @@ class NodeManager(
     var ownerWasEnabled = false
         private set
 
-    /** Shows Tailscale's sign-in page, and says whether it could (the app model sets this). */
+    /**
+     * Shows Tailscale's sign-in page, and says whether it could (the app model sets this). The
+     * wait goes on until [signInPageOpened] or [signInPageNotShown] says where it went.
+     */
     var onSignInPage: (URI) -> Boolean = { false }
 
     private var signInWait: Job? = null
@@ -1102,6 +1105,12 @@ class NodeManager(
     /** Counts the sign-in pages [signIn] has opened, so the close of one a newer tap replaced undoes nothing ([signInPageClosed]). */
     var signInPage = 0
         private set
+
+    /** [onSignInPage] took this sign-in's page, which is on its way to the screen: no other is offered. */
+    private var pageOffered = false
+
+    /** The open page went with Ovenlight's keep-alive, so the node's state at its close is current ([signInPageClosed]). */
+    private var pageKeptAlive = false
 
     /**
      * Connect my computer, or Try again: owner mode on, and the first sign-in page the owner's
@@ -1117,6 +1126,7 @@ class NodeManager(
         val running = mutableOwnerEnabled.value
         val retry = running && (before is NodeState.Failed || before == NodeState.Idle)
         if (!running) enableOwner()
+        pageOffered = false
         mutableSignInStage.value = SignInStage.Starting
         signInWait = scope.launch {
             if (retry) launch { owner.restart() }
@@ -1136,14 +1146,8 @@ class NodeManager(
                     !heard -> Unit
                     state == NodeState.Ready || state == NodeState.AwaitingApproval -> endSignIn()
                     state is NodeState.Failed -> mutableSignInStage.value = SignInStage.Failed
-                    mutableSignInStage.value == SignInStage.PageOpen -> Unit
-                    state is NodeState.NeedsLogin ->
-                        if (onSignInPage(state.url)) {
-                            signInPage += 1
-                            mutableSignInStage.value = SignInStage.PageOpen
-                        } else {
-                            endSignIn()
-                        }
+                    pageOffered -> Unit
+                    state is NodeState.NeedsLogin -> if (onSignInPage(state.url)) pageOffered = true else endSignIn()
                 }
             }
         }
@@ -1161,17 +1165,35 @@ class NodeManager(
     }
 
     /**
-     * Back from the sign-in's own page [page] ([signInPage] as it closed), with the node's state
-     * once it has had its time to say: still at its sign-in, or stopped, the person backed out
-     * ([cancelSignIn]). Every other state ends the wait by itself, and a page a newer tap
-     * opened since leaves that tap's sign-in alone.
+     * Back from the sign-in's own page [page] ([signInPage] as it closed): the wait ends at once.
+     * With the node still at its sign-in, or stopped, the person backed out ([cancelSignIn]), but
+     * only when the page went with the keep-alive: without it Android may have frozen Ovenlight
+     * behind the page, and a node that hasn't heard of a sign-in yet says the same, so owner mode
+     * stays on with the Connect card. A page a newer tap opened since leaves that tap's sign-in alone.
      */
     fun signInPageClosed(state: NodeState, page: Int) {
-        if (page != signInPage) return
-        if (mutableSignInStage.value == SignInStage.PageOpen && (state is NodeState.NeedsLogin || state == NodeState.Idle)) cancelSignIn()
+        if (page != signInPage || mutableSignInStage.value != SignInStage.PageOpen) return
+        if (pageKeptAlive && (state is NodeState.NeedsLogin || state == NodeState.Idle)) cancelSignIn() else endSignIn()
+    }
+
+    /** The page [onSignInPage] took is on the screen, [keptAlive] when it went with Ovenlight's keep-alive. */
+    fun signInPageOpened(keptAlive: Boolean) {
+        if (!pageOffered) return
+        signInPage += 1
+        pageKeptAlive = keptAlive
+        mutableSignInStage.value = SignInStage.PageOpen
+    }
+
+    /**
+     * The page [onSignInPage] took went without reaching the screen (no browser to show it, or
+     * another screen in its place): the wait ends, owner mode left on for the Connect card.
+     */
+    fun signInPageNotShown() {
+        if (pageOffered && mutableSignInStage.value != SignInStage.PageOpen) endSignIn()
     }
 
     private fun endSignIn() {
+        pageOffered = false
         mutableSignInStage.value = SignInStage.None
         signInWait?.cancel()
         signInWait = null

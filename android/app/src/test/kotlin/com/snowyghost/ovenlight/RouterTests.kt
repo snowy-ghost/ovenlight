@@ -323,4 +323,26 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
     }
+
+    /**
+     * Cancel, or any end, while the sign-in's page waits to open (for the browser, say) takes it
+     * down, so it never opens after the welcome said it wouldn't. One already in its tab, and
+     * another sheet, stay.
+     */
+    @Test
+    fun testASignInsEndTakesDownItsPageNotYetOpen() {
+        val router = Router()
+        val page = RootSheet.Login(URI("https://login.tailscale.com/a/1a2b3c"), signIn = true)
+        router.present(page)
+        router.signInEnded(tabOpen = true)
+        assertEquals("open in its tab, the tab's close takes it down", page, router.sheet.value)
+        router.signInEnded(tabOpen = false)
+        assertNull(router.sheet.value)
+        for (other in listOf(RootSheet.Login(URI("https://login.tailscale.com/a/1a2b3c")), RootSheet.SetUpComputer)) {
+            router.present(other)
+            router.signInEnded(tabOpen = false)
+            assertEquals(other, router.sheet.value)
+            router.sheet.value = null
+        }
+    }
 }

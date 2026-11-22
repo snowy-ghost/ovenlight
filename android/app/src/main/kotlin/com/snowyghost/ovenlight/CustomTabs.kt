@@ -27,6 +27,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * approval; where no browser offers Custom Tabs, pages open in one browser through ACTION_VIEW.
  */
 object CustomTabs {
+    /** What [open] did: [KeptAlive] when the tab went with Ovenlight's session, which keeps Ovenlight running behind it. */
+    enum class Opened { Failed, Shown, KeptAlive }
+
     private var chosen: String? = null
 
     /** The browser [connect] bound to, how, and the session it gave, once it answers. */
@@ -86,7 +89,7 @@ object CustomTabs {
     }
 
     /**
-     * Opens [url]; false when nothing on the phone can show it. Ovenlight's own tab is an
+     * Opens [url], [Opened.Failed] when nothing on the phone can show it. Ovenlight's own tab is an
      * excursion (see AppLifecycle), which opening one begins, so a sign-in or a page read in it
      * finds everything as it left it. Only the sign-in and Machines pages, [keepAlive], go with
      * Ovenlight's session: any other page would get Ovenlight as its referrer, and keep
@@ -96,18 +99,19 @@ object CustomTabs {
      * in a task of their own, as other apps do, never under Ovenlight's card; the sign-in's stay
      * in Ovenlight's task, which singleTask's return closes.
      */
-    fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Boolean {
+    fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Opened {
         val uri = url.toString().toUri()
         val browser = browser(context)
         // With no browser to name, Android would hand Ovenlight's own App Link back to Ovenlight.
-        if (browser == null && NavigationPolicy.isOvenlightLink(url)) return false
+        if (browser == null && NavigationPolicy.isOvenlightLink(url)) return Opened.Failed
         val tabs = browser != null && CustomTabsClient.getPackageName(context, listOf(browser), true) == browser
+        var kept: CustomTabsSession? = null
         val intent = if (tabs) {
-            val session = session.value?.takeIf { keepAlive && connected == browser }
+            kept = session.value?.takeIf { keepAlive && connected == browser }
             val ephemeral = !keepAlive && CustomTabsClient.isEphemeralBrowsingSupported(context, browser)
-            CustomTabsIntent.Builder(session).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
+            CustomTabsIntent.Builder(kept).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
                 .build().intent.setData(uri).apply {
-                    if (session != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
+                    if (kept != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
                 }
         } else {
             Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -116,10 +120,10 @@ object CustomTabs {
         if (!keepAlive) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (context.startOrFalse(intent)) {
             lifecycle.beginExcursion()
-            return true
+            return if (kept != null) Opened.KeptAlive else Opened.Shown
         }
         chosen = null
-        return false
+        return Opened.Failed
     }
 
     /** The browser pages open in: the default one if it offers Custom Tabs, else any that does, else the default. */
