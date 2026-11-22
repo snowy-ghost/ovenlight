@@ -3097,12 +3097,21 @@ func (r *boxRound) entries(man *copies.Manifest, store *copies.Store, userID str
 	return out
 }
 
+// maxAge is how many seconds phones may keep a copy or starter of the app, which its
+// manifest carries: its Keep Warm limit as the round's config has it, the default for an
+// app it doesn't list. Its sum covers it, so a change sends every slot's copy again.
+func (r *boxRound) maxAge(slug string) int64 {
+	app, _ := r.cfg.Find(slug)
+	return app.maxAge()
+}
+
 // copyTargets are the job's person's copy man for the slots keys.
 func (r *boxRound) copyTargets(app string, j *job, man *copies.Manifest, keys []string) (objs []*boxTarget) {
 	for _, key := range keys {
 		reg := j.reg(key)
 		objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
-			man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: man.Made, Whoami: man.Whoami, Entries: r.entries(man, j.n.copies, j.userID)},
+			man: mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: man.Made, MaxAge: r.maxAge(app), Whoami: man.Whoami,
+				Entries: r.entries(man, j.n.copies, j.userID)},
 			seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(reg.key, plain) }})
 	}
 	return objs
@@ -3132,20 +3141,24 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if hold.IsZero() {
 		hold = starterHold(*j.inv, r.d.pilot.relayTime(r.now))
 	}
-	t := emptyStarter(j.key, j.n.App().Slug, j.host, *j.inv, hold, signer)
+	slug := j.n.App().Slug
+	t := emptyStarter(j.key, slug, j.host, *j.inv, hold, signer)
 	t.as, t.job = j.as, j
-	t.man.Made, t.man.Whoami, t.man.Entries = j.man.Made, j.man.Whoami, r.entries(&same, j.n.copies, j.userID)
+	t.man.Made, t.man.MaxAge, t.man.Whoami, t.man.Entries = j.man.Made, r.maxAge(slug), j.man.Whoami, r.entries(&same, j.n.copies, j.userID)
 	return t
 }
 
 // emptyStarter is a starter for the invite with no entries, which a phone opens as none:
 // it holds the name at key for the connector until hold (see holdName and reserveStarter).
+// It carries no maxAge, since a phone keeps nothing of it, so a change of the app's limit
+// leaves the held names as they are.
 func emptyStarter(key, app, host string, inv Invite, hold mailbox.RelayTime, signer ed25519.PrivateKey) *boxTarget {
 	hash, _ := hex.DecodeString(inv.KeyHash) // starterKey checked it
 	_, sealKey := seal.Starter([32]byte(hash), host)
 	expires := inv.Expires.Add(claimGrace).UTC()
 	return &boxTarget{key: key, app: app, expires: hold,
-		man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, Expires: &expires, Invite: inv.ID, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
+		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, Expires: &expires, Invite: inv.ID,
+			Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(sealKey, signer, plain) }}
 }
 

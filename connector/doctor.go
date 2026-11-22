@@ -250,6 +250,15 @@ func appChecks(app App, host string, quote func(string) string) []Check {
 	return checks
 }
 
+// keepWarmDaysCheck says the app's Keep Warm limit while Keep Warm is on and the limit
+// isn't the default.
+func keepWarmDaysCheck(app App) *Check {
+	if app.KeepWarm == keepWarmOff || app.keepWarmDays() == keepWarmMaxDays {
+		return nil
+	}
+	return &Check{ID: "keep-warm-days", App: app.Slug, Status: statusOK, Message: keepWarmDaysLine(app.Name, app.keepWarmDays())}
+}
+
 // noCacheFix is what to send instead of no-store, so Keep Warm can keep an answer.
 const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each phone's copy keeps them."
 
@@ -727,6 +736,9 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			found = append([]Check{*c}, found...)
 		}
 		checks = append(checks, withPortChoice(found, app, f.wrap)...)
+		if c := keepWarmDaysCheck(app); c != nil {
+			checks = append(checks, *c)
+		}
 		if reply == nil {
 			continue
 		}
@@ -744,7 +756,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
-		checks = append(checks, clockChecks(status.PilotLight)...)
+		checks = append(checks, clockChecks(status.PilotLight, cfg.Apps)...)
 		if len(status.Away) > 0 {
 			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
@@ -1039,26 +1051,46 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 
 // clockChecks warns while Pilot Light is active and this computer's clock is more than
 // relayAhead off the relay's either way, as its last answer gave it. A Keep Warm copy is
-// made on this computer's clock and a phone keeps it copyMaxAge from then, so behind it
-// leaves that much early, or comes too old to keep, and ahead it can stay that much late.
+// made on this computer's clock and a phone keeps it its app's limit from then (see
+// App.keepFor), so behind it leaves that much early, or comes too old to keep for an app
+// whose limit it's behind by, and ahead it can stay that much late.
 // Behind, with the sleep alert on, a stamp also goes no further than relayAhead past the
 // computer's clock (see stampLocked), so it is that much older than it should be, on top
 // of the minutes the relay waits before it sends the alert, and the phones show an alert
 // older than alertNews quietly.
-func clockChecks(v *pilotView) []Check {
+func clockChecks(v *pilotView, apps []App) []Check {
 	if v == nil || !v.Active {
 		return nil
 	}
 	behind := time.Duration(v.RelayAheadSeconds) * time.Second
 	about := humanDuration(behind.Abs().Round(24 * time.Hour))
+	// warm are the apps with Keep Warm on, and none those of them whose limit the clock is
+	// behind by.
+	var warm, none []string
+	limit := "its 30 days"
+	for _, app := range apps {
+		if app.KeepWarm == keepWarmOff {
+			continue
+		}
+		warm = append(warm, app.Name)
+		if behind >= app.keepFor() {
+			none = append(none, app.Name)
+		}
+		if app.keepWarmDays() != keepWarmMaxDays {
+			limit = "its Keep Warm limit"
+		}
+	}
 	var msg string
 	switch {
-	case behind >= copyMaxAge:
+	case behind >= copyMaxAge || len(none) > 0 && len(none) == len(warm):
 		msg = "this computer's clock is about " + about + " behind the relay's, so phones keep no Keep Warm copy that comes through Pilot Light"
+	case len(none) > 0:
+		msg = "this computer's clock is about " + about + " behind the relay's, so phones keep no Keep Warm copy of " + strings.Join(none, " or ") +
+			" that comes through Pilot Light, and the other apps' copies leave phones that much early"
 	case behind > relayAhead:
 		msg = "this computer's clock is about " + about + " behind the relay's, so a Keep Warm copy that reaches a phone through Pilot Light leaves it that much early"
 	case -behind > relayAhead:
-		msg = "this computer's clock is about " + about + " ahead of the relay's, so a Keep Warm copy that reaches a phone through Pilot Light can stay on it up to that much past its 30 days"
+		msg = "this computer's clock is about " + about + " ahead of the relay's, so a Keep Warm copy that reaches a phone through Pilot Light can stay on it up to that much past " + limit
 	default:
 		return nil
 	}
@@ -1075,6 +1107,9 @@ func publishAgain(p *paths, app App) string {
 	cmd := fmt.Sprintf("%s --name %s --port %d", republish(p, app.Slug), shellQuote(app.Name), app.Port)
 	if app.KeepWarm != "" {
 		cmd += " --keep-warm " + app.KeepWarm
+	}
+	if d := app.keepWarmDays(); d != keepWarmMaxDays {
+		cmd += fmt.Sprintf(" --keep-warm-days %d", d)
 	}
 	if app.Run != "" {
 		cmd += " --dir " + shellQuote(app.Dir) + " --run " + shellQuote(app.Run)

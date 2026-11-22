@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
@@ -75,9 +76,9 @@ const (
 	// alertNews is how long after its stamp the phones sound a sleep alert
 	// (PushPresentation.alertNews on both): the latest the relay can send one that sounds.
 	alertNews = 53 * time.Minute
-	// copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge
-	// on both).
-	copyMaxAge = 30 * 24 * time.Hour
+	// copyMaxAge is the longest a phone keeps a copy, from when it was made, whatever the
+	// copy's maxAge says (CopyStore.maxAge on both): copies.MaxAge, each app's default limit.
+	copyMaxAge = copies.MaxAge * time.Second
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.

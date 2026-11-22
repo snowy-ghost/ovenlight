@@ -6,6 +6,7 @@
 package copies
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,6 +35,10 @@ import (
 
 // Version is the manifest's format.
 const Version = 1
+
+// MaxAge is the most seconds a phone keeps a copy, its manifest's maxAge, and a store's
+// limit until SetMaxAge gives it another.
+const MaxAge = 30 * 24 * 60 * 60
 
 // Fresh is how long a copy, or a build that failed, is handed out again instead of a new
 // build: a phone asks for the manifest, then fetches the bodies it lacks.
@@ -96,6 +101,7 @@ type Request struct {
 type Manifest struct {
 	Version int             `json:"version"`
 	Made    time.Time       `json:"made"`
+	MaxAge  int64           `json:"maxAge,omitempty"` // how many seconds the phone may keep the copy, the store's limit when it was built
 	Whoami  json.RawMessage `json:"whoami"`
 	Entries []Entry         `json:"entries"`
 }
@@ -147,6 +153,7 @@ type Store struct {
 	loaded  bool
 	save    *time.Timer
 	deleted bool
+	maxAge  int64 // what SetMaxAge set
 }
 
 // stores is the one store for each folder in this process: two on one folder would each
@@ -175,6 +182,14 @@ func Open(dir string) *Store {
 // would otherwise be 30 days awake.
 func newStore(dir string) *Store {
 	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}, removed: map[string]*Manifest{}}
+}
+
+// SetMaxAge sets the limit, in seconds, that each copy built from now carries, MaxAge
+// when it's 0. A copy built under another is built again, not handed out.
+func (s *Store) SetMaxAge(seconds int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxAge = seconds
 }
 
 // Keepable reports whether a GET the connector passed to the app belongs in the member's
@@ -471,8 +486,8 @@ func trim(rs []Request, now time.Time) []Request {
 	})
 }
 
-// Build returns the member's copy: the last one if it was made within Fresh, else one
-// made by asking the app, through fetch, for each path the member used. host is the
+// Build returns the member's copy: the last one if it was made within Fresh under the
+// store's limit (see SetMaxAge), else one made by asking the app, through fetch, for each path the member used. host is the
 // app's name, which every fetch asks under and a redirect must stay on, and whoami is what the member's whoami
 // answers. A build runs on its own, so one whose caller gives up still finishes for the
 // next. One member's builds run one at a time, and a build that failed in the last
@@ -492,7 +507,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 	m := s.memberLocked(userID)
 	ran := false
 	for {
-		now := s.Now()
+		now, limit := s.Now(), cmp.Or(s.maxAge, MaxAge)
 		switch {
 		case m == nil || s.members[userID] != m:
 			// Deleted, maybe while this waited: never made again from here.
@@ -501,7 +516,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
-		case m.Manifest != nil && !m.stale && m.host == host && fresh(m.Manifest.Made, now):
+		case m.Manifest != nil && !m.stale && m.host == host && m.Manifest.MaxAge == limit && fresh(m.Manifest.Made, now):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
@@ -522,7 +537,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			ran = true
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
 			m.building, m.stop, m.failed, m.stale, m.host = make(chan struct{}), stop, nil, false, host
-			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
+			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, limit, who, fetch)
 		}
 		wait := m.building
 		s.mu.Unlock()
@@ -557,8 +572,8 @@ func fresh(t, now time.Time) bool {
 // from their cache, which never reaches the connector. A path kept from an earlier copy
 // doesn't, so one that keeps failing drops out after requestTTL. A start page the app
 // refuses takes the member's copy with it.
-func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, who json.RawMessage, fetch Fetch) {
-	man, answered, dropped, refused, err := s.replay(ctx, m, prev, refusedSince, requests, host, who, fetch)
+func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, maxAge int64, who json.RawMessage, fetch Fetch) {
+	man, answered, dropped, refused, err := s.replay(ctx, m, prev, refusedSince, requests, host, maxAge, who, fetch)
 	s.mu.Lock()
 	m.stop()
 	close(m.building)
@@ -681,7 +696,7 @@ type result struct {
 // phone shows a copy without its start page, so one would leave the phone the copy it
 // holds. It also returns the paths the app answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
-	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
+	maxAge int64, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
 	var heard atomic.Bool
 	ask := fetch
@@ -778,7 +793,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	}
 	wg.Wait()
 
-	man = &Manifest{Version: Version, Made: now.UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
+	man = &Manifest{Version: Version, Made: now.UTC().Truncate(time.Second), MaxAge: maxAge, Whoami: whoami, Entries: []Entry{}}
 	missed := false
 	for i, res := range results {
 		path := requests[i].Path

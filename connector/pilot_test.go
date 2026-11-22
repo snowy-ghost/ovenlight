@@ -3741,12 +3741,31 @@ func TestDoctorWarnsOfAClockDaysOff(t *testing.T) {
 		{-72 * time.Hour, true, "this computer's clock is about 3 days ahead of the relay's, " + late},
 		{-copyMaxAge - 10*day, false, "this computer's clock is about 40 days ahead of the relay's, " + late},
 	} {
-		checks := clockChecks(&pilotView{Active: true, Alerts: c.alerts, RelayAheadSeconds: int64(c.ahead / time.Second)})
+		checks := clockChecks(&pilotView{Active: true, Alerts: c.alerts, RelayAheadSeconds: int64(c.ahead / time.Second)}, nil)
 		if c.want == "" && checks != nil || c.want != "" && (len(checks) != 1 || checks[0].Message != c.want || checks[0].ID != "clock") {
 			t.Errorf("the relay %v ahead, alerts %v: %+v", c.ahead, c.alerts, checks)
 		}
 	}
-	if clockChecks(nil) != nil || clockChecks(&pilotView{Alerts: true, RelayAheadSeconds: 50 * 3600}) != nil {
+	// Behind by an app's limit or more, phones keep none of that app's copies.
+	apps := []App{{Name: "Coach", KeepWarmDays: 7}, {Name: "Notes"}, {Name: "Diary", KeepWarmDays: 2, KeepWarm: keepWarmOff}}
+	for _, c := range []struct {
+		ahead time.Duration
+		apps  []App
+		want  string
+	}{
+		{3 * day, apps, "this computer's clock is about 3 days behind the relay's, " + early},
+		{7 * day, apps, "this computer's clock is about 7 days behind the relay's, so phones keep no Keep Warm copy of Coach that comes through Pilot Light, and the other apps' copies leave phones that much early"},
+		{7 * day, apps[:1], "this computer's clock is about 7 days behind the relay's, " + none},
+		{copyMaxAge, apps, "this computer's clock is about 30 days behind the relay's, " + none},
+		{-3 * day, apps, "this computer's clock is about 3 days ahead of the relay's, so a Keep Warm copy that reaches a phone through Pilot Light can stay on it up to that much past its Keep Warm limit"},
+		{-3 * day, apps[1:], "this computer's clock is about 3 days ahead of the relay's, " + late},
+	} {
+		checks := clockChecks(&pilotView{Active: true, RelayAheadSeconds: int64(c.ahead / time.Second)}, c.apps)
+		if len(checks) != 1 || checks[0].Message != c.want {
+			t.Errorf("the relay %v ahead, %d apps: %+v", c.ahead, len(c.apps), checks)
+		}
+	}
+	if clockChecks(nil, nil) != nil || clockChecks(&pilotView{Alerts: true, RelayAheadSeconds: 50 * 3600}, nil) != nil {
 		t.Error("a warning with no Pilot Light view or no purchase")
 	}
 }

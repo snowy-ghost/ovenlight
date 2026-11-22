@@ -803,6 +803,171 @@ func TestPublishKeepWarm(t *testing.T) {
 	}
 }
 
+// Republishing keeps the limit, 30 stores the default, and keeping guests' copies longer
+// takes a terminal, while keeping them shorter, or the owner's longer, doesn't.
+func TestPublishKeepWarmDays(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	terminal := false
+	was := fromTerminal
+	t.Cleanup(func() { fromTerminal = was })
+	fromTerminal = func() bool { return terminal }
+	days := func() int {
+		cfg, _ := LoadConfig(p.config)
+		app, _ := cfg.Find("coach")
+		return app.KeepWarmDays
+	}
+	publish := func(keepWarm string, d int) error {
+		_, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarm, KeepWarmDays: d}, nil, nil, false, plain, nil)
+		return err
+	}
+	if err := publish("", 7); err != nil || days() != 7 {
+		t.Fatalf("7 days: %v, %d", err, days())
+	}
+	if err := publish("", 0); err != nil || days() != 7 {
+		t.Errorf("republished: %v, %d", err, days())
+	}
+	if err := publish("", 20); err != nil || days() != 20 {
+		t.Errorf("the owner's longer: %v, %d", err, days())
+	}
+	if err := publish("", 30); err != nil || days() != 0 || exists(keepWarmPath(p.config)) {
+		t.Errorf("30 days: %v, %d", err, days())
+	}
+	terminal = true
+	if err := publish(keepWarmEveryone, 7); err != nil || days() != 7 {
+		t.Fatalf("everyone for 7 days: %v, %d", err, days())
+	}
+	terminal = false
+	for _, d := range []int{8, 30} {
+		if err := publish("", d); err == nil || err.Error() != fmt.Sprintf("copies on your guests' phones can only be kept longer in a terminal: ovenlight publish --slug coach --keep-warm-days %d", d) || days() != 7 {
+			t.Errorf("guests' for %d days without a terminal: %v, %d", d, err, days())
+		}
+	}
+	if err := publish("", 3); err != nil || days() != 3 {
+		t.Errorf("guests' shorter: %v, %d", err, days())
+	}
+	if err := publish("", 3); err != nil || days() != 3 {
+		t.Errorf("guests' the same: %v, %d", err, days())
+	}
+	// Guests' copies turned off along the way, a longer limit keeps only the owner's.
+	if err := publish(keepWarmOwner, 14); err != nil || days() != 14 {
+		t.Errorf("the owner's alone for longer: %v, %d", err, days())
+	}
+	if err := publish("", 1); err == nil || days() != 14 {
+		t.Errorf("1 day was saved: %v, %d", err, days())
+	}
+}
+
+// publish refuses a limit outside 2 to 30 days before anything else, and says the one it
+// sets.
+func TestPublishKeepWarmDaysFlag(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	flags := []string{"--config", filepath.Join(dir, "config.json"), "--state", filepath.Join(dir, "state")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 1}}}).Save(flags[1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"0", "1", "31", "-2"} {
+		out, _, err := captureOutput(t, func() error { return cmdPublish(append([]string{"--slug", "coach", "--keep-warm-days", d}, flags...)) })
+		if err == nil || err.Error() != "--keep-warm-days is 2 to 30, not "+d || out != "" {
+			t.Errorf("%s days: %v\n%s", d, err, out)
+		}
+	}
+	out, _, _ := captureOutput(t, func() error {
+		return cmdPublish(append([]string{"--slug", "coach", "--keep-warm-days", "7"}, flags...))
+	}) // fails its checks, with nothing on port 1
+	if !strings.Contains(out, "\nKeep Warm: phones delete their copy of Coach after 7 days without a new one.\n") {
+		t.Errorf("7 days:\n%s", out)
+	}
+	if cfg, _ := LoadConfig(flags[1]); cfg.Apps[0].KeepWarmDays != 7 {
+		t.Errorf("saved: %+v", cfg.Apps)
+	}
+	out, _, _ = captureOutput(t, func() error { return cmdPublish(append([]string{"--slug", "coach"}, flags...)) })
+	if strings.Contains(out, "Keep Warm") {
+		t.Errorf("republished:\n%s", out)
+	}
+}
+
+// A direct copy carries its app's limit, and one asked for after the limit changed is
+// built under the new one.
+func TestCopyCarriesItsAppsLimit(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	getAs(n, ownerID, "/")
+	rec := getAs(n, ownerID, copyPath)
+	if man := manifestOf(t, rec); man.MaxAge != 30*24*60*60 || !strings.Contains(rec.Body.String(), `"maxAge":2592000,`) {
+		t.Errorf("the default: %s", rec.Body)
+	}
+	app := n.App()
+	app.KeepWarmDays = 7
+	n.setApp(app) // as a reload does
+	if man := manifestOf(t, getAs(n, ownerID, copyPath)); man.MaxAge != 7*24*60*60 {
+		t.Errorf("7 days: %+v", man)
+	}
+}
+
+// status and doctor show an app's Keep Warm limit when it isn't 30 days, and the text
+// shows none while Keep Warm is off.
+func TestStatusAndDoctorShowTheLimit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
+	cfg := &Config{Apps: []App{
+		{Name: "Coach", Slug: "coach", Port: 1, KeepWarmDays: 7},
+		{Name: "Notes", Slug: "notes", Port: 2},
+		{Name: "Recipes", Slug: "recipes", Port: 3, KeepWarmDays: 30},
+		{Name: "Diary", Slug: "diary", Port: 4, KeepWarm: keepWarmOff, KeepWarmDays: 5},
+	}}
+	if err := cfg.Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	line := "Keep Warm: phones delete their copy of Coach after 7 days without a new one."
+	if out := statusOutput(t, p); !strings.Contains(out, "\n"+line+"\n") || strings.Count(out, "phones delete their copy") != 1 {
+		t.Errorf("status:\n%s", out)
+	}
+	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", p.config, "--state", p.state, "--json"}) })
+	var st struct {
+		Apps []struct {
+			Slug         string
+			KeepWarmDays *int `json:"keepWarmDays"`
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"coach": 7, "diary": 5}
+	for _, a := range st.Apps {
+		if d, ok := want[a.Slug]; ok != (a.KeepWarmDays != nil) || ok && *a.KeepWarmDays != d {
+			t.Errorf("status --json, %s: %v", a.Slug, a.KeepWarmDays)
+		}
+	}
+	var shown []Check
+	for _, c := range runDoctor(cfg, p.state, p.config, newFence(othersChose)) {
+		if c.ID == "keep-warm-days" {
+			shown = append(shown, c)
+		}
+	}
+	if len(shown) != 1 || shown[0].App != "coach" || shown[0].Status != statusOK || shown[0].Message != line {
+		t.Errorf("doctor: %+v", shown)
+	}
+	if cmd := publishAgain(p, cfg.Apps[0]); !strings.HasSuffix(cmd, " --keep-warm-days 7") {
+		t.Errorf("publishing Coach again: %s", cmd)
+	}
+	if cmd := publishAgain(p, cfg.Apps[2]); strings.Contains(cmd, "--keep-warm-days") {
+		t.Errorf("publishing Recipes again: %s", cmd)
+	}
+}
+
 // Turning copies off, or guests' copies alone, says when phones delete the ones they have.
 func TestPublishSaysWhenCopiesGo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

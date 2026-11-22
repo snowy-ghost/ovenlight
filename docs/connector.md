@@ -898,6 +898,9 @@ into, and the connector refuses such a folder for the app list too
   ([Keep an app running](#keep-an-app-running)).
 - `ovenlight publish --slug <slug> --keep-warm owner|everyone|off`: whose phones keep a
   copy of the app for when this computer can't be reached ([Keep Warm](#keep-warm)).
+- `ovenlight publish --slug <slug> --keep-warm-days <2-30>`: how many days phones keep
+  their copy of the app without reaching this computer, 30 unless you set fewer
+  ([Keep Warm](#keep-warm)).
 - `ovenlight notify <slug> (--to <person> | --everyone) --title <text> [--body <text>]
   [--path <path>] [--json]`: sends a notification, which Pilot Light's servers deliver,
   to the people who use an app. Give `--to` again for each other person

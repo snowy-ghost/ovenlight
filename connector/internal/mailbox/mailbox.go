@@ -41,6 +41,9 @@ type Manifest struct {
 	// Seq is newer than every earlier manifest's for the slot, so none can be put back.
 	Seq  int64     `json:"seq"`
 	Made time.Time `json:"made"`
+	// MaxAge is a copy's or starter's: how many seconds the phone may keep it, the app's
+	// Keep Warm limit. A revocation carries none.
+	MaxAge int64 `json:"maxAge,omitempty"`
 	// Expires is a starter's: the invite's expiry, claim grace included.
 	Expires *time.Time `json:"expires,omitempty"`
 	// Invite is a starter's: the ID of the invite it was made for, which the phone checks

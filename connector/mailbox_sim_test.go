@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -75,7 +76,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tries: map[[32]byte]int64{}, grng: rand.New(rand.NewPCG(uint64(seed), 11)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, keepOffs: map[string]int64{}, marked: map[string]bool{}, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), srng: rand.New(rand.NewPCG(uint64(seed), 4)), brng: rand.New(rand.NewPCG(uint64(seed), 5)), revived: map[string]bool{}, bodiless: map[string]int64{}, lacks: map[string]string{}, unseen: map[string]bool{}, uncopied: map[string]bool{}, reopened: map[string]int{}, movedOut: map[string]int{}, waits: map[string]string{}, crng: rand.New(rand.NewPCG(uint64(seed), 6)), drng: rand.New(rand.NewPCG(uint64(seed), 7)), krng: rand.New(rand.NewPCG(uint64(seed), 8)), lrng: rand.New(rand.NewPCG(uint64(seed), 9)), frng: rand.New(rand.NewPCG(uint64(seed), 10)), tries: map[[32]byte]int64{}, grng: rand.New(rand.NewPCG(uint64(seed), 11)), wrng: rand.New(rand.NewPCG(uint64(seed), 12)), tailnet: map[string]bool{}, unmapped: map[string]bool{}, blink: map[string]bool{}, hidden: map[string]time.Time{}, lack: map[string]time.Time{}, absentFrom: map[string]int{}, heldAgain: map[string]int{}, moved: map[string]bool{}, holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, since: map[string]int{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*simPhone{}, deniedHad: map[string]bool{}, called: map[string]uint64{}, regLost: map[string]bool{}, regUnsaved: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]mailbox.RelayTime{}, reentries: map[time.Time]bool{}, ends: map[int]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]simTry{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, backAcross: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, rebuildProbe: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, gaps: map[string]bool{}, gapPuts: map[string]int{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}, redropped: map[string]bool{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -123,7 +124,50 @@ func newSim(t *testing.T, seed int64) *sim {
 		}
 	}
 	m.d.mu.Unlock()
+	// Half the runs keep the default limit, and the rest set one before the first round.
+	if days := m.drawDays(); days != 0 {
+		m.setDays(days)
+	}
 	return m
+}
+
+// drawDays draws a Keep Warm limit from its own stream: the default half the time, else 2
+// to 30 days.
+func (m *sim) drawDays() int {
+	if m.wrng.IntN(2) == 0 {
+		return 0
+	}
+	return keepWarmMinDays + m.wrng.IntN(keepWarmMaxDays-keepWarmMinDays+1)
+}
+
+// setDays sets the app's Keep Warm limit as the config's reload does, poking the mailbox.
+// A round under way may seal the new limit as well as the one it began with.
+func (m *sim) setDays(days int) {
+	m.note("Keep Warm limit %d days", cmp.Or(days, keepWarmMaxDays))
+	m.days = days
+	m.relay.mu.Lock()
+	m.plan.limits = append(m.plan.limits, m.maxAge())
+	m.relay.mu.Unlock()
+	m.keepWarmDays("coach", days)
+}
+
+// maxAge is the app's Keep Warm limit in seconds, as a copy's manifest carries it.
+func (m *sim) maxAge() int64 { return int64(cmp.Or(m.days, keepWarmMaxDays)) * 24 * 60 * 60 }
+
+// sealsLimit checks the Keep Warm limit of man, which goes up to the relay at name: a copy,
+// or a starter with entries, carries a limit in force since the round began, and a
+// revocation or an empty starter carries none, since a phone keeps nothing of it.
+func (m *sim) sealsLimit(name string, man mailbox.Manifest) {
+	m.relay.mu.Lock()
+	limits := slices.Clone(m.plan.limits)
+	m.relay.mu.Unlock()
+	keeps := man.Kind == mailbox.KindCopy || man.Kind == mailbox.KindStarter && len(man.Entries) > 0
+	switch {
+	case keeps && !slices.Contains(limits, man.MaxAge):
+		m.fail("%s: the %s with %d entries went up for %d seconds, though the app's limit since its round began is %v (limit)", name, man.Kind, len(man.Entries), man.MaxAge, limits)
+	case !keeps && man.MaxAge != 0:
+		m.fail("%s: the %s with %d entries went up for %d seconds, though a phone keeps nothing of it (limit)", name, man.Kind, len(man.Entries), man.MaxAge)
+	}
 }
 
 // homePage is the start page a phone that starts elsewhere opens the app at (see register).
@@ -255,6 +299,8 @@ type sim struct {
 	lrng    *rand.Rand           // and an owner's phone lost while push.json can't be saved (see lostUnsaved)
 	frng    *rand.Rand           // and a guest's slot whose every write is cut (see failingGuest)
 	grng    *rand.Rand           // and the answers to the connector's reads of the box (see readBack), under relay.mu
+	wrng    *rand.Rand           // and the app's Keep Warm limit (see drawDays)
+	days    int                  // the app's Keep Warm limit in days, 0 for the default (App.KeepWarmDays)
 	backup  *simBackup           // the state folder as it was just before the last removal
 	revived map[string]bool      // the removed people a restore brought back, by person
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
@@ -538,6 +584,10 @@ type simPlan struct {
 	reading    simTurn
 	turns      []simTurn
 	last       bool
+	// limits are the app's Keep Warm limits in seconds, the one in force as the round began
+	// and each set since, any of which its copies and starters may carry (see sealsLimit),
+	// under relay.mu.
+	limits []int64
 }
 
 // simTurn is a reading of the relay's clock as the connector takes it (relayReading): at is
@@ -633,6 +683,7 @@ type simPut struct {
 	// would read lacked send's mark for its slot as it went (see noteGap).
 	sum     string
 	unsaved bool
+	maxAge  int64 // the Keep Warm limit its manifest or starter carries, in seconds
 	// end is the computer's clock as its answer came, after a body's upload. A body's
 	// namers are the slots the ledger named it at as it went, and resent is whether the same
 	// body, by its sum, had landed before under any name, by the connector's word (see
@@ -1080,6 +1131,9 @@ func (m *sim) step() {
 		m.cancel()
 	case k == 25:
 		m.setKeepWarm([]string{keepWarmEveryone, keepWarmOwner, keepWarmOff}[m.rng.IntN(3)])
+		if m.wrng.IntN(3) == 0 {
+			m.setDays(m.drawDays())
+		}
 	case k == 26:
 		m.refuse()
 	case k == 27:
@@ -1520,7 +1574,7 @@ func (m *sim) fail(format string, args ...any) {
 		return
 	}
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)", "(limit)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -3902,7 +3956,8 @@ func (m *sim) put(name, proof string, object []byte) {
 			}
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
-				w.kind, w.stale = man.Kind, stale(man.Seq)
+				w.kind, w.stale, w.maxAge = man.Kind, stale(man.Seq), man.MaxAge
+				m.sealsLimit(name, man)
 				if revoking(man.Kind) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
@@ -3920,7 +3975,8 @@ func (m *sim) put(name, proof string, object []byte) {
 		if dv := m.denied[name]; dv != nil && w.who == name {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
-				w.kind, w.stale = man.Kind, stale(man.Seq)
+				w.kind, w.stale, w.maxAge = man.Kind, stale(man.Seq), man.MaxAge
+				m.sealsLimit(name, man)
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), dv.key) ||
 					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == dv.key }) &&
@@ -3935,11 +3991,16 @@ func (m *sim) put(name, proof string, object []byte) {
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
 		if st := m.starterAt(name); st != nil && len(st.signer) > 0 {
 			var man mailbox.Manifest
-			if plain, err := seal.OpenStarter(st.key, st.signer, object); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
+			plain, err := seal.OpenStarter(st.key, st.signer, object)
+			if err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
 				w.kind, w.stale = simEmpty, stale(man.Seq)
 			} else if err == nil {
 				w.stale = stale(man.Seq)
 				job = job || len(man.Entries) > 0
+			}
+			if err == nil {
+				w.maxAge = man.MaxAge
+				m.sealsLimit(name, man)
 			}
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
@@ -4414,12 +4475,16 @@ func (m *sim) offLate(p *simPhone, from int) bool {
 type simHeld struct {
 	person, whoami string    // the copy's person, "" for none, and whom the app last answered the phone as (person(of:))
 	made, fetched  time.Time // the copy's Made, and the instant it ages from, in real time
-	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
+	old            bool      // the copy came before a restart without the ledger, which may leave it to its limit
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
+	off            bool      // whether the last record it took is an off
 	seq            int64     // the last seq taken
 	// stored is whether the ledger names the copy store for seq (its record's store): a copy
 	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
 	stored bool
+	// limit is how long the phone keeps the copy from fetched, its manifest's maxAge as the
+	// phone takes it (see copyLimit).
+	limit time.Duration
 	// bodies is the copy's bodies by hash, which the store holds while it holds the copy.
 	bodies []string
 }
@@ -4475,19 +4540,19 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 }
 
 // takeInto is Mailbox.swift's apply (Mailbox.kt's twin) on what h holds, step for step,
-// once a copy 30 days old has aged out (CopyStore.copy(for:)). A manifest under a host
+// once a copy as old as its own limit has aged out (CopyStore.copy(for:)). A manifest under a host
 // other than the one the phone holds the app at, or with a seq below the last taken, is
 // refused, and so is an off naming no one, which MailboxManifest.decode never decodes. Off and removed wipe the copy unless untaken keeps it. A copy is taken
 // only by a fetch, never a wake: the same seq the ledger names the copy store under is
 // unchanged; one without the start page the phone opens the app at is never shown, and
-// wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
+// wipes the copy as an off does, through untaken; then one as old as its limit is refused, one of
 // another person than the computer last took the phone for is refused and takes the copy
 // held with it, one no newer than the same person's held is kept as unchanged, and one naming
 // a body the store lacks and the relay doesn't hold as the phone reads changes nothing (see
 // brings). It says which of these it took, for the phones' replay (see simTraceStep.Branch).
 func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why string) {
 	now := m.clock.now().Add(m.back)
-	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
+	if h.aged(now) {
 		h.person = ""
 	}
 	if sealed == nil {
@@ -4512,6 +4577,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			return man.Kind + " kept for a seq taken"
 		}
 		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
+		h.off = man.Kind == mailbox.KindOff
 		return man.Kind + " wipes"
 	case mailbox.KindCopy:
 		switch {
@@ -4524,13 +4590,13 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			if !kept {
 				h.person = ""
 			}
-			h.seq, h.stored = man.Seq, false
+			h.seq, h.stored, h.off = man.Seq, false, false
 			if kept {
 				return "copy without the start page kept for a seq taken"
 			}
 			return "copy without the start page wipes"
-		case now.Sub(man.Made) >= copyMaxAge:
-			return "copy 30 days old"
+		case now.Sub(man.Made) >= copyLimit(man):
+			return "copy older than its limit"
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
 			return "another person's copy"
@@ -4544,12 +4610,12 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.made, h.fetched, h.seq, h.stored = person, man.Made, fetched, man.Seq, true
+			h.person, h.made, h.fetched, h.limit, h.seq, h.stored = person, man.Made, fetched, copyLimit(man), man.Seq, true
 			h.bodies = make([]string, len(man.Entries))
 			for i, e := range man.Entries {
 				h.bodies[i] = e.Body
 			}
-			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
+			h.old, h.took, h.removed, h.off = m.preLost[sha256.Sum256(sealed)], true, false, false
 			// The first copy that came names the person before any whoami does (CopyStore.commit).
 			if h.whoami == "" {
 				h.whoami = person
@@ -4559,6 +4625,18 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 	}
 	return "unknown kind"
 }
+
+// copyLimit is the limit L a phone keeps man's copy for (the phones' spec, section 8): its
+// maxAge in seconds, capped at the phones' 30 days, which are also what one without it gets.
+func copyLimit(man mailbox.Manifest) time.Duration {
+	if man.MaxAge > 0 && man.MaxAge < int64(copyMaxAge/time.Second) {
+		return time.Duration(man.MaxAge) * time.Second
+	}
+	return copyMaxAge
+}
+
+// aged is whether the copy h holds has aged out at now, in real time: as old as its limit.
+func (h *simHeld) aged(now time.Time) bool { return h.person != "" && now.Sub(h.fetched) >= h.limit }
 
 // brings is Mailbox.swift's bring (Mailbox.kt's twin) as the relay answers it: the copy
 // comes in only when the relay holds each body the store lacks as the phone reads, or a
@@ -4581,7 +4659,7 @@ func (m *sim) untaken(h *simHeld, man mailbox.Manifest) bool {
 	return man.Seq < h.seq || man.Seq == h.seq && !h.stored
 }
 
-// lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
+// lostLedger marks what a restart without the ledger leaves to the copies' limits: each
 // copy held, and each a slot holds.
 func (m *sim) lostLedger() {
 	for _, h := range m.holding {
@@ -4600,10 +4678,11 @@ func (m *sim) lostLedger() {
 // checkHeld has each phone read its slot half the time after a round the relay answered,
 // and judges what it then holds, whatever its slot's history: P1, a phone that reaches the
 // app holds no other person's copy; P2, none while the app keeps its person none; P3, a
-// phone that lost the app holds none, and applied removed if it took one. A copy from
-// before a restart without the ledger is left to its 30 days, and a revocation the relay
-// answered busy, or never answered (see noAnswer), within mailboxRetry of the round's
-// start goes again in the first round to begin after that wait (see answered).
+// phone that lost the app holds none, and applied removed if it took one, or for a person a
+// restore brought back, an off as the last record it took. A copy from before a restart
+// without the ledger is left to its limit, and a revocation the relay answered busy, or
+// never answered (see noAnswer), within mailboxRetry of the round's start goes again in the
+// first round to begin after that wait (see answered).
 func (m *sim) checkHeld(from int) {
 	began := m.began(from)
 	for _, p := range m.phones {
@@ -4620,7 +4699,7 @@ func (m *sim) checkHeld(from int) {
 		switch {
 		case p.gone >= 0 && h.person != "" && !m.offLate(p, from):
 			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
-		case p.gone >= 0 && h.took && !h.removed && !p.cut:
+		case p.gone >= 0 && h.took && !h.removed && !p.cut && !(m.revived[p.person] && h.off):
 			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
 		case p.gone >= 0 || h.person == "":
 		case h.person != m.personOf(p):
@@ -4995,6 +5074,34 @@ func (m *sim) settle() {
 			return e.Path == p.start && bodyOf(m.t, m.relay, e) == m.greeting("coach", p.name)
 		}):
 			m.fail("%s's copy isn't %s's as the app answers now", p.dev.DeviceID, p.name)
+		case man.MaxAge != m.maxAge():
+			m.fail("%s's copy goes for %d seconds once the loop converged, not for the app's limit, %d (limit)", p.dev.DeviceID, man.MaxAge, m.maxAge())
+		}
+	}
+	m.startersLimited()
+}
+
+// startersLimited checks, once the loop has converged, that each open invite's starter
+// with entries that the relay holds at the node's name carries the app's limit now. The
+// connector holds a closed invite's name with an empty starter, which carries none.
+func (m *sim) startersLimited() {
+	host := m.d.node("coach").DNSName()
+	var keys []string
+	m.d.sh.mu.Lock()
+	for _, inv := range m.d.sh.st.Invites {
+		if key := starterKey(inv, host); inv.Signed && inv.openAt(m.clock.now()) && (inv.Host == "" || inv.Host == host) && key != "" {
+			keys = append(keys, key)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	for _, key := range keys {
+		st, sealed := m.starterAt(key), m.relay.object(key)
+		if st == nil || len(st.signer) == 0 || sealed == nil {
+			continue
+		}
+		var man mailbox.Manifest
+		if plain, err := seal.OpenStarter(st.key, st.signer, sealed); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) > 0 && man.MaxAge != m.maxAge() {
+			m.fail("%s: the starter goes for %d seconds once the loop converged, not for the app's limit, %d (limit)", key, man.MaxAge, m.maxAge())
 		}
 	}
 }
@@ -5543,7 +5650,7 @@ func (m *sim) notePlan() {
 		}
 	}
 	m.relay.mu.Lock()
-	m.plan = simPlan{seqs: seqs, paceAt: paceAt, paced: maps.Clone(box.paced), undone: box.undone, rebuilding: rec.Rebuilding != nil, waits: waits}
+	m.plan = simPlan{seqs: seqs, paceAt: paceAt, paced: maps.Clone(box.paced), undone: box.undone, rebuilding: rec.Rebuilding != nil, waits: waits, limits: []int64{m.maxAge()}}
 	m.relay.mu.Unlock()
 }
 
@@ -5717,7 +5824,7 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = fmt.Sprintf("its copy again, whose body for %s an index dropped after a whole-folder restore", path)
 			} else if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
-				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
+				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes, for %d seconds)", m.personOf(p), m.apps["coach"].writes.Load(), m.maxAge())
 			}
 		case wrong[p]:
 			owes[p] = "off, or " + m.personOf(p) + "'s copy"
@@ -5871,9 +5978,9 @@ func (m *sim) restoredFrom(i int) int {
 	return -1
 }
 
-// current is whether the phone's slot holds its person's copy as the app answers now, or,
-// once the copies store dropped the start page the phone opens the app at, what takes
-// the copy back there (see lacks).
+// current is whether the phone's slot holds its person's copy as the app answers now, under
+// the app's Keep Warm limit, or, once the copies store dropped the start page the phone
+// opens the app at, what takes the copy back there (see lacks).
 func (m *sim) current(p *simPhone) bool {
 	sealed := m.relay.object(slotOf(m.t, p.device))
 	man, ok := m.openAs(p, sealed)
@@ -5894,7 +6001,7 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 	}
 	sum := sha256.Sum256([]byte(m.greeting("coach", p.name)))
 	i := slices.IndexFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start })
-	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && i >= 0 && man.Entries[i].Body == hex.EncodeToString(sum[:])
+	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && i >= 0 && man.Entries[i].Body == hex.EncodeToString(sum[:]) && man.MaxAge == m.maxAge()
 }
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
@@ -9347,6 +9454,52 @@ func TestMailboxSimulatorOwnersLiftingOffInAGapWaitsForItsCall(t *testing.T) {
 	newSim(t, 9760105).run()
 }
 
+// Seed 9790683's guest is removed while the relay loses every answer and read, a restore of
+// the sharing state brings them back on a device the tailnet deleted, and their phone takes
+// the off sent over the unheard removed, which P3 takes as their removed (item 56).
+func TestMailboxSimulatorRevivedGuestsOffStandsForTheirRemoved(t *testing.T) {
+	newSim(t, 9790683).run()
+}
+
+// P3 takes an off as a phone's removed only for a person a restore brought back: a guest's
+// phone that lost the app with an off as the last record it took, and no removed, reds
+// "took no removed" unless m.revived names its person (item 56).
+func TestMailboxSimulatorP3TakesAnOffOnlyForARevivedPerson(t *testing.T) {
+	for _, revived := range []bool{false, true} {
+		t.Run(map[bool]string{false: "not revived", true: "revived"}[revived], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			m.read(g)
+			m.setKeepWarm(keepWarmOff)
+			m.live(mailboxRetry)
+			m.read(g)
+			if h := m.heldOf(g); !h.took || h.removed || h.person != "" || !h.off {
+				t.Fatalf("setup: the phone holds %+v, want an off as the last record it took: %v", *h, m.did)
+			}
+			m.tmu.Lock()
+			g.gone = m.requests()
+			m.tmu.Unlock()
+			m.revived[g.person] = revived
+			if !revived {
+				m.expected = fmt.Sprintf("after a round the relay answered, %s lost the app but took no removed (P3)", g.dev.DeviceID)
+			}
+			// checkHeld reads each phone half the time.
+			for i := 0; i < 40 && (revived || m.expected != ""); i++ {
+				m.checkHeld(m.requests())
+			}
+			if m.expected != "" {
+				t.Errorf("P3 never red: %s: %v", m.expected, m.did)
+			}
+		})
+	}
+}
+
 // carries takes a wake's record as the one the relay holds only when it is that very
 // object: the same record sealed again, or with another made, earlier or later, is another
 // write, and so is another record.
@@ -10576,5 +10729,189 @@ func TestMailboxSimulatorARemovalWhoseAnswersAreLostGoesAgainEachTry(t *testing.
 	m.live(time.Hour)
 	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindRemoved || len(removals()) != sent {
 		t.Errorf("the guest's slot holds %q, want removed, with %d more PUTs to it after the landing: %v", man.Kind, len(removals())-sent, m.did)
+	}
+}
+
+// takeUnder waits up to two paces for p's slot to hold a copy under the limit, and has the
+// phone read it.
+func (m *sim) takeUnder(p *simPhone, limit time.Duration) *simHeld {
+	m.t.Helper()
+	for end := m.clock.now().Add(2 * mailboxPace); ; m.live(time.Minute) {
+		if man, ok := m.peek(p); ok && man.Kind == mailbox.KindCopy && man.MaxAge == int64(limit/time.Second) {
+			break
+		}
+		if !m.clock.now().Before(end) {
+			man, _ := m.peek(p)
+			m.t.Fatalf("setup: two paces on, %s's slot holds a %q for %d seconds, want a copy for %v: %v", p.dev.DeviceID, man.Kind, man.MaxAge, limit, m.did)
+		}
+	}
+	m.read(p)
+	h := m.heldOf(p)
+	if h.person != m.personOf(p) || h.limit != limit {
+		m.t.Fatalf("setup: %s holds %q's copy for %v, want %q's for %v: %v", p.dev.DeviceID, h.person, h.limit, m.personOf(p), limit, m.did)
+	}
+	return h
+}
+
+// A copy under a 2-day limit shows until a second before its 2 days and is gone at them,
+// and the copy its slot still holds, as old as its limit by then, is refused (the phones'
+// spec, section 8).
+func TestMailboxSimulatorCopyAgesByItsOwnLimit(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(2)
+	g := m.guest()
+	m.write("coach")
+	limit := 2 * 24 * time.Hour
+	h := m.takeUnder(g, limit)
+	m.sleep(h.fetched.Add(limit - time.Second).Sub(m.realNow()))
+	m.read(g)
+	if v := heldView(*h, m.realNow()); h.person != m.personOf(g) || v.Person != h.person || v.MaxAge != 2*24*60*60 {
+		t.Errorf("a second before its limit, the phone holds %q's copy and shows %+v, want %q's for 172800 seconds: %v", h.person, v, m.personOf(g), m.did)
+	}
+	m.sleep(time.Second)
+	if v := heldView(*h, m.realNow()); v.Person != "" {
+		t.Errorf("at its limit, the phone shows %+v, want no copy", v)
+	}
+	if why := m.takeInto(h, g, m.relay.object(slotName(g.device)), true); why != "copy older than its limit" || h.person != "" {
+		t.Errorf("at its limit, the phone takes its slot's copy as %q and holds %q's copy, want it refused as older than its limit", why, h.person)
+	}
+}
+
+// A copy under a shorter limit replaces one under a longer, and the reverse, and each ages
+// by its own: 30 days, then 3, then 10.
+func TestMailboxSimulatorCopyUnderAnotherLimitAgesByItsOwn(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(0)
+	g := m.guest()
+	m.write("coach")
+	day := 24 * time.Hour
+	shows := func(h *simHeld, at time.Duration) bool { return heldView(*h, h.fetched.Add(at)).Person != "" }
+	if h := m.takeUnder(g, copyMaxAge); !shows(h, 30*day-time.Second) || shows(h, 30*day) {
+		t.Errorf("the copy for 30 days shows until %v, want 30 days", h.limit)
+	}
+	m.setDays(3)
+	if h := m.takeUnder(g, 3*day); !shows(h, 3*day-time.Second) || shows(h, 3*day) {
+		t.Errorf("the copy for 3 days that replaced one for 30 shows at a second before 3 days %v and at 3 days %v, want true then false", shows(h, 3*day-time.Second), shows(h, 3*day))
+	}
+	m.setDays(10)
+	if h := m.takeUnder(g, 10*day); !shows(h, 3*day) || !shows(h, 10*day-time.Second) || shows(h, 10*day) {
+		t.Errorf("the copy for 10 days that replaced one for 3 shows at 3 days %v, a second before 10 days %v and at 10 days %v, want true, true, false", shows(h, 3*day), shows(h, 10*day-time.Second), shows(h, 10*day))
+	}
+}
+
+// openInvite opens an invite no one claims, as invite does, and returns its starter's name.
+func (m *sim) openInvite(name string) string {
+	m.t.Helper()
+	res, err := m.createInvite(name)
+	if err != nil || !res.Invite.Signed {
+		m.t.Fatalf("setup: the invite for %s: signed %v, %v", name, res.Invite.Signed, err)
+	}
+	link := m.follow(res)
+	object, _ := seal.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
+	return push.BoxStarter + "/" + object
+}
+
+// starterIn opens the starter the relay holds at key, nil for none.
+func (m *sim) starterIn(key string) *mailbox.Manifest {
+	m.t.Helper()
+	st, sealed := m.starterAt(key), m.relay.object(key)
+	if st == nil || sealed == nil {
+		return nil
+	}
+	plain, err := seal.OpenStarter(st.key, st.signer, sealed)
+	var man mailbox.Manifest
+	if err != nil || json.Unmarshal(plain, &man) != nil {
+		m.t.Fatalf("the starter at %s: %v", key, err)
+	}
+	return &man
+}
+
+// The app's limit goes from 30 days to 5 under Keep Warm for everyone: the round the change
+// pokes sends the owner's phone and the guest's their copies again for 5 days, and the open
+// invite its starter, and once each phone takes its copy it ages by the 5 days.
+func TestMailboxSimulatorLoweredLimitGoesToEverySlot(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(0)
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g := m.guest()
+	lee := m.openInvite("Lee")
+	m.write("coach")
+	month, days5 := int64(copyMaxAge/time.Second), int64(5*24*60*60)
+	for _, p := range []*simPhone{o, g} {
+		m.takeUnder(p, copyMaxAge)
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) == 0 || st.MaxAge != month {
+		t.Fatalf("setup: Lee's starter is %+v, want one with entries for 30 days: %v", st, m.did)
+	}
+	rounds := len(m.timed)
+	m.setDays(5)
+	for len(m.timed) == rounds {
+		m.live(simTick)
+	}
+	for _, p := range []*simPhone{o, g} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy || man.MaxAge != days5 {
+			t.Errorf("after the round the change poked, %s's slot holds a %q for %d seconds, want a copy for %d: %v", p.dev.DeviceID, man.Kind, man.MaxAge, days5, m.did)
+		}
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) == 0 || st.MaxAge != days5 {
+		t.Errorf("after the round the change poked, Lee's starter is %+v, want one with entries for %d seconds: %v", st, days5, m.did)
+	}
+	for _, p := range []*simPhone{o, g} {
+		m.read(p)
+		if h := m.heldOf(p); h.limit != 5*24*time.Hour || heldView(*h, h.fetched.Add(5*24*time.Hour-time.Second)).Person == "" || heldView(*h, h.fetched.Add(5*24*time.Hour)).Person != "" {
+			t.Errorf("%s holds %q's copy for %v, want it shown for 5 days and gone at them", p.dev.DeviceID, h.person, h.limit)
+		}
+	}
+}
+
+// Under a 7-day limit, the empty starter an invite takes its name with, a guest's removal,
+// the owner's off and the empty starter that holds the invite's name once Keep Warm is off
+// carry no limit, since a phone keeps nothing of them.
+func TestMailboxSimulatorEmptyStartersAndRevocationsCarryNoLimit(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(7)
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g := m.guest()
+	lee := m.openInvite("Lee")
+	if st := m.starterIn(lee); st == nil || len(st.Entries) != 0 || st.MaxAge != 0 {
+		t.Errorf("the starter Lee's invite took its name with is %+v, want an empty one with no limit", st)
+	}
+	m.write("coach")
+	for _, p := range []*simPhone{o, g} {
+		m.takeUnder(p, 7*24*time.Hour)
+	}
+	m.drop(g)
+	m.live(mailboxRetry)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	for p, kind := range map[*simPhone]string{g: mailbox.KindRemoved, o: mailbox.KindOff} {
+		if man, ok := m.peek(p); !ok || man.Kind != kind || man.MaxAge != 0 {
+			t.Errorf("%s's slot holds a %q for %d seconds, want a %q with no limit: %v", p.dev.DeviceID, man.Kind, man.MaxAge, kind, m.did)
+		}
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) != 0 || st.MaxAge != 0 {
+		t.Errorf("with Keep Warm off, Lee's starter is %+v, want an empty one with no limit: %v", st, m.did)
 	}
 }

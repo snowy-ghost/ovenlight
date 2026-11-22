@@ -726,6 +726,23 @@ func (s *scene) keepWarm(slug, keepWarm string) {
 	s.d.sweepCopies()
 }
 
+// keepWarmDays changes an app's Keep Warm limit as a config reload does, poking the
+// mailbox.
+func (s *scene) keepWarmDays(slug string, days int) {
+	n := s.d.node(slug)
+	app := n.App()
+	app.KeepWarmDays = days
+	n.setApp(app)
+	s.d.mu.Lock()
+	for i := range s.d.cfg.Apps {
+		if s.d.cfg.Apps[i].Slug == slug {
+			s.d.cfg.Apps[i] = app
+		}
+	}
+	s.d.mu.Unlock()
+	s.d.pilot.pokeMailbox()
+}
+
 // addApp publishes another shareable app, served by a copyApp of its own.
 func (s *scene) addApp(slug string) *copyApp {
 	addApp(s.d, App{Name: slug, Slug: slug, Shareable: true})
@@ -10289,6 +10306,51 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 }
 
+// Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
+// each slot's again under the new one in the next round. A revocation carries none, and nor
+// does an empty starter holding a name, since a phone keeps nothing of either.
+func TestMailboxCopiesCarryTheAppsLimit(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	lee := s.invite("coach", "Lee")
+	s.round(0)
+	check := func(when string, want int64) {
+		t.Helper()
+		for _, p := range []*phone{alex, tablet} {
+			if man := s.manifest(p); man.Kind != mailbox.KindCopy || man.MaxAge != want {
+				t.Errorf("%s, %s's copy: %s for %d seconds", when, p.name, man.Kind, man.MaxAge)
+			}
+		}
+		if man := s.starterOf(lee); man == nil || man.MaxAge != want {
+			t.Errorf("%s, Lee's starter: %+v", when, man)
+		}
+	}
+	check("at first", 30*24*60*60)
+	week := int64(7 * 24 * 60 * 60)
+	s.keepWarmDays("coach", 7)
+	s.round(mailboxPace)
+	check("for a week", week)
+
+	s.keepWarm("coach", keepWarmOff)
+	s.d.pilot.pokeMailbox()
+	s.round(mailboxPace)
+	for _, p := range []*phone{alex, tablet} {
+		if man := s.manifest(p); man.Kind != mailbox.KindOff || man.MaxAge != 0 {
+			t.Errorf("off, %s's slot: %s for %d seconds", p.name, man.Kind, man.MaxAge)
+		}
+	}
+	if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 || man.MaxAge != 0 {
+		t.Errorf("off, Lee's starter: %+v", man)
+	}
+	for _, kind := range []string{mailbox.KindOff, mailbox.KindRemoved} {
+		if data, _ := json.Marshal(revocation("k", "coach", "coach.tail1.ts.net", kind, "p", nil, nil).man); strings.Contains(string(data), "maxAge") {
+			t.Errorf("%s: %s", kind, data)
+		}
+	}
+}
+
 // fit counts a body once however many copies name it, as the index names it once: two
 // people's copies of one app, sharing its script, fit in three objects.
 func TestMailboxFitCountsABodyOnce(t *testing.T) {
@@ -14371,6 +14433,7 @@ func (s *scene) restartCopies(slug string, crash bool) {
 	}
 	n.copies = copies.Open(dir)
 	n.copies.Now = now
+	n.copies.SetMaxAge(n.App().maxAge()) // as a restart's newAppNode does
 }
 
 // A restart while the app's node is down keeps the off a person with no copy is owed: the

@@ -200,12 +200,14 @@ type simTraceStep struct {
 	Held   simTraceHeld `json:"held"`
 }
 
-// simTraceHeld is simHeld as both phones keep it: the copy's person, made and fetched (none
-// once it aged out), whom the computer takes the phone for, and the ledger's seq and store.
+// simTraceHeld is simHeld as both phones keep it: the copy's person, made, fetched and
+// limit in seconds, the limit left out at 30 days (none of the four once it aged out), whom
+// the computer takes the phone for, and the ledger's seq and store.
 type simTraceHeld struct {
 	Person  string     `json:"person,omitempty"`
 	Made    *time.Time `json:"made,omitempty"`
 	Fetched *time.Time `json:"fetched,omitempty"`
+	MaxAge  int64      `json:"maxAge,omitempty"`
 	Whoami  string     `json:"whoami,omitempty"`
 	Seq     int64      `json:"seq"`
 	Stored  bool       `json:"stored"`
@@ -228,7 +230,7 @@ func (r *simTraces) took(m *sim, p *simPhone, sealed []byte, fetch bool, why str
 		return
 	}
 	now, tr := m.realNow(), r.of(m, p)
-	step := simTraceStep{Now: now.UTC(), Kind: "wake", Branch: why, Aged: before.person != "" && now.Sub(before.fetched) >= copyMaxAge, Held: heldView(*h, now)}
+	step := simTraceStep{Now: now.UTC(), Kind: "wake", Branch: why, Aged: before.aged(now), Held: heldView(*h, now)}
 	if fetch {
 		step.Kind = "read"
 	}
@@ -281,9 +283,12 @@ func (r *simTraces) opened(m *sim, p *simPhone, person string, before simHeld, h
 // phones' stamp(for:now:) has it, though the model clears it only at its next take.
 func heldView(h simHeld, now time.Time) simTraceHeld {
 	v := simTraceHeld{Whoami: h.whoami, Seq: h.seq, Stored: h.stored}
-	if h.person != "" && now.Sub(h.fetched) < copyMaxAge {
+	if h.person != "" && !h.aged(now) {
 		made, fetched := h.made.UTC(), h.fetched.UTC()
 		v.Person, v.Made, v.Fetched = h.person, &made, &fetched
+		if h.limit != copyMaxAge {
+			v.MaxAge = int64(h.limit / time.Second)
+		}
 	}
 	return v
 }
