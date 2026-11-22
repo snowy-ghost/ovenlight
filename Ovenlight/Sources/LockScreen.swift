@@ -47,7 +47,9 @@ struct LockScreen: View {
                 .controlSize(.large)
                 // Two lines at most, so it stays a capsule.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                .padding(.horizontal, 40)
+                // As wide as every other full-width primary.
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 24)
         }
         .sensoryFeedback(.error, trigger: failures)
         // A light click as Face ID starts looking.
