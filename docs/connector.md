@@ -298,9 +298,11 @@ and `--run=` or `unpublish` stops running it.
 
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
 it again needs no new login. A shareable app's node is deleted instead
-([Share an app](#share-an-app)). On your phone, the app's tile stays until you remove it
-(touch and hold it, then choose Remove App). Ovenlight doesn't add a removed app back,
-even when you publish it again: add it by its address with Add App, under the More
+([Share an app](#share-an-app)). Once your phone next reaches the computer, Ovenlight
+removes the app from it, with everything the app stored there and its copy, and says so.
+Publishing it again brings the app back. An app you added by its address stays until you
+remove it (touch and hold it, then choose Remove App), and one you removed doesn't come
+back on its own, even when you publish it again: add it with Add App, under the More
 button.
 
 ## Connect a coding agent
