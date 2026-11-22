@@ -251,19 +251,23 @@ struct SharingList: View {
     @ObservedObject private var pilotLight = PilotLightStore.shared
     @ObservedObject private var node = NodeManager.shared
     @State private var showingPricing = false
-    /// Try Again tapped on the Not Connected card.
-    @State private var retried = false
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
-    /// The Not Connected card's step: Sign In Again while the node asks for a sign-in, as the
-    /// launcher's card offers it; progress while it connects after Try Again; Try Again where
-    /// Settings offers Reconnect (`reconnects`).
-    enum NotConnectedStep: Equatable { case signIn(URL), connecting, tryAgain }
+    /// The Not Connected card's step, as the launcher's card has it: Sign In Again while the node
+    /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
+    /// its way, Try Again for a node that's off or failed, and for a stuck one, which only
+    /// reopening Ovenlight gets past, how to do that. Nil once it's connected.
+    enum NotConnectedStep: Equatable { case signIn(URL), approve, connecting, tryAgain, stuck }
 
-    static func notConnectedStep(_ state: NodeState, reconnects: Bool, retried: Bool) -> NotConnectedStep? {
-        if case .needsLogin(let url) = state { return .signIn(url) }
-        if retried, state.isBusy { return .connecting }
-        return reconnects ? .tryAgain : nil
+    static func notConnectedStep(_ state: NodeState) -> NotConnectedStep? {
+        switch state {
+        case .needsLogin(let url): .signIn(url)
+        case .awaitingApproval: .approve
+        case .starting, .connecting, .retrying: .connecting
+        case .failed where state.isStuck: .stuck
+        case .idle, .failed: .tryAgain
+        case .ready: nil
+        }
     }
 
     private var feedbackCount: Int { FeedbackInbox.unseen(sharing.machines.flatMap(\.feedback), seenUntil: feedbackSeenUntil) }
@@ -288,26 +292,31 @@ struct SharingList: View {
                     } description: {
                         FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
                     }
-                    switch Self.notConnectedStep(node.state, reconnects: SetUpComputerSheet.offersReconnect(node), retried: retried) {
+                    switch Self.notConnectedStep(node.state) {
                     case .signIn(let url):
                         // In place of this sheet, as Add App's sign-in goes.
                         notConnectedButton("Sign In Again") { router.present(.login(url)) }
+                    case .approve:
+                        notConnectedButton("Open Machines Page") { router.present(.approve) }
                     case .connecting:
                         ProgressView()
                             .controlSize(.large)
                             .padding(.bottom, 20)
                             .accessibilityLabel(ConnectionCopy.connecting)
                     case .tryAgain:
-                        notConnectedButton("Try Again") {
-                            retried = true
-                            Task { await node.owner.restart() }
-                        }
+                        notConnectedButton("Try Again") { Task { await node.owner.restart() } }
+                    case .stuck:
+                        // Under Not Connected, the stuck card's words with the title that says what "it" is.
+                        Text(ConnectionCopy.stuck)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .padding([.horizontal, .bottom], 20)
                     case nil:
                         EmptyView()
                     }
                 }
                 .ovenlightRows()
-                .onChange(of: node.state.isBusy) { if !node.state.isBusy { retried = false } }
             } else if sharing.machines.isEmpty {
                 if sharing.isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)

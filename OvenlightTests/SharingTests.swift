@@ -642,20 +642,23 @@ final class MembershipTests: XCTestCase {
         }
     }
 
-    /// People & Sharing's Not Connected card: Sign In Again while the node asks for a sign-in,
-    /// progress while it connects after Try Again, and Try Again where Reconnect shows.
+    /// People & Sharing's Not Connected card leaves no state bare: Sign In Again while the node
+    /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
+    /// its way, Try Again for a node that's off or failed, and for a stuck one only the words.
     func testTheNotConnectedCardsStep() throws {
         let login = try XCTUnwrap(URL(string: "https://login.example"))
         typealias Step = SharingList.NotConnectedStep
-        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: false), Step.signIn(login))
-        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: true), Step.signIn(login))
-        for state: NodeState in [.starting, .connecting, .retrying(attempt: 1)] {
-            XCTAssertEqual(SharingList.notConnectedStep(state, reconnects: true, retried: true), Step.connecting, "\(state)")
+        let cases: [(NodeState, Step?)] = [
+            (.needsLogin(login), .signIn(login)),
+            (.awaitingApproval, .approve),
+            (.starting, .connecting), (.connecting, .connecting), (.retrying(attempt: 1), .connecting),
+            (.idle, .tryAgain), (.failed("No network"), .tryAgain), (.failed(ConnectionCopy.couldNotStart), .tryAgain),
+            (.failed(ConnectionCopy.stuck), .stuck),
+            (.ready, nil),
+        ]
+        for (state, step) in cases {
+            XCTAssertEqual(SharingList.notConnectedStep(state), step, "\(state)")
         }
-        XCTAssertEqual(SharingList.notConnectedStep(.connecting, reconnects: true, retried: false), Step.tryAgain, "as Reconnect shows")
-        XCTAssertEqual(SharingList.notConnectedStep(.failed("No network"), reconnects: true, retried: true), Step.tryAgain)
-        XCTAssertNil(SharingList.notConnectedStep(.awaitingApproval, reconnects: false, retried: false))
-        XCTAssertNil(SharingList.notConnectedStep(.starting, reconnects: false, retried: false))
     }
 
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
