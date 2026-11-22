@@ -1892,6 +1892,20 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.phase(for: invite))
     }
 
+    /// The join sheet's bar: Cancel only while leaving gives up a join that isn't running, Done
+    /// once it runs or the app is already here.
+    @MainActor
+    func testTheJoinSheetCancelsOnlyAJoinNotRunning() {
+        let cancels: [(JoinPhase?, Bool, Bool)] = [
+            (nil, false, true), (nil, true, false),
+            (.failed(.expired), false, true), (.failed(.expired), true, true), (.nameTaken("Sam"), false, true),
+            (.joining, false, false), (.claiming, false, false), (.joined(UUID()), false, false),
+        ]
+        for (phase, added, cancel) in cancels {
+            XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
+        }
+    }
+
     /// The join landing while its sheet shows opens the app once.
     @MainActor
     func testJoiningOpensTheApp() async throws {
@@ -1908,20 +1922,6 @@ final class GuestCleanupTests: XCTestCase {
         var opened: [UUID] = []
         let watch = router.$openApp.compactMap { $0?.id }.sink { opened.append($0) }
         defer { watch.cancel() }
-    /// The join sheet's bar: Cancel only while leaving gives up a join that isn't running, Done
-    /// once it runs or the app is already here.
-    @MainActor
-    func testTheJoinSheetCancelsOnlyAJoinNotRunning() {
-        let cancels: [(JoinPhase?, Bool, Bool)] = [
-            (nil, false, true), (nil, true, false),
-            (.failed(.expired), false, true), (.failed(.expired), true, true), (.nameTaken("Sam"), false, true),
-            (.joining, false, false), (.claiming, false, false), (.joined(UUID()), false, false),
-        ]
-        for (phase, added, cancel) in cancels {
-            XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
-        }
-    }
-
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
             .environmentObject(registry).environmentObject(router))
@@ -3319,8 +3319,8 @@ final class AdminAPITests: XCTestCase {
     }
 
     /// An owner's host that doesn't answer brings another look when it's a shareable app's
-    /// node, a private app's untagged node already found, or new this look; a laptop or TV
-    /// without a connector misses once, and then no more.
+    /// node, a private app's untagged node already found, or still owed a sooner look; a
+    /// laptop or TV without a connector misses through those, and then no more.
     func testWatchesAppHostsAndNewOnes() throws {
         let json = """
         {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
@@ -3332,10 +3332,15 @@ final class AdminAPITests: XCTestCase {
         let status = try XCTUnwrap(TailnetStatus.decode(Data(json.utf8)))
         let (coach, notes, tv) = ("coach.tailabc123.ts.net", "notes.tailabc123.ts.net", "tv.tailabc123.ts.net")
         let hosts = [coach, notes, tv]
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: []), [coach, notes, tv], "all new")
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], seenBefore: Set(hosts)), [coach, notes],
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [:]), [coach, notes, tv], "all new")
+        let missed = Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], misses: missed), [coach, notes],
                        "the private app found on the untagged node, not the TV")
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: Set(hosts)), [coach])
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: missed), [coach])
+        // An untagged host found on its first look stays watched for its sooner looks, though
+        // seen: a private app's node published a moment ago.
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [coach: 1, notes: 1, tv: Discovery.soonerLooks]),
+                       [coach, notes, tv])
     }
 
     /// A private app that misses a look leaves the node's list, but its tile stays on the
@@ -3355,7 +3360,8 @@ final class AdminAPITests: XCTestCase {
         let typed = WebApp(name: "TV", startURL: URL(string: "https://tv.tailabc123.ts.net/")!)
         var shared = WebApp(name: "Book Club", startURL: URL(string: "https://book.tailabc123.ts.net/")!, discovered: true)
         shared.membershipID = "riley"
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared], seenBefore: Set(hosts)),
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared],
+                                              misses: Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })),
                        ["notes.tailabc123.ts.net"])
     }
 
