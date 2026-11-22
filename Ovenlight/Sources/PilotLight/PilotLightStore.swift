@@ -1628,6 +1628,9 @@ struct PilotLightPitch: View {
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     static let phoneLine = "Each computer’s notifications reach up to 15 different phones in any 30 days."
 
+    /// One width for every row's symbol, so the titles and their lines start together.
+    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 24
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "flame.fill")
@@ -1647,6 +1650,7 @@ struct PilotLightPitch: View {
                         }
                     } icon: {
                         Image(systemName: row.symbol)
+                            .frame(width: symbolWidth)
                     }
                     // One stop for VoiceOver, the title then its line.
                     .accessibilityElement(children: .combine)

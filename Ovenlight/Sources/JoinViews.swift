@@ -667,9 +667,7 @@ struct LauncherWelcome: View {
             lead(Self.guestLead)
                 .padding(.top, 32)
             Button {
-                // An invite instead: the sign-in under way goes first.
-                node.cancelSignIn()
-                join()
+                Self.joinInstead(node, join: join)
             } label: {
                 Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity)
             }
@@ -714,6 +712,12 @@ struct LauncherWelcome: View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(Color.overLight)
+    }
+
+    /// Join with Invite: an invite instead, so the sign-in under way goes first.
+    static func joinInstead(_ node: NodeManager, join: () -> Void) {
+        node.cancelSignIn()
+        join()
     }
 }
 

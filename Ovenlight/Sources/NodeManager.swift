@@ -281,6 +281,9 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
+    /// A look came back with the node ready, whatever it found: one whose computers never
+    /// answer (Tailscale, no connector yet) leaves `answers` nil and still counts.
+    @Published private(set) var hasLooked = false
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -710,6 +713,7 @@ final class MembershipNode: ObservableObject {
             registeredWith = nil
             UserDefaults.standard.removeObject(forKey: onlineReportedKey)
             answers = nil
+            hasLooked = false
             discovered = []
             seenHosts = []
             loggingOut = nil
@@ -854,19 +858,29 @@ final class MembershipNode: ObservableObject {
         // The first answer proves the path: apps may load while the rest are still asked.
         let outcome = await probe(hosts) { [self] in if current == generation { send(.reachable) } }
         guard current == generation else { return }
+        if !settle(outcome, probed: hosts), case .retrying(let attempt) = state {
+            try? await Task.sleep(for: .seconds(min(0.5 * pow(2, Double(attempt - 1)), 4)))
+        }
+    }
+
+    /// A look as the node comes up, taken in. Whether its path worked.
+    private func settle(_ outcome: Discovery.Outcome, probed hosts: [String]) -> Bool {
         record(outcome, probed: hosts)
         if outcome.reachable || hosts.isEmpty {
             if isOwner, discovered != outcome.apps { discovered = outcome.apps }
             send(.reachable)
             onAnswers()
-        } else {
-            send(.unreachable)
-            if case .retrying(let attempt) = state {
-                try? await Task.sleep(for: .seconds(min(0.5 * pow(2, Double(attempt - 1)), 4)))
-            } else if state == .ready, isOwner, discovered != outcome.apps {
-                discovered = outcome.apps
-            }
+            looked()
+            return true
         }
+        send(.unreachable)
+        if state == .ready, isOwner, discovered != outcome.apps { discovered = outcome.apps }
+        looked()
+        return false
+    }
+
+    private func looked() {
+        if state == .ready, !hasLooked { hasLooked = true }
     }
 
     /// Looks again: newly published apps for the owner (pull to refresh), and for a guest
@@ -878,6 +892,7 @@ final class MembershipNode: ObservableObject {
         let outcome = await probe(hosts)
         guard current == generation else { return }
         record(outcome, probed: hosts)
+        looked()
         if outcome.reachable, isOwner, discovered != outcome.apps { discovered = outcome.apps }
         if outcome.reachable || hosts.isEmpty { onAnswers() }
         // A phone with no network at all hears nothing from anyone: that look says nothing.
@@ -964,6 +979,9 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: as `event` would move the node.
     func pretend(_ event: NodeEvent) { send(event) }
+
+    /// For tests: a look as the node comes up came back with `outcome`.
+    func pretend(looked outcome: Discovery.Outcome, probed hosts: [String]) { _ = settle(outcome, probed: hosts) }
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
@@ -1387,8 +1405,6 @@ struct StaleSigns: Decodable {
     }
 }
 
-/// Every membership's node: the owner's own tailnet (when the owner uses Ovenlight with their
-/// own machines) and one guest node per owner whose invite this iPhone accepted.
 /// One tap from Connect My Computer, or the setup sheet's Sign In, to Tailscale's sign-in page:
 /// owner mode on, then the node's first sign-in page opens by itself. Backing out (Cancel, Join
 /// with Invite, or the page closed with no account signed in) undoes only what the tap turned
@@ -1415,13 +1431,17 @@ struct SignInIntent: Equatable {
     private(set) var login: URL?
     /// The page is out, waiting for a screen or on one, until it closes.
     private(set) var pageOut = false
+    /// Which page is out: a page that closes counts only while no newer one has opened.
+    private(set) var page: UUID?
 
     var isPending: Bool { phase != nil }
     /// From the tap until signed in or backed out, for someone who had owner mode off.
     var holdsWelcome: Bool { (isPending || pageOut) && !ownerWasEnabled }
 
     /// The tap, or Try Again. A node already asking for a sign-in has its page out at once.
+    /// Another tap while it starts does nothing: VoiceOver can activate a button that ignores touches.
     mutating func start(ownerEnabled: Bool, state: NodeState, now: ContinuousClock.Instant) -> Effect {
+        if phase == .starting || phase == .slow { return .none }
         let retry = phase == .failed
         if phase == nil, !pageOut { ownerWasEnabled = ownerEnabled }
         if ownerEnabled, case .needsLogin(let url) = state {
@@ -1470,8 +1490,9 @@ struct SignInIntent: Equatable {
     }
 
     /// The page closed. Signed in, the tap's work is done; otherwise it backs out.
-    mutating func pageLeft(signedIn: Bool, ownerEnabled: Bool) -> Effect {
-        guard pageOut, !isPending else { return .none }
+    /// `left`, the page that closed: only the latest one counts.
+    mutating func pageLeft(_ left: UUID?, signedIn: Bool, ownerEnabled: Bool) -> Effect {
+        guard pageOut, !isPending, left != nil, left == page else { return .none }
         if signedIn {
             self = SignInIntent()
             return .none
@@ -1484,9 +1505,12 @@ struct SignInIntent: Equatable {
         started = nil
         login = url
         pageOut = true
+        page = UUID()
     }
 }
 
+/// Every membership's node: the owner's own tailnet (when the owner uses Ovenlight with their
+/// own machines) and one guest node per owner whose invite this iPhone accepted.
 @MainActor
 final class NodeManager: ObservableObject {
     static let shared = NodeManager()
@@ -1686,12 +1710,12 @@ final class NodeManager: ObservableObject {
     /// The sign-in page closed and its node settled (`TailscaleSheet.signInLeft`): with no
     /// account signed in, what the tap turned on goes, as with Cancel. A node past its sign-in
     /// counts as signed in before its first status names the account.
-    func signInPageLeft() {
+    func signInPageLeft(_ page: UUID?) {
         let signedIn = switch state {
         case .needsLogin, .idle, .failed: !ownerHasNoAccount
         default: true
         }
-        let effect = signInIntent.pageLeft(signedIn: signedIn, ownerEnabled: ownerEnabled)
+        let effect = signInIntent.pageLeft(page, signedIn: signedIn, ownerEnabled: ownerEnabled)
         if effect == .turnOff { Task { await disableOwner() } }
     }
 
@@ -1806,13 +1830,17 @@ final class NodeManager: ObservableObject {
 
     /// Brings every node up, checking each live one's listener (see `MembershipNode`), and
     /// reads the copies' stamps.
-    func didBecomeActive() async {
+    /// `pulled`, a pull down on the launcher: the nodes' stale clocks run on, so pulling
+    /// again and again doesn't put off the restart a stale node is owed.
+    func didBecomeActive(pulled: Bool = false) async {
         guard !Self.isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
         // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
         // reads owner mode, and starts the owner's node if it's on.
-        owner.cameToFront()
-        guests.values.forEach { $0.cameToFront() }
+        if !pulled {
+            owner.cameToFront()
+            guests.values.forEach { $0.cameToFront() }
+        }
         let finishing = signingOut
         if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in

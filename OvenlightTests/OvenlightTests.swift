@@ -4795,7 +4795,8 @@ final class SetUpComputerTests: XCTestCase {
     /// The card shows until the owner has an app of their own, beside apps someone shared.
     func testTheEmptyOwnerLauncherOffersSetUp() {
         func card(_ owner: Bool, _ apps: [WebApp]) -> OwnerEmptyState? {
-            OwnerEmptyState.of(ownerEnabled: owner, state: .ready, account: "riley@example.com", listed: true, lockedOut: false, apps: apps)
+            OwnerEmptyState.of(ownerEnabled: owner, state: .ready, account: "riley@example.com", signedIn: true, looked: true,
+                               lockedOut: false, apps: apps)
         }
         XCTAssertEqual(card(true, []), .signedIn(account: "riley@example.com"))
         XCTAssertEqual(card(true, [shared]), .signedIn(account: "riley@example.com"), "a guest who turns owner sees it")
@@ -4905,13 +4906,44 @@ final class SignInIntentTests: XCTestCase {
         intent.follow(.needsLogin(login))
         _ = intent.take()
         XCTAssertTrue(intent.holdsWelcome, "the welcome stays while the page is out")
-        XCTAssertEqual(intent.pageLeft(signedIn: false, ownerEnabled: true), .turnOff)
+        XCTAssertEqual(intent.pageLeft(intent.page, signedIn: false, ownerEnabled: true), .turnOff)
 
         var signedIn = SignInIntent()
         _ = signedIn.start(ownerEnabled: false, state: .idle, now: start)
         signedIn.follow(.needsLogin(login))
-        XCTAssertEqual(signedIn.pageLeft(signedIn: true, ownerEnabled: true), .none)
+        XCTAssertEqual(signedIn.pageLeft(signedIn.page, signedIn: true, ownerEnabled: true), .none)
         XCTAssertFalse(signedIn.holdsWelcome)
+    }
+
+    /// A tap within the five seconds an older page's close waits (`TailscaleSheet.signInLeft`)
+    /// opens a newer page: the older one's wait, ending, leaves it and owner mode alone.
+    func testAnOlderPageClosingCantUndoANewerTap() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        intent.follow(.needsLogin(login))
+        _ = intent.take()
+        let first = intent.page
+        XCTAssertNotNil(first)
+        let again = URL(string: "https://login.tailscale.com/a/def456")!
+        XCTAssertEqual(intent.start(ownerEnabled: true, state: .needsLogin(again), now: start + .seconds(2)), .none)
+        XCTAssertEqual(intent.take(), again)
+        XCTAssertEqual(intent.pageLeft(first, signedIn: false, ownerEnabled: true), .none, "the older page's wait ends under the newer page")
+        XCTAssertTrue(intent.pageOut)
+        XCTAssertTrue(intent.holdsWelcome)
+        XCTAssertEqual(intent.pageLeft(intent.page, signedIn: false, ownerEnabled: true), .turnOff,
+                       "the newer page closing still undoes the first tap's owner mode")
+    }
+
+    /// VoiceOver can activate a button that ignores touches: a tap while it starts does nothing.
+    func testATapWhileStartingDoesNothing() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        XCTAssertEqual(intent.start(ownerEnabled: true, state: .failed("Can’t connect."), now: start + .seconds(1)), .none)
+        XCTAssertEqual(intent.started, start)
+        intent.tick(now: start + .seconds(9))
+        XCTAssertEqual(intent.phase, .slow)
+        XCTAssertEqual(intent.start(ownerEnabled: true, state: .starting, now: start + .seconds(10)), .none)
+        XCTAssertEqual(intent.started, start)
     }
 
     func testItSaysSlowAtEightSecondsAndGivesUpAtThirty() {
@@ -4960,18 +4992,20 @@ final class SignInIntentTests: XCTestCase {
         nodes.cancelSignIn()
     }
 
-    /// Join with Invite cancels the sign-in first, through the same call as Cancel.
+    /// Join with Invite cancels the sign-in before the invite screen opens. What the cancel
+    /// undoes is `testCancelUndoesOnlyWhatTheTapTurnedOn`'s.
     @MainActor
-    func testJoinCancelsTheSignIn() throws {
+    func testJoinCancelsTheSignInFirst() throws {
         let nodes = NodeManager.shared
         try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending, "the owner's node runs")
         var intent = SignInIntent()
-        _ = intent.start(ownerEnabled: true, state: .idle, now: start)
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
         nodes.pretend(signIn: intent)
         XCTAssertTrue(nodes.signInPending)
-        nodes.cancelSignIn()
-        XCTAssertFalse(nodes.signInPending)
-        XCTAssertFalse(nodes.ownerEnabled)
+        var pendingAtJoin: Bool?
+        LauncherWelcome.joinInstead(nodes) { pendingAtJoin = nodes.signInPending }
+        XCTAssertEqual(pendingAtJoin, false)
+        XCTAssertFalse(nodes.signInHoldsWelcome)
     }
 }
 
@@ -4979,37 +5013,86 @@ final class SignInIntentTests: XCTestCase {
 final class OwnerEmptyStateTests: XCTestCase {
     private let login = URL(string: "https://login.tailscale.com/a/abc123")!
 
-    func testEveryCombinationShowsOneCardUntilTheOwnersFirstApp() {
+    /// Owner mode on and no app of the owner's: each state's card, written out.
+    func testEachStateShowsItsCard() {
+        let riley = "riley@example.com"
+        // State, an account signed in, the first look back, locked out: the card.
+        let table: [(NodeState, Bool, Bool, Bool, OwnerEmptyState)] = [
+            (.needsLogin(login), false, false, false, .connect(login)),
+            (.needsLogin(login), true, true, false, .connect(login)),
+            (.awaitingApproval, true, false, false, .approve),
+            (.awaitingApproval, true, false, true, .approve),
+            (.idle, false, false, false, .connect(nil)),
+            (.starting, false, false, false, .connect(nil)),
+            (.failed("Can’t connect."), false, false, false, .connect(nil)),
+            (.failed(ConnectionCopy.stuck), false, false, false, .connect(nil)),
+            (.idle, true, false, false, .finding),
+            (.starting, true, true, false, .finding),
+            (.failed("Can’t connect."), true, false, false, .finding),
+            (.connecting, false, false, false, .finding),
+            (.connecting, true, false, false, .finding),
+            (.retrying(attempt: 2), true, false, false, .finding),
+            (.ready, true, false, false, .finding),
+            (.ready, false, true, false, .signedIn(account: riley)),
+            (.ready, true, true, false, .signedIn(account: riley)),
+            (.ready, true, true, true, .lockedOut),
+            (.connecting, true, false, true, .lockedOut),
+            (.failed("Can’t connect."), true, false, true, .lockedOut),
+        ]
+        for (state, signedIn, looked, lockedOut, expected) in table {
+            XCTAssertEqual(OwnerEmptyState.of(ownerEnabled: true, state: state, account: riley, signedIn: signedIn, looked: looked,
+                                              lockedOut: lockedOut, apps: []),
+                           expected, "\(state) signed in \(signedIn) looked \(looked) locked out \(lockedOut)")
+        }
+        XCTAssertEqual(OwnerEmptyState.of(ownerEnabled: true, state: .ready, account: nil, signedIn: true, looked: true, lockedOut: false, apps: []),
+                       .signedIn(account: nil), "the account not read yet")
         let own = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
         var shared = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
         shared.membershipID = "m1"
-        let states: [NodeState] = [.idle, .starting, .needsLogin(login), .awaitingApproval, .connecting, .ready, .retrying(attempt: 2),
-                                   .failed("Can’t connect."), .failed(ConnectionCopy.stuck)]
-        for owner in [false, true] {
-            for state in states {
-                for account in [nil, "riley@example.com"] {
-                    for listed in [false, true] {
-                        for lockedOut in [false, true] {
-                            for apps in [[], [shared], [own], [shared, own]] {
-                                let card = OwnerEmptyState.of(ownerEnabled: owner, state: state, account: account,
-                                                              listed: listed, lockedOut: lockedOut, apps: apps)
-                                let label = "\(owner) \(state) \(account ?? "nil") \(listed) \(lockedOut) \(apps.map(\.name))"
-                                guard owner, !apps.contains(own) else {
-                                    XCTAssertNil(card, label)
-                                    continue
-                                }
-                                let expected: OwnerEmptyState = switch state {
-                                case .needsLogin(let url): .connect(url)
-                                case .awaitingApproval: .approve
-                                default: lockedOut ? .lockedOut : state == .ready && listed ? .signedIn(account: account) : .finding
-                                }
-                                XCTAssertEqual(card, expected, label)
-                            }
-                        }
-                    }
-                }
-            }
+        for state in [NodeState.needsLogin(login), .idle, .ready] {
+            XCTAssertNil(OwnerEmptyState.of(ownerEnabled: true, state: state, account: riley, signedIn: false, looked: true, lockedOut: false,
+                                            apps: [shared, own]), "an app of the owner's: \(state)")
+            XCTAssertNil(OwnerEmptyState.of(ownerEnabled: false, state: state, account: riley, signedIn: false, looked: true, lockedOut: false,
+                                            apps: [shared]), "owner mode off: \(state)")
         }
+    }
+
+    /// The typical newcomer: a computer on the tailnet with no connector yet never answers its
+    /// probe. The node still settles at ready, and its first look coming back, empty, brings
+    /// the Signed In card with Set Up My Computer rather than Finding for good.
+    @MainActor
+    func testAComputerWithNoConnectorYetStillBringsTheSignedInCard() {
+        let node = MembershipNode(id: "owner-first-look-test") { nil }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        func card() -> OwnerEmptyState? {
+            OwnerEmptyState.of(ownerEnabled: true, state: node.state, account: "riley@example.com", signedIn: true, looked: node.hasLooked,
+                               lockedOut: false, apps: [])
+        }
+        XCTAssertEqual(card(), .finding)
+        let mac = "mac.tail0000.ts.net"
+        for _ in 0...NodeMachine.maxRetries where node.state != .ready {
+            node.pretend(looked: Discovery.Outcome(answered: [mac: false]), probed: [mac])
+        }
+        XCTAssertEqual(node.state, .ready)
+        XCTAssertNil(node.answers, "answers keep their meaning: no look whose path worked")
+        XCTAssertEqual(card(), .signedIn(account: "riley@example.com"))
+    }
+
+    /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
+    func testOnlyTheOwnersFirstAppArrivingIsAnnounced() {
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail0000.ts.net/")!, discovered: true)
+        var shared = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        shared.membershipID = "m1"
+        func at(_ apps: [WebApp], read: Bool = true) -> OwnerArrival { OwnerArrival(apps: apps, readInFull: read) }
+        XCTAssertEqual(OwnerArrival.arrived(from: at([]), to: at([chores])), chores)
+        XCTAssertEqual(OwnerArrival.arrived(from: at([shared]), to: at([shared, notes])), notes, "beside a shared app")
+        XCTAssertNil(OwnerArrival.arrived(from: at([chores, notes]), to: at([notes, chores])), "a reordering")
+        XCTAssertNil(OwnerArrival.arrived(from: at([chores, notes]), to: at([notes])), "a removal")
+        XCTAssertNil(OwnerArrival.arrived(from: at([chores]), to: at([chores, notes])), "a second app")
+        XCTAssertNil(OwnerArrival.arrived(from: at([], read: false), to: at([chores, notes])), "a list read late")
+        XCTAssertNil(OwnerArrival.arrived(from: at([]), to: at([shared])), "a shared app")
     }
 
     /// An owner with apps sees a card only for a step to take.

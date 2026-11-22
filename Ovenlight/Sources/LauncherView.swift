@@ -33,7 +33,8 @@ struct LauncherView: View {
         let welcome = registry.apps.isEmpty && (!node.ownerEnabled || node.signInHoldsWelcome) && GuestManager.shared.shownMemberships.isEmpty
         let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
         let card = OwnerEmptyState.of(ownerEnabled: node.ownerEnabled, state: node.state, account: node.status?.account?.loginName,
-                                      listed: node.owner.answers != nil, lockedOut: node.owner.isLockedOut, apps: registry.apps)
+                                      signedIn: !node.ownerHasNoAccount, looked: node.owner.hasLooked,
+                                      lockedOut: node.owner.isLockedOut, apps: registry.apps)
             ?? OwnerEmptyState.banner(ownerEnabled: node.ownerEnabled, state: node.state)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
@@ -59,7 +60,7 @@ struct LauncherView: View {
                            remove: { removing = $0 },
                            addApp: { router.present(.addApp) },
                            refresh: { [registry, node] in
-                               await LauncherRefresh.shared.pull { await RootView.lookAgain(registry: registry, node: node) }
+                               await LauncherRefresh.shared.pull { await RootView.lookAgain(registry: registry, node: node, pulled: true) }
                            }) { app in
                 menu(for: app)
             } preview: { app in
@@ -71,9 +72,9 @@ struct LauncherView: View {
             } header: {
                 VStack(spacing: 0) {
                     TailnetBanner(card: card, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
-                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) },
+                                  connect: { url in if let url { router.present(.login(url)) } else { node.signIn() } },
+                                  approve: { router.present(.approve) },
                                   setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack)
-                        .animation(.smooth, value: card)
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -83,6 +84,8 @@ struct LauncherView: View {
             }
             // Any larger and names break inside words.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            // The card changes, or leaves as the first app arrives, and the tiles move with it.
+            .animation(.smooth, value: card)
             }
         }
         .background(HomeWallpaper())
@@ -138,13 +141,9 @@ struct LauncherView: View {
         }
         .sensoryFeedback(.success, trigger: removals)
         // The owner's first app arrives: the card gives way to its tile.
-        .sensoryFeedback(.success, trigger: firstFound?.id) { old, new in old == nil && new != nil }
-        .announcing(firstFound.map { SetUpComputerSheet.arrived($0.name) }, shown: shown)
+        .modifier(OwnerArrival.Said(arrival: OwnerArrival(apps: registry.apps, readInFull: registry.readInFull), shown: shown))
         .onChange(of: registry.apps.isEmpty) { _, empty in if empty { isEditing = false } }
     }
-
-    /// The first app found on the owner's computers.
-    private var firstFound: WebApp? { registry.apps.first { !$0.isShared && $0.discovered } }
 
     @ViewBuilder
     private func menu(for app: WebApp) -> some View {
@@ -246,10 +245,44 @@ struct LauncherView: View {
     }
 }
 
+/// The first of the owner's apps to arrive on a launcher that had none of theirs, for its haptic
+/// and announcement: not a reordering, a removal, or a list read late (`AppRegistry.reloadIfFailed`).
+struct OwnerArrival: Equatable {
+    var first: WebApp?
+    var readInFull: Bool
+
+    init(apps: [WebApp], readInFull: Bool) {
+        first = apps.first { !$0.isShared && $0.discovered }
+        self.readInFull = readInFull
+    }
+
+    static func arrived(from old: OwnerArrival, to new: OwnerArrival) -> WebApp? {
+        old.readInFull && new.readInFull && old.first == nil ? new.first : nil
+    }
+
+    /// The success haptic and the "{App} is on your phone" announcement, as it arrives.
+    struct Said: ViewModifier {
+        let arrival: OwnerArrival
+        let shown: Bool
+        /// The app that arrived, until none of the owner's is left.
+        @State private var arrived: WebApp?
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: arrival) { old, new in
+                    arrived = OwnerArrival.arrived(from: old, to: new) ?? (new.first == nil ? nil : arrived)
+                }
+                .sensoryFeedback(.success, trigger: arrived?.id) { _, new in new != nil }
+                .announcing(arrived.map { SetUpComputerSheet.arrived($0.name) }, shown: shown)
+        }
+    }
+}
+
 /// The one card on the owner's launcher while no app of theirs is found, from owner mode, the
 /// node and the apps: the next step, or that the phone is looking. Never nothing.
 enum OwnerEmptyState: Equatable {
-    case connect(URL)
+    /// Sign in: at the node's page, or, with none yet, through `NodeManager.signIn`.
+    case connect(URL?)
     case approve
     /// Signed in, with the node not ready or its first look not back yet.
     case finding
@@ -258,12 +291,19 @@ enum OwnerEmptyState: Equatable {
     case lockedOut
 
     /// Nil with owner mode off or an app of the owner's on the launcher (one someone shared
-    /// doesn't count); otherwise exactly one card.
-    static func of(ownerEnabled: Bool, state: NodeState, account: String?, listed: Bool, lockedOut: Bool, apps: [WebApp]) -> OwnerEmptyState? {
+    /// doesn't count); otherwise exactly one card. `looked`: the ready node's first look came back.
+    static func of(ownerEnabled: Bool, state: NodeState, account: String?, signedIn: Bool, looked: Bool, lockedOut: Bool,
+                   apps: [WebApp]) -> OwnerEmptyState? {
         guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
         if let card = banner(ownerEnabled: true, state: state) { return card }
         if lockedOut { return .lockedOut }
-        return state == .ready && listed ? .signedIn(account: account) : .finding
+        switch state {
+        // No account and no node on its way to one: the step is to sign in, and the pill says
+        // what went wrong.
+        case .idle, .starting, .failed: return signedIn ? .finding : .connect(nil)
+        case .ready: return looked ? .signedIn(account: account) : .finding
+        default: return .finding
+        }
     }
 
     /// An owner with apps sees a card only for a step to take: sign in again, or approval.
@@ -284,7 +324,7 @@ struct TailnetBanner: View {
     /// Connected before and not signed out since: the sign-in ended (it expired, or the phone
     /// was removed from the account), which the card says rather than starting over.
     let signedInBefore: Bool
-    let connect: (URL) -> Void
+    let connect: (URL?) -> Void
     let approve: () -> Void
     /// Set Up My Computer, from the Signed In card.
     var setUp: () -> Void = {}
@@ -532,6 +572,8 @@ struct TailscaleSheet: View {
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
                            waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
         SafariData.holds += 1
+        // The page that left, so its wait can't undo a newer tap's.
+        let page = NodeManager.shared.signInIntent.page
         return Task {
             defer { SafariData.holds -= 1 }
             let deadline = ContinuousClock.now + wait
@@ -540,7 +582,7 @@ struct TailscaleSheet: View {
             }
             // A page Connect My Computer opened, closed with no account signed in, takes back
             // what the tap turned on.
-            NodeManager.shared.signInPageLeft()
+            NodeManager.shared.signInPageLeft(page)
             guard shown == 0 else { return }
             signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
             let handedOn = ContinuousClock.now

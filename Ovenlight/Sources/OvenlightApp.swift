@@ -674,12 +674,9 @@ struct RootView: View {
         }
     }
 
-    /// For the privacy cover: Face ID's prompt for an owner's change makes Ovenlight inactive,
-    /// with no app switcher to hide from, so the sheet that asked stays in sight. In the
-    /// background the cover is always up.
-    /// What each return to the front does, and a pull down on the launcher.
-    static func lookAgain(registry: AppRegistry, node: NodeManager) async {
-        await node.didBecomeActive()
+    /// What each return to the front does, and a pull down on the launcher (`pulled`).
+    static func lookAgain(registry: AppRegistry, node: NodeManager, pulled: Bool = false) async {
+        await node.didBecomeActive(pulled: pulled)
         await GuestManager.shared.resumePending()
         // Ovenlight looks for new apps, and brings new copies of the apps whose computers
         // answer (NodeManager.refreshCopies).
@@ -692,6 +689,9 @@ struct RootView: View {
         await PilotLightStore.shared.computersAnswered(apps: registry.apps)
     }
 
+    /// For the privacy cover: Face ID's prompt for an owner's change makes Ovenlight inactive,
+    /// with no app switcher to hide from, so the sheet that asked stays in sight. In the
+    /// background the cover is always up.
     private static func countsAsActive(_ phase: ScenePhase) -> Bool {
         phase == .active || phase == .inactive && OwnerAuth.isAsking
     }
