@@ -802,7 +802,8 @@ class MembershipNode(
     /** A look at [hosts]; only one Ovenlight makes on its own, not [pulled], times the next ([Discovery.lookAgain]). */
     private suspend fun probe(hosts: List<String>, pulled: Boolean = false, firstAnswer: () -> Unit = {}): Discovery.Outcome {
         if (!pulled) lastProbe = now()
-        // The quick retries while the node comes up test the path, seconds apart: they spend no host's early looks.
+        // The quick retries while the node comes up test the path, seconds apart, and a pull can
+        // come at will: neither spends a host's early looks.
         val retrying = mutableState.value is NodeState.Retrying
         val arrived = hosts.toSet() - probedHosts.orEmpty().toSet()
         // Hosts count as looked at even when none answers: they come back with a change to the
@@ -819,7 +820,9 @@ class MembershipNode(
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
         val watched = if (isOwner) {
-            Discovery.watchedHosts(hosts, mutableStatus.value, found = mutableDiscovered.value.map { it.host }.toSet(), apps = launcherApps(), seenBefore = seenHosts)
+            // A newcomer stays watched while a miss still brings it a sooner look, untagged too, as a private app's node just published is.
+            val early = newcomers.filterValues { it < Discovery.EARLY_LOOKS }.keys
+            Discovery.watchedHosts(hosts, mutableStatus.value, found = mutableDiscovered.value.map { it.host }.toSet(), apps = launcherApps(), seenBefore = seenHosts - early)
         } else {
             hosts.toSet()
         }
@@ -828,7 +831,7 @@ class MembershipNode(
         val missing = watched.filter { outcome.answered[it] != true }.toSet()
         lastProbeMissed = missing.isNotEmpty()
         newcomers = if (!isOwner) emptyMap() else (arrived.associateWith { 0 } + newcomers).filterKeys { it in missing }
-            .mapValues { (host, misses) -> if (host in arrived || !retrying) misses + 1 else misses }
+            .mapValues { (host, misses) -> if (host in arrived || !retrying && !pulled) misses + 1 else misses }
         stale.looked(answered = outcome.reachable)
         onLooked(outcome.answered.filterValues { it }.keys)
         return outcome

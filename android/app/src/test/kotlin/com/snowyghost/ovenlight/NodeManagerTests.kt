@@ -1261,7 +1261,7 @@ class NodeManagerTests {
     /**
      * Through the poll: an app node that missed is asked each minute, and once every one answered
      * nothing is asked again. A private app's node has no tag: new to a look, or once found, its
-     * miss counts too; a TV's counts only while it's new (testWatchesAppHostsAndNewOnes).
+     * miss counts too; a TV's counts only for its sooner looks (testWatchesAppHostsAndNewOnes).
      */
     @Test
     fun testOnlyAMissedHostIsProbedAgain() = runTest {
@@ -1294,10 +1294,10 @@ class NodeManagerTests {
         assertEquals(listOf(1, 1), listOf(asks("notes"), asks("tv")))
         clients.pages[manifest("notes")] = FetchResponse(200, """{"name":"Notes","version":1}""".toByteArray())
         advanceTimeBy(70_000)
-        assertEquals("a new private app that missed is asked again a minute later", 2, asks("notes"))
+        assertTrue("a new private app that missed is asked again soon", asks("notes") >= 2)
         assertTrue(nodes.owner.discovered.value.any { it.host == "notes.tailabc123.ts.net" })
         advanceTimeBy(300_000)
-        assertEquals("a TV without a connector gets no timer", 2, asks("tv"))
+        assertEquals("a TV without a connector gets its sooner looks, then no timer", 1 + Discovery.EARLY_LOOKS, asks("tv"))
 
         // The launcher keeps the app it found, as the app model tells the node.
         nodes.owner.launcherApps = { listOf(WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)) }
@@ -1347,6 +1347,48 @@ class NodeManagerTests {
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
         advanceTimeBy(150_000)
         assertEquals(listOf(10_000L, 20_000L, 60_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(3))
+    }
+
+    /** A computer of the owner's, untagged as a private app's node is, gets the same early looks when it comes online and misses its first. */
+    @Test
+    fun testAnUntaggedHostJustOnlineIsLookedAtSoonerToo() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val looks = mutableListOf<Long>()
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.respond = { request -> if (request.url.host == "desk.tailabc123.ts.net") looks += testScheduler.currentTime; null }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(30_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        advanceTimeBy(150_000)
+        assertEquals(listOf(10_000L, 20_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(2))
+    }
+
+    /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
+    @Test
+    fun testAPullSpendsNoEarlyLook() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val looks = mutableListOf<Long>()
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.respond = { request -> if (request.url.host == "desk.tailabc123.ts.net") looks += testScheduler.currentTime; null }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(30_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        repeat(50) { if (looks.isEmpty()) advanceTimeBy(100) }
+        advanceTimeBy(3_000)
+        val pulledAt = testScheduler.currentTime
+        nodes.owner.rediscover(pulled = true)
+        advanceTimeBy(60_000)
+        val own = looks.distinct().filter { it != pulledAt }
+        assertTrue("the pull looked: $looks", pulledAt in looks)
+        assertEquals("$looks", listOf(10_000L, 20_000L), own.zipWithNext { a, b -> b - a }.take(2))
     }
 
     /**
