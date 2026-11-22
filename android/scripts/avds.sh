@@ -158,6 +158,9 @@ tap_text() {
 }
 
 keyguard_showing() { sh_ dumpsys window policy | grep -A1 KeyguardStateMonitor | grep -q 'mIsShowing=true'; }
+# Whether the lock screen's window has focus: NotificationShade, or StatusBar on Android 10.
+# mIsShowing can still say true once the launcher has focus, where typed keys open its search.
+keyguard_focused() { sh_ dumpsys window | grep -m1 mCurrentFocus | grep -qE 'u0 (NotificationShade|StatusBar)\}'; }
 
 # A phone left on its lock screen keeps every app in the background, where Android cuts
 # their network within seconds, so a booted emulator is unlocked with its PIN.
@@ -167,8 +170,10 @@ unlock() {
 	while keyguard_showing && [ "$i" -lt 5 ]; do
 		sh_ wm dismiss-keyguard > /dev/null 2>&1 || true
 		sleep 1
-		sh_ input text 1111
-		sh_ input keyevent 66
+		if keyguard_focused; then
+			sh_ input text 1111
+			sh_ input keyevent 66
+		fi
 		sleep 2
 		i=$((i + 1))
 	done
