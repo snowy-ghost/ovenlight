@@ -1,6 +1,5 @@
 package com.snowyghost.ovenlight
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,12 +41,6 @@ class FitTests {
         ownerStatus = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},""")),
     )
 
-    private fun show(fontScale: Float = 1f, content: @Composable () -> Unit) = composeRule.setContent {
-        Looked(Look.Light) {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale), content = content)
-        }
-    }
-
     private fun assertInside(node: SemanticsNodeInteraction, what: String) {
         val root = composeRule.onRoot().getUnclippedBoundsInRoot()
         val bounds = node.getUnclippedBoundsInRoot()
@@ -57,36 +50,39 @@ class FitTests {
     private fun assertInside(text: String, unmerged: Boolean = false) =
         assertInside(composeRule.onNodeWithText(text, useUnmergedTree = unmerged), text)
 
-    /** The plans, Try it free, the line that it renews and the links under them, with the pitch's last row clear of them. */
+    /**
+     * The paid screen: the plans, Try it free, the line that it renews and the links under them,
+     * with the pitch's last row clear of them. The setup sheet signed in: the third step's number
+     * clears the fold; arrived, Open is in view. At the largest text the bar ends the scroll, and
+     * a scroll reaches each button.
+     */
     @Test
-    fun testThePaidScreenShowsItsOfferWithoutAScroll() {
-        show { PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) }
+    fun testEachScreensActionFitsASmallPhone() {
+        var paid by mutableStateOf(true)
+        var state by mutableStateOf(signedIn)
+        var fontScale by mutableStateOf(1f)
+        composeRule.setContent {
+            Looked(Look.Light) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
+                }
+            }
+        }
         for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
         val row = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second).getUnclippedBoundsInRoot()
         val yearly = composeRule.onNodeWithText("Yearly").getUnclippedBoundsInRoot()
         assertTrue("the offline row ends at ${row.bottom}, Yearly starts at ${yearly.top}", row.bottom + 16.dp <= yearly.top)
-    }
 
-    /** Signed in, the third step's number clears the fold; arrived, Open is in view. */
-    @Test
-    fun testTheSetupSheetShowsItsLastStepAndOpenWithoutAScroll() {
-        var state by mutableStateOf(signedIn)
-        show { SetUpComputerScreen(state, onClose = {}) }
+        paid = false
+        composeRule.waitForIdle()
         assertInside(SetUpComputer.step(3), unmerged = true)
         state = signedIn.copy(apps = listOf(found))
         composeRule.waitForIdle()
         assertInside(SetUpComputer.open(found.name))
-    }
 
-    /** At the largest text the bar ends the scroll, and a scroll reaches its button. */
-    @Test
-    fun testAtTheLargestTextAScrollReachesTheButtons() {
-        var paid by mutableStateOf(true)
-        show(fontScale = 2f) {
-            if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(signedIn.copy(apps = listOf(found)), onClose = {})
-        }
-        composeRule.onNodeWithText(PilotLightCopy.TRY_FREE).performScrollTo().assertIsDisplayed()
-        paid = false
+        fontScale = 2f
         composeRule.onNodeWithText(SetUpComputer.open(found.name)).performScrollTo().assertIsDisplayed()
+        paid = true
+        composeRule.onNodeWithText(PilotLightCopy.TRY_FREE).performScrollTo().assertIsDisplayed()
     }
 }
