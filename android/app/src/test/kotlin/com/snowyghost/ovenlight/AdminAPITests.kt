@@ -561,7 +561,7 @@ class AdminAPITests {
      * that answers without an app still takes that app off this phone.
      */
     @Test
-    fun testAListingSavedBeforeARestartOutlivesAPassThatReachesNothing() = runTest {
+    fun testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() = runTest {
         var listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
         var reachable = true
         val nodes = connectedOwner { request ->

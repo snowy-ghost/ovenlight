@@ -1354,7 +1354,7 @@ class NodeManagerTests {
      * up leave an app's host its two early looks once it's ready: 10 seconds on, then 20.
      */
     @Test
-    fun testTheFirstAppGetsItsEarlyLooksWhenNothingAnswers() = runTest {
+    fun testEachNewHostGetsItsSoonerLooksThoughNothingAnswers() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val looks = mutableListOf<Long>()
@@ -1370,7 +1370,7 @@ class NodeManagerTests {
 
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
     @Test
-    fun testAPulledLookLeavesTheMinuteAlone() = runTest {
+    fun testAPullLeavesTheAutomaticClocksRunning() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val looks = mutableListOf<Long>()

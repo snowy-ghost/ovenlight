@@ -38,7 +38,7 @@ class SignInAttemptTests {
     )
 
     @Test
-    fun testEveryStateAgainstEveryEvent() {
+    fun testEveryPhaseMeetsEveryEvent() {
         assertEquals(states.keys, table.map { it.split(Regex(" +")).first() }.toSet())
         for (row in table) {
             val cells = row.split(Regex(" +"))
