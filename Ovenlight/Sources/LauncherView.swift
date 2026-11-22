@@ -985,13 +985,7 @@ struct AddAppView: View {
                 } else {
                     Section {
                         Text(AppAddress.beforeConnected(ownerEnabled: node.ownerEnabled, state: node.state))
-                        // The welcome's one tap, from the launcher where the sign-in shows.
-                        if !node.ownerEnabled {
-                            Button("Connect My Computer") {
-                                dismiss()
-                                node.signIn()
-                            }
-                        } else if case .needsLogin(let url) = node.state {
+                        if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
                             Button(ConnectionCopy.approveDevice) { router.present(.approve) }
@@ -1003,6 +997,8 @@ struct AddAppView: View {
             .ovenlightGroupedBackground()
             .navigationTitle("Add App")
             .navigationBarTitleDisplayMode(.inline)
+            // Add App is for owner mode, which shows it: it goes with it.
+            .onChange(of: node.ownerEnabled) { if !node.ownerEnabled { dismiss() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 if ownerSuffix != nil {
