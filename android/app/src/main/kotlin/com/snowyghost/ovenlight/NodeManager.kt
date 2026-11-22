@@ -389,12 +389,11 @@ class MembershipNode(
     private var lastProbeMissed = false
 
     /**
-     * The owner's hosts newly seen that haven't answered yet, and the looks in a row they missed,
-     * which bring the next look sooner ([Discovery.lookAgainAfterMillis]). A guest's looks stay a
-     * minute apart, as [GuestSilence] counts them.
+     * The owner's hosts newly seen that haven't answered yet, each with the looks it has missed,
+     * the fewest of which bring the next look sooner ([Discovery.lookAgainAfterMillis]). A guest's
+     * looks stay a minute apart, as [GuestSilence] counts them.
      */
-    private var newcomers = emptySet<String>()
-    private var newMisses = 0
+    private var newcomers = emptyMap<String, Int>()
 
     /** Every host this node has looked at. */
     private var seenHosts = emptySet<String>()
@@ -695,7 +694,7 @@ class MembershipNode(
                     checkReachability(current)
                     continue
                 }
-                if (state == NodeState.Ready && Discovery.lookAgain(probeHosts != probedHosts, lastProbe, lastProbeMissed, now(), newMisses)) rediscover()
+                if (state == NodeState.Ready && Discovery.lookAgain(probeHosts != probedHosts, lastProbe, lastProbeMissed, now(), newcomers.values.minOrNull() ?: 0)) rediscover()
             }
             // Quick while the node comes up, so an app opened on a closed node loads as soon as it
             // can, though not on a phone that can't reach the network; a wait for a login keeps
@@ -761,6 +760,8 @@ class MembershipNode(
     /** A look at [hosts]; only one Ovenlight makes on its own, not [pulled], times the next ([Discovery.lookAgain]). */
     private suspend fun probe(hosts: List<String>, pulled: Boolean = false, firstAnswer: () -> Unit = {}): Discovery.Outcome {
         if (!pulled) lastProbe = now()
+        // The quick retries while the node comes up test the path, seconds apart: they spend no host's early looks.
+        val retrying = mutableState.value is NodeState.Retrying
         val arrived = hosts.toSet() - probedHosts.orEmpty().toSet()
         // Hosts count as looked at even when none answers: they come back with a change to the
         // list, or in a minute, not every poll.
@@ -784,8 +785,8 @@ class MembershipNode(
         if (isOwner && outcome.reachable) seenHosts = seenHosts + hosts
         val missing = watched.filter { outcome.answered[it] != true }.toSet()
         lastProbeMissed = missing.isNotEmpty()
-        newcomers = if (isOwner) (newcomers + arrived).intersect(missing) else emptySet()
-        newMisses = if (newcomers.isEmpty()) 0 else if (arrived.any { it in newcomers }) 1 else newMisses + 1
+        newcomers = if (!isOwner) emptyMap() else (arrived.associateWith { 0 } + newcomers).filterKeys { it in missing }
+            .mapValues { (host, misses) -> if (host in arrived || !retrying) misses + 1 else misses }
         stale.looked(answered = outcome.reachable)
         onLooked(outcome.answered.filterValues { it }.keys)
         return outcome

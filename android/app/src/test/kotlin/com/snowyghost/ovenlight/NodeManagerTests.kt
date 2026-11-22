@@ -1311,7 +1311,10 @@ class NodeManagerTests {
         assertEquals("and each minute after, while its tile is on the launcher", stopped + 2, asks("notes"))
     }
 
-    /** With nothing answering, as with the connector's Mac asleep and only a PC online, the owner's node looks once a minute, not at every poll. */
+    /**
+     * With nothing answering, as with the connector's Mac asleep and only a PC online, the owner's
+     * node looks once a minute, not at every poll, once the PC, newly seen, has had its two early looks.
+     */
     @Test
     fun testALookThatFindsNothingWaitsAMinute() = runTest {
         val clients = FakeClients()
@@ -1320,7 +1323,7 @@ class NodeManagerTests {
         clients.respond = { request -> if (request.url.host == "laptop.tailabc123.ts.net") looks += testScheduler.currentTime; null }
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
         nodes.enableOwner()
-        advanceTimeBy(30_000)
+        advanceTimeBy(60_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
         val ready = looks.size
         advanceTimeBy(180_000)
@@ -1344,6 +1347,25 @@ class NodeManagerTests {
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
         advanceTimeBy(150_000)
         assertEquals(listOf(10_000L, 20_000L, 60_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(3))
+    }
+
+    /**
+     * With Tailscale but no connector, every look fails, and the node's quick retries as it comes
+     * up leave an app's host its two early looks once it's ready: 10 seconds on, then 20.
+     */
+    @Test
+    fun testTheFirstAppGetsItsEarlyLooksWhenNothingAnswers() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val looks = mutableListOf<Long>()
+        clients.respond = { request -> if (request.url.host == "desk.tailabc123.ts.net") looks += testScheduler.currentTime; null }
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        nodes.enableOwner()
+        advanceTimeBy(150_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val gaps = looks.distinct().zipWithNext { a, b -> b - a }
+        assertEquals("$gaps", listOf(10_000L, 20_000L, 60_000L), gaps.filter { it >= 10_000 }.take(3))
     }
 
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */

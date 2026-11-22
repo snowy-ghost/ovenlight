@@ -146,7 +146,7 @@ object Discovery {
 
     /**
      * The wait after a look that missed a host: a minute, though sooner while a host newly seen
-     * has missed only its first look or two ([newMisses] in a row), since a computer just set up
+     * has missed only its first look or two ([newMisses], the fewest any such host has missed), since a computer just set up
      * often answers seconds later. The ready node's 10-second poll makes these about right.
      */
     fun lookAgainAfterMillis(newMisses: Int): Long = when (newMisses) {
