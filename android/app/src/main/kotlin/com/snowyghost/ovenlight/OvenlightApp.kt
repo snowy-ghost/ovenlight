@@ -608,13 +608,24 @@ class AppModel(context: Context) {
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
         pool.cameToFront()
-        // The launcher has no pull to refresh; Ovenlight looks for new apps each time it comes
-        // to the front instead.
+        // Ovenlight looks for new apps each time it comes to the front, as a pull on the launcher does.
+        launcherRefresh.cameToFront()
+    }
+
+    /**
+     * New apps and each app's status, then the computers' sharing: coming to the front, and on a
+     * pull, which asks the computers again however recent their last answer.
+     */
+    val launcherRefresh = LauncherRefresh(scope) { pulled ->
+        if (pulled) {
+            registry.reloadIfFailed()
+            nodes.memberships.reloadIfFailed()
+        }
         nodes.rediscover()
         // Nothing reaches an app until its node is connected.
         iconRefresh?.cancel()
         iconRefresh = scope.launch { registry.refreshAllMissingIcons { app -> nodes.node(app)?.state?.first { it == NodeState.Ready } != null } }
-        refreshSharing()
+        refreshSharing(force = pulled)
     }
 
     /**

@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -74,10 +75,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -94,8 +97,14 @@ import androidx.compose.ui.unit.dp
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What the launcher shows and what its controls do, made from the model each time it changes
@@ -161,6 +170,10 @@ data class LauncherState(
     val sharing: (WebApp) -> Pair<OwnerSharing.Machine, AdminApp>? = { null },
     /** A menu opened: its People count and Share come up to date. */
     val refreshSharing: () -> Unit = {},
+    /** A pull to refresh is under way ([LauncherRefresh]). */
+    val refreshing: Boolean = false,
+    /** Pulled down: looks for apps again and rereads their status ([LauncherRefresh.pull]). */
+    val refresh: () -> Unit = {},
     val share: (OwnerSharing.Machine, AdminApp) -> Unit = { _, _ -> },
     /** The Pilot Light card's line, while it's due (see [PilotLightStore.cardDue]). */
     val pilotLightCard: String? = null,
@@ -205,6 +218,52 @@ data class LauncherState(
     }
 }
 
+/**
+ * The launcher's looks for apps and their status, one at a time: a pull, or Ovenlight coming to
+ * the front, during a look starts none and waits for it instead. [work] is told whether a pull
+ * started it. A pull's indicator goes when the look ends or at [LIMIT_MILLIS], whichever comes
+ * first, and the look goes on.
+ */
+class LauncherRefresh(private val scope: CoroutineScope, private val work: suspend (pulled: Boolean) -> Unit) {
+    private val mutableRefreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = mutableRefreshing
+    private var running: Job? = null
+
+    /** Looks started, for tests. */
+    var started = 0
+        private set
+
+    fun pull() {
+        if (mutableRefreshing.value) return
+        mutableRefreshing.value = true
+        val look = running ?: start(pulled = true)
+        scope.launch {
+            withTimeoutOrNull(LIMIT_MILLIS) { look.join() }
+            mutableRefreshing.value = false
+        }
+    }
+
+    suspend fun cameToFront() = (running ?: start(pulled = false)).join()
+
+    private fun start(pulled: Boolean): Job {
+        started++
+        val look = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                work(pulled)
+            } finally {
+                running = null
+            }
+        }
+        running = look
+        look.start()
+        return look
+    }
+
+    companion object {
+        const val LIMIT_MILLIS = 10_000L
+    }
+}
+
 /** The home screen of apps (LauncherView.swift), from the model. */
 @Composable
 fun LauncherView(model: AppModel) {
@@ -217,6 +276,7 @@ fun LauncherView(model: AppModel) {
     val ownerStatus by nodes.owner.status.collectAsState()
     val ownerAnswers by nodes.owner.answers.collectAsState()
     val signInStage by nodes.signInStage.collectAsState()
+    val refreshing by model.launcherRefresh.refreshing.collectAsState()
     val online by TailnetCore.online.collectAsState()
     val guestNodes by nodes.guests.collectAsState()
     // Each node's state and answers, so a tile dims or brightens as its computer comes and goes.
@@ -285,6 +345,8 @@ fun LauncherView(model: AppModel) {
             problemReport = { app -> MailDraft.problemReport(context, nodes, model.pool, app) },
             sharing = remember(machines) { { app: WebApp -> model.sharing.info(app) } },
             refreshSharing = { scope.launch { model.refreshSharing() } },
+            refreshing = refreshing,
+            refresh = model.launcherRefresh::pull,
             share = { machine, app -> model.composer.value = InviteComposer(machine, app) },
             pilotLightCard = pilotLightCard,
             pilotLightCardShown = model.pilotLight::cardShown,
@@ -339,12 +401,13 @@ fun LauncherView(state: LauncherState) {
                         button = SignInButton.of(state.signInStage, state.phoneOffline),
                         setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
                     )
-                } else {
+                } else PullToRefreshBox(state.refreshing, state.refresh, Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                    // Drags and edits stop the grid's scrolling, which is what the pull follows, so they never start one.
                     HomeScreenGrid(
                         apps = state.apps, ownerEnabled = state.ownerEnabled, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
                         addApp = { state.present(RootSheet.AddApp) },
-                        modifier = Modifier.weight(1f), covered = state.covered, phoneOffline = state.phoneOffline,
+                        modifier = Modifier.fillMaxSize(), covered = state.covered, phoneOffline = state.phoneOffline,
                         header = {
                             OwnerCardView(state)
                             PendingInvitesBanner(
@@ -427,7 +490,10 @@ private fun HomeTopBar(state: LauncherState) {
                 var expanded by remember { mutableStateOf(false) }
                 // As the launcher's dialogs: covered, the menu goes rather than stay over what covers it.
                 LaunchedEffect(state.covered) { if (state.covered) expanded = false }
-                IconButton(onClick = { expanded = true }) {
+                // TalkBack's way to the pull, where the welcome isn't up.
+                val refreshLabel = stringResource(R.string.refresh)
+                val refresh = if (state.showsWelcome) Modifier else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { state.refresh(); true }) }
+                IconButton(onClick = { expanded = true }, modifier = refresh) {
                     Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.launcher_more))
                 }
                 RoundedMenu(expanded = expanded, onDismissRequest = { expanded = false }) {

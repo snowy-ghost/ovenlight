@@ -39,6 +39,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -430,6 +431,30 @@ class LauncherViewTests {
         composeRule.onNodeWithText(detail).assertDoesNotExist()
         composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").assertIsDisplayed()
+    }
+
+    /**
+     * A pull down on the launcher refreshes, for a guest, an owner with apps and an owner's empty
+     * launcher with its card, and TalkBack reaches it from More. The welcome has nothing to refresh.
+     */
+    @Test
+    fun testAPullDownRefreshes() {
+        var pulls = 0
+        var state by mutableStateOf(LauncherState(apps = listOf(guide), memberships = listOf(membership()), refresh = { pulls++ }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        for (case in listOf(state, state.copy(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready), state.copy(apps = emptyList(), memberships = emptyList(), ownerEnabled = true, ownerState = NodeState.Ready, ownerLooked = true))) {
+            state = case
+            pulls = 0
+            composeRule.onNode(hasScrollAction()).performTouchInput { swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400) }
+            composeRule.waitForIdle()
+            assertEquals("${case.apps.map { it.name }}", 1, pulls)
+            val more = composeRule.onNodeWithContentDescription("More").fetchSemanticsNode()
+            more.config[SemanticsActions.CustomActions].single { it.label == "Refresh" }.action()
+            assertEquals(2, pulls)
+        }
+        state = LauncherState(refresh = { pulls++ })
+        composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
+        assertTrue(composeRule.onNodeWithContentDescription("More").fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty())
     }
 
     @Test
