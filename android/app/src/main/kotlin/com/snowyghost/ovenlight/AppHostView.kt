@@ -387,10 +387,10 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
     ) {
         AppIconView(app, icon, 96.dp)
         val alpha by animateFloatAsState(if (spinner) 1f else 0f, tween(250), label = "spinner")
-        Column(Modifier.padding(top = 28.dp).alpha(alpha), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(top = 24.dp).alpha(alpha), horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
             Text(
-                ConnectionCopy.connecting, Modifier.padding(top = 10.dp),
+                ConnectionCopy.connecting, Modifier.padding(top = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -404,12 +404,12 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
 @Composable
 internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
     // A pane, so TalkBack says it as it replaces the placeholder.
-    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 32.dp) {
+    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 24.dp) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
         Text(withCommand(message, ConnectionCopy.doctor), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         retry?.let {
-            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
             }
         }
