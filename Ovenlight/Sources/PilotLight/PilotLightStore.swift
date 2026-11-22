@@ -1806,7 +1806,7 @@ struct SleepAlertSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         // The computer now answers on another host, or the owner signed out: it closes, as on Android.
         .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
     }

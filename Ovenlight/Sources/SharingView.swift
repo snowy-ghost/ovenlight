@@ -727,7 +727,7 @@ struct InviteComposer: View {
                 }
                 .onAppear { if case .anyone = target { focused = true } }
             }
-            .presentationDetents(choices.isEmpty ? [.medium] : [.medium, .large])
+            .presentationDetents(choices.isEmpty ? [.medium] : [.large])
             // A swipe meanwhile would lose the link, which shows once.
             .interactiveDismissDisabled(working)
             // From the first tap, and while a Create that failed says why.
