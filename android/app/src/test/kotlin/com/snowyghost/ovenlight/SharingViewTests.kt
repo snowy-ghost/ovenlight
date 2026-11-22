@@ -163,6 +163,19 @@ class SharingViewTests {
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
+    /** Try again is offered for a node that's off or failed with owner mode on: not on its way, not stuck, not with owner mode off. */
+    @Test
+    fun testTryAgainIsOfferedOnlyForANodeItCanStart() {
+        val cases = listOf(
+            NodeState.Idle to true, NodeState.Failed(ConnectionCopy.couldNotStart) to true, NodeState.Failed(ConnectionCopy.stuck) to false,
+            NodeState.Starting to false, NodeState.Connecting to false, NodeState.Ready to false, NodeState.AwaitingApproval to false,
+        )
+        for ((state, offered) in cases) {
+            assertEquals("$state", offered, SharingState.offersRetry(ownerEnabled = true, state))
+            assertEquals("$state, owner mode off", false, SharingState.offersRetry(ownerEnabled = false, state))
+        }
+    }
+
     /** The list's rows start their text in one column, an app's icon or not. */
     @Test
     fun testTheListsRowsLineUp() {

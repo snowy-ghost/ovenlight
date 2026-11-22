@@ -304,7 +304,7 @@ data class SharingState(
     val feedbackSeen: Instant? = null,
     val seeFeedback: (Instant) -> Unit = {},
     val refresh: suspend () -> Unit = {},
-    /** Starts the owner's node again when it's off or failed, the step past Not connected; null while it's on its way or needs the person. */
+    /** Starts the owner's node again, the step past Not connected, while [offersRetry]; null otherwise. */
     val retry: (() -> Unit)? = null,
     val refreshIfStale: suspend () -> Unit = {},
     val client: (OwnerSharing.Machine) -> AdminClient? = { null },
@@ -332,6 +332,11 @@ data class SharingState(
         val problem = send(machine, call)
         refresh()
         return problem
+    }
+
+    companion object {
+        /** [retry] is offered with owner mode on and the node off or failed ([NodeState.isOff]): never on its way, nor stuck, which only a relaunch ends. */
+        fun offersRetry(ownerEnabled: Boolean, ownerState: NodeState) = ownerEnabled && ownerState.isOff
     }
 }
 
@@ -370,7 +375,7 @@ fun sharingState(model: AppModel): SharingState {
             }
         },
         refresh = { sharing.refresh(model.registry.apps) },
-        retry = if (ownerEnabled && ownerState.isOff) ({ scope.launch { model.nodes.restart() } }) else null,
+        retry = if (SharingState.offersRetry(ownerEnabled, ownerState)) ({ scope.launch { model.nodes.restart() } }) else null,
         refreshIfStale = { sharing.refreshIfStale(model.registry.apps) },
         client = sharing::client,
         confirm = { reason -> activity?.confirmOwner(reason) ?: false },
