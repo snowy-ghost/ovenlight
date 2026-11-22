@@ -1175,7 +1175,7 @@ struct NotificationsOff: View {
 /// Each of the owner's computers: one too old for Pilot Light, by its apps, the one thing
 /// wrong with its Pilot Light now (`warning`) and, while Pilot Light is on, its sleep alert's
 /// row. Then, under Missed This Week, each app that missed something, and after the list the
-/// line to give the owner's agent for the apps that send no notifications.
+/// line to give the owner's agent for the apps it's offered for (`PilotLightAgentLine.offered`).
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
@@ -1371,8 +1371,8 @@ struct PilotLightAppRow: View {
     }
 }
 
-/// After Missed This Week, the apps that send no notifications, by name, and one button that
-/// copies the line asking the owner's agent to add them.
+/// After Missed This Week, the apps the line is offered for (`offered`), by name, and one
+/// button that copies the line asking the owner's agent to add notifications to them.
 struct PilotLightAgentLine: View {
     let apps: [String]
     @State private var copied = false
@@ -1566,9 +1566,9 @@ enum PilotLightCopy {
     static let nothingMissed = "Nothing missed."
     static let copyLine = "Copy a Line for Your Agent"
 
-    /// Over the agent's line: the apps that sent no notifications, joined as a list.
+    /// Over the agent's line: the apps it's offered for, joined as a list.
     static func sentNone(_ apps: [String]) -> String {
-        "\(apps.formatted(.list(type: .and))) sent no notifications this week. Your agent can add notifications to \(apps.count == 1 ? "it" : "them")."
+        "Want notifications from \(apps.formatted(.list(type: .and)))? Your agent can add them."
     }
 
     /// What the app missed over the week, a sentence for each count: none when it missed nothing.
