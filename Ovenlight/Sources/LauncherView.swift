@@ -486,7 +486,8 @@ struct TailnetBanner: View {
     private func panel(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .launcherCard()
-            .padding(.top, 6)
+            // Room for the card's shadow under the scroll view's top edge, which clips it.
+            .padding(.top, 12)
             .padding(.bottom, 4)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
