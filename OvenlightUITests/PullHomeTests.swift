@@ -307,8 +307,8 @@ final class SetUpComputerUITests: XCTestCase {
         XCTAssert(app.staticTexts["Set Up Your Computer"].waitForExistence(timeout: 5), "the sheet didn't open")
         app.buttons["Copy Address"].tap()
         XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy didn't say so")
-        app.buttons["Close"].tap()
-        XCTAssert(title.waitForExistence(timeout: 5), "Close didn't come back to the welcome screen")
+        app.buttons["Done"].tap()
+        XCTAssert(title.waitForExistence(timeout: 5), "Done didn't come back to the welcome screen")
         XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
     }
 
