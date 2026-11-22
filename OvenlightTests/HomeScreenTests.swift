@@ -1,3 +1,4 @@
+import StoreKitTest
 import SwiftUI
 import XCTest
 @testable import Ovenlight
@@ -509,5 +510,106 @@ final class PrivacyCoverTests: XCTestCase {
         NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
         XCTAssertTrue(overlay.isActive, "the cover stayed up with Ovenlight active")
         XCTAssertTrue(OverlayPresenter.showsPages)
+    }
+}
+
+/// On a small phone at the default text size, each screen's one thing to do shows without a
+/// scroll: hosted in a window that size, with its safe insets, and read from what VoiceOver finds.
+@MainActor
+final class FitTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        await MainActor.run {
+            windows.forEach { $0.isHidden = true }
+            windows = []
+        }
+    }
+
+    /// `root` in a window `size` big, insets 47 top and 34 bottom, clear of the test phone's own.
+    private func show<Root: View>(_ root: Root, size: CGSize) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.frame = CGRect(origin: .zero, size: size)
+        window.makeKeyAndVisible()
+        windows.append(window)
+        window.frame.origin.y = window.safeAreaInsets.top
+        window.layoutIfNeeded()
+        XCTAssertEqual(window.safeAreaInsets, .zero, "the test phone's screen leaves room for the window")
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0)
+        host.view.layoutIfNeeded()
+        return window
+    }
+
+    /// What VoiceOver finds in `window`: each element's words and where it is on the screen.
+    private func elements(in window: UIWindow) -> [(label: String, frame: CGRect)] {
+        var found: [(label: String, frame: CGRect)] = []
+        func walk(_ element: NSObject) {
+            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame)) }
+            let count = element.accessibilityElementCount()
+            let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+            for case let child as NSObject in children { walk(child) }
+            for child in (element as? UIView)?.subviews ?? [] { walk(child) }
+        }
+        walk(window)
+        return found
+    }
+
+    /// The frames of the elements whose words contain `words`, once one shows, up to 15 s.
+    private func frames(_ words: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws -> [CGRect] {
+        for _ in 0..<150 {
+            let found = elements(in: window).filter { $0.label.contains(words) }.map(\.frame)
+            if !found.isEmpty { return found }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("no \(words) in \(elements(in: window).map(\.label))", file: file, line: line)
+        return []
+    }
+
+    private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for frame in try await frames(words, in: window, file: file, line: line) {
+            XCTAssertTrue(window.frame.contains(frame), "\(words) at \(frame), outside \(window.frame)", file: file, line: line)
+        }
+    }
+
+    func testEachScreensActionFitsASmallPhone() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let phone = CGSize(width: 390, height: 844)
+
+        // The paid screen: the plans, Try It Free and the terms above them.
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
+        let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        try await assertInside("Try It Free", paid)
+        try await assertInside("$39.99", paid)
+        try await assertInside("$4.99", paid)
+        let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
+        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans")
+        paid.isHidden = true
+
+        // The set-up sheet with the owner's first app arrived: Open it.
+        let nodes = NodeManager.shared, enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in nodes.pretend(ownerEnabled: enabled) }
+        nodes.pretend(ownerEnabled: true)
+        await registry.mergeDiscovered([DiscoveredApp(host: "chores.tail0000.ts.net", manifest: OvenlightManifest(name: "Chores", version: 1))])
+        let sheet = try show(SetUpComputerSheet().environmentObject(nodes).environmentObject(registry)
+            .environmentObject(Router()).environmentObject(LockManager()), size: phone)
+        try await assertInside("Open Chores", sheet)
+        sheet.isHidden = true
+        nodes.pretend(ownerEnabled: enabled)
+
+        // The welcome, on the smallest screen Ovenlight runs on.
+        let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
+        try await assertInside(SignInCopy.connect, welcome)
     }
 }
