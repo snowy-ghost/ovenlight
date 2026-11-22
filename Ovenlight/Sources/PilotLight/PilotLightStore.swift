@@ -1398,7 +1398,7 @@ struct PilotLightComputers: View {
 /// The covered screen's title, a heading for VoiceOver's headings rotor.
 struct PilotLightOnTitle: View {
     var body: some View {
-        Text(PilotLightCopy.isOn).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        Text(PilotLightCopy.isOn).font(.display(.title3)).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1716,7 +1716,7 @@ struct PilotLightPitch: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(Self.headline)
-                .font(.title3.weight(.semibold))
+                .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
