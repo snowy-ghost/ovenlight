@@ -281,8 +281,8 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
-    /// A look came back with the node ready, whatever it found: one whose computers never
-    /// answer (Tailscale, no connector yet) leaves `answers` nil and still counts.
+    /// A look came back with the node ready since it last started, whatever it found: one whose
+    /// computers never answer (Tailscale, no connector yet) leaves `answers` nil and still counts.
     @Published private(set) var hasLooked = false
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
@@ -1008,6 +1008,7 @@ final class MembershipNode: ObservableObject {
     #endif
 
     private func send(_ event: NodeEvent) {
+        if case .start = event { hasLooked = false }
         let next = NodeMachine.next(state, event)
         if next != state {
             log.notice("\(self.id, privacy: .private(mask: .hash)): state \(self.state.logDescription, privacy: .public) -> \(next.logDescription, privacy: .public)")

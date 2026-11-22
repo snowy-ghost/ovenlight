@@ -5078,6 +5078,9 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertEqual(node.state, .ready)
         XCTAssertNil(node.answers, "answers keep their meaning: no look whose path worked")
         XCTAssertEqual(card(), .signedIn(account: "riley@example.com"))
+        node.pretend(.start)
+        XCTAssertFalse(node.hasLooked, "a node started again waits for its own first look")
+        XCTAssertEqual(card(), .finding)
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
