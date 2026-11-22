@@ -713,6 +713,7 @@ class MembershipNode(
      * ([asksForSignInPage]), and the page shows up in the status as at first sign-in.
      */
     private fun watchOwnerLogin(status: TailnetStatus, node: TailnetNode) {
+        // The owner's copies stay: a device deleted in the admin console and an expired key look the same here.
         val noPage = status.backendState == "NeedsLogin" && status.authURL.isEmpty()
         loginLostPolls = if (noPage) loginLostPolls + 1 else 0
         if (!asksForSignInPage(atPoll = loginLostPolls)) return
