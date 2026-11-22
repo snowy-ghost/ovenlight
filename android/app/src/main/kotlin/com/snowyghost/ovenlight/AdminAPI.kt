@@ -1024,7 +1024,8 @@ class OwnerSharing(
         // which was asked nothing, while no answer covers any of its apps: one app node can stay
         // offline after its app is unpublished while the computer answers on another. One that
         // answered on another host doesn't, nor one no longer among the owner's computers.
-        val gone = unpublished(lastListings, answers, apps)
+        val saved = lastListings
+        val gone = unpublished(saved, answers, apps)
         val asleep = owners - nodes.ownersOnlineHosts
         val answered = found.flatMap { it.hosts }.toSet()
         val kept = mutableMachines.value.mapNotNull { machine ->
@@ -1035,7 +1036,11 @@ class OwnerSharing(
             machine.copy(apps = apps, problem = error.message)
         }
         mutableMachines.value = found + kept
-        lastListings = mutableMachines.value.map(LastListing::of)
+        // Only an answer or a sign out changes a computer's saved listing: one still the owner's
+        // that this pass didn't reach (asleep at launch, say) keeps it for its next answer.
+        val listings = mutableMachines.value.map(LastListing::of)
+        val shown = listings.flatMap { it.hosts }.toSet()
+        lastListings = listings + saved.filter { it.adminHost in owners && it.hosts.none { host -> host in shown } }
         if (gone.isNotEmpty()) onUnpublished(gone)
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if (found.isNotEmpty() || failures.isEmpty()) lastRefresh = now()

@@ -556,6 +556,34 @@ class AdminAPITests {
         assertEquals("signed out, nothing known", emptyList<String>(), gone)
     }
 
+    /**
+     * A restart whose first pass can't reach the computer keeps its saved listing, so the pass
+     * that answers without an app still takes that app off this phone.
+     */
+    @Test
+    fun testAListingSavedBeforeARestartOutlivesAPassThatReachesNothing() = runTest {
+        var listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        var reachable = true
+        val nodes = connectedOwner { request ->
+            when {
+                !reachable || request.url.host.substringBefore('.') !in listed -> null
+                request.url.encodedPath == "/v1/apps" -> FetchResponse(200, listed.toByteArray())
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+        }
+        val store = MemoryStore()
+        val gone = mutableListOf<String>()
+        OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).refresh(ownApps)
+        val restarted = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
+        reachable = false
+        restarted.refresh(ownApps)
+        assertEquals(emptyList<String>(), gone)
+        reachable = true
+        listed = """[{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        restarted.refresh(ownApps)
+        assertEquals(listOf("coach"), gone)
+    }
+
     @Test
     fun testOneComputerAnswersForAllItsApps() = runTest {
         val asked = mutableListOf<String>()
