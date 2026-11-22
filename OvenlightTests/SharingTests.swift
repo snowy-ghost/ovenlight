@@ -3327,6 +3327,90 @@ final class AdminAPITests: XCTestCase {
                        "the host a machine answered on first, and hosts no machine still online listed")
     }
 
+    /// An app its computer no longer lists, in an answer read in full, was unpublished: only
+    /// that, and never on silence, doubt or a first answer.
+    func testAnAppItsComputerNoLongerListsWasUnpublished() throws {
+        typealias Listing = OwnerSharing.Listing
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
+        let pc = ["coach.t.ts.net": "coach"]
+        func run(_ answers: [Listing], _ previous: [[String: String]]) -> Set<String> {
+            OwnerSharing.unpublished(answers, previous: previous).gone
+        }
+        let unread = try JSONDecoder().decode(EachDecoded<AdminApp>.self, from: Data("""
+            [{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/","online":true,"shareable":true,"guests":0},{"slug":7}]
+            """.utf8))
+        // What this pass's answers say, what each computer listed last time: what was unpublished.
+        let table: [(String, [Listing], [[String: String]], Set<String>)] = [
+            ("dropped from its computer's list", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [mac, pc],
+             ["notes.t.ts.net"]),
+            ("asked on the app that went", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [mac], ["notes.t.ts.net"]),
+            ("a first answer", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [], []),
+            ("an entry that didn't read", [Listing(adminHost: "chores.t.ts.net", unread)], [mac], []),
+            ("still starting, listed with no address", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"],
+                                                                unaddressed: ["notes"])], [mac], []),
+            ("moved to another computer", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"]),
+                                           Listing(adminHost: "coach.t.ts.net", hosts: pc.merging(["notes.t.ts.net": "notes"]) { $1 })],
+             [mac, pc], []),
+            ("an answer sharing hosts with two computers from before",
+             [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores", "coach.t.ts.net": "coach"])], [mac, pc], []),
+            ("one computer from before split in two", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"]),
+                                                       Listing(adminHost: "notes.t.ts.net", hosts: ["notes.t.ts.net": "notes"])], [mac], []),
+            ("every app still listed", [Listing(adminHost: "notes.t.ts.net", hosts: mac)], [mac], []),
+        ]
+        for (label, answers, previous, gone) in table {
+            XCTAssertEqual(run(answers, previous), gone, label)
+        }
+        let kept = OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"], unaddressed: ["notes"])],
+                                            previous: [mac]).listed
+        XCTAssertEqual(kept, [mac], "an app node still starting keeps its host for next time")
+        XCTAssertEqual(OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", unread)], previous: [mac]).listed, [mac],
+                       "a listing in doubt leaves the one before")
+    }
+
+    /// A computer that doesn't answer (asleep, offline, its connector stopped) removes nothing,
+    /// and what it listed waits for its next answer.
+    func testAComputerThatDoesntAnswerRemovesNothing() {
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
+        let pc = ["coach.t.ts.net": "coach"]
+        let pass = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: [mac, pc])
+        XCTAssertEqual(pass.gone, [])
+        XCTAssertEqual(Set(pass.listed), [mac, pc])
+        XCTAssertEqual(OwnerSharing.unpublished([], previous: [mac, pc]).gone, [], "no computer answered")
+    }
+
+    /// An unpublished app goes as Remove App takes it, a shared app and one added by its
+    /// address stay, and publishing it again brings it back: it isn't dismissed.
+    @MainActor
+    func testAnUnpublishedAppGoesAndComesBackWhenPublishedAgain() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+        let typed = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail0000.ts.net/")!, discovered: false)
+        var shared = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        shared.membershipID = "m1"
+        try SavedJSON.encode([chores, typed, shared], keeping: []).write(to: dir.appendingPathComponent("apps.json"))
+        // The manager holds its registry weakly.
+        let guests = GuestManager.shared, launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        guests.registry = registry
+        defer { withExtendedLifetime(registry) { guests.registry = launcher } }
+        // The shared manager's queue goes empty, so this leaves no notice for later tests.
+        addTeardownBlock { @MainActor in repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil }
+        let removal = try XCTUnwrap(guests.unpublished(["chores.tail0000.ts.net", "notes.tail0000.ts.net", "echo.taildef456.ts.net"]))
+        await removal.value
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes", "Echo"])
+        XCTAssertEqual(guests.notice?.title, ConnectionCopy.unpublishedTitle(apps: ["Chores"]))
+        XCTAssertNil(guests.unpublished(["chores.tail0000.ts.net"]), "said once")
+        await registry.mergeDiscovered([DiscoveredApp(host: "chores.tail0000.ts.net", manifest: OvenlightManifest(name: "Chores", version: 1))])
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes", "Echo", "Chores"], "published again, it's back")
+        XCTAssertEqual(ConnectionCopy.unpublishedTitle(apps: ["Chores"]), "Chores Is No Longer Published")
+        XCTAssertEqual(ConnectionCopy.unpublished(apps: ["Chores"]),
+                       "Your computer no longer publishes Chores, so Ovenlight removed it and everything it stored on this \(ConnectionCopy.device). Publish it again to bring it back here.")
+        XCTAssertEqual(ConnectionCopy.unpublishedTitle(apps: ["Chores", "Coach"]), "Apps No Longer Published")
+        XCTAssertEqual(ConnectionCopy.unpublished(apps: ["Chores", "Coach"]),
+                       "Your computer no longer publishes Chores and Coach, so Ovenlight removed them and everything they stored on this \(ConnectionCopy.device). Publish one again to bring it back here.")
+    }
+
     /// A computer that failed this pass keeps what it had, with why, rather than showing
     /// no one and no apps; one an answer covers, or that wasn't asked, doesn't.
     func testAFailedRefreshKeepsTheMachineAsItWas() {

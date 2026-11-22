@@ -654,7 +654,8 @@ struct AdminClient {
         }
     }
 
-    func apps() async throws -> [AdminApp] { try await send("GET", "/v1/apps", as: EachDecoded<AdminApp>.self).elements }
+    /// With the positions of entries this version can't read, which leave the listing in doubt.
+    func apps() async throws -> EachDecoded<AdminApp> { try await send("GET", "/v1/apps", as: EachDecoded<AdminApp>.self) }
     func guests() async throws -> AdminGuestList { try await send("GET", "/v1/guests", as: AdminGuestList.self) }
     func feedback(limit: Int = 100) async throws -> [AdminFeedback] {
         try await send("GET", "/v1/feedback?limit=\(limit)", as: EachDecoded<AdminFeedback>.self).elements
@@ -721,6 +722,27 @@ final class OwnerSharing: ObservableObject {
         }
     }
 
+    /// One computer's answer to its app listing, as `unpublished` reads it: each app's host
+    /// with its slug, the slugs listed with no address yet (an app node still starting), and
+    /// whether every entry could be read.
+    struct Listing {
+        var adminHost: String
+        var hosts: [String: String]
+        var unaddressed: Set<String>
+        var complete: Bool
+
+        init(adminHost: String, hosts: [String: String] = [:], unaddressed: Set<String> = [], complete: Bool = true) {
+            (self.adminHost, self.hosts, self.unaddressed, self.complete) = (adminHost, hosts, unaddressed, complete)
+        }
+
+        init(adminHost: String, _ answer: EachDecoded<AdminApp>) {
+            self.init(adminHost: adminHost, complete: answer.skipped.isEmpty)
+            for app in answer.elements {
+                if let host = app.host { hosts[host] = app.slug } else { unaddressed.insert(app.slug) }
+            }
+        }
+    }
+
     @Published private(set) var machines: [Machine] = []
     @Published private(set) var isLoading = false
     @Published private(set) var problem: String?
@@ -729,6 +751,12 @@ final class OwnerSharing: ObservableObject {
     private var loading: Task<Void, Never>?
     private var again = false
     private var latestApps: [WebApp] = []
+    /// What each computer listed the last time it answered in full, host to slug, for `unpublished`.
+    private static let listedKey = "ownerAppListings"
+    private var lastListed: [[String: String]] {
+        get { UserDefaults.standard.array(forKey: Self.listedKey) as? [[String: String]] ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.listedKey) }
+    }
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "sharing")
 
     /// The admin API goes over the owner's node, so it needs the owner connected.
@@ -810,6 +838,7 @@ final class OwnerSharing: ObservableObject {
         machines = []
         problem = nil
         lastRefresh = nil
+        UserDefaults.standard.removeObject(forKey: Self.listedKey)
     }
 
     /// Everything, unless it was read in the last few seconds or is being read: for the
@@ -833,6 +862,7 @@ final class OwnerSharing: ObservableObject {
         var found: [Machine] = []
         var covered = Set<String>()
         var asked = Set<String>()
+        var answers: [Listing] = []
         var failedHosts: [String: AdminError] = [:]
         func failed(_ host: String, _ error: AdminError) {
             log.info("admin \(host, privacy: .private(mask: .hash)): \(error.logDescription, privacy: .public)")
@@ -845,8 +875,9 @@ final class OwnerSharing: ObservableObject {
             var listed: [Machine] = []
             for host in round where !covered.contains(host) {
                 switch listings[host] {
-                case .success(let apps):
-                    let listing = Self.vouched(apps, ownersHosts: owners)
+                case .success(let answer):
+                    answers.append(Listing(adminHost: host, answer))
+                    let listing = Self.vouched(answer.elements, ownersHosts: owners)
                     covered.insert(host)
                     covered.formUnion(listing.covered)
                     listed.append(Machine(adminHost: host, apps: listing.apps))
@@ -884,6 +915,38 @@ final class OwnerSharing: ObservableObject {
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
         problem = found.isEmpty ? Self.problem(failed: failedHosts, lockedOut: nodes.owner.isLockedOut) : nil
+        let unpublished = Self.unpublished(answers, previous: lastListed)
+        lastListed = unpublished.listed
+        if !unpublished.gone.isEmpty { GuestManager.shared.unpublished(unpublished.gone) }
+    }
+
+    /// The hosts the owner's computers stopped publishing, and what each listed, for next time.
+    /// A host goes when a computer that answered in full no longer lists it, by host or by its
+    /// slug, though it did the last time it answered, and no answer in this pass lists it.
+    /// That computer is the one from before whose hosts its answer shares, when exactly one is.
+    /// Silence and doubt take nothing: a computer that didn't answer keeps what it listed, an
+    /// answer with an entry that didn't read leaves the one before, and a first answer, or one
+    /// that shares hosts with two computers from before, has nothing to compare.
+    nonisolated static func unpublished(_ answers: [Listing], previous: [[String: String]]) -> (gone: Set<String>, listed: [[String: String]]) {
+        let named = Set(answers.flatMap { [$0.adminHost] + $0.hosts.keys })
+        let matches = answers.map { answer in
+            previous.indices.filter { i in previous[i][answer.adminHost] != nil || answer.hosts.keys.contains { previous[i][$0] != nil } }
+        }
+        var gone = Set<String>()
+        var replaced = Set<Int>()
+        var listed: [[String: String]] = []
+        for (answer, before) in zip(answers, matches) where answer.complete {
+            replaced.formUnion(before)
+            var now = answer.hosts
+            if before.count == 1, let i = before.first, matches.filter({ $0.contains(i) }).count == 1 {
+                for (host, slug) in previous[i] where answer.hosts[host] == nil {
+                    // Listed without its address, it's still published: its host carries over.
+                    if answer.unaddressed.contains(slug) { now[host] = slug } else if !named.contains(host) { gone.insert(host) }
+                }
+            }
+            listed.append(now)
+        }
+        return (gone, listed + previous.indices.filter { !replaced.contains($0) }.map { previous[$0] })
     }
 
     /// Why a pass found no computer: on a node Tailnet Lock keeps out, the lock, asked or not;
