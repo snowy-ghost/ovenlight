@@ -675,8 +675,10 @@ type simPut struct {
 	// revocation's and before any answer since a start (see sim.connectorReading).
 	reading time.Time
 	// word is the writes left the connector read as it went while the ledger read more than
-	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day.
-	word int
+	// the relay counts (see sim.overstated), -1 otherwise or with no word of the day. heard is
+	// the day's writes left as the last answer that said them put it before this write went,
+	// -1 with no word of the relay's day then (see heldByBudget).
+	word, heard int
 	// said is whether its answer said the day's writes left, as store reads them.
 	said bool
 	// sum is a revocation's Sum as the ledger takes it, and unsaved whether the save a start
@@ -733,8 +735,10 @@ type simRestart struct {
 	puts    int
 	resends map[string]string
 	// from is a whole-folder restore's start's: the puts before its backup was taken, so
-	// those in [from, puts) landed after the ledger it put back was saved, or -1.
-	from int
+	// those in [from, puts) landed after the ledger it put back was saved, or -1. writes is
+	// the word of the day's writes and the pace's floors the start read (see reread).
+	from   int
+	writes mailbox.Writes
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -2731,7 +2735,8 @@ func (m *sim) restart(lost, crash bool) {
 	ledger := filepath.Join(m.d.stateDir, "mailbox.json")
 	_, failing := m.failing["mailbox.json"]
 	behind := failing || m.oldSave || m.cutting
-	if lost || failing || m.oldSave {
+	lossy := lost || failing || m.oldSave
+	if lossy {
 		if lost || failing {
 			m.note("restart without mailbox.json")
 		} else {
@@ -2792,7 +2797,9 @@ func (m *sim) restart(lost, crash bool) {
 	for name, saved := range m.failing {
 		m.restore(filepath.Join(m.d.stateDir, name), saved)
 	}
-	m.reread(ledger)
+	if writes := m.reread(ledger); lossy {
+		m.restarts[len(m.restarts)-1].writes = writes
+	}
 	for slug := range m.d.nodes {
 		m.restartCopies(slug, crash)
 	}
@@ -2869,8 +2876,9 @@ func (m *sim) restart(lost, crash bool) {
 // connector is about to open, at every start. A reading the ledger doesn't hold is gone, and
 // so is the start's word of the relay's day, which is then owed a probe of its own (the probe
 // invariant). Only a save that failed since it was heard, or a ledger lost, may lose it:
-// a start that finds a reading missing otherwise failed to save it.
-func (m *sim) reread(ledger string) {
+// a start that finds a reading missing otherwise failed to save it. It returns the word and
+// the floors the ledger holds, none for a ledger it can't read.
+func (m *sim) reread(ledger string) mailbox.Writes {
 	var rec mailbox.Record
 	data, err := jsonfile.ReadFile(ledger)
 	if err == nil {
@@ -2898,6 +2906,7 @@ func (m *sim) reread(ledger string) {
 		}
 	}
 	_, m.unsaved = m.failing["mailbox.json"]
+	return w
 }
 
 // losePush is the connector starting again with push.json lost: the phones keep the app
@@ -3638,6 +3647,111 @@ func (st *paceStat) spent(at time.Time, s *simSlot, key string, skip func(i int)
 	return n >= share(at, st.left) && slices.ContainsFunc(st.took[s.guest], func(k string) bool { return k != key })
 }
 
+// heldByBudget is whether the connector's budget held s's copy, at key, out of the pace from
+// at in its own right (invariant 1): before the copy could go there, while the slot was not
+// yet stale or not yet due at owed, the pace spent its share and s's class floor went to
+// another slot, whatever that write's answer. It counts the spend as budget does: the fall
+// in the day's writes left from those the pace began with, at its first copy by the word
+// the connector held or at an answer that begins it in store (the day's first, or a copy's
+// that comes before any copy asked the budget), plus each write refused busy or stale and
+// each copy's write cut or with its answer lost on a dated reading, revocations' too, which
+// paceStats leaves out. The simulator runs one computer, so no other computer's room comes
+// off the share. A start without the ledger, or from an older save, goes on from what it
+// read (see reread): the pace's count and s's class floor carry over only where that save
+// holds them for the pace, and a floor it holds that no write seen here took holds
+// nothing. Like budget, it counts a lost answer that landed twice, in the fall and as a
+// refusal, and one lost near the pace's end in this pace rather than the next: it follows
+// item 62's fix of both when that comes. A body's class is its namers' (see paceStats),
+// and one whose namers' class the simulator can't tell holds nothing.
+func (m *sim) heldByBudget(s *simSlot, key string, at, owed time.Time) bool {
+	guestAt := func(k string) (guest, ok bool) {
+		if o := m.slots[k]; o != nil {
+			return o.guest, true
+		}
+		if q := m.denied[k]; q != nil {
+			return q.person != "", true
+		}
+		for _, p := range slices.Concat(m.phones, m.replaced) {
+			if slotOf(m.t, p.device) == k {
+				return p.person != "", true
+			}
+		}
+		return false, false
+	}
+	begun, floor, other := false, false, false
+	paceLeft, left, refused, restart := 0, -1, 0, 0
+	for i, w := range m.puts {
+		if i >= s.sinceN && !w.at.Before(owed) {
+			break
+		}
+		for ; restart < len(m.restarts) && m.restarts[restart].puts <= i; restart++ {
+			wr := m.restarts[restart].writes
+			taken := wr.OwnerAt
+			if s.guest {
+				taken = wr.GuestAt
+			}
+			if !mailbox.Wire(taken).Equal(at) {
+				floor, other = false, false
+			} else if !floor {
+				floor = true // by a write it can't name
+			}
+			begun, left = false, -1
+			if wr.Day == at.Unix()/86_400 && wr.For == proofSum(m.proof) && mailbox.Wire(wr.PaceAt).Equal(at) {
+				begun, paceLeft, refused, left = true, wr.PaceLeft, wr.PaceRefused, wr.Left
+			}
+		}
+		if !w.at.Truncate(mailboxPace).Equal(at) {
+			continue
+		}
+		if left < 0 {
+			left = w.heard
+		}
+		copying := !revoking(w.kind) && (w.kind == "body" || w.slot != "")
+		if copying && !begun && left >= 0 { // budget begins the pace at its first copy
+			begun, paceLeft, refused = true, left, 0
+		}
+		switch {
+		case w.said:
+			if w.heard < 0 || copying && !begun { // store begins it at the day's first answer, or a copy's
+				begun, paceLeft, refused = true, w.left, 0
+			}
+			left = max(w.left-1, 0)
+		case w.stale || w.busy:
+			refused++
+		case w.refused || w.mode == "full" && w.kind == "body":
+			left = max(left-1, 0) // charged, as the 429's or the full box's 403 is
+		case copying && !w.reading.IsZero() && (w.cut || w.mode == "down" || w.mode == "lose" && w.counts):
+			refused++
+		}
+		dated := !w.reading.IsZero() || w.said || w.stale || w.busy || w.refused
+		if !copying || floor || !dated {
+			continue
+		}
+		guest, slots := w.guest, []string{w.slot}
+		if w.kind == "body" {
+			known := false
+			guest, slots = true, nil
+			for _, k := range w.namers {
+				if g, ok := guestAt(k); ok {
+					known, guest = true, guest && g
+				}
+			}
+			if !known {
+				return false
+			}
+			for _, k := range w.namers {
+				if g, ok := guestAt(k); ok && g == guest {
+					slots = append(slots, k)
+				}
+			}
+		}
+		if guest == s.guest {
+			floor, other = true, !slices.Contains(slots, key)
+		}
+	}
+	return begun && other && paceLeft-left+refused >= share(at, paceLeft)
+}
+
 // spentBefore is whether the share of the pace after n's was spent before its slot's turn in
 // the round after the move, as L1's c counts it, leaving out that round's puts of a class send
 // orders after the slot's: guests' copies after owners', starters after both, a body with the
@@ -3922,9 +4036,12 @@ func (m *sim) put(name, proof string, object []byte) {
 		w.reached = began
 	}
 	m.d.pilot.box.mu.Unlock()
-	w.word = -1
+	w.word, w.heard = -1, -1
 	if m.overstated && m.reading.ok && m.reading.day.Equal(day) {
 		w.word = m.reading.left
+	}
+	if m.reading.ok && m.reading.day.Equal(day) {
+		w.heard = m.reading.left
 	}
 	m.relay.mu.Lock()
 	w.pos, w.turn = len(m.relay.requests), -1 // it's added after putHook
@@ -5273,7 +5390,9 @@ func (m *sim) watch() {
 		// No hold while there is room (invariant 1). This round's puts before the pace's end
 		// landed in it, though the loop below reads them after this. A watch may cross more
 		// than one pace's start, so the pace judged ends at its own end, not at now's pace. A
-		// pace the link had no room for the slot in, whole, holds it none (see filled).
+		// pace the link had no room for the slot in, whole, holds it none (see filled), and
+		// neither does one whose budget was spent before the slot's copy could go in it (see
+		// heldByBudget).
 		end := m.paceAt.Add(mailboxPace)
 		landed := m.landed || slices.ContainsFunc(m.puts[m.watched:], func(w simPut) bool { return w.at.Before(end) && lands(w) })
 		// A slot whose device is due only past the pace's end, its round a tick after its due
@@ -5302,7 +5421,7 @@ func (m *sim) watch() {
 			}
 			if r, ok := m.movedOut[key]; ok {
 				m.next = &simNext{s: s, key: key, since: s.since, round: r, at: len(m.puts), restarts: len(m.restarts), pace: m.paceAt}
-			} else {
+			} else if !m.heldByBudget(s, key, m.paceAt, owed) {
 				m.fail("pace %s, slot %s: stale since %s in the pace, with the day's writes to cover it, and no copy landed in the pace (invariant 1)%s",
 					paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"), m.rebuildIn(m.paceAt, end))
 			}
@@ -9475,6 +9594,57 @@ func TestMailboxSimulatorRevivedGuestsOffStandsForTheirRemoved(t *testing.T) {
 // body, which regLost excuses as it does a followed phone's (item 61, see send).
 func TestMailboxSimulatorADeniedKeyIsLostToItsDevicesNextRegistration(t *testing.T) {
 	newSim(t, 9610596).run()
+}
+
+// Seed 9610103's guest nG14 goes stale as the pace's first round has spent its share on
+// two copies' bodies whose answers were lost, the first of them another guest's, which
+// took the guests' floor, and an off: the budget holds the copy to the next pace (item 60,
+// see heldByBudget).
+func TestMailboxSimulatorASharedPacesBudgetHoldsAGuestsCopy(t *testing.T) {
+	newSim(t, 9610103).run()
+}
+
+// Seed 9610295's owner phone goes stale in a pace whose owners' floor a body for their
+// phone's slot at the old name took, and whose share revocations and their stale refusals
+// spent after a start from the last save: the budget holds the copy to the next pace
+// (item 60, see heldByBudget).
+func TestMailboxSimulatorRevocationsSpendTheShareThatHoldsAnOwnersCopy(t *testing.T) {
+	newSim(t, 9610295).run()
+}
+
+// heldByBudget excuses a guest's pace only once the pace has spent its share, revocations'
+// writes too, with the guests' floor taken by another slot: never by the guest's own copy,
+// never by an owner's alone, and never on a share part spent (item 60).
+func TestMailboxSimulatorBudgetHoldsOnlyBehindAnothersFloorAndTheShare(t *testing.T) {
+	m := newSim(t, 1)
+	pace := time.Date(2026, 9, 28, 10, 0, 0, 0, time.UTC) // 56 paces to 00:00, so 100 left is a share of 2
+	at := pace.Add(10 * time.Second)
+	m.mu.Lock()
+	m.slots = map[string]*simSlot{"m/a": {who: "a", guest: true}, "m/b": {who: "b", guest: true}, "m/o": {who: "o"}}
+	m.restarts = nil
+	m.mu.Unlock()
+	copyOf := func(slot string, left int) simPut {
+		return simPut{at: at, reading: at, kind: mailbox.KindCopy, slot: slot, guest: m.slots[slot].guest, counts: true, said: true, left: left, heard: left}
+	}
+	off := simPut{at: at, kind: mailbox.KindOff, slot: "m/o", counts: true, said: true, left: 99, heard: 99}
+	for _, c := range []struct {
+		name string
+		puts []simPut
+		held bool
+	}{
+		{"another guest's floor and the share spent", []simPut{copyOf("m/b", 100), off}, true},
+		{"the guests' floor taken by the guest's own copy", []simPut{copyOf("m/a", 100), off}, false},
+		{"only the owners' floor taken", []simPut{copyOf("m/o", 100), off}, false},
+		{"the share part spent", []simPut{copyOf("m/b", 100)}, false},
+	} {
+		m.mu.Lock()
+		m.puts = c.puts
+		s := &simSlot{who: "a", guest: true, sinceN: len(c.puts)}
+		m.mu.Unlock()
+		if held := m.heldByBudget(s, "m/a", pace, pace.Add(time.Minute)); held != c.held {
+			t.Errorf("%s: held %v, want %v", c.name, held, c.held)
+		}
+	}
 }
 
 // P3 takes an off as a phone's removed only for a person a restore brought back: a guest's
