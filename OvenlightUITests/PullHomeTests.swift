@@ -344,7 +344,9 @@ final class SetUpComputerUITests: XCTestCase {
     func testSetUpMyComputerShowsTheAppThatArrived() throws {
         let sheet = app.staticTexts["Set Up Your Computer"]
         try launch(ownerOn + ["-setUpComputer", "YES", "-arriveApp", "Chores"], until: sheet)
-        let row = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Chores is on your phone")).firstMatch
+        // Words only: Open Chores sits below the steps, so the row holds no button.
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Step 3, done",
+                                                                       "Chores is on your phone")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step 1, done")).firstMatch.exists,
                   "row 1 doesn't read as done")
