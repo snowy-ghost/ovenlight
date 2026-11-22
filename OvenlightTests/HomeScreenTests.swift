@@ -577,6 +577,16 @@ final class FitTests: XCTestCase {
         }
     }
 
+    /// The paid screen's plans and Try It Free in view, the terms ending 16 above the plans.
+    private func assertPlansFit(_ paid: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await assertInside("Try It Free", paid, file: file, line: line)
+        try await assertInside("$39.99", paid, file: file, line: line)
+        try await assertInside("$4.99", paid, file: file, line: line)
+        let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
+        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+    }
+
     func testEachScreensActionFitsASmallPhone() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -591,13 +601,28 @@ final class FitTests: XCTestCase {
         addTeardownBlock { session.clearTransactions() }
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
         let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
-        try await assertInside("Try It Free", paid)
-        try await assertInside("$39.99", paid)
-        try await assertInside("$4.99", paid)
-        let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
-        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
-        XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans")
+        try await assertPlansFit(paid)
         paid.isHidden = true
+
+        // The same while the computers are read, and with a purchase waiting for approval.
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false) }
+        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        _ = try await frames("Try It Free", in: looking)
+        // Once the screen's own look is over, so the line stays.
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        store.pretend(awaitingApproval: false, looking: true)
+        _ = try await frames(ConnectionCopy.lookingFor(owner: nil), in: looking)
+        try await Task.sleep(for: .milliseconds(300))
+        try await assertPlansFit(looking)
+        looking.isHidden = true
+        store.pretend(awaitingApproval: true, looking: true)
+        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        _ = try await frames(PilotLightCopy.awaitingApproval, in: awaiting)
+        try await Task.sleep(for: .milliseconds(300))
+        try await assertPlansFit(awaiting)
+        awaiting.isHidden = true
+        store.pretend(awaitingApproval: false, looking: false)
 
         // The set-up sheet with the owner's first app arrived: Open it.
         let nodes = NodeManager.shared, enabled = nodes.ownerEnabled

@@ -3540,6 +3540,8 @@ final class PilotLightActivationTests: XCTestCase {
     func testASubscriberSeesStatusBeforeThePitch() {
         XCTAssertEqual(PilotLightView.order(covered: true), [[.status], [.warnings], [.computers], [.howItWorks]])
         XCTAssertEqual(PilotLightView.order(covered: false), [[.status, .pitch, .terms], [.computers]])
+        XCTAssertEqual(PilotLightView.order(covered: false, awaiting: true), [[.status, .terms], [.computers]], "the wait in the pitch's place")
+        XCTAssertEqual(PilotLightView.order(covered: true, awaiting: true), PilotLightView.order(covered: true))
     }
 
     /// Each row a short title and one plain sentence, inside the budget that keeps it to two

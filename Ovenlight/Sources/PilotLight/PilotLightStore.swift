@@ -433,6 +433,12 @@ final class PilotLightStore: ObservableObject {
         isLapsing = lapsing
         willAutoRenew = renewing
     }
+
+    /// For tests: a purchase waiting for approval, and a read under way.
+    func pretend(awaitingApproval: Bool, looking: Bool) {
+        purchaseAwaitingApproval = awaitingApproval
+        self.looking = looking
+    }
     #endif
 
     nonisolated static func isLapsing() async -> Bool {
@@ -1104,9 +1110,11 @@ struct PilotLightView: View {
 
     /// The screen's parts above the small print, in groups 24 apart, 16 within one. A subscriber
     /// sees where Pilot Light stands, what's wrong, the computers, then how it works in place of
-    /// the pitch they already bought. Anyone else sees the pitch, with its terms right under it.
-    static func order(covered: Bool) -> [[Part]] {
-        covered ? [[.status], [.warnings], [.computers], [.howItWorks]] : [[.status, .pitch, .terms], [.computers]]
+    /// the pitch they already bought. Anyone else sees the pitch, with its terms right under it,
+    /// except while their purchase waits for approval: the wait takes the pitch's place.
+    static func order(covered: Bool, awaiting: Bool = false) -> [[Part]] {
+        if covered { return [[.status], [.warnings], [.computers], [.howItWorks]] }
+        return awaiting ? [[.status, .terms], [.computers]] : [[.status, .pitch, .terms], [.computers]]
     }
 
     /// A lone part that shows nothing leaves no gap.
@@ -1124,7 +1132,10 @@ struct PilotLightView: View {
         switch part {
         case .status: if Self.showsStore(offer, purchasing: purchasing) { purchaseLines } else { statusLines(offer) }
         case .warnings: warnings(offer)
-        case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
+        case .computers:
+            // Two parts of the page, not one, so neither leaves a gap when it shows nothing.
+            if Self.showsStore(offer, purchasing: purchasing) { lookingLine }
+            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
         case .pitch: PilotLightPitch()
         case .terms: terms
         case .howItWorks: PilotLightHowItWorks()
@@ -1154,7 +1165,7 @@ struct PilotLightView: View {
             let covered = store.shownCoverage != .none
             let offer = store.offer(purchasing: purchasing)
             VStack(spacing: 24) {
-                ForEach(Self.order(covered: covered), id: \.self) { group in
+                ForEach(Self.order(covered: covered, awaiting: store.purchaseAwaitingApproval), id: \.self) { group in
                     self.group(group, offer: offer, covered: covered)
                 }
                 footnote
@@ -1195,7 +1206,8 @@ struct PilotLightView: View {
         }
     }
 
-    /// Where a purchase not yet made stands: waiting for approval, or the read under way.
+    /// Where a purchase not yet made stands: waiting for approval, in the pitch's place
+    /// (`order`).
     @ViewBuilder
     private var purchaseLines: some View {
         if store.purchaseAwaitingApproval, store.shownCoverage == .none {
@@ -1203,6 +1215,12 @@ struct PilotLightView: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.secondaryText)
         }
+    }
+
+    /// The read under way, with the computers it reads rather than over the pitch, where it
+    /// would push the terms under the plans each time the screen opens.
+    @ViewBuilder
+    private var lookingLine: some View {
         if case .plans(looking: true) = store.offer(purchasing: purchasing) {
             Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
                 .font(.subheadline)
