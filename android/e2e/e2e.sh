@@ -7,8 +7,8 @@
 #
 #   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight] [avd]
 #
-# gates runs Phase 1's checks G2 to G5 through the debug lab. signin goes through the
-# launcher's Connect card and the sign-in page in Chrome's Custom Tab, approves the phone
+# gates runs Phase 1's checks G2 to G5 through the debug lab. signin taps the welcome's
+# Connect my computer and follows the sign-in page in Chrome's Custom Tab, approves the phone
 # after [seconds] (default 90: Android freezes an app about a minute after it goes out of
 # sight), checking first that Chrome keeps Ovenlight running behind the tab, and checks that
 # Ovenlight comes back over the tab by itself, connected, and lets Chrome go. screens signs
@@ -2586,18 +2586,15 @@ if [[ $SCENARIO == shortcuts ]]; then
 fi
 
 if [[ $SCENARIO == signin ]]; then
-  say "signin: Use my own computers, then Connect, then the sign-in page in a Custom Tab"
+  say "signin: Connect my computer, then the sign-in page in a Custom Tab, in one tap"
   chrome_without_first_run
   a shell "am start -W -n $PKG/.MainActivity --es controlURL $CTRL" >/dev/null
-  await_text 30 "Use my own computers" || fail "no welcome: $(screen_text | tr '\n' '|')"
-  tap_text "Use my own computers"
-  await_text 60 Connect || fail "no Connect card: $(screen_text | tr '\n' '|')"
-  shot signin-card
-  # Ovenlight connects to Chrome once the owner needs a sign-in, and a tab opened before Chrome
-  # answers goes without the keep-alive: a cold Chrome, just force-stopped, mustn't race it.
+  await_text 30 "Connect my computer" || fail "no welcome: $(screen_text | tr '\n' '|')"
+  shot signin-welcome
+  # Ovenlight connects to Chrome at the tap, and the page opens once the node has it: a cold
+  # Chrome, just force-stopped, mustn't lose the race to it, which the keep-alive check shows.
   chrome_tabs=com.android.chrome/org.chromium.chrome.browser.customtabs.CustomTabsConnectionService
-  until_ok 30 bound $chrome_tabs $PKG || fail "Ovenlight never connected to Chrome"
-  tap_text Connect
+  tap_text "Connect my computer"
   # Headscale's registration page, in the Custom Tab: its address names the registration.
   reg=
   for i in $(seq 1 30); do

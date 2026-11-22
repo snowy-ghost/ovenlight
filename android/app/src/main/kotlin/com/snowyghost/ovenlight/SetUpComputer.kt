@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -85,6 +87,8 @@ object SetUpComputer {
     const val publishWait = "You can close this and leave Ovenlight. If no app shows up, run ovenlight doctor on that computer."
     const val approve = "Approve this phone on Tailscale’s Machines page."
     const val signedIn = "Signed in"
+
+    fun signedIn(account: String) = "Signed in as $account"
     const val done = "Done"
 
     fun arrived(name: String) = "$name is on your phone"
@@ -172,7 +176,7 @@ fun ComputerHandoff(text: String, snackbars: SnackbarHostState, secondary: Boole
  * the apps, all of which Ovenlight keeps already: the screen stores nothing of its own.
  */
 sealed interface SetUpStatus {
-    /** Owner mode is off: Use my own computers, as on the welcome screen. */
+    /** Owner mode is off: Sign in, as Connect my computer on the welcome screen. */
     data object UseOwnComputers : SetUpStatus
 
     data class SignIn(val url: URI) : SetUpStatus
@@ -216,12 +220,16 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
     val ownerEnabled by nodes.ownerEnabled.collectAsState()
     val ownerState by nodes.owner.state.collectAsState()
     val ownerStatus by nodes.owner.status.collectAsState()
+    val signInStage by nodes.signInStage.collectAsState()
+    val online by TailnetCore.online.collectAsState()
     val scope = model.scope
     SetUpComputerScreen(
         LauncherState(
-            apps = apps, ownerEnabled = ownerEnabled, ownerState = ownerState, ownerStatus = ownerStatus,
-            present = model.router::present, open = model.router::open, retry = { scope.launch { nodes.restart() } }, signIn = model.signIn::begin,
+            apps = apps, ownerEnabled = ownerEnabled, ownerState = ownerState, ownerStatus = ownerStatus, phoneOffline = !online, signInStage = signInStage,
+            present = model.router::present, open = model.router::open, retry = { scope.launch { nodes.restart() } },
+            signIn = nodes::signIn, cancelSignIn = nodes::cancelSignIn,
             stopOwner = { scope.launch { nodes.disableOwner() } },
+            useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
         ),
         hasNoAccount = nodes.ownerHasNoAccount,
         onClose = onClose,
@@ -231,8 +239,9 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
 /**
  * From the welcome screen or the owner's empty launcher: where to start on the computer, then
  * what the phone can see of the rest, as three steps. Close always goes back. Before a sign-in
- * ([hasNoAccount], as Settings decides), Stop using my own computers at the foot takes owner mode
- * back, without opening Join; a signed-in owner signs out in Settings, which confirms.
+ * ([hasNoAccount], as Settings decides) and with none under way, Stop using my own computers at the
+ * foot takes owner mode back, without opening Join. A signed-in owner can use a different account,
+ * or sign out in Settings, each of which confirms when found apps would go.
  */
 @Composable
 fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onClose: () -> Unit) {
@@ -240,6 +249,8 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
     val status = SetUpStatus.of(state.ownerEnabled, state.ownerState, state.apps)
     val arrived = (status as? SetUpStatus.Arrived)?.app
     var stopping by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
+    val button = SignInButton.of(state.signInStage, state.phoneOffline)
     HandoffScreen(SetUpComputer.title, onClose) { snackbars ->
         Text(SetUpComputer.intro, color = colors.onSurfaceVariant)
         // Once an app arrives, Open it is the screen's main action.
@@ -248,15 +259,27 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
             // An app can't arrive before the address was opened, so it checks the first step too.
             SetUpStep(1, done = arrived != null, SetUpComputer.openStep)
             SetUpStep(2, done = status.signedIn, SetUpComputer.signInStep) {
-                when (status) {
-                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), action = state.signIn)
-                    is SetUpStatus.SignIn -> StepButton(stringResource(R.string.app_sign_in)) { state.present(RootSheet.Login(status.url)) }
-                    SetUpStatus.Approve -> {
+                when {
+                    // Connect my computer's button, with Cancel beside it while its sign-in waits.
+                    state.signInPending || status == SetUpStatus.UseOwnComputers || status is SetUpStatus.SignIn -> {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SignInButtonView(stringResource(R.string.app_sign_in), button, state.signIn)
+                            if (state.signInPending) TextButton(onClick = state.cancelSignIn) { Text(stringResource(R.string.cancel)) }
+                        }
+                        SignInLine(button)
+                    }
+                    status == SetUpStatus.Approve -> {
                         Text(SetUpComputer.approve)
                         StepButton(stringResource(R.string.launcher_open_machines)) { state.present(RootSheet.Approve) }
                     }
-                    SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
-                    SetUpStatus.Waiting, is SetUpStatus.Arrived -> Text(SetUpComputer.signedIn)
+                    status == SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
+                    else -> {
+                        Text(state.ownerStatus?.account?.loginName?.let(SetUpComputer::signedIn) ?: SetUpComputer.signedIn)
+                        // Its text starts with the words over it, past the button's own padding.
+                        TextButton(onClick = { if (state.hasFoundApps) switching = true else state.useDifferentAccount() }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                            Text(stringResource(R.string.launcher_use_different_account))
+                        }
+                    }
                 }
                 // The screen covers the launcher's pill, so it offers Reconnect where Settings does,
                 // until an app arrives and Open is the one thing to do.
@@ -272,7 +295,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                 if (arrived == null) Text(SetUpComputer.publishWait) else StepButton(SetUpComputer.open(arrived.name), prominent = true) { state.open(arrived) }
             }
         }
-        if (hasNoAccount) {
+        if (hasNoAccount && !state.signInPending) {
             TextButton(onClick = { if (state.hasFoundApps) stopping = true else state.stopOwner() }, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(stringResource(R.string.settings_stop_using_my_own_computers))
             }
@@ -283,6 +306,13 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
         Confirmation(
             stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail),
             stringResource(R.string.settings_stop_using_my_own_computers), onDismiss = { stopping = false }, action = state.stopOwner,
+        )
+    }
+    if (switching) {
+        // As the launcher's Use a different account asks.
+        Confirmation(
+            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            onDismiss = { switching = false }, action = state.useDifferentAccount,
         )
     }
 }

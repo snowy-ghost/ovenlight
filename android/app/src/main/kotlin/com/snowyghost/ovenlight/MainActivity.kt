@@ -199,7 +199,8 @@ class MainActivity : ComponentActivity() {
      * Back from the tab, closed or left behind: its sheet closes at once, so Connect can open it
      * again. Android may have frozen Ovenlight meanwhile, so the node gets up to 10 seconds to say
      * where the sign-in got: still waiting for approval goes on to the Machines page, as on iOS,
-     * unless something else has been opened since.
+     * unless something else has been opened since (Set up my computer, brought back, is no
+     * other); still at the sign-in after Connect my computer, the person backed out.
      */
     private fun returnedFromTab() {
         val open = model.openTab ?: return
@@ -209,8 +210,10 @@ class MainActivity : ComponentActivity() {
         returning?.cancel()
         returning = lifecycleScope.launch {
             val state = withTimeoutOrNull(10_000) { owner.state.first { it !is NodeState.NeedsLogin && it != NodeState.Idle && !it.isBusy } } ?: owner.state.value
+            model.nodes.signInPageClosed(state)
             val router = model.router
-            if (state == NodeState.AwaitingApproval && router.sheet.value == null && router.openApp.value == null) router.present(RootSheet.Approve)
+            val clear = router.sheet.value.let { it == null || it == RootSheet.SetUpComputer }
+            if (state == NodeState.AwaitingApproval && clear && router.openApp.value == null) router.present(RootSheet.Approve)
         }
     }
 

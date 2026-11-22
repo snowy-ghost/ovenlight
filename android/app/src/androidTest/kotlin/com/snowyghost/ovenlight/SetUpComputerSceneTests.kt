@@ -16,8 +16,8 @@ import org.junit.runner.RunWith
 /**
  * The welcome scene end to end, in Ovenlight itself on a fresh install (PullHomeTests on
  * iPhone): Join with invite stays the first button, Set up my computer opens, and Close goes
- * back to the same welcome, with nothing turned on. What Copy puts on the clipboard is
- * SetUpComputerTests' to check.
+ * back to the same welcome, with nothing turned on; Connect my computer opens Tailscale's
+ * sign-in in one tap. What Copy puts on the clipboard is SetUpComputerTests' to check.
  */
 @RunWith(AndroidJUnit4::class)
 class SetUpComputerSceneTests {
@@ -29,19 +29,19 @@ class SetUpComputerSceneTests {
         override suspend fun authenticate() = Authenticator.Result.Success
     }
 
-    /** The welcome's three buttons, top to bottom, each under the one before. */
+    /** The welcome's two buttons and its link line, top to bottom, each under the one before. */
     private fun assertWelcomeOrder() {
         val join = composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).assertIsDisplayed().getUnclippedBoundsInRoot()
-        val own = composeRule.onNodeWithText("Use my own computers").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val setUp = composeRule.onNodeWithText(LauncherWelcome.setUp).assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("Join with invite first, then Use my own computers, then Set up my computer", join.bottom <= own.top && own.bottom <= setUp.top)
+        val connect = composeRule.onNodeWithText(LauncherWelcome.connect).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val setUp = composeRule.onNodeWithContentDescription(LauncherWelcome.setUpSpoken).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Join with invite first, then Connect my computer, then the way to set up", join.bottom <= connect.top && connect.bottom <= setUp.top)
     }
 
     @Test
     fun testSetUpMyComputerOpensFromTheWelcomeAndCloses() {
         runBlocking { OvenlightApp.model.lock.unlock(fingerprint) }
         assertWelcomeOrder()
-        composeRule.onNodeWithText(LauncherWelcome.setUp).performClick()
+        composeRule.onNodeWithContentDescription(LauncherWelcome.setUpSpoken).performClick()
         composeRule.onNodeWithText(SetUpComputer.title).assertIsDisplayed()
         composeRule.onNodeWithText("ovenlight.app/start").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close").performClick()
@@ -49,5 +49,17 @@ class SetUpComputerSceneTests {
         composeRule.onNodeWithText(SetUpComputer.title).assertDoesNotExist()
         assertTrue("nothing turned on", onMain { !OvenlightApp.model.nodes.ownerEnabled.value })
         assertWelcomeOrder()
+    }
+
+    /** One tap on Connect my computer, and Tailscale's sign-in page is what opens next; backing out turns owner mode off again. */
+    @Test
+    fun testConnectMyComputerOpensTheSignInInOneTap() {
+        runBlocking { OvenlightApp.model.lock.unlock(fingerprint) }
+        assertWelcomeOrder()
+        composeRule.onNodeWithText(LauncherWelcome.connect).performClick()
+        waitFor("Tailscale's sign-in page", millis = 45_000) { onMain { OvenlightApp.model.router.sheet.value is RootSheet.Login } }
+        assertTrue("the tap turned owner mode on", onMain { OvenlightApp.model.nodes.ownerEnabled.value })
+        onMain { OvenlightApp.model.nodes.cancelSignIn() }
+        waitFor("owner mode off again") { onMain { !OvenlightApp.model.nodes.ownerEnabled.value } }
     }
 }

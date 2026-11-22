@@ -62,6 +62,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -94,16 +96,22 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -736,47 +744,135 @@ object LauncherWelcome {
     const val title = "Welcome to Ovenlight"
     /** Over Join with invite: whose button it is. */
     const val inviteLeadIn = "Got an invite?"
-    /** Over Use my own computers, as above. */
-    const val ownAppsLeadIn = "Made your own apps?"
-    /** Over Set up my computer, as above. */
-    const val makerLeadIn = "Want to make your own apps?"
+    /** Over Connect my computer, as above. */
+    const val ownerLeadIn = "Make your own apps?"
+    const val connect = "Connect my computer"
+    /** Under Connect my computer, for someone who hasn't set the computer up: [setUpLeadIn], then [setUpLink], which opens Set up my computer. */
+    const val setUpLeadIn = "Not set up yet? "
+    const val setUpLink = "Here’s how"
+    /** What TalkBack reads for the whole line. */
+    const val setUpSpoken = "How to set up your computer"
+    /** The launcher's own way to the same screen. */
     const val setUp = "Set up my computer"
+
+    // Connect my computer's sign-in, on the welcome and in Set up my computer's second step
+    const val starting = "Opening Tailscale…"
+    const val slow = "This can take a moment on a slow connection."
+    const val failed = "Couldn’t reach Tailscale. Check your connection."
+}
+
+/** What Connect my computer, or Set up my computer's Sign in, shows as its sign-in goes ([NodeManager.signIn]). */
+enum class SignInButton {
+    Idle, Starting, Slow, Failed;
+
+    val busy: Boolean get() = this == Starting || this == Slow
+
+    companion object {
+        /** With the page open it goes on starting; with the phone offline the sign-in can't get anywhere. */
+        fun of(stage: NodeManager.SignInStage, phoneOffline: Boolean): SignInButton = when {
+            stage == NodeManager.SignInStage.None -> Idle
+            stage == NodeManager.SignInStage.Failed || phoneOffline -> Failed
+            stage == NodeManager.SignInStage.Slow -> Slow
+            else -> Starting
+        }
+    }
+}
+
+/**
+ * The sign-in button: a light haptic on the tap, then a spinner and [LauncherWelcome.starting]
+ * at the same size, which can't be tapped again, then Try again once it fails.
+ */
+@Composable
+internal fun SignInButtonView(label: String, button: SignInButton, signIn: () -> Unit, modifier: Modifier = Modifier, textStyle: TextStyle = LocalTextStyle.current) {
+    val haptics = LocalHapticFeedback.current
+    val tonal = ButtonDefaults.filledTonalButtonColors()
+    FilledTonalButton(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+            signIn()
+        },
+        modifier, enabled = !button.busy,
+        // Waiting, it looks as it did: only the spinner says it's busy.
+        colors = tonal.copy(disabledContainerColor = tonal.containerColor, disabledContentColor = tonal.contentColor),
+    ) {
+        if (button.busy) {
+            CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        val text = when (button) {
+            SignInButton.Idle -> label
+            SignInButton.Starting, SignInButton.Slow -> LauncherWelcome.starting
+            SignInButton.Failed -> stringResource(R.string.try_again)
+        }
+        Text(text, style = textStyle, textAlign = TextAlign.Center)
+    }
+}
+
+/** Under the sign-in button: it's slow, or what failed. Said as it changes. */
+@Composable
+internal fun SignInLine(button: SignInButton, modifier: Modifier = Modifier, color: Color = Color.Unspecified, textAlign: TextAlign? = null) {
+    val line = when (button) {
+        SignInButton.Slow -> LauncherWelcome.slow
+        SignInButton.Failed -> LauncherWelcome.failed
+        else -> return
+    }
+    Text(line, modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = color, textAlign = textAlign)
 }
 
 /**
  * The launcher before anything is set up. Nothing here assumes the person runs their own
- * computers: a friend who got an invite starts here too, and never sees a sign-in. Scrolls only
- * when the largest font sizes don't fit.
+ * computers: a friend who got an invite starts here too, and never sees a sign-in. Two groups,
+ * each a lead-in over its button, far enough apart to read as two; the owner's has the way to
+ * set the computer up under it. The block sits a little below the middle, and scrolls only when
+ * the largest font sizes don't fit.
  */
 @Composable
-fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, setUp: () -> Unit, modifier: Modifier = Modifier) {
+fun LauncherWelcome(
+    join: () -> Unit, signIn: () -> Unit, cancel: () -> Unit, button: SignInButton, setUp: () -> Unit, modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
     val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
-    CenteredScroll(modifier) {
-        // The join screen's column: at most 640 dp, less 28 dp a side.
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-            // Each audience's line over its own button, so each sees at once which is theirs.
+    val link = LocalOvenColors.current.overLightLink
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // 1.4 to 1 above and below, so the block's middle sits at about 58 percent of the height.
+            Spacer(Modifier.weight(1.4f).heightIn(min = 24.dp))
+            val wide = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             val leadIn = MaterialTheme.typography.bodyMedium
-            Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(32.dp))
             Text(LauncherWelcome.inviteLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            // The column's width, as the join screen's primary button.
-            Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
+            Button(onClick = join, modifier = wide.heightIn(min = 56.dp)) {
+                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             }
-            Spacer(Modifier.height(24.dp))
-            Text(LauncherWelcome.ownAppsLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
-            val link = LocalOvenColors.current.overLightLink
-            TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
-                Text(stringResource(R.string.use_my_own_computers))
+            Spacer(Modifier.height(40.dp))
+            Text(LauncherWelcome.ownerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            SignInButtonView(LauncherWelcome.connect, button, signIn, wide.heightIn(min = 56.dp), MaterialTheme.typography.titleMedium)
+            SignInLine(button, Modifier.padding(top = 8.dp), overLight, TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            // Where the link line was, Cancel, while the sign-in waits.
+            if (button == SignInButton.Idle) {
+                TextButton(onClick = setUp, Modifier.heightIn(min = 48.dp).semantics { contentDescription = LauncherWelcome.setUpSpoken }) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = overLight)) { append(LauncherWelcome.setUpLeadIn) }
+                            withStyle(SpanStyle(color = link, fontWeight = FontWeight.SemiBold)) { append(LauncherWelcome.setUpLink) }
+                        },
+                        Modifier.clearAndSetSemantics {}, style = leadIn, textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                TextButton(onClick = cancel, Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                    Text(stringResource(R.string.cancel), style = leadIn)
+                }
             }
-            Spacer(Modifier.height(24.dp))
-            Text(LauncherWelcome.makerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
-            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
-                Text(LauncherWelcome.setUp)
-            }
+            Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
         }
     }
 }

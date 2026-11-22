@@ -17,6 +17,11 @@
     <!-- TalkBack's reading of the card above: only its "open its ••• menu" differs. -->
     <string name="launcher_approve_body_spoken">Your Tailscale network asks you to approve each new device once. On the Machines page, find %1$s, open its three-dot menu and choose Approve. Ovenlight connects as soon as you do.</string>
     <string name="launcher_open_machines">Open Machines page</string>
+    <!-- The owner's card, signed in with no app found yet. -->
+    <string name="launcher_finding">Looking for your apps…</string>
+    <string name="launcher_signed_in_title">You’re signed in</string>
+    <string name="launcher_signed_in_body">Apps you publish on your computer show up here on their own.</string>
+    <string name="launcher_signed_in_as">Signed in as %1$s</string>
 
     <string name="add_app_address">Address</string>
     <string name="add_app_add">Add</string>

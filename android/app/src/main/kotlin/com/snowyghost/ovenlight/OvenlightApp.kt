@@ -217,8 +217,6 @@ class AppModel(context: Context) {
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
     val composer = MutableStateFlow<InviteComposer?>(null)
 
-    /** Use my own computers, one tap to Tailscale's sign-in page. */
-    val signIn = SignInIntent(scope, nodes.ownerEnabled, nodes.owner.state, nodes::enableOwner, router, lock.isLocked)
     /** The router's sheet showing in a Custom Tab, kept with the process so a recreated activity returns from it. */
     var openTab: RootSheet? = null
 
@@ -229,7 +227,6 @@ class AppModel(context: Context) {
             nodes.pollingPaused = it
             pool.timersPaused = it
             KeepWarmSession.setAway(it)
-            if (it) signIn.giveUp()
         }, stopCapture = pool::stopCapture, closeNodes = nodes::closeAll,
         cameToFront = { didBecomeActive(context) },
     )
@@ -500,6 +497,35 @@ class AppModel(context: Context) {
                 pool.appClosed(open = app?.id)
             }
         }
+        // Connect my computer opens Tailscale's sign-in over the screen it was tapped on, the
+        // welcome or Set up my computer, and over nothing else (see NodeManager.signIn).
+        nodes.onSignInPage = { url ->
+            val sheet = router.sheet.value
+            val clear = router.openApp.value == null && (sheet == null || sheet == RootSheet.SetUpComputer)
+            if (clear) router.present(RootSheet.Login(url))
+            clear
+        }
+        // A Tailscale page opened over Set up my computer, the sign-in or the Machines page,
+        // brings the sheet back once it closes, at its new step, unless something else has
+        // opened meanwhile. The router holds one sheet, so the page can't stack over it.
+        scope.launch {
+            var tabOverSetUp = false
+            var previous: RootSheet? = null
+            router.sheet.collect { sheet ->
+                val tab = sheet is RootSheet.Login || sheet == RootSheet.Approve
+                val wasTab = previous is RootSheet.Login || previous == RootSheet.Approve
+                when {
+                    tab -> tabOverSetUp = previous == RootSheet.SetUpComputer || wasTab && tabOverSetUp
+                    sheet == null && wasTab && tabOverSetUp && router.openApp.value == null -> {
+                        tabOverSetUp = false
+                        router.present(RootSheet.SetUpComputer)
+                    }
+                    else -> tabOverSetUp = false
+                }
+                previous = sheet
+            }
+        }
+        scope.launch { nodes.signInStage.collect { connectBrowser(context, nodes.owner.state.value) } }
         // The sign-in page closes once the sign-in is over (see NodeState.endsSignIn).
         scope.launch {
             nodes.owner.state.collect { state ->
@@ -553,12 +579,14 @@ class AppModel(context: Context) {
 
     /**
      * Connected to the browser while a sign-in or approval tab may come next, and not once the
-     * sign-in is over (see [CustomTabs.connect]).
+     * sign-in is over (see [CustomTabs.connect]). From Connect my computer's tap on, since its
+     * page opens the moment the node has it, and a tab opened before the browser answers goes
+     * without the keep-alive.
      */
     private fun connectBrowser(context: Context, state: NodeState) {
-        if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval) CustomTabs.connect(context)
+        if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval || nodes.signInPending) CustomTabs.connect(context)
         // Idle too, turned off or closed while away: a sign-in that carries on connects again at NeedsLogin.
-        if (state.endsSignIn || state == NodeState.Idle) CustomTabs.disconnect(context)
+        else if (state.endsSignIn || state == NodeState.Idle) CustomTabs.disconnect(context)
     }
 
     /** Ovenlight came to the front (see [AppLifecycle]). */

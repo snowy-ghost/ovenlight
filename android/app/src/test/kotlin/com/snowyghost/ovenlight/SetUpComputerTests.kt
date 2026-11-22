@@ -16,9 +16,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -85,15 +87,14 @@ class SetUpComputerTests {
         assertEquals(SetUpStatus.Arrived(found), SetUpStatus.of(ownerEnabled = true, NodeState.Ready, listOf(shared, found)))
     }
 
-    /** The footer shows until the owner has an app of their own, beside apps someone shared. */
+    /** The Signed In card, with its Set up my computer, shows until the owner has an app of their own, beside apps someone shared. */
     @Test
     fun testTheEmptyOwnerLauncherOffersSetUp() {
-        assertTrue(HomeGridFooter.offersSetUp(ownerEnabled = true, emptyList()))
-        assertTrue("a guest who turns owner sees it", HomeGridFooter.offersSetUp(ownerEnabled = true, listOf(shared)))
-        assertFalse(HomeGridFooter.offersSetUp(ownerEnabled = true, listOf(shared, found)))
-        assertFalse("a guest's launcher", HomeGridFooter.offersSetUp(ownerEnabled = false, listOf(shared)))
-        assertEquals("Your apps show up here once your computer is set up.", HomeGridFooter.text(lockedOut = false))
-        assertEquals(ConnectionCopy.lockedOutDetail, HomeGridFooter.text(lockedOut = true))
+        fun card(owner: Boolean, apps: List<WebApp>) = OwnerEmptyState.of(owner, NodeState.Ready, lockedOut = false, apps, looked = true)
+        assertEquals(OwnerEmptyState.SignedIn, card(true, emptyList()))
+        assertEquals("a guest who turns owner sees it", OwnerEmptyState.SignedIn, card(true, listOf(shared)))
+        assertNull(card(true, listOf(shared, found)))
+        assertNull("a guest's launcher", card(false, listOf(shared)))
     }
 
     @Test
@@ -123,10 +124,13 @@ class SetUpComputerTests {
         val presented = mutableListOf<RootSheet>()
         val opened = mutableListOf<WebApp>()
         var enabled = 0
+        var switched = 0
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, signIn = { enabled += 1 }), onClose = {})
+                SetUpComputerScreen(
+                    state.copy(present = { presented += it }, open = { opened += it }, signIn = { enabled += 1 }, useDifferentAccount = { switched += 1 }), onClose = {},
+                )
             }
         }
         composeRule.inEveryLook(look) {
@@ -136,13 +140,16 @@ class SetUpComputerTests {
             node(SetUpComputer.publishWait).assertIsDisplayed()
             composeRule.checkAccessibility()
         }
-        node("Use my own computers").performClick()
+        composeRule.onNodeWithText("Use my own computers").assertDoesNotExist()
+        node("Sign in").performClick()
         assertEquals(1, enabled)
 
+        // The same one tap with owner mode on: NodeManager.signIn opens the page it has.
         val login = URI("https://login.tailscale.com/a/abc")
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(login))
         node("Sign in").performClick()
-        assertEquals(RootSheet.Login(login), presented.last())
+        assertEquals(2, enabled)
+        assertTrue(presented.isEmpty())
 
         state = state.copy(ownerState = NodeState.AwaitingApproval)
         node(SetUpComputer.approve).assertIsDisplayed()
@@ -153,6 +160,10 @@ class SetUpComputerTests {
         node(NodeState.Connecting.summary(lockedOut = false)).assertIsDisplayed()
         state = state.copy(ownerState = NodeState.Ready)
         node(SetUpComputer.signedIn).assertIsDisplayed()
+        state = state.copy(ownerStatus = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},""")))
+        node("Signed in as riley@example.com").assertIsDisplayed()
+        node("Use a different account").performClick()
+        assertEquals(1, switched)
 
         // The arrival changes the row in place, and the row's own merged node is a polite live
         // region, so TalkBack says it whatever merges up from inside.
@@ -232,6 +243,37 @@ class SetUpComputerTests {
         composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
         composeRule.onNode(hasText(stop) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(2, stopped)
+    }
+
+    /**
+     * While Connect my computer's sign-in waits, step 2's button says it's opening, can't be
+     * tapped again and has Cancel beside it; then the slow line, then Try again. Stop using my
+     * own computers waits for it to end.
+     */
+    @Test
+    fun testStepTwoFollowsTheSignIn() {
+        var signIns = 0
+        var cancels = 0
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Starting, signInStage = NodeManager.SignInStage.Starting))
+        composeRule.setContent {
+            Looked(Look.Light) { SetUpComputerScreen(state.copy(signIn = { signIns++ }, cancelSignIn = { cancels++ }), hasNoAccount = true, onClose = {}) }
+        }
+        composeRule.checkAccessibility()
+        node("Opening Tailscale…").assertIsDisplayed()
+        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNodeWithText("Stop using my own computers").assertDoesNotExist()
+        composeRule.onNodeWithText(NodeState.Starting.summary(lockedOut = false)).assertDoesNotExist()
+        node("Cancel").performClick()
+        assertEquals(1, cancels)
+        state = state.copy(signInStage = NodeManager.SignInStage.Slow)
+        node("This can take a moment on a slow connection.").assertIsDisplayed()
+        state = state.copy(signInStage = NodeManager.SignInStage.Failed)
+        node("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
+        node("Try again").performClick()
+        assertEquals(1, signIns)
+        node("Cancel").assertIsDisplayed()
+        state = state.copy(signInStage = NodeManager.SignInStage.None)
+        node("Stop using my own computers").assertIsDisplayed()
     }
 
     /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its row is no live region. */

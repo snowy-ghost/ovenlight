@@ -2,8 +2,10 @@ package com.snowyghost.ovenlight
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,6 +114,12 @@ data class LauncherState(
     val signedInBefore: Boolean = false,
     /** The phone has no network (see [TailnetCore.online]). */
     val phoneOffline: Boolean = false,
+    /** Where Connect my computer's sign-in has got to ([NodeManager.signIn]). */
+    val signInStage: NodeManager.SignInStage = NodeManager.SignInStage.None,
+    /** Owner mode was on before Connect my computer ([NodeManager.ownerWasEnabled]). */
+    val ownerWasEnabled: Boolean = false,
+    /** The owner's node has looked for apps since it came up ([MembershipNode.answers]). */
+    val ownerLooked: Boolean = false,
     val memberships: List<Membership> = emptyList(),
     /** Invites being accepted this session. */
     val phases: Map<JoinKey, JoinPhase> = emptyMap(),
@@ -131,8 +139,10 @@ data class LauncherState(
     val open: (WebApp) -> Unit = {},
     /** Try again, after the owner's node failed. */
     val retry: () -> Unit = {},
-    /** Use my own computers: owner mode on, then Tailscale's sign-in page as soon as it can open ([SignInIntent]). */
+    /** Connect my computer, or Try again: owner mode on, then Tailscale's sign-in page as soon as it can open ([NodeManager.signIn]). */
     val signIn: () -> Unit = {},
+    /** Cancel, or Join with invite, while [signIn] waits: undoes what it turned on ([NodeManager.cancelSignIn]). */
+    val cancelSignIn: () -> Unit = {},
     /** Undoes [signIn] before a sign-in, as Settings' Stop using my own computers does. */
     val stopOwner: () -> Unit = {},
     /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
@@ -157,8 +167,20 @@ data class LauncherState(
     val pilotLightCardShown: () -> Unit = {},
     val closePilotLightCard: () -> Unit = {},
 ) {
-    /** Nothing saved yet: the welcome, in place of the grid. */
-    val showsWelcome: Boolean get() = apps.isEmpty() && !ownerEnabled && memberships.isEmpty()
+    val signInPending: Boolean get() = signInStage != NodeManager.SignInStage.None
+
+    /** Nothing saved yet: the welcome, in place of the grid, and through Connect my computer's sign-in from it. */
+    val showsWelcome: Boolean get() = apps.isEmpty() && memberships.isEmpty() && (!ownerEnabled || signInPending && !ownerWasEnabled)
+
+    /** The owner's card above the grid ([OwnerEmptyState.of]), none while Connect my computer's sign-in is under way. */
+    val ownerCard: OwnerEmptyState?
+        get() = if (signInPending) null else OwnerEmptyState.of(ownerEnabled, ownerState, ownerLockedOut, apps, ownerLooked)
+
+    /** Join with invite, which ends a sign-in under way first. */
+    fun join() {
+        cancelSignIn()
+        present(RootSheet.Join(JoinRequest()))
+    }
 
     /** Apps found on the owner's computers, which [stopOwner] removes. */
     val hasFoundApps: Boolean get() = apps.any { !it.isShared && it.discovered }
@@ -194,6 +216,7 @@ fun LauncherView(model: AppModel) {
     val ownerState by nodes.owner.state.collectAsState()
     val ownerStatus by nodes.owner.status.collectAsState()
     val ownerAnswers by nodes.owner.answers.collectAsState()
+    val signInStage by nodes.signInStage.collectAsState()
     val online by TailnetCore.online.collectAsState()
     val guestNodes by nodes.guests.collectAsState()
     // Each node's state and answers, so a tile dims or brightens as its computer comes and goes.
@@ -232,6 +255,9 @@ fun LauncherView(model: AppModel) {
             deviceName = NodeManager.deviceName(ownerStatus, nodes.hostName),
             signedInBefore = nodes.owner.magicDNSSuffixSeen != null,
             phoneOffline = !online,
+            signInStage = signInStage,
+            ownerWasEnabled = nodes.ownerWasEnabled,
+            ownerLooked = ownerAnswers != null,
             memberships = memberships,
             phases = phases,
             // The join screen's question (JoinFlowView), so the banner and the screen agree on an app already here.
@@ -245,7 +271,8 @@ fun LauncherView(model: AppModel) {
             present = model.router::present,
             open = model.router::open,
             retry = { scope.launch { nodes.restart() } },
-            signIn = model.signIn::begin,
+            signIn = nodes::signIn,
+            cancelSignIn = nodes::cancelSignIn,
             stopOwner = { scope.launch { nodes.disableOwner() } },
             useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
             move = registry::move,
@@ -308,17 +335,18 @@ fun LauncherView(state: LauncherState) {
                 HomeTopBar(state)
                 if (state.showsWelcome) {
                     LauncherWelcome(
-                        join = { state.present(RootSheet.Join(JoinRequest())) }, useOwnComputers = state.signIn,
+                        join = state::join, signIn = state.signIn, cancel = state.cancelSignIn,
+                        button = SignInButton.of(state.signInStage, state.phoneOffline),
                         setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
                     )
                 } else {
                     HomeScreenGrid(
-                        apps = state.apps, ownerEnabled = state.ownerEnabled, lockedOut = state.ownerLockedOut, icon = state.icon, iconRevisions = state.iconRevisions,
+                        apps = state.apps, ownerEnabled = state.ownerEnabled, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
-                        addApp = { state.present(RootSheet.AddApp) }, setUp = { state.present(RootSheet.SetUpComputer) },
+                        addApp = { state.present(RootSheet.AddApp) },
                         modifier = Modifier.weight(1f), covered = state.covered, phoneOffline = state.phoneOffline,
                         header = {
-                            TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
+                            OwnerCardView(state)
                             PendingInvitesBanner(
                                 state.pendingInvites, state.phases, held = state::heldApp, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
                                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -392,7 +420,8 @@ private fun HomeTopBar(state: LauncherState) {
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                TailnetStatusPill(state.ownerState, state.ownerLockedOut, state.phoneOffline, state.retry)
+                // Connect my computer's button says how its sign-in is going.
+                if (!state.signInPending) TailnetStatusPill(state.ownerState, state.ownerLockedOut, state.phoneOffline, state.retry)
             }
             Box {
                 var expanded by remember { mutableStateOf(false) }
@@ -405,7 +434,7 @@ private fun HomeTopBar(state: LauncherState) {
                     val close = { expanded = false }
                     // Add app opens only the owner's own computers' apps.
                     if (state.ownerEnabled) AppMenuItem(close, stringResource(R.string.launcher_add_app), R.drawable.ic_add) { state.present(RootSheet.AddApp) }
-                    AppMenuItem(close, ConnectionCopy.joinWithInvite, R.drawable.ic_person_add) { state.present(RootSheet.Join(JoinRequest())) }
+                    AppMenuItem(close, ConnectionCopy.joinWithInvite, R.drawable.ic_person_add, action = state::join)
                     if (state.showsSharing) {
                         AppMenuItem(close, stringResource(R.string.launcher_people_sharing), R.drawable.ic_group) { state.present(RootSheet.Sharing()) }
                     }
@@ -501,17 +530,76 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
 }
 
 /**
- * The owner's sign-in or approval card, above the apps until Ovenlight is connected to their
- * tailnet. The only place on the launcher that names Tailscale.
+ * The one card over the launcher while owner mode is on and no app of the owner's is found, and
+ * the sign-in or approval card over their apps (OwnerEmptyState on iPhone). Nothing for a guest,
+ * or for an owner connected with apps.
+ */
+sealed interface OwnerEmptyState {
+    data class Connect(val url: URI) : OwnerEmptyState
+
+    data object Approve : OwnerEmptyState
+
+    /** Signed in, the node not ready or its first look not in. */
+    data object Finding : OwnerEmptyState
+
+    /** Ready, and no app of the owner's yet. */
+    data object SignedIn : OwnerEmptyState
+
+    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
+    data object LockedOut : OwnerEmptyState
+
+    companion object {
+        fun of(ownerEnabled: Boolean, state: NodeState, lockedOut: Boolean, apps: List<WebApp>, looked: Boolean): OwnerEmptyState? = when {
+            !ownerEnabled -> null
+            state is NodeState.NeedsLogin -> Connect(state.url)
+            state == NodeState.AwaitingApproval -> Approve
+            // One someone shared doesn't count, so a guest who turns owner sees the card too.
+            apps.any { !it.isShared } -> null
+            lockedOut -> LockedOut
+            state == NodeState.Ready && looked -> SignedIn
+            else -> Finding
+        }
+    }
+}
+
+/**
+ * [LauncherState.ownerCard], above the apps. A card that goes as the owner's first app arrives
+ * fades as it shrinks a little, with a success haptic and TalkBack told the app is here.
  */
 @Composable
-private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve: () -> Unit) {
-    val card = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
-    when (val node = state.ownerState) {
+private fun OwnerCardView(state: LauncherState) {
+    val card = state.ownerCard
+    val haptics = LocalHapticFeedback.current
+    var arrived by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(card) }
+    if (card != null) shown = card
+    val waiting = card is OwnerEmptyState.SignedIn || card is OwnerEmptyState.Finding
+    var wasWaiting by remember { mutableStateOf(waiting) }
+    LaunchedEffect(waiting, state.apps) {
+        val first = state.apps.firstOrNull { !it.isShared }
+        if (wasWaiting && !waiting && first != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            arrived = SetUpComputer.arrived(first.name)
+        }
+        wasWaiting = waiting
+    }
+    // Said as it changes, as Set up my computer's third step is: there from the waiting card on, so the arrival is a change TalkBack hears.
+    if (waiting || wasWaiting || arrived.isNotEmpty()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).semantics { liveRegion = LiveRegionMode.Polite; if (arrived.isNotEmpty()) contentDescription = arrived })
+    }
+    AnimatedVisibility(card != null, enter = fadeIn(), exit = fadeOut() + scaleOut(targetScale = 0.96f)) {
+        shown?.let { OwnerCard(it, state) }
+    }
+}
+
+@Composable
+private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
+    val modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+    when (card) {
         // Once connected before, without a sign-out since, it says the sign-in ended.
-        is NodeState.NeedsLogin -> {
+        is OwnerEmptyState.Connect -> {
             val again = state.signedInBefore
-            // Before the first sign-in, the way back from Use my own computers, as Settings' Stop using
+            // Before the first sign-in, the way back from owner mode, as Settings' Stop using
             // my own computers, with its confirmation when found apps would go. Back on the welcome
             // screen, it opens Join with invite, as its label says.
             var confirming by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -531,34 +619,59 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
             LauncherCard(
                 R.drawable.ic_lan, stringResource(if (again) R.string.launcher_sign_in_again_title else R.string.launcher_connect_title),
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
-                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, below = wayBack, action = { connect(node.url) },
+                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), modifier, below = wayBack,
+                action = { state.present(RootSheet.Login(card.url)) },
             )
             confirming?.let { undo ->
                 val stop = stringResource(R.string.settings_stop_using_my_own_computers)
                 Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
             }
         }
-        NodeState.AwaitingApproval -> {
-            // The way out for someone signed in with the wrong account, which Sign out in Settings confirms in the same words.
-            var confirming by remember { mutableStateOf(false) }
-            LaunchedEffect(state.covered) { if (state.covered) confirming = false }
-            LauncherCard(
-                R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
-                card, action = approve, spoken = approveSpoken(state.deviceName),
-                below = {
-                    TextButton(onClick = { if (state.hasFoundApps) confirming = true else state.useDifferentAccount() }, Modifier.align(Alignment.CenterHorizontally)) {
-                        Text(stringResource(R.string.launcher_use_different_account))
-                    }
-                },
-            )
-            if (confirming) {
-                Confirmation(
-                    stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
-                    onDismiss = { confirming = false }, action = state.useDifferentAccount,
-                )
+        OwnerEmptyState.Approve -> LauncherCard(
+            R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
+            modifier, action = { state.present(RootSheet.Approve) }, spoken = approveSpoken(state.deviceName),
+            below = { UseDifferentAccount(state, Modifier.align(Alignment.CenterHorizontally)) },
+        )
+        OwnerEmptyState.Finding -> FindingCard(modifier)
+        OwnerEmptyState.SignedIn -> LauncherCard(
+            R.drawable.ic_check, stringResource(R.string.launcher_signed_in_title), AnnotatedString(stringResource(R.string.launcher_signed_in_body)),
+            LauncherWelcome.setUp, modifier, action = { state.present(RootSheet.SetUpComputer) },
+            footnote = state.ownerStatus?.account?.loginName?.let { stringResource(R.string.launcher_signed_in_as, it) },
+            below = { UseDifferentAccount(state, Modifier.align(Alignment.CenterHorizontally)) },
+        )
+        OwnerEmptyState.LockedOut -> LauncherCard(
+            R.drawable.ic_warning, ConnectionCopy.lockedOut, AnnotatedString(ConnectionCopy.lockedOutDetail), null, modifier, action = {},
+        )
+    }
+}
+
+/** The way out for someone signed in with the wrong account, which Sign out in Settings confirms in the same words. */
+@Composable
+private fun UseDifferentAccount(state: LauncherState, modifier: Modifier = Modifier) {
+    var confirming by remember { mutableStateOf(false) }
+    LaunchedEffect(state.covered) { if (state.covered) confirming = false }
+    TextButton(onClick = { if (state.hasFoundApps) confirming = true else state.useDifferentAccount() }, modifier) {
+        Text(stringResource(R.string.launcher_use_different_account))
+    }
+    if (confirming) {
+        Confirmation(
+            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            onDismiss = { confirming = false }, action = state.useDifferentAccount,
+        )
+    }
+}
+
+/** Looking for your apps, in the cards' shape, with a spinner. */
+@Composable
+private fun FindingCard(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = cardColor), modifier = modifier.fillMaxWidth()) {
+        Row(Modifier.padding(20.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(24.dp).clearAndSetSemantics {}, strokeWidth = 2.5.dp)
             }
+            Text(stringResource(R.string.launcher_finding), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.weight(1f))
         }
-        else -> Unit
     }
 }
 
@@ -607,6 +720,8 @@ internal fun LauncherCard(
     close: (() -> Unit)? = null,
     /** What TalkBack reads for [body], when the body has a glyph that reads badly. */
     spoken: String? = null,
+    /** Small print under [body]. */
+    footnote: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = container), modifier = modifier.fillMaxWidth()) {
@@ -624,6 +739,7 @@ internal fun LauncherCard(
                 val read = if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = read)
             }
+            footnote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             button?.let {
                 Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                     Text(it, style = MaterialTheme.typography.titleMedium)

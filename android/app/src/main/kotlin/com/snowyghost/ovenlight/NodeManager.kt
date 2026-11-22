@@ -24,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -115,6 +116,10 @@ sealed class NodeState {
 
 /** How long a start or stop holds up its caller, and goes on before the state says it's stuck. */
 private const val STEP_LIMIT_MILLIS = 20_000L
+
+/** How long Connect my computer waits for the sign-in page before it says it's slow, and before it gives up. */
+const val SIGN_IN_SLOW_MILLIS = 8_000L
+const val SIGN_IN_LIMIT_MILLIS = 30_000L
 
 /**
  * Inputs to the state machine: lifecycle calls, the node's backend state, and the result of the
@@ -1061,6 +1066,93 @@ class NodeManager(
     suspend fun useDifferentAccount() = coroutineScope {
         launch(start = CoroutineStart.UNDISPATCHED) { disableOwner() }
         enableOwner()
+    }
+
+    // Connect my computer: one tap to Tailscale's sign-in page
+
+    /** Where a sign-in begun by [signIn] has got to, [SignInStage.None] when none is. */
+    enum class SignInStage { None, Starting, Slow, Failed, PageOpen }
+
+    private val mutableSignInStage = MutableStateFlow(SignInStage.None)
+    val signInStage: StateFlow<SignInStage> = mutableSignInStage
+
+    /** A sign-in begun by [signIn] is under way: the welcome screen stays up, with no status pill or Connect card. */
+    val signInPending: Boolean get() = mutableSignInStage.value != SignInStage.None
+
+    /** Owner mode was on before [signIn] turned it on, so backing out leaves it on. */
+    var ownerWasEnabled = false
+        private set
+
+    /** Shows Tailscale's sign-in page, and says whether it could (the app model sets this). */
+    var onSignInPage: (URI) -> Boolean = { false }
+
+    private var signInWait: Job? = null
+
+    /**
+     * Connect my computer, or Try again: owner mode on, and the first sign-in page the owner's
+     * node reports after this opens by itself ([onSignInPage]). Settings' switch calls
+     * [enableOwner] instead, so the page never opens by itself from there. The wait says it's
+     * slow at 8 seconds and failed at 30, or when the node fails, and ends once the node is
+     * past signing in. Back from the page, [signInPageClosed] says whether the person backed out.
+     */
+    fun signIn() {
+        signInWait?.cancel()
+        if (!signInPending) ownerWasEnabled = mutableOwnerEnabled.value
+        val before = owner.state.value
+        val running = mutableOwnerEnabled.value
+        val retry = running && (before is NodeState.Failed || before == NodeState.Idle)
+        if (!running) enableOwner()
+        mutableSignInStage.value = SignInStage.Starting
+        signInWait = scope.launch {
+            if (retry) launch { owner.restart() }
+            launch {
+                delay(SIGN_IN_SLOW_MILLIS)
+                mutableSignInStage.compareAndSet(SignInStage.Starting, SignInStage.Slow)
+                delay(SIGN_IN_LIMIT_MILLIS - SIGN_IN_SLOW_MILLIS)
+                mutableSignInStage.compareAndSet(SignInStage.Slow, SignInStage.Failed)
+            }
+            // What the node said before a tap that starts it, an old failure or an old page, is
+            // left behind until it says something else. With it running, a page it shows opens at once.
+            var heard = running && !retry
+            combine(mutableOwnerEnabled, owner.state, ::Pair).collect { (enabled, state) ->
+                if (state != before) heard = true
+                when {
+                    !enabled -> endSignIn()
+                    !heard -> Unit
+                    state == NodeState.Ready || state == NodeState.AwaitingApproval -> endSignIn()
+                    state is NodeState.Failed -> mutableSignInStage.value = SignInStage.Failed
+                    mutableSignInStage.value == SignInStage.PageOpen -> Unit
+                    state is NodeState.NeedsLogin ->
+                        if (onSignInPage(state.url)) mutableSignInStage.value = SignInStage.PageOpen else endSignIn()
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancel, or Join with invite, before signing in: undoes only what [signIn] turned on, so
+     * with owner mode off before the tap it is off again ([disableOwner]).
+     */
+    fun cancelSignIn() {
+        if (!signInPending) return
+        val undo = !ownerWasEnabled
+        endSignIn()
+        if (undo) scope.launch { disableOwner() }
+    }
+
+    /**
+     * Back from the sign-in's own page, with the node's state once it has had its time to say:
+     * still at its sign-in, or stopped, the person backed out ([cancelSignIn]). Every other
+     * state ends the wait by itself.
+     */
+    fun signInPageClosed(state: NodeState) {
+        if (mutableSignInStage.value == SignInStage.PageOpen && (state is NodeState.NeedsLogin || state == NodeState.Idle)) cancelSignIn()
+    }
+
+    private fun endSignIn() {
+        mutableSignInStage.value = SignInStage.None
+        signInWait?.cancel()
+        signInWait = null
     }
 
     /**
