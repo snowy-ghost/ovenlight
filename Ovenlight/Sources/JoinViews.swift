@@ -26,6 +26,13 @@ struct JoinRequest: Identifiable {
 struct JoinFlowView: View {
     @State var request: JoinRequest
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var guests = GuestManager.shared
+
+    /// Joined: nothing is left to abandon, so Done. Until then leaving abandons the join: Cancel.
+    private var joined: Bool {
+        guard case .success(let invite) = request.invite, case .joined = guests.phase(for: invite) else { return false }
+        return true
+    }
 
     var body: some View {
         NavigationStack {
@@ -56,7 +63,11 @@ struct JoinFlowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ovenlightGroupedBackground()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                if joined {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -77,19 +88,39 @@ private struct InviteEntryView: View {
     /// Even with the camera refused: the scanner then says where to allow it.
     private var canScan: Bool { DataScannerViewController.isSupported }
 
+    private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         Form {
+            // The quick paths first, typing last. Paste is the one prominent control.
             Section {
-                PasteButton(payloadType: String.self) { strings in
-                    guard let pasted = strings.first else { return }
-                    Task { @MainActor in
-                        pasteboard.pasted(pasted)
-                        use(pasted)
+                VStack(spacing: 12) {
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let pasted = strings.first else { return }
+                        Task { @MainActor in
+                            pasteboard.pasted(pasted)
+                            use(pasted)
+                        }
+                    }
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    // The system draws its label white, as on the store's controls: the ember
+                    // dark enough for that (`PilotLightView.storeTint`).
+                    .tint(PilotLightView.storeTint)
+                    if canScan {
+                        Button { scanning = true } label: {
+                            Label("Scan Invite Code", systemImage: "qrcode.viewfinder")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: 440)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
                     }
                 }
-                .buttonBorderShape(.capsule)
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             } header: {
                 Text(ConnectionCopy.invitePrompt)
                     .textCase(nil)
@@ -108,10 +139,11 @@ private struct InviteEntryView: View {
                     .onSubmit { use(text) }
                     // The warning is about the text it was shown for.
                     .onChange(of: text) { error = nil }
-                Button("Continue") { use(text) }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
-                FormHeader { Text("Or Type It") }
+                Text("Or Type It")
+                    .textCase(nil)
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondaryText)
             } footer: {
                 FormFooter {
                     if let error {
@@ -120,16 +152,11 @@ private struct InviteEntryView: View {
                 }
             }
             .ovenlightRows()
-            if canScan {
-                Section {
-                    Button { scanning = true } label: {
-                        Label("Scan Invite Code", systemImage: "qrcode.viewfinder")
-                    }
-                }
-                .ovenlightRows()
-            }
         }
         .navigationTitle(ConnectionCopy.joinWithInvite)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Continue") { use(text) }.disabled(!typed) }
+        }
         .fullScreenCover(isPresented: $scanning) {
             InviteScannerView { url in
                 scanning = false

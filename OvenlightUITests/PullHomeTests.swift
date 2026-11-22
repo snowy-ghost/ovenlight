@@ -97,6 +97,9 @@ final class PullHomeTests: XCTestCase {
         app.buttons["Join with Invite"].tap()
         let field = app.textFields["Invite Link"]
         XCTAssert(field.waitForExistence(timeout: 10), "the invite sheet didn't open")
+        let next = app.navigationBars.buttons["Continue"]
+        XCTAssertTrue(next.exists && !next.isEnabled, "Continue isn't the bar's verb, waiting for a link")
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].exists, "no Cancel at the bar's start")
         field.tap()
         field.typeText("https://ovenlight.app/support\n")
         let warning = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This isn'")).firstMatch
