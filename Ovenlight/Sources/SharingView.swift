@@ -1220,7 +1220,7 @@ private struct FeedbackDetail: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(16)
         }
         .ovenlightGroupedBackground()
         .navigationTitle(machine.apps.first { $0.slug == item.app }?.name ?? item.app)

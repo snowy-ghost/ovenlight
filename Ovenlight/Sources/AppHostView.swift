@@ -512,7 +512,7 @@ struct NodeActionOverlay: View {
     }
 
     private var content: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             switch action {
             case .signIn:
                 symbol("person.badge.key")

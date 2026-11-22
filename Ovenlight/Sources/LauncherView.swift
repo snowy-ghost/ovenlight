@@ -470,7 +470,7 @@ struct TailnetBanner: View {
     }
 
     private func title(_ text: String, symbol: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             SettingsSymbol(systemName: symbol, color: .ember)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + halfCap }
             Text(text)
@@ -515,7 +515,7 @@ struct OwnerApprovalPrompt: View {
     var body: some View {
         let name = Text(node.deviceName).bold()
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 SettingsSymbol(systemName: "checkmark.shield", color: .ember)
                 Text(ConnectionCopy.approveDevice)
                     .font(.headline)
@@ -929,7 +929,7 @@ struct AppPreviewCard: View {
     static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offlineStatus : ConnectionCopy.cantBeReached }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             AppIconView(app: app, image: icon, size: 88)
             VStack(spacing: 3) {
                 Text(app.name)

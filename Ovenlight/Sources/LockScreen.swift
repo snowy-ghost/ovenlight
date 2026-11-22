@@ -122,7 +122,7 @@ private struct LockLayout<Message: View, Controls: View>: View {
             VStack(spacing: 0) {
                 // Scrolls only when the largest text sizes don't fit above the controls.
                 ScrollView {
-                    VStack(spacing: 14) {
+                    VStack(spacing: 16) {
                         // The message speaks for the whole block.
                         Text("Ovenlight")
                             .font(.display(.largeTitle))

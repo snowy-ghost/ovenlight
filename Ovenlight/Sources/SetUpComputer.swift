@@ -253,7 +253,7 @@ struct SetUpComputerSheet: View {
             }
             .frame(width: stepWidth)
             .accessibilityLabel(done ? "Step \(number), done" : "Step \(number)")
-            VStack(alignment: .leading, spacing: 10) { content() }
+            VStack(alignment: .leading, spacing: 12) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)

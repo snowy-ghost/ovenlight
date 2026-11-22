@@ -138,7 +138,7 @@ private struct InviteEntryView: View {
                     .textCase(nil)
                     .font(.subheadline)
                     .foregroundStyle(Color.secondaryText)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 8)
             }
             Section {
                 TextField("Invite Link", text: $text, prompt: Text(verbatim: "https://ovenlight.app/join#…"))
