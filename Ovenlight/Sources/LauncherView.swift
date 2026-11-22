@@ -615,10 +615,9 @@ struct TailscaleSheet: View {
         }
     }
 
-    /// The sign-in page to show: the node's latest. A node restarted mid sign-in (coming back
-    /// from an authenticator app can find its listener dead) signs in under a new key, at a new
-    /// link, and the old page would sign in the node that's gone. Between links, and after
-    /// the sign-in, the page stays.
+    /// The sign-in page to show: the node's latest. A node that asks for a page again (a key
+    /// that expired) offers a new link for a new key, and the old page would sign in a key the
+    /// node no longer holds. Between links, and after the sign-in, the page stays.
     static func page(_ page: URL, state: NodeState) -> URL {
         if case .needsLogin(let url) = state { return url }
         return page
@@ -639,13 +638,13 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
-    /// A login that landed holds the wait past `wait` (`SignInIntent.landed`), until the node
-    /// holds it, fails, or the attempt's `givesUpAfter` mark.
+    /// A login that landed holds the wait past `wait` (`MembershipNode.isLanding`), until the
+    /// node is past its sign-in or its wait fails.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
                            waiting wait: Duration = .seconds(5),
                            landing: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
-        let landing = landing ?? { NodeManager.shared.signInIntent.isLanding }
+        let landing = landing ?? { NodeManager.shared.owner.isLanding }
         SafariData.holds += 1
         // The page that left, so its wait can't undo a newer tap's.
         let page = NodeManager.shared.signInIntent.page

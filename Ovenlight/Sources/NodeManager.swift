@@ -36,8 +36,6 @@ enum NodeState: Equatable {
     /// Whether the sign-in sheet closes: the iPhone is approved, or the node failed. A tailnet
     /// that approves each new device keeps it open through the start between the sign-in and
     /// the approval, and the wait for approval, so the owner can carry on in Tailscale's pages.
-    /// Idle doesn't close it either: coming back from an authenticator app can restart a node
-    /// whose listener died, which passes through idle.
     var endsSignIn: Bool {
         switch self {
         case .ready: return true
@@ -245,9 +243,13 @@ struct TailnetStatus: Decodable, Equatable {
         return users[String(id)]
     }
 
-    /// The node holds a login: past NoState and NeedsLogin, or naming its account. A sign-in
-    /// under way is over from then, and owner mode is on (`NodeManager`'s "signedIn" watch).
-    var holdsLogin: Bool { !["NoState", "NeedsLogin"].contains(backendState) || account != nil }
+    /// Past NoState and NeedsLogin: a sign-in under way is over from here.
+    var pastSignIn: Bool { !["NoState", "NeedsLogin"].contains(backendState) }
+
+    /// The node holds a login: past its sign-in, or naming its account, and owner mode is on
+    /// (`NodeManager`'s "signedIn" watch). A renewal names the account all through NeedsLogin,
+    /// since Tailscale's core keeps the old network map, so a sign-in ends only `pastSignIn`.
+    var holdsLogin: Bool { pastSignIn || account != nil }
 
     /// NeedsLogin with no sign-in page. In Tailscale's core, control accepting a login drops the
     /// page while the state stays at NeedsLogin, with no account, until the node's first network
@@ -293,9 +295,10 @@ final class MembershipNode: ObservableObject {
     @Published private(set) var status: TailnetStatus? {
         didSet { follow(status) }
     }
-    /// The owner's node offered a sign-in page since it last started, stopped or held a login.
+    /// The owner's node offered a sign-in page since it last started, stopped or went past its
+    /// sign-in (`TailnetStatus.pastSignIn`).
     private(set) var offeredPage = false
-    /// A sign-in is in flight: the owner's node offered a page and holds no login yet.
+    /// A sign-in is in flight: the owner's node offered a page and isn't past its sign-in yet.
     /// Tailscale's core keeps the key it signs in with in memory only until the first network
     /// map, so closing the node now would throw away a login Tailscale took or is about to take.
     var signInInFlight: Bool { offeredPage }
@@ -315,24 +318,32 @@ final class MembershipNode: ObservableObject {
     /// replaced once it holds the login (`ensureRunning`).
     private var replaceWhenSignedIn = false
 
-    /// Each status the owner's node reads: a page offered, a login that landed, or one held.
+    /// Each status the owner's node reads: a page offered, a login that landed, or the node past
+    /// its sign-in. A renewal's landed login names the old account, so the landing comes first.
     private func follow(_ status: TailnetStatus?) {
         guard isOwner, let status else { return }
         if !status.authURL.isEmpty {
             offeredPage = true
             endLanding()
-        } else if status.holdsLogin {
+        } else if offeredPage, status.needsLoginWithNoPage {
+            guard !loginLanded else { return }
+            loginLanded = true
+            waitForMap()
+            onLoginLanded?()
+        } else if status.pastSignIn {
             offeredPage = false
             endLanding()
             if replaceWhenSignedIn {
                 replaceWhenSignedIn = false
                 Task { await ensureRunning() }
             }
-        } else if offeredPage, status.needsLoginWithNoPage, !loginLanded {
-            loginLanded = true
-            waitForMap()
-            onLoginLanded?()
         }
+    }
+
+    /// A login that landed, short of its wait's failure: a closing page waits it out.
+    var isLanding: Bool {
+        if case .failed = state { return false }
+        return loginLanded
     }
 
     /// The landed login's wait, busy from now for `landedGivesUpAfter`.
@@ -1551,7 +1562,8 @@ struct SignInIntent: Equatable {
     private(set) var pageOut = false
     /// Which page is out: a page that closes counts only while no newer one has opened.
     private(set) var page: UUID?
-    /// Since `landed`, or a tap on a node whose login landed.
+    /// Since `landed`, or a tap on a node whose login landed. Its failure is the node's wait's
+    /// (`MembershipNode.landedGivesUpAfter`), the one clock: the attempt keeps its slow line.
     private(set) var landing = false
 
     var isPending: Bool { phase != nil }
@@ -1591,18 +1603,18 @@ struct SignInIntent: Equatable {
         case .ready, .awaitingApproval: self = SignInIntent()
         case .failed:
             phase = .failed
-            // A login that landed, past its wait or failed: owner mode stays on (`tick`).
+            // A login that landed, past its wait or failed: owner mode is on as if before the
+            // tap, so the welcome lets go to the launcher's Couldn't Connect card.
             if landing { ownerWasEnabled = true }
             if login != nil { (login, pageOut, page) = (nil, false, nil) }
         default: break
         }
     }
 
-    /// The node dropped the page it offered, with no account yet: control took the login, and
-    /// the node waits for its first network map (`MembershipNode.loginLanded`). The tap's busy
-    /// state comes back from `now`, with its slow and failure lines, until the node holds the
-    /// login (`NodeManager`), fails, or `givesUpAfter`. Closing the page meanwhile backs nothing
-    /// out, and neither does the failure.
+    /// The node dropped the page it offered: control took the login, and the node waits for its
+    /// first network map (`MembershipNode.loginLanded`). The tap's busy state comes back from
+    /// `now`, with its slow line, until the node is past its sign-in (`NodeManager`) or its
+    /// wait fails (`follow`). Closing the page meanwhile backs nothing out, and neither does the failure.
     mutating func landed(now: ContinuousClock.Instant) {
         guard pageOut, phase == nil else { return }
         phase = .starting
@@ -1610,18 +1622,11 @@ struct SignInIntent: Equatable {
         landing = true
     }
 
-    /// A login landing, short of the failure (`landed`).
-    var isLanding: Bool { landing && phase != .failed }
-    /// A login that landed, past its failure: the launcher's Couldn't Connect card.
-    var landingGaveUp: Bool { landing && phase == .failed }
-
-    /// At `givesUpAfter` on a login that landed, owner mode is on as if before the tap: the
-    /// welcome lets go to the launcher's Couldn't Connect card, and nothing backs it out.
+    /// The slow line, then the failure at `givesUpAfter`, except on a login that landed.
     mutating func tick(now: ContinuousClock.Instant) {
         guard let started, isPending, phase != .failed else { return }
-        if now - started >= Self.givesUpAfter {
+        if now - started >= Self.givesUpAfter, !landing {
             phase = .failed
-            if landing { ownerWasEnabled = true }
         } else if now - started >= Self.slowAfter {
             phase = .slow
         }
@@ -1708,7 +1713,7 @@ final class NodeManager: ObservableObject {
                     self.ownerOffThisRun = false
                     self.ownerEnabled = true
                 }
-                if self.signInIntent != SignInIntent() { self.endSignIn() }
+                if status.pastSignIn, self.signInIntent != SignInIntent() { self.endSignIn() }
             }
         }
         // The first screen's attempt shows the landed wait as its own busy state.
@@ -1877,13 +1882,15 @@ final class NodeManager: ObservableObject {
     /// so turning it on there opens nothing.
     func signIn() {
         let landed = owner.loginLanded
-        // Busy for another `MembershipNode.landedGivesUpAfter`, as the attempt is.
-        if landed { Task { await owner.restart() } }
+        // A tap while the attempt is busy does nothing (`SignInIntent.start`).
+        let busy = signInIntent.phase == .starting || signInIntent.phase == .slow
         switch signInIntent.start(ownerEnabled: ownerEnabled, state: state, now: .now, landed: landed) {
         case .turnOn: enableOwner()
         case .restart: Task { await owner.restart() }
         case .none, .turnOff: break
         }
+        // The node's wait again, busy for another `MembershipNode.landedGivesUpAfter`.
+        if landed, !busy { Task { await owner.restart() } }
         runSignInClock()
     }
 
@@ -1933,6 +1940,8 @@ final class NodeManager: ObservableObject {
     private func backOut() {
         ownerEnabled = false
         ownerOffThisRun = true
+        // A tap during a Sign Out waits for its end (`enableOwner`): backed out, it goes too.
+        if signingOut { UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey) }
     }
 
     private func followSignIn(_ state: NodeState) {

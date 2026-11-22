@@ -5295,6 +5295,28 @@ final class SignInIntentTests: XCTestCase {
         XCTAssertEqual(again.start(ownerEnabled: false, state: .needsLogin(login), now: start), .turnOn, "owner mode back on, nothing restarted")
         XCTAssertEqual(again.take(), login)
         XCTAssertTrue(again.holdsWelcome)
+
+        // The same through the manager. Its node here is pretended, so the tap's start check
+        // brings a real one up, on no control: a restart's stop would pass through idle first.
+        let control = UserDefaults.standard.object(forKey: "controlURL")
+        defer { UserDefaults.standard.set(control, forKey: "controlURL") }
+        UserDefaults.standard.set("http://127.0.0.1:9", forKey: "controlURL")
+        _ = pageOut(nodes)
+        node.pretend(.backend(state: "NeedsLogin", authURL: login))
+        node.pretend(status: withPage(login))
+        nodes.cancelSignIn()
+        XCTAssertFalse(nodes.ownerEnabled)
+        var states: [NodeState] = []
+        let record = node.$state.sink { states.append($0) }
+        nodes.signIn()
+        XCTAssertTrue(nodes.ownerEnabled, "the second tap left owner mode off")
+        XCTAssertEqual(nodes.takeSignInLogin(), login, "the second tap opened another page")
+        XCTAssertEqual(node.state, .needsLogin(login))
+        try await Task.sleep(for: .milliseconds(300))
+        record.cancel()
+        XCTAssertFalse(states.contains(.idle), "the second tap restarted the node: \(states)")
+        watch.assertNothingClosed("the second tap")
+        await node.stop()
     }
 
     /// A login lands, on the owner's node, only once it drops a page it offered since it
@@ -5333,6 +5355,51 @@ final class SignInIntentTests: XCTestCase {
             act()
             XCTAssertFalse(node.loginLanded, end)
         }
+    }
+
+    /// A renewal while Ovenlight runs, for a key that expired or a device deleted: Tailscale's
+    /// core keeps the old network map, so the status names the account all through NeedsLogin.
+    /// The page dropping is still a login that landed: the node asks for no other page, which
+    /// would regenerate the key, its wait and mark run, and only a state past NeedsLogin ends it.
+    @MainActor
+    func testARenewalThatLandsWaitsAsAFirstSignInDoes() async throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending || node.state != .idle, "the owner's node runs")
+        let limit = MembershipNode.landedGivesUpAfter
+        defer {
+            MembershipNode.landedGivesUpAfter = limit
+            node.pretend(status: nil)
+            node.pretend(.stop)
+            nodes.pretend(ownerEnabled: false)
+        }
+        // No back-out in this run: the old account's status turns no owner mode on.
+        nodes.pretend(ownerEnabled: false)
+        MembershipNode.landedGivesUpAfter = .milliseconds(600)
+        node.pretend(.start)
+        node.pretend(status: renewal("NeedsLogin", page: login))
+        node.pretend(.backend(state: "NeedsLogin", authURL: login))
+        let landedRenewal = renewal("NeedsLogin")
+        XCTAssertTrue(landedRenewal.holdsLogin, "the old map names the account")
+        node.pretend(status: landedRenewal)
+        node.pretend(.backend(state: "NeedsLogin", authURL: nil))
+        XCTAssertTrue(node.loginLanded, "a renewal's login didn't land")
+        XCTAssertTrue(node.signInInFlight)
+        XCTAssertEqual(node.state, .starting)
+        var polls = 0
+        for _ in 0..<10 { polls = MembershipNode.loginLostPolls(after: polls, landedRenewal, offered: node.offeredPage) }
+        XCTAssertEqual(polls, 0, "the node would ask for another page")
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(node.state, .failed(ConnectionCopy.couldNotStart), "the landed wait never gave up")
+        node.pretend(status: renewal("Running"))
+        XCTAssertFalse(node.loginLanded)
+        XCTAssertFalse(node.signInInFlight)
+    }
+
+    /// A status with the account a renewal's old network map names, and `page` if one is out.
+    private func renewal(_ backend: String, page: URL? = nil) -> TailnetStatus {
+        let url = page.map { #","AuthURL":"\#($0.absoluteString)""# } ?? ""
+        let json = #"{"BackendState":"\#(backend)"\#(url),"HaveNodeKey":true,"Self":{"UserID":7},"User":{"7":{"LoginName":"riley@example.com","DisplayName":"Riley"}}}"#
+        return TailnetStatus.decode(Data(json.utf8))!
     }
 
     /// The owner's node asks for a sign-in page by itself only when it reports a node key (one
@@ -5449,7 +5516,7 @@ final class SignInIntentTests: XCTestCase {
                 if during {
                     node.pretend(.backend(state: "NeedsLogin", authURL: nil))
                     node.pretend(status: landed)
-                    XCTAssertTrue(nodes.signInIntent.isLanding, name)
+                    XCTAssertTrue(node.isLanding, name)
                 }
                 act(intent.page)
                 try await Task.sleep(for: .milliseconds(300))
@@ -5467,8 +5534,8 @@ final class SignInIntentTests: XCTestCase {
 
     /// Test 4: the iPhone's time-away close is a foreground replacing a node whose loopback
     /// listener iOS reclaimed (`MembershipNode.ensureRunning`). With a sign-in page out, and
-    /// with the login landed and no network map, it leaves the node alone, and replaces it once
-    /// the node holds the login. With neither, it replaces it at once.
+    /// with the login landed and no network map, a renewal's too, it leaves the node alone, and
+    /// replaces it once the node holds the login. With neither, it replaces it at once.
     @MainActor
     func testAForegroundLeavesANodeAloneWhileItsSignInIsInFlight() async throws {
         // An owner's node of its own, its state where the owner's goes, the real one set aside.
@@ -5503,6 +5570,15 @@ final class SignInIntentTests: XCTestCase {
         await node.ensureRunning()
         XCTAssertEqual(closes, 2, "a foreground left a node with no sign-in in flight")
 
+        // A renewal, the old account named all through it, once its login lands.
+        node.pretend(status: renewal("NeedsLogin", page: login))
+        node.pretend(status: renewal("NeedsLogin"))
+        await node.ensureRunning()
+        XCTAssertEqual(closes, 2, "a foreground closed a node whose renewal landed")
+        node.pretend(status: renewal("Running"))
+        for _ in 0..<40 where closes == 2 || !node.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(closes, 3, "the replacement didn't run once the renewal was past its sign-in")
+
         // A status read after the node stops is discarded.
         node.pretend(status: status("Starting"))
         await node.stop()
@@ -5532,12 +5608,34 @@ final class SignInIntentTests: XCTestCase {
             node.pretend(status: nil)
             UserDefaults.standard.set(true, forKey: "ownTailnetEnabled")
         }
+
+        // Connect My Computer tapped while a Sign Out forgets the node, then Cancel: the old
+        // login's status meanwhile leaves owner mode off, and so does the Sign Out's end.
+        let keys = [NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) } }
+        let hook = nodes.onOwnerForgotten
+        var during: Bool?
+        nodes.onOwnerForgotten = { @MainActor in
+            nodes.signIn()
+            nodes.cancelSignIn()
+            node.pretend(status: self.status("Running"))
+            during = nodes.ownerEnabled
+        }
+        nodes.pretend(ownerEnabled: true)
+        await nodes.disableOwner()
+        nodes.onOwnerForgotten = hook
+        XCTAssertEqual(during, false, "the old login's status during the Sign Out turned owner mode on")
+        XCTAssertFalse(nodes.ownerEnabled, "the Sign Out's end kept a tap that backed out")
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: NodeManager.enableAfterSignOutKey))
     }
 
     /// Test 7, the attempt's part: the node's state drops a sign-in page as its status does, so
     /// no surface offers the page a login used. A login that landed shows the busy state, then
-    /// the slow line. At the 30 s mark owner mode is on and the welcome lets go. Try Again
-    /// there, and a tap on Connect My Computer, wait again and start nothing.
+    /// the slow line. When the node's wait fails, at its 30 s mark, owner mode is on and the
+    /// welcome lets go. Try Again there, and a tap on Connect My Computer, wait again and start
+    /// nothing.
     @MainActor
     func testALandedLoginWaitsAgainAndNeverOffersTheUsedPage() {
         XCTAssertEqual(NodeMachine.next(.needsLogin(login), .backend(state: "NeedsLogin", authURL: nil)), .starting,
@@ -5552,26 +5650,26 @@ final class SignInIntentTests: XCTestCase {
         intent.tick(now: landing + SignInIntent.slowAfter)
         XCTAssertEqual(SignInShown.of(intent, offline: false), .slow)
         XCTAssertEqual(intent.pageLeft(intent.page, signedIn: false, ownerEnabled: true), .none, "the page closing backed out")
-        var failed = intent
-        failed.follow(.failed(ConnectionCopy.couldNotStart))
+        // The node's wait is the one clock: the attempt's own fails nothing that landed.
         intent.tick(now: landing + SignInIntent.givesUpAfter)
-        for (name, mark) in [("the 30 s mark", intent), ("the node's wait ending first", failed)] {
-            XCTAssertEqual(SignInShown.of(mark, offline: false), .failed, name)
-            XCTAssertFalse(mark.holdsWelcome, "\(name): the welcome held")
-            var cancel = mark
-            XCTAssertEqual(cancel.cancel(ownerEnabled: true), .none, "\(name): owner mode isn't on")
-            var again = mark
-            let later = landing + .seconds(40)
-            XCTAssertEqual(again.start(ownerEnabled: true, state: .failed(ConnectionCopy.couldNotStart), now: later, landed: true), .none,
-                           "\(name): Try Again restarted a node whose login landed")
-            XCTAssertTrue(again.isLanding, name)
-            XCTAssertEqual(again.started, later, name)
-        }
+        XCTAssertEqual(SignInShown.of(intent, offline: false), .slow, "the attempt's own clock failed a login that landed")
+        var mark = intent
+        mark.follow(.failed(ConnectionCopy.couldNotStart))
+        XCTAssertEqual(SignInShown.of(mark, offline: false), .failed)
+        XCTAssertFalse(mark.holdsWelcome, "the welcome held")
+        var cancel = mark
+        XCTAssertEqual(cancel.cancel(ownerEnabled: true), .none, "owner mode isn't on")
+        var again = mark
+        let later = landing + .seconds(40)
+        XCTAssertEqual(again.start(ownerEnabled: true, state: .failed(ConnectionCopy.couldNotStart), now: later, landed: true), .none,
+                       "Try Again restarted a node whose login landed")
+        XCTAssertTrue(again.landing)
+        XCTAssertEqual(again.started, later)
 
         // Connect My Computer on a node whose login landed after a back-out.
         var tap = SignInIntent()
         XCTAssertEqual(tap.start(ownerEnabled: false, state: .starting, now: start, landed: true), .turnOn)
-        XCTAssertTrue(tap.isLanding)
+        XCTAssertTrue(tap.landing)
         XCTAssertNil(tap.take(), "the used page opened")
     }
 
@@ -5613,8 +5711,11 @@ final class SignInIntentTests: XCTestCase {
             node.pretend(status: landed)
             node.pretend(.backend(state: "NeedsLogin", authURL: nil))
             XCTAssertTrue(node.loginLanded, name)
+            // A restart that closed the node would stop it, through idle, and end the landing.
+            var states: [NodeState] = []
+            let record = node.$state.sink { states.append($0) }
             expect(busy: true, name)
-            XCTAssertEqual(nodes.signInIntent.isLanding, attempt, name)
+            XCTAssertEqual(nodes.signInIntent.landing, attempt, name)
             try await Task.sleep(for: .milliseconds(900))
             expect(busy: false, "\(name), at the mark")
             XCTAssertTrue(nodes.ownerEnabled, name)
@@ -5624,11 +5725,15 @@ final class SignInIntentTests: XCTestCase {
             nodes.signIn()
             for _ in 0..<20 where nodes.state != .starting { try await Task.sleep(for: .milliseconds(20)) }
             expect(busy: true, "\(name), Try Again on the card")
-            XCTAssertTrue(nodes.signInIntent.isLanding, name)
+            XCTAssertTrue(nodes.signInIntent.landing, name)
+            XCTAssertTrue(node.loginLanded, "\(name): Try Again on the card ended the landing")
             try await Task.sleep(for: .milliseconds(900))
             expect(busy: false, "\(name), at the next mark")
             await node.restart()
             expect(busy: true, "\(name), Try Again elsewhere")
+            XCTAssertTrue(node.loginLanded, "\(name): Try Again elsewhere ended the landing")
+            record.cancel()
+            XCTAssertFalse(states.contains(.idle), "\(name): a Try Again closed the node: \(states)")
             XCTAssertNil(nodes.takeSignInLogin(), "\(name): the used page opened")
             watch.assertNothingClosed(name)
 
