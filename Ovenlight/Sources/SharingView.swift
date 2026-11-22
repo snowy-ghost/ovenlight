@@ -248,6 +248,7 @@ struct SharingList: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var sharing = OwnerSharing.shared
     @ObservedObject private var pilotLight = PilotLightStore.shared
+    @ObservedObject private var node = NodeManager.shared
     @State private var showingPricing = false
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
@@ -261,6 +262,16 @@ struct SharingList: View {
                     Label("Not Connected", systemImage: "network.slash")
                 } description: {
                     FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
+                } actions: {
+                    // The step, as Settings' Reconnect offers it.
+                    if node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) {
+                        Button { Task { await node.owner.restart() } } label: {
+                            Text("Try Again").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.ovenlightProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
+                    }
                 }
                 .ovenlightRows()
             } else if sharing.machines.isEmpty {
@@ -297,7 +308,7 @@ struct SharingList: View {
                             LabeledContent {
                                 Text("\(peopleCount)")
                             } label: {
-                                Label("People", systemImage: "person.2")
+                                SharingSymbolRow(title: "People", systemImage: "person.2")
                             }
                         }
                     }
@@ -307,7 +318,7 @@ struct SharingList: View {
                         LabeledContent {
                             if feedbackCount > 0 { Text("\(feedbackCount)") }
                         } label: {
-                            Label("Feedback", systemImage: "exclamationmark.bubble")
+                            SharingSymbolRow(title: "Feedback", systemImage: "exclamationmark.bubble")
                         }
                     }
                 } footer: {
@@ -346,6 +357,23 @@ struct SharingList: View {
     }
 }
 
+/// A row with a symbol in place of an app's icon: the symbol centred in the icon's column and
+/// the same gap, so its title starts where the apps' names do.
+private struct SharingSymbolRow: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .foregroundStyle(Color.ember)
+                .frame(width: AdminAppIcon.size)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+}
+
 private struct SharingAppRow: View {
     let app: AdminApp
 
@@ -369,13 +397,14 @@ private struct SharingAppRow: View {
 
 /// A connector's app with its icon from the Home Screen, or a plain tile when it isn't there.
 struct AdminAppIcon: View {
+    static let size: CGFloat = 36
     let app: AdminApp
     @EnvironmentObject private var registry: AppRegistry
 
     var body: some View {
         let local = registry.apps.first { !$0.isShared && Discovery.normalizedHost($0.host) == app.host }
         let tile = local ?? WebApp(name: app.name, startURL: URL(string: app.url ?? "https://\(app.slug).invalid/")!)
-        AppIconView(app: tile, image: local.flatMap(registry.icon(for:)), size: 36)
+        AppIconView(app: tile, image: local.flatMap(registry.icon(for:)), size: Self.size)
     }
 }
 
