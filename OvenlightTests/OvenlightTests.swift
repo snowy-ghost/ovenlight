@@ -5370,12 +5370,13 @@ final class SignInIntentTests: XCTestCase {
             MembershipNode.landedGivesUpAfter = limit
             node.pretend(status: nil)
             node.pretend(.stop)
+            nodes.pretend(signIn: SignInIntent())
             nodes.pretend(ownerEnabled: false)
         }
-        // No back-out in this run: the old account's status turns no owner mode on.
-        nodes.pretend(ownerEnabled: false)
         MembershipNode.landedGivesUpAfter = .milliseconds(600)
+        // A tap's attempt, its page out: a status naming the old account doesn't end it.
         node.pretend(.start)
+        _ = pageOut(nodes)
         node.pretend(status: renewal("NeedsLogin", page: login))
         node.pretend(.backend(state: "NeedsLogin", authURL: login))
         let landedRenewal = renewal("NeedsLogin")
@@ -5383,6 +5384,8 @@ final class SignInIntentTests: XCTestCase {
         node.pretend(status: landedRenewal)
         node.pretend(.backend(state: "NeedsLogin", authURL: nil))
         XCTAssertTrue(node.loginLanded, "a renewal's login didn't land")
+        XCTAssertTrue(nodes.signInIntent.isPending, "the old account's status ended the attempt")
+        XCTAssertTrue(nodes.signInIntent.landing, "the attempt didn't wait for the landed login")
         XCTAssertTrue(node.signInInFlight)
         XCTAssertEqual(node.state, .starting)
         var polls = 0
@@ -5393,6 +5396,7 @@ final class SignInIntentTests: XCTestCase {
         node.pretend(status: renewal("Running"))
         XCTAssertFalse(node.loginLanded)
         XCTAssertFalse(node.signInInFlight)
+        XCTAssertEqual(nodes.signInIntent, SignInIntent(), "the attempt outlived the renewal")
     }
 
     /// A status with the account a renewal's old network map names, and `page` if one is out.

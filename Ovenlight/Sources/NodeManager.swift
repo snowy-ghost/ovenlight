@@ -306,7 +306,8 @@ final class MembershipNode: ObservableObject {
     /// waits for its first network map (`TailnetStatus.needsLoginWithNoPage`), whichever
     /// screen opened the page. Its state is `.starting`, busy on every screen, until the map,
     /// or `.failed` past `landedGivesUpAfter`, and a restart then waits again instead
-    /// (`restart`). Until the node holds the login, fails, starts or stops.
+    /// (`restart`). Until the node is past its sign-in, starts or stops: the wait's failure
+    /// keeps it, so Try Again waits again.
     private(set) var loginLanded = false
     /// Called as a login lands (`loginLanded`).
     var onLoginLanded: (@MainActor () -> Void)?
@@ -315,7 +316,7 @@ final class MembershipNode: ObservableObject {
     static var landedGivesUpAfter: Duration = SignInIntent.givesUpAfter
     private var landedWait: Task<Void, Never>?
     /// A foreground found the loopback listener dead during a sign-in in flight: the node is
-    /// replaced once it holds the login (`ensureRunning`).
+    /// replaced once it is past its sign-in (`ensureRunning`).
     private var replaceWhenSignedIn = false
 
     /// Each status the owner's node reads: a page offered, a login that landed, or the node past
@@ -488,8 +489,8 @@ final class MembershipNode: ObservableObject {
     /// died while Ovenlight was suspended, and the front proxy likewise. Face ID prompts make
     /// the app briefly inactive without backgrounding it; a live node survives those and every
     /// other foreground. Never during a sign-in in flight (`signInInFlight`), which a person
-    /// leaving for Mail or an authenticator app is often in: that node is replaced once it
-    /// holds the login. Its status reads go on meanwhile, since they don't use the listener.
+    /// leaving for Mail or an authenticator app is often in: that node is replaced once it is
+    /// past its sign-in. Its status reads go on meanwhile, since they don't use the listener.
     func ensureRunning() async {
         // Beside the node's check, so coming to the front waits no longer than that.
         async let front: Void = ensureFront()
@@ -1704,8 +1705,8 @@ final class NodeManager: ObservableObject {
         }
         // A node that holds a login means owner mode is on, after a back-out too (`backOut`),
         // whose tap saved the switch on, but never during the person's own Sign Out, whose node
-        // closes, or from a node that stopped, whose status is gone. A sign-in is over then,
-        // whatever its phase.
+        // closes, or from a node that stopped, whose status is gone. A sign-in is over, whatever
+        // its phase, only past NeedsLogin: a renewal names the old account all through it.
         observers["signedIn"] = owner.$status.sink { [weak self] status in
             MainActor.assumeIsolated {
                 guard let self, let status, status.holdsLogin else { return }
