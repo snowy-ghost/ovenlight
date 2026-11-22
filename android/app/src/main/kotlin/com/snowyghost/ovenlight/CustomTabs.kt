@@ -14,6 +14,11 @@ import androidx.browser.customtabs.CustomTabsServiceConnection
 import androidx.browser.customtabs.CustomTabsSession
 import androidx.core.net.toUri
 import java.net.URI
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Web pages outside Ovenlight's apps (Tailscale's sign-in and Machines page, the support and
@@ -27,7 +32,7 @@ object CustomTabs {
     /** The browser [connect] bound to, how, and the session it gave, once it answers. */
     private var connected: String? = null
     private var connection: CustomTabsServiceConnection? = null
-    private var session: CustomTabsSession? = null
+    private val session = MutableStateFlow<CustomTabsSession?>(null)
 
     /**
      * Connects to the browser ahead of a sign-in or approval. A tab opened with the session it
@@ -42,11 +47,11 @@ object CustomTabs {
         val app = context.applicationContext
         val connection = object : CustomTabsServiceConnection() {
             override fun onCustomTabsServiceConnected(name: ComponentName, client: CustomTabsClient) {
-                session = client.newSession(null)
+                session.value = client.newSession(null)
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
-                session = null
+                session.value = null
             }
 
             // The browser was updated or force-stopped: Ovenlight connects again as it comes to the front.
@@ -67,7 +72,17 @@ object CustomTabs {
         connection?.let { systemCall("disconnect from $connected", Unit) { context.applicationContext.unbindService(it) } }
         connected = null
         connection = null
-        session = null
+        session.value = null
+    }
+
+    /**
+     * Waits for the browser [connect] just bound to, up to [wait], to give its session: a cold
+     * browser takes a second or so, and a page the node has sooner, as at Connect my computer's
+     * tap, would open without the keep-alive. At once when it has answered or nothing is bound.
+     */
+    suspend fun awaitSession(wait: Duration = 3.seconds) {
+        if (connected == null) return
+        withTimeoutOrNull(wait) { session.first { it != null } }
     }
 
     /**
@@ -88,7 +103,7 @@ object CustomTabs {
         if (browser == null && NavigationPolicy.isOvenlightLink(url)) return false
         val tabs = browser != null && CustomTabsClient.getPackageName(context, listOf(browser), true) == browser
         val intent = if (tabs) {
-            val session = session?.takeIf { keepAlive && connected == browser }
+            val session = session.value?.takeIf { keepAlive && connected == browser }
             val ephemeral = !keepAlive && CustomTabsClient.isEphemeralBrowsingSupported(context, browser)
             CustomTabsIntent.Builder(session).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
                 .build().intent.setData(uri).apply {

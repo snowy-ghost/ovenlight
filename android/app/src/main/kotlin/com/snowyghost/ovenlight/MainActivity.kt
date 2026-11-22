@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
      * router closes the sheet (the phone connected) while the tab is in front, Ovenlight comes
      * back over it.
      */
-    private fun sheetChanged(sheet: RootSheet?, locked: Boolean, started: Boolean) {
+    private suspend fun sheetChanged(sheet: RootSheet?, locked: Boolean, started: Boolean) {
         val open = model.openTab
         if (open != null && open.id != sheet?.id) {
             model.openTab = null
@@ -186,6 +186,9 @@ class MainActivity : ComponentActivity() {
         // A tab opens only from Ovenlight in front and unlocked; one already open (in front of a
         // recreated activity, say) is returned from rather than opened again.
         if (model.openTab != null || locked || !started) return
+        CustomTabs.awaitSession()
+        // Still the sheet up, unlocked and in front after the wait.
+        if (model.router.sheet.value?.id != sheet.id || lock.isLocked.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         model.openTab = sheet
         model.router.sheetAppeared()
         if (!CustomTabs.open(this, url, model.lifecycle, keepAlive = true)) {
