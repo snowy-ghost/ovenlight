@@ -610,6 +610,13 @@ struct TailscaleSheet: View {
         return page
     }
 
+    /// The node took the login and waits for its first network map: still at `.needsLogin`,
+    /// which only the map moves on, with the page dropped.
+    static func stillLanding(_ state: NodeState, _ landing: Bool) -> Bool {
+        guard case .needsLogin = state else { return false }
+        return landing
+    }
+
     /// A node the sign-in just started, which may still reach the approval: the status is
     /// read once a second, so it lags what the page said.
     static func mayReachApproval(_ state: NodeState) -> Bool {
@@ -625,16 +632,20 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
+    /// A login that landed holds the wait past `wait`: NeedsLogin with no page, after this page
+    /// (`TailnetStatus.holdsLogin(afterPage:)`), until the state moves on or the node fails.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
-                           waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
+                           waiting wait: Duration = .seconds(5),
+                           landing: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
+        let landing = landing ?? { NodeManager.shared.owner.status?.needsLoginWithNoPage == true }
         SafariData.holds += 1
         // The page that left, so its wait can't undo a newer tap's.
         let page = NodeManager.shared.signInIntent.page
         return Task {
             defer { SafariData.holds -= 1 }
             let deadline = ContinuousClock.now + wait
-            while mayReachApproval(state()), ContinuousClock.now < deadline {
+            while mayReachApproval(state()) && ContinuousClock.now < deadline || stillLanding(state(), landing()) {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             // A page Connect My Computer opened, closed with no account signed in, takes back
