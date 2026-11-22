@@ -14433,6 +14433,7 @@ func (s *scene) restartCopies(slug string, crash bool) {
 	}
 	n.copies = copies.Open(dir)
 	n.copies.Now = now
+	n.copies.SetMaxAge(n.App().maxAge()) // as a restart's newAppNode does
 }
 
 // A restart while the app's node is down keeps the off a person with no copy is owed: the
