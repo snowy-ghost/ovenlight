@@ -975,8 +975,10 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
     val ownerStatus by nodes.owner.status.collectAsState()
     // The owner's tailnet, the only place Add app opens apps from. Null until they sign in.
     val ownerSuffix = remember(ownerEnabled, ownerStatus) { if (ownerEnabled) nodes.owner.magicDNSSuffixSeen else null }
+    // Add app shows only with owner mode on, and goes if it goes off under it.
+    if (!ownerEnabled) LaunchedEffect(Unit) { onClose() }
     AddAppDialog(
-        ownerSuffix, ownerEnabled, ownerState,
+        ownerSuffix, ownerState,
         add = { url ->
             val listed = registry.apps
             val app = registry.add(url)
@@ -988,8 +990,7 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
                 model.scope.launch { registry.mergeDiscovered(nodes.owner.discovered.value) }
             }
         },
-        // As Connect my computer: owner mode and its sign-in in one tap.
-        useOwnComputers = nodes::signIn, present = model.router::present, onClose = onClose,
+        present = model.router::present, onClose = onClose,
     )
 }
 
@@ -1000,10 +1001,8 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
 @Composable
 fun AddAppDialog(
     ownerSuffix: String?,
-    ownerEnabled: Boolean,
     ownerState: NodeState,
     add: (URI) -> Unit,
-    useOwnComputers: () -> Unit,
     present: (RootSheet) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1025,10 +1024,6 @@ fun AddAppDialog(
     // Before the owner is connected, the way there.
     val next: Pair<String, () -> Unit>? = when {
         ownerSuffix != null -> null
-        !ownerEnabled -> stringResource(R.string.use_my_own_computers) to {
-            useOwnComputers()
-            onClose()
-        }
         ownerState is NodeState.NeedsLogin -> stringResource(R.string.sign_in_to_your_computers) to { present(RootSheet.Login(ownerState.url)) }
         ownerState == NodeState.AwaitingApproval -> stringResource(R.string.approve_this_phone) to { present(RootSheet.Approve) }
         else -> null
@@ -1037,7 +1032,7 @@ fun AddAppDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.launcher_add_app)) },
         text = {
-            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.beforeConnected(ownerEnabled, ownerState))
+            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.beforeConnected(ownerState))
             val warning = when {
                 text.trimmingWhitespace().lowercase().startsWith("http://") -> stringResource(R.string.add_app_insecure)
                 refused == text -> AppAddress.notYourComputer

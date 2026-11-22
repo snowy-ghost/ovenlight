@@ -653,6 +653,6 @@ object AppAddress {
     const val stillConnecting = "Add app opens apps on your own computers. Ovenlight is still connecting to them, and you can add an app here once it’s connected."
 
     /** What Add app says before the owner’s tailnet is seen: to wait while their computers connect, else to connect. */
-    fun beforeConnected(ownerEnabled: Boolean, state: NodeState): String = if (ownerEnabled && state.isBusy) stillConnecting else signInFirst
+    fun beforeConnected(state: NodeState): String = if (state.isBusy) stillConnecting else signInFirst
     const val notYourComputer = "Ovenlight opens apps on your own computers. Publish this app with the Ovenlight connector, or ask its owner for an invite."
 }
