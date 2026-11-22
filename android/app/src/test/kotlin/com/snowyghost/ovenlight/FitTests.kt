@@ -1,27 +1,37 @@
 package com.snowyghost.ovenlight
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,10 +57,12 @@ class FitTests {
         ownerStatus = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},""")),
     )
 
+    /** Within its own window, a dialog's or a sheet's included, unscrolled: in px. */
     private fun assertInside(node: SemanticsNodeInteraction, what: String) {
-        val root = composeRule.onRoot().getUnclippedBoundsInRoot()
-        val bounds = node.getUnclippedBoundsInRoot()
-        assertTrue("$what ends at ${bounds.bottom}, past $root", bounds.top >= root.top && bounds.bottom <= root.bottom)
+        val layout = node.fetchSemanticsNode().layoutInfo.coordinates
+        val top = layout.positionInRoot().y
+        val root = layout.findRootCoordinates().size.height
+        assertTrue("$what ends at ${top + layout.size.height} px, past $root", top >= 0 && top + layout.size.height <= root)
     }
 
     private fun assertInside(text: String, unmerged: Boolean = false) =
@@ -61,6 +73,7 @@ class FitTests {
      * with the pitch's last row clear of them. The setup sheet signed in: the third step's number
      * clears the fold; arrived, Open is in view. At the largest text the bar ends the scroll, and
      * a scroll reaches each button, and so it does in landscape, too short for a pinned bar.
+     * Then each other screen's primary action, unscrolled.
      */
     @Test
     fun testEachScreensActionFitsASmallPhone() {
@@ -68,6 +81,7 @@ class FitTests {
         var state by mutableStateOf(signedIn)
         var fontScale by mutableStateOf(1f)
         var landscape by mutableStateOf(false)
+        var screen by mutableStateOf<(@Composable () -> Unit)?>(null)
         composeRule.setContent {
             Looked(Look.Light) {
                 val upright = LocalWindowInfo.current
@@ -77,7 +91,7 @@ class FitTests {
                     override val containerSize get() = IntSize((800 * density).toInt(), (360 * density).toInt())
                 }
                 CompositionLocalProvider(LocalDensity provides Density(density, fontScale), LocalWindowInfo provides window) {
-                    if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
+                    screen?.invoke() ?: if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
                 }
             }
         }
@@ -100,6 +114,44 @@ class FitTests {
             assertEndsTheScroll(SetUpComputer.open(found.name))
             paid = true
             assertEndsTheScroll(PilotLightCopy.TRY_FREE)
+        }
+        fontScale = 1f
+        landscape = false
+
+        // Every other screen's primary action, with what to tap first to bring it up.
+        val book = AdminApp("book-club", "Book Club", "https://book-club.tail1.ts.net/", online = true, shareable = true, guests = 2)
+        val sharing = SharingState(MutableStateFlow(listOf(OwnerSharing.Machine("book-club.tail1.ts.net", listOf(book)))))
+        val invite = AdminInvite("i9", "Jo", "p9", "book-club", AdminInvite.sent, expires = Instant.now().plusSeconds(7 * 86_400))
+        val launcher = signedIn.copy(ownerLooked = true)
+        val lockedOut = TailnetStatus.decode("""{"BackendState":"Running","Health":["Locked out. For more, see https://tailscale.com/s/locked-out"]}""")
+        val mac = PilotLightStatus(active = true, computer = "Riley’s MacBook", sleepAlert = SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = Instant.now(), answered = Instant.now())
+        val screens: List<Triple<@Composable () -> Unit, String?, List<SemanticsMatcher>>> = listOf(
+            Triple({ JoinFlowScreen(JoinRequest(), JoinState(canScan = true), onClose = {}) }, null, listOf(hasText("Paste"), hasText("Scan invite code"), hasSetTextAction())),
+            Triple({ LockScreen(isLocked = true, isAuthenticating = false, lastError = null, onUnlock = {}) }, null, listOf(hasText("Unlock"))),
+            Triple(
+                {
+                    val composer = remember { InviteComposer(sharing.machines.value.single(), book).apply { result = AdminShareResult(invite, link = "https://ovenlight.app/join#v=1&key=tskey-auth-k1&owner=Riley&app=book-club&invite=i9&host=book-club.tail1.ts.net&to=Jo") } }
+                    InviteComposerDialog(composer, sharing, rememberCoroutineScope(), onDismiss = {})
+                },
+                null, listOf(hasText("Send invite"), hasText("Copy link")),
+            ),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.Idle, signedInBefore = false, ownerStatus = null)) }, null, listOf(hasText("Connect"))),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.Failed(ConnectionCopy.couldNotStart))) }, null, listOf(hasText("Try again"))),
+            Triple({ LauncherView(launcher.copy(ownerStatus = lockedOut)) }, null, listOf(hasText("Try again"))),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.AwaitingApproval)) }, null, listOf(hasText("Open Machines page"))),
+            Triple(
+                { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(mac)), manage = {}), onBack = {}) },
+                PilotLightCopy.SLEEP_ALERT, listOf(hasText("Alert me when", substring = true)),
+            ),
+            Triple({ SharingScreen(sharing.copy(isAvailable = false, retry = {}), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }, null, listOf(hasText("Try again"))),
+            Triple({ AddAppDialog(ownerSuffix = "tail1.ts.net", ownerState = NodeState.Ready, add = {}, present = {}, onClose = {}) }, null, listOf(hasText("Add"))),
+        )
+        for ((content, tap, actions) in screens) {
+            screen = content
+            composeRule.waitForIdle()
+            tap?.let { composeRule.onNodeWithText(it).performScrollTo().performClick() }
+            composeRule.waitForIdle()
+            for (action in actions) assertInside(composeRule.onNode(action), action.description)
         }
     }
 
