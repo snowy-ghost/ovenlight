@@ -5029,3 +5029,41 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertEqual(SetUpComputerSheet.signedIn(nil), "Signed in")
     }
 }
+
+/// Pull down on the launcher: one look at a time.
+@MainActor
+final class LauncherRefreshTests: XCTestCase {
+    func testAPullStartsOneLookAndAPullDuringItStartsNone() async {
+        let refresh = LauncherRefresh()
+        var looks = 0
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let work: @MainActor () async -> Void = {
+            looks += 1
+            for await _ in gate { break }
+        }
+        let first = Task { await refresh.pull(work) }
+        while refresh.started == 0 { await Task.yield() }
+        let second = Task { await refresh.pull(work) }
+        let front = Task { await refresh.run(work) }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(refresh.started, 1, "a pull and a return to the front during the look start none")
+        open.yield()
+        open.finish()
+        await first.value
+        await second.value
+        await front.value
+        XCTAssertEqual(looks, 1)
+
+        await refresh.pull { looks += 1 }
+        XCTAssertEqual(refresh.started, 2, "the next pull after it ends looks again")
+        XCTAssertEqual(looks, 2)
+    }
+
+    func testAPullsSpinnerStopsAtItsLimit() async {
+        let refresh = LauncherRefresh()
+        let clock = ContinuousClock(), began = clock.now
+        await refresh.pull(limit: .milliseconds(200)) { try? await Task.sleep(for: .seconds(5)) }
+        XCTAssertLessThan(clock.now - began, .seconds(2))
+        XCTAssertEqual(LauncherRefresh.pullLimit, .seconds(10))
+    }
+}

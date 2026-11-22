@@ -77,8 +77,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
     let move: (UUID, Int) -> Void
     let remove: (WebApp) -> Void
     let addApp: () -> Void
-    /// Set Up My Computer, under the grid until the owner has an app of their own.
-    let setUp: () -> Void
+    /// Pull down to look for apps again (`LauncherRefresh`).
+    let refresh: () async -> Void
     @ViewBuilder let menu: (WebApp) -> Menu
     @ViewBuilder let preview: (WebApp) -> Preview
     /// Above the icons, scrolling with them, so a card that grows with the text keeps every
@@ -143,7 +143,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                 .background { background }
             }
             .scrollDisabled(drag != nil)
-            .scrollBounceBehavior(.basedOnSize)
+            // Pulls down even when everything fits, for the refresh.
+            .refreshable { await refresh() }
             .onChange(of: layout, initial: true) { _, new in self.layout = new }
         }
         .onChange(of: isEditing) { _, editing in

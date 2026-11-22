@@ -58,7 +58,9 @@ struct LauncherView: View {
                            move: { registry.move($0, to: $1) },
                            remove: { removing = $0 },
                            addApp: { router.present(.addApp) },
-                           setUp: { router.present(.setUpComputer) }) { app in
+                           refresh: { [registry, node] in
+                               await LauncherRefresh.shared.pull { await RootView.lookAgain(registry: registry, node: node) }
+                           }) { app in
                 menu(for: app)
             } preview: { app in
                 AppPreviewCard(app: app, icon: registry.icon(for: app),

@@ -561,20 +561,7 @@ struct RootView: View {
                     await MailboxRefresh.runIfAsked()
                     #endif
                 }
-                Task {
-                    await node.didBecomeActive()
-                    await guests.resumePending()
-                    // The Home Screen has no pull to refresh; Ovenlight looks for new apps
-                    // each time it comes to the front instead, and brings new copies of the
-                    // apps whose computers answer (NodeManager.refreshCopies).
-                    await node.rediscover()
-                    await registry.refreshAllMissingIcons()
-                    // A purchase reaches each of the owner's computers that lacks one the next
-                    // time Ovenlight opens, and a subscription set not to renew in Settings
-                    // loses its trial reminder.
-                    await PilotLightStore.shared.refresh()
-                    await PilotLightStore.shared.computersAnswered(apps: registry.apps)
-                }
+                Task { await LauncherRefresh.shared.run { [registry, node] in await Self.lookAgain(registry: registry, node: node) } }
             default: break
             }
             overlay.update(isLocked: lock.isLocked, isActive: Self.countsAsActive(phase))
@@ -690,6 +677,21 @@ struct RootView: View {
     /// For the privacy cover: Face ID's prompt for an owner's change makes Ovenlight inactive,
     /// with no app switcher to hide from, so the sheet that asked stays in sight. In the
     /// background the cover is always up.
+    /// What each return to the front does, and a pull down on the launcher.
+    static func lookAgain(registry: AppRegistry, node: NodeManager) async {
+        await node.didBecomeActive()
+        await GuestManager.shared.resumePending()
+        // Ovenlight looks for new apps, and brings new copies of the apps whose computers
+        // answer (NodeManager.refreshCopies).
+        await node.rediscover()
+        await registry.refreshAllMissingIcons()
+        // A purchase reaches each of the owner's computers that lacks one the next time
+        // Ovenlight opens, and a subscription set not to renew in Settings loses its trial
+        // reminder.
+        await PilotLightStore.shared.refresh()
+        await PilotLightStore.shared.computersAnswered(apps: registry.apps)
+    }
+
     private static func countsAsActive(_ phase: ScenePhase) -> Bool {
         phase == .active || phase == .inactive && OwnerAuth.isAsking
     }
@@ -728,6 +730,38 @@ struct RootView: View {
         case .setUpComputer:
             SetUpComputerSheet()
         }
+    }
+}
+
+/// The launcher's look for apps and statuses: one at a time, so a pull down while one runs, or
+/// a return to the front, waits for it rather than starting another.
+@MainActor
+final class LauncherRefresh {
+    static let shared = LauncherRefresh()
+    /// A pull's spinner stays no longer than this, though the look goes on.
+    nonisolated static let pullLimit: Duration = .seconds(10)
+    private var running: Task<Void, Never>?
+    /// Looks started, for tests.
+    private(set) var started = 0
+
+    /// Starts `work` unless a look is under way, and waits for the one that is.
+    func run(_ work: @escaping @MainActor () async -> Void) async {
+        await (running ?? start(work)).value
+    }
+
+    /// A pull: as `run`, back by `limit` at the latest.
+    func pull(limit: Duration = pullLimit, _ work: @escaping @MainActor () async -> Void) async {
+        _ = await FirstResult<Bool>.ended(running ?? start(work)) { try? await Task.sleep(for: limit) }
+    }
+
+    private func start(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        started += 1
+        let look = Task {
+            await work()
+            running = nil
+        }
+        running = look
+        return look
     }
 }
 
