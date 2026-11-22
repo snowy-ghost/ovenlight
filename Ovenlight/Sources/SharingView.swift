@@ -682,11 +682,18 @@ struct InviteComposer: View {
                         if !choices.isEmpty {
                             Section {
                                 ForEach(choices) { person in
+                                    // The whole row is the button. Add a Device is an action, in the
+                                    // button tint; Invited and the device count are statuses.
+                                    let adds = person.guests.contains { $0.app == app.slug }
                                     Button { Task { await create(person) } } label: {
-                                        LabeledContent(person.name, value: person.guests.contains { $0.app == app.slug } ? "Add a Device"
-                                                       : person.guests.isEmpty ? "Invited" : person.devices)
+                                        LabeledContent {
+                                            Text(adds ? "Add a Device" : person.guests.isEmpty ? "Invited" : person.devices)
+                                                .foregroundStyle(adds ? AnyShapeStyle(Color.ember) : AnyShapeStyle(.secondary))
+                                        } label: {
+                                            Text(person.name).foregroundStyle(.primary)
+                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    .tint(.primary)
                                     .disabled(working)
                                 }
                             } header: {
