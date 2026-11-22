@@ -552,7 +552,7 @@ internal fun withCommand(text: String, command: String) = buildAnnotatedString {
     if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
 }
 
-/** "Online · 2 people", or who it's for when it isn't shareable. */
+/** "Online · 2 people", or who it's for when it isn't shareable. Not [connected], the last answer's reachability is old news, so only who it's for. */
 @Composable
 private fun appSummary(app: AdminApp, connected: Boolean): String {
     val people = when {
@@ -560,6 +560,8 @@ private fun appSummary(app: AdminApp, connected: Boolean): String {
         app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet)
         else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), app.guests)
     }
+    if (!connected) return people
+    return stringResource(if (app.online) R.string.sharing_online else R.string.sharing_offline) + " · " + people
 }
 
 /** The tagged devices, with Learn more opening Tailscale's pricing in a Custom Tab, as Settings opens the privacy policy. */
