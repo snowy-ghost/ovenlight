@@ -422,9 +422,10 @@ fails to connect, as it does while the computer is away.
 
 ## Notifications
 
-With the owner's Pilot Light, an app can notify the people who use it. The connector
-seals each message for each of their phones, so the relay that carries it to Apple's or
-Google's push service reads none of it ([security.md](security.md#pilot-light)).
+An app can notify the people who use it, and Pilot Light's servers deliver each
+notification once the owner subscribes. The connector seals each message for each of
+their phones, so the relay that carries it to Apple's or Google's push service reads none
+of it ([security.md](security.md#pilot-light)).
 
 - **From an app the connector runs** (`--run`): `POST $OVENLIGHT_NOTIFY_URL` with
   `Authorization: Bearer $OVENLIGHT_NOTIFY_TOKEN` and
@@ -449,7 +450,8 @@ Google's push service reads none of it ([security.md](security.md#pilot-light)).
   it sends a computer's notifications to at most 15 phones in 30 days, with 5 more places
   kept for its sleep alerts, and a phone's place frees up 30 days after its last one, so
   the owner makes room by removing guests who no longer use the app. 400 `bad_request`,
-  401 for another token, 402 `not_subscribed` without the owner's Pilot Light, 404
+  401 for another token, 402 `not_subscribed` while Pilot Light's servers aren't
+  delivering for this computer (the owner subscribes in Ovenlight on their phone), 404
   `not_found` for an app no longer published, 429 `rate_limited` with `Retry-After`, 500
   `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
   send now. That's while Pilot Light's relay can't be reached or turns the request down

@@ -553,9 +553,10 @@ After adding or changing `share_target`, run `ovenlight publish` again.
 
 ## Notifications
 
-When the owner has Pilot Light, a subscription in Ovenlight on their phone, an app can
-notify the people who use it. Without it, the connector answers 402 with
-`not_subscribed`, so build nothing that only works with notifications.
+An app can notify the people who use it, and Pilot Light's servers deliver each
+notification once the owner subscribes in Ovenlight on their phone. Until then the
+connector answers 402 with `not_subscribed`, so build nothing that only works with
+notifications.
 
 An app the connector runs (`--run`) finds `OVENLIGHT_NOTIFY_URL` and
 `OVENLIGHT_NOTIFY_TOKEN` in its environment. `to` is a list of `Ovenlight-User-Id`

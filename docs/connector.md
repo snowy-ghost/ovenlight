@@ -519,10 +519,10 @@ apply, since Tailscale doesn't allow both on one tailnet.
 
 ## Notifications
 
-With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
-Light), Ovenlight can notify the people who use your apps when this computer asks it to,
-and this computer tells your phone when it can't be reached. Like Keep Warm, it needs
-connector 1.2.0 or later.
+Your apps can notify the people who use them. Pilot Light, a subscription you buy in
+Ovenlight on your phone (Settings, Pilot Light), pays for the servers that deliver each
+notification and that tell your phone when this computer can't be reached. Like Keep
+Warm, it needs connector 1.2.0 or later.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
@@ -531,10 +531,10 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 `--to` takes a guest's name or ID, or your login, and again for each other person.
 `--everyone` is you and every guest. An app the connector runs sends its own
 ([app-contract.md](app-contract.md#notifications)). If Pilot Light stays lapsed for more
-than about a day, any phone that opens Ovenlight with this computer reachable after that,
-a guest's included, stops getting this computer's notifications (and on yours, the sleep
-alert). It gets them again the first time Ovenlight opens on it with this computer
-reachable once Pilot Light is back.
+than about a day, our servers stop delivering this computer's notifications (and on
+yours, the sleep alert) to each phone that opens Ovenlight with this computer reachable
+after that, a guest's included. They deliver them again once Pilot Light is back and
+Ovenlight opens on that phone with this computer reachable.
 
 A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
 computer's notifications, alerts and copies within about 6 minutes while any of this
@@ -898,8 +898,9 @@ into, and the connector refuses such a folder for the app list too
 - `ovenlight publish --slug <slug> --keep-warm owner|everyone|off`: whose phones keep a
   copy of the app for when this computer can't be reached ([Keep Warm](#keep-warm)).
 - `ovenlight notify <slug> (--to <person> | --everyone) --title <text> [--body <text>]
-  [--path <path>] [--json]`: notifies the people who use an app, with Pilot Light. Give
-  `--to` again for each other person ([Notifications](#notifications)).
+  [--path <path>] [--json]`: notifies the people who use an app, delivered by Pilot
+  Light's servers. Give `--to` again for each other person
+  ([Notifications](#notifications)).
 - `ovenlight logs <slug> [-n <lines>] [-f]`: the last 100 lines of output of an app the
   connector runs, or the last `-n`, fenced in `<untrusted-...>` tags for coding agents.
   With `-f`, it keeps printing new lines, fenced too, until Ctrl-C.

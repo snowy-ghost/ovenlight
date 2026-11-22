@@ -13,9 +13,10 @@ import (
 )
 
 // The counts behind the owner's Pilot Light card: for each app and day, the
-// notifications refused for want of a purchase, those the relay didn't deliver past its
-// push.LinePhones, the claims that waited for this computer,
-// and the times a person's phone had no copy, or an old one, while it couldn't reach it.
+// notifications no server delivered, since Pilot Light's servers deliver only while the
+// owner subscribes, those the relay didn't deliver past its push.LinePhones, the claims
+// that waited for this computer, and the times a person's phone had no copy, or an old
+// one, while it couldn't reach it.
 // They stay on this computer in <state>/pilot-counts.json, for as long as they're shown.
 const (
 	countsShown = 7 // days, today included
@@ -113,7 +114,8 @@ func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 	c.save = time.AfterFunc(max(0, countsSave-time.Since(c.saved)), c.flush)
 }
 
-// refused counts a notification refused for want of a purchase.
+// refused counts a notification no server delivered, since Pilot Light's servers deliver
+// only while the owner subscribes.
 func (c *pilotCounts) refused(slug string) { c.add(slug, func(d *dayCounts) { d.Refused++ }) }
 
 // phoneLimit counts n notifications the relay didn't deliver past its push.LinePhones.

@@ -72,7 +72,7 @@ Sharing (share sets it up: a Tailscale API access token the first time, then a y
   ovenlight feedback [--app <slug>] [-n <count>] [--json]
   ovenlight mcp                                   MCP server on stdio, for coding agents
 
-Pilot Light (the owner subscribes in Ovenlight on their phone):
+Through Pilot Light's servers (the owner subscribes in Ovenlight on their phone):
   ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path <path>] [--json]
   ovenlight pilot-light [--json]                  whether Pilot Light covers this computer, and until when
   ovenlight pilot-light alerts on|off|default     the alert when this computer can't be reached

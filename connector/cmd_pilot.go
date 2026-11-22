@@ -509,7 +509,12 @@ func countLines(v *pilotView, apps []appStatus) []string {
 		}
 		var said []string
 		if a.Refused > 0 {
-			said = append(said, fmt.Sprintf("%s weren't sent, because Pilot Light was off", plural(a.Refused, "notification")))
+			them := "them"
+			if a.Refused == 1 {
+				them = "it"
+			}
+			said = append(said, fmt.Sprintf("%s had no server to deliver %s: Pilot Light's servers do once you subscribe in Ovenlight on your phone (Settings, Pilot Light)",
+				plural(a.Refused, "notification"), them))
 		}
 		if a.PhoneLimit > 0 {
 			said = append(said, fmt.Sprintf("Pilot Light's relay didn't deliver %s to phones past the %d a computer may notify", plural(a.PhoneLimit, "notification"), push.LinePhones))
