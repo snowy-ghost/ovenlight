@@ -452,7 +452,7 @@ final class TapAndVoiceOverTests: XCTestCase {
     /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
     func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {
         for state: NodeState in [.ready, .idle, .connecting, .failed("Can’t connect.")] {
-            let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
+            let pill = try frame(of: ConnectionCopy.offlineStatus, in: TailnetStatusPill(state: state, offline: true) {})
             XCTAssertGreaterThan(pill.height, 0, "\(state)")
         }
         XCTAssertNil(TailnetStatusPill.failure(.failed("Can’t connect."), offline: true), "a failure said under Offline")
