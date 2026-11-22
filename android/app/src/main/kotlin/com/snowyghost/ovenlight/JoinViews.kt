@@ -93,6 +93,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -857,7 +858,12 @@ fun LauncherWelcome(
             Text(LauncherWelcome.ownerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             SignInButtonView(LauncherWelcome.connect, button, signIn, wide.heightIn(min = 56.dp), MaterialTheme.typography.titleMedium)
-            SignInLine(button, Modifier.padding(top = 8.dp), overLight, TextAlign.Center)
+            // The slow or failure line's slot, kept while empty so the block never jumps when it shows.
+            val line = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.lineHeight.toDp() }
+            Row(Modifier.padding(top = 8.dp).heightIn(min = line), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (button == SignInButton.Failed) Icon(painterResource(R.drawable.ic_error), contentDescription = null, Modifier.size(16.dp), tint = colors.error)
+                SignInLine(button, Modifier.weight(1f, fill = false), overLight, TextAlign.Center)
+            }
             Spacer(Modifier.height(12.dp))
             // Where the link line was, Cancel, while the sign-in waits.
             if (button == SignInButton.Idle) {

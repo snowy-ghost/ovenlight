@@ -211,17 +211,22 @@ class LauncherViewTests {
         assertEquals("a busy button takes no second activation, TalkBack's included", 0, signIns)
         composeRule.onNodeWithContentDescription("How to set up your computer").assertDoesNotExist()
         composeRule.onNodeWithText(LauncherWelcome.slow).assertDoesNotExist()
+        // The line under the button has its slot while empty, so nothing moves when it shows.
+        fun cancelTop() = composeRule.onNodeWithText("Cancel").getUnclippedBoundsInRoot().top
+        val cancelAt = cancelTop()
         composeRule.onNodeWithText("Cancel").performClick()
         assertEquals(1, cancels)
 
         state = state.copy(signInStage = NodeManager.SignInStage.Slow)
         composeRule.onNodeWithText("This can take a moment on a slow connection.").assertIsDisplayed()
         composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
+        assertEquals(cancelAt, cancelTop())
 
         for (failed in listOf(state.copy(signInStage = NodeManager.SignInStage.Failed), state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true))) {
             state = failed
             composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
             composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+            assertEquals(cancelAt, cancelTop())
             signIns = 0
             composeRule.onNodeWithText("Try again").assertIsEnabled().performClick()
             assertEquals(1, signIns)
