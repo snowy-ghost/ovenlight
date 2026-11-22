@@ -961,9 +961,9 @@ struct PilotLightView: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         ForEach(Self.order(covered: true), id: \.self) { group in
-                            self.group(group, offer: offer, covered: true)
+                            self.group(group, offer: offer, covered: true, inset: 24)
                         }
-                        footnote
+                        footnote(inset: 24)
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
                         if offer == .status {
@@ -1077,7 +1077,7 @@ struct PilotLightView: View {
     }
 
     /// What Pilot Light keeps for the owner, by the terms.
-    private var footnote: some View {
+    private func footnote(inset: CGFloat) -> some View {
         // The phone line is small print of its own, under the encryption line.
         VStack(spacing: 8) {
             Text(PilotLightPitch.footnote)
@@ -1086,7 +1086,7 @@ struct PilotLightView: View {
         .font(.footnote)
         .foregroundStyle(Color.secondaryText)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, inset)
     }
 
     /// The phone line's small print, left out while a computer's warning says its line is full,
@@ -1117,27 +1117,29 @@ struct PilotLightView: View {
         return awaiting ? [[.status, .terms], [.computers]] : [[.status, .pitch, .terms], [.computers]]
     }
 
-    /// A lone part that shows nothing leaves no gap.
+    /// A lone part that shows nothing leaves no gap. `inset` is the page's side margin: 24 on
+    /// the subscriber's scroll, none in the store, whose own margin lines the text up with its
+    /// plans and buttons.
     @ViewBuilder
-    private func group(_ parts: [Part], offer: PilotLightStore.Offer, covered: Bool) -> some View {
+    private func group(_ parts: [Part], offer: PilotLightStore.Offer, covered: Bool, inset: CGFloat) -> some View {
         if parts.count == 1 {
-            part(parts[0], offer: offer, covered: covered)
+            part(parts[0], offer: offer, covered: covered, inset: inset)
         } else {
-            VStack(spacing: 16) { ForEach(parts, id: \.self) { part($0, offer: offer, covered: covered) } }
+            VStack(spacing: 16) { ForEach(parts, id: \.self) { part($0, offer: offer, covered: covered, inset: inset) } }
         }
     }
 
     @ViewBuilder
-    private func part(_ part: Part, offer: PilotLightStore.Offer, covered: Bool) -> some View {
+    private func part(_ part: Part, offer: PilotLightStore.Offer, covered: Bool, inset: CGFloat) -> some View {
         switch part {
         case .status: if Self.showsStore(offer, purchasing: purchasing) { purchaseLines } else { statusLines(offer) }
         case .warnings: warnings(offer)
         case .computers:
             // Two parts of the page, not one, so neither leaves a gap when it shows nothing.
             if Self.showsStore(offer, purchasing: purchasing) { lookingLine }
-            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
-        case .pitch: PilotLightPitch()
-        case .terms: terms
+            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered, inset: inset)
+        case .pitch: PilotLightPitch(inset: inset)
+        case .terms: terms(inset: inset)
         case .howItWorks: PilotLightHowItWorks()
         }
     }
@@ -1145,12 +1147,12 @@ struct PilotLightView: View {
     /// Terms and Privacy, as App Review asks of a subscription, where the store would show its
     /// own. Those push Safari under this page's Back, a second way out whose Close shuts the
     /// whole sheet. These open in a sheet, as Settings opens the privacy policy.
-    private var terms: some View {
+    private func terms(inset: CGFloat) -> some View {
         Text(LocalizedStringKey("Renews until you cancel in Settings. " + Self.policies))
             .font(.footnote)
             .foregroundStyle(Color.secondaryText)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
+            .padding(.horizontal, inset)
             .environment(\.openURL, OpenURLAction { url in
                 policy = url
                 return .handled
@@ -1166,10 +1168,10 @@ struct PilotLightView: View {
             let offer = store.offer(purchasing: purchasing)
             VStack(spacing: 24) {
                 ForEach(Self.order(covered: covered, awaiting: store.purchaseAwaitingApproval), id: \.self) { group in
-                    self.group(group, offer: offer, covered: covered)
+                    self.group(group, offer: offer, covered: covered, inset: 0)
                 }
-                footnote
-                if covered { terms }
+                footnote(inset: 0)
+                if covered { terms(inset: 0) }
             }
             .padding(.top, 8)
             .padding(.bottom, 24)
@@ -1251,6 +1253,8 @@ struct PilotLightComputers: View {
     let apps: [WebApp]
     /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
     let covered: Bool
+    /// The page's side margin (`PilotLightView.group`).
+    var inset: CGFloat = 24
     /// The computer whose sleep alert page is pushed, by admin host.
     @State private var alertPage: String?
 
@@ -1294,7 +1298,7 @@ struct PilotLightComputers: View {
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
+            .padding(.horizontal, inset)
             // Pushed in the Pilot Light screen's own stack, as its chevron says.
             .navigationDestination(item: $alertPage) { SleepAlertPage(host: $0, apps: names(on: $0)) }
             // The row goes when Pilot Light lapses, and the page goes with it.
@@ -1730,6 +1734,8 @@ struct PilotLightPitch: View {
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     static let phoneLine = "Each computer’s notifications reach up to 15 different phones in any 30 days."
 
+    /// The page's side margin (`PilotLightView.group`).
+    var inset: CGFloat = 24
     /// One width for every row's symbol, so the titles and their lines start together.
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 24
 
@@ -1756,7 +1762,7 @@ struct PilotLightPitch: View {
             }
             .font(.subheadline)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, inset)
     }
 }
 
