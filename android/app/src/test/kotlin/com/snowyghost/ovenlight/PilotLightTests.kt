@@ -254,7 +254,7 @@ class PilotLightTests {
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertTrue(nodes.ownerIsConnected)
-        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        val sharing = OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {})
         sharing.useFixture(listOf("c" to "c-notes", "b" to "d").map { (admin, app) ->
             OwnerSharing.Machine("$admin.$suffix", listOf(AdminApp(app, app, "https://$app.$suffix/")))
         })
@@ -313,7 +313,7 @@ class PilotLightTests {
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {}))
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertFalse(nodes.ownerIsConnected)
@@ -339,7 +339,7 @@ class PilotLightTests {
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {}))
         assertEquals("not connected", emptySet<String>(), computers.online())
         nodes.enableOwner()
         advanceTimeBy(2_500)
@@ -2606,7 +2606,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             clients, MemoryStore(), MembershipStore(File(dir, "Ovenlight").apply { mkdirs() }), File(dir, "tailscale"),
             background, StandardTestDispatcher(scope.testScheduler), { now }, {},
         )
-        sharing = OwnerSharing(nodes, background, { now }, {})
+        sharing = OwnerSharing(nodes, MemoryStore(), background, { now }, {})
         val preferences = MemoryStore()
         if (remembered.isNotEmpty()) {
             preferences.putString(PilotLightStore.ACTIVE_KEY, remembered.entries.joinToString(" ") { (name, expires) -> "$name.$SUFFIX=${expires.epochSecond}" })

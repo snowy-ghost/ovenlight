@@ -187,7 +187,7 @@ class AppModel(context: Context) {
         pool.mailbox = it
         guests.starters = it
     }
-    val sharing = OwnerSharing(nodes, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
+    val sharing = OwnerSharing(nodes, preferences, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
     /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
     val pilotLight = PilotLightStore(

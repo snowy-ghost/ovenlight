@@ -37,6 +37,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -839,6 +840,8 @@ class AdminClient(val host: String, private val session: Send) {
  */
 class OwnerSharing(
     private val nodes: NodeManager,
+    /** Where each computer's last listing outlives a restart ([LastListing]). */
+    private val store: KeyValueStore,
     private val scope: CoroutineScope,
     /** Milliseconds on a clock that counts while the phone sleeps. */
     private val now: () -> Long,
@@ -867,6 +870,28 @@ class OwnerSharing(
 
     /** One computer's listing, as [vouched] keeps it. */
     data class Listing(val apps: List<AdminApp>, val covered: Set<String>)
+
+    /**
+     * What a computer listed the last time it answered, by the host it answered on, kept on the
+     * phone so [unpublished] compares with it after a restart too.
+     */
+    @Serializable
+    data class LastListing(val adminHost: String, val apps: List<ListedApp>) {
+        /** A stopped app is listed with no address, by its slug. */
+        @Serializable
+        data class ListedApp(val slug: String, val host: String? = null)
+
+        val hosts: List<String> get() = listOf(adminHost) + apps.mapNotNull { it.host }
+
+        companion object {
+            fun of(machine: Machine) = LastListing(machine.adminHost, machine.apps.map { ListedApp(it.slug, it.host) })
+        }
+    }
+
+    /** Each computer's [LastListing], kept until Sign Out ([forget]). */
+    private var lastListings: List<LastListing>
+        get() = store.getString(LISTINGS_KEY)?.let { runCatching { json.decodeFromString<List<LastListing>>(it) }.getOrNull() }.orEmpty()
+        set(value) = if (value.isEmpty()) store.remove(LISTINGS_KEY) else store.putString(LISTINGS_KEY, json.encodeToString(value))
 
     private val mutableMachines = MutableStateFlow<List<Machine>>(emptyList())
     val machines: StateFlow<List<Machine>> = mutableMachines
@@ -999,7 +1024,7 @@ class OwnerSharing(
         // which was asked nothing, while no answer covers any of its apps: one app node can stay
         // offline after its app is unpublished while the computer answers on another. One that
         // answered on another host doesn't, nor one no longer among the owner's computers.
-        val gone = unpublished(mutableMachines.value, answers, apps)
+        val gone = unpublished(lastListings, answers, apps)
         val asleep = owners - nodes.ownersOnlineHosts
         val answered = found.flatMap { it.hosts }.toSet()
         val kept = mutableMachines.value.mapNotNull { machine ->
@@ -1010,6 +1035,7 @@ class OwnerSharing(
             machine.copy(apps = apps, problem = error.message)
         }
         mutableMachines.value = found + kept
+        lastListings = mutableMachines.value.map(LastListing::of)
         if (gone.isNotEmpty()) onUnpublished(gone)
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if (found.isNotEmpty() || failures.isEmpty()) lastRefresh = now()
@@ -1044,6 +1070,7 @@ class OwnerSharing(
         lastRefresh = null
         mutableLoading.value = false
         mutableMachines.value = emptyList()
+        lastListings = emptyList()
         mutableProblem.value = null
     }
 
@@ -1053,6 +1080,11 @@ class OwnerSharing(
     }
 
     companion object {
+        /** iOS's UserDefaults key for [lastListings]. */
+        const val LISTINGS_KEY = "ownerComputerListings"
+
+        private val json = Json { ignoreUnknownKeys = true }
+
         /**
          * Candidate hosts: the owner's apps found through connectors, and the [tagged] app nodes,
          * which a probe may have missed, only among [ownersHosts] (the ones online now).
@@ -1081,13 +1113,13 @@ class OwnerSharing(
          * silence or doubt: no answer, a computer's first answer, one that matches two computers
          * of last time, or any entry that couldn't be read, which might be the app.
          */
-        fun unpublished(before: List<Machine>, answers: Map<String, EachDecoded<AdminApp>>, apps: List<WebApp>): List<WebApp> {
+        fun unpublished(before: List<LastListing>, answers: Map<String, EachDecoded<AdminApp>>, apps: List<WebApp>): List<WebApp> {
             if (answers.values.any { it.skipped.isNotEmpty() }) return emptyList()
             val listed = answers.flatMap { (host, answer) -> answer.elements.mapNotNull { it.host } + host }.toSet()
             val gone = mutableSetOf<String>()
             for ((host, answer) in answers) {
                 val hosts = answer.elements.mapNotNull { it.host }.toSet() + host
-                val last = before.filter { machine -> machine.hosts.any { it in hosts } }.singleOrNull() ?: continue
+                val last = before.filter { listing -> listing.hosts.any { it in hosts } }.singleOrNull() ?: continue
                 // A stopped app is listed with no address, by its slug.
                 val slugs = answer.elements.map { it.slug }.toSet()
                 gone += last.apps.filter { it.slug !in slugs }.mapNotNull { it.host }.filter { it !in listed }
