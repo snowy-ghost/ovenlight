@@ -2311,6 +2311,67 @@ class NodeManagerTests {
         assertFalse(nodes.ownerEnabled.value)
     }
 
+    /** A tap while the back-out tells the computers, then a login control took: the keep leaves no wish for after a Sign Out, and the node runs on. */
+    @Test
+    fun testATapDuringTheBackOutsStepsThenAKeep() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = false)
+        nodes.onOwnerSigningOut = {
+            nodes.signIn()
+            assertTrue("the tap waits for the Sign Out's end", preferences.getBoolean(NodeManager.ENABLE_AFTER_SIGN_OUT_KEY))
+            clients.status[Membership.ownerID] = loginAccepted
+        }
+        nodes.cancelSignIn()
+        advanceTimeBy(3_000)
+        assertSignedInStill(clients, nodes, "kept")
+        assertFalse(preferences.getBoolean(NodeManager.ENABLE_AFTER_SIGN_OUT_KEY))
+        assertFalse(nodes.ownerSignOutPending)
+        assertTrue("the node runs on", clients.nodes.none { it.closed })
+    }
+
+    /**
+     * A death between a back-out's mark and its keep: the next launch keeps a login the node
+     * saved, owner mode on, and logs out one it didn't.
+     */
+    @Test
+    fun testABackOutCutShortKeepsASavedLoginAtTheNextLaunch() = runTest {
+        // Without a saved login first: both runs keep their state in the one folder.
+        for (saved in listOf(false, true)) {
+            val clients = FakeClients()
+            val preferences = QueuedStore()
+            val nodes = manager(clients, preferences)
+            nodes.onSignInPage = { true }
+            clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+            nodes.signIn()
+            advanceTimeBy(1_500)
+            nodes.signInPageOpened(keptAlive = false)
+            val death = CompletableDeferred<Unit>()
+            nodes.onOwnerSigningOut = { death.await() }
+            nodes.cancelSignIn()
+            advanceTimeBy(3_000)
+            assertTrue("the back-out's mark is on disk", preferences.saved.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+            if (saved) File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText("""{"_machinekey":"bWs=","_current-profile":"cA==","profile-a1":"cA=="}""")
+
+            // The launch after it, with only what reached the disk.
+            val relaunched = FakeClients().apply { status[Membership.ownerID] = status("Running", self = ownerSelf) }
+            val after = manager(relaunched, preferences.saved)
+            after.finishSignOut()
+            assertEquals("saved login: $saved", saved, after.ownerEnabled.value)
+            assertEquals("saved login: $saved", saved, preferences.saved.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+            assertFalse(preferences.saved.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+            if (saved) assertTrue("nothing logged out", relaunched.nodes.none { it.loggedOut })
+            // The dead run's back-out ends, before the next run's.
+            death.complete(Unit)
+            advanceTimeBy(3_000)
+        }
+    }
+
     /** Back from the page with the node closed under it and stuck, its saved state holding a login: the back-out leaves owner mode on. */
     @Test
     fun testABackOutWithTheNodeClosedReadsItsSavedState() = runTest {

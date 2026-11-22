@@ -1142,6 +1142,8 @@ class NodeManager(
         // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
+        // A back-out's own, so a launch after a death meanwhile keeps a login the node saved (finishSignOut).
+        if (keepIf != null) preferences.putBoolean(BACK_OUT_PENDING_KEY, true) else preferences.remove(BACK_OUT_PENDING_KEY)
         // On disk before the node's login goes, so a launch after a death meanwhile finishes the Sign Out.
         withContext(io) { preferences.flush() }
         forgetOwner(keepIf)
@@ -1454,13 +1456,7 @@ class NodeManager(
         // the logout would start it anyway, and the removals wait for it to come up.
         if (!withContext(io) { hasNoLogin(stateDirectory(Membership.ownerID)) }) owner.start()
         onOwnerSigningOut()
-        if (keepIf?.invoke() == true) {
-            mutableOwnerEnabled.value = true
-            preferences.putBoolean(OWNER_ENABLED_KEY, true)
-            preferences.remove(SIGN_OUT_PENDING_KEY)
-            preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
-            return
-        }
+        if (keepIf?.invoke() == true) return keepOwner()
         // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
         owner.forget()
         clients.forget(Membership.ownerID)
@@ -1472,12 +1468,23 @@ class NodeManager(
         // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
         mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
-        // The mark before the wish: a force quit between them leaves a wish no launch reads,
+        // The marks before the wish: a force quit between them leaves a wish no launch reads,
         // not a mark whose end finds no wish and turns owner mode off.
+        preferences.remove(BACK_OUT_PENDING_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         owner.startAfresh(starting = mutableOwnerEnabled.value)
+    }
+
+    /** A back-out's keep: owner mode on with the login, and no Sign Out left marked, on disk at once. */
+    private suspend fun keepOwner() {
+        mutableOwnerEnabled.value = true
+        preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        preferences.remove(SIGN_OUT_PENDING_KEY)
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        preferences.remove(BACK_OUT_PENDING_KEY)
+        withContext(io) { preferences.flush() }
     }
 
     /**
@@ -1492,6 +1499,8 @@ class NodeManager(
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
         val marked = ownerSignOutPending
         if (!marked && (mutableOwnerEnabled.value || hasNoOwnerState())) return@withContext
+        // A back-out's keeps a login the node saved, as its own read next to the logout would have.
+        if (marked && preferences.getBoolean(BACK_OUT_PENDING_KEY) && !withContext(io) { hasNoLogin(stateDirectory(Membership.ownerID)) }) return@withContext keepOwner()
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         forgetOwner()
@@ -1670,6 +1679,9 @@ class NodeManager(
 
         /** Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out after a force quit. */
         const val ENABLE_AFTER_SIGN_OUT_KEY = "ownerEnableAfterSignOut"
+
+        /** Set with [SIGN_OUT_PENDING_KEY] when the Sign Out is a sign-in's back-out, which keeps a login the node holds. */
+        const val BACK_OUT_PENDING_KEY = "ownerBackOutPending"
         const val HOST_NAME_KEY = "tailnetHostName"
         const val CONTROL_URL_KEY = "controlURL"
         const val AUTH_KEY_KEY = "authKey"
