@@ -1015,7 +1015,10 @@ final class MembershipNode: ObservableObject {
     #endif
 
     private func send(_ event: NodeEvent) {
-        if case .start = event { hasLooked = false }
+        switch event {
+        case .start, .stop: hasLooked = false
+        default: break
+        }
         let next = NodeMachine.next(state, event)
         if next != state {
             log.notice("\(self.id, privacy: .private(mask: .hash)): state \(self.state.logDescription, privacy: .public) -> \(next.logDescription, privacy: .public)")

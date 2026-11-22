@@ -5039,13 +5039,13 @@ final class OwnerEmptyStateTests: XCTestCase {
             (.failed(ConnectionCopy.stuck), false, false, false, .connect(nil)),
             (.idle, true, false, false, .finding),
             (.starting, true, true, false, .finding),
-            (.failed("Can’t connect."), true, false, false, .connect(nil)),
-            (.failed(ConnectionCopy.stuck), true, true, false, .connect(nil)),
-            (.connecting, false, false, false, .finding),
+            (.failed("Can’t connect."), true, false, false, .couldNotConnect),
+            (.failed(ConnectionCopy.stuck), true, true, false, .couldNotConnect),
+            (.connecting, false, false, false, .connect(nil)),
             (.connecting, true, false, false, .finding),
             (.retrying(attempt: 2), true, false, false, .finding),
             (.ready, true, false, false, .finding),
-            (.ready, false, true, false, .signedIn(account: riley)),
+            (.ready, false, true, false, .connect(nil)),
             (.ready, true, true, false, .signedIn(account: riley)),
             (.ready, true, true, true, .lockedOut),
             (.connecting, true, false, true, .lockedOut),
@@ -5092,6 +5092,13 @@ final class OwnerEmptyStateTests: XCTestCase {
         node.pretend(.start)
         XCTAssertFalse(node.hasLooked, "a node started again waits for its own first look")
         XCTAssertEqual(card(), .finding)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        for _ in 0...NodeMachine.maxRetries where node.state != .ready {
+            node.pretend(looked: Discovery.Outcome(answered: [mac: false]), probed: [mac])
+        }
+        XCTAssertTrue(node.hasLooked)
+        node.pretend(.stop)
+        XCTAssertFalse(node.hasLooked, "a stopped node forgets its look too")
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
@@ -5120,6 +5127,9 @@ final class OwnerEmptyStateTests: XCTestCase {
 
     func testTheSignedInCardsWords() {
         XCTAssertEqual(TailnetBanner.finding, "Looking for your apps…")
+        XCTAssertEqual(TailnetBanner.couldNotConnect.title, "Couldn’t Connect")
+        XCTAssertEqual(TailnetBanner.couldNotConnectBody, "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale.")
+        XCTAssertEqual(TailnetBanner.couldNotConnect.button, "Try Again")
         XCTAssertEqual(TailnetBanner.signedInTitle, "You’re Signed In")
         XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own.")
         XCTAssertEqual(TailnetBanner.signedInAs("riley@example.com"), "Signed in as riley@example.com")

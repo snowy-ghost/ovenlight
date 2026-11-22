@@ -286,6 +286,8 @@ enum OwnerEmptyState: Equatable {
     case approve
     /// Signed in, with the node on its way to ready or its first look not back yet.
     case finding
+    /// Signed in, and the node failed: nothing waits, so the card's button starts it again.
+    case couldNotConnect
     /// Ready, with no app yet. The account once the node has read it.
     case signedIn(account: String?)
     case lockedOut
@@ -297,13 +299,11 @@ enum OwnerEmptyState: Equatable {
         guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
         if let card = banner(ownerEnabled: true, state: state) { return card }
         if lockedOut { return .lockedOut }
+        // No account: the step is to sign in, and the pill says what went wrong.
+        guard signedIn else { return .connect(nil) }
         switch state {
-        // No account and no node on its way to one: the step is to sign in, and the pill says
-        // what went wrong. A node that failed with one waits for nothing, so its card's button
-        // starts it again.
-        case .failed: return .connect(nil)
-        case .idle, .starting: return signedIn ? .finding : .connect(nil)
-        case .ready: return looked ? .signedIn(account: account) : .finding
+        case .failed: return .couldNotConnect
+        case .ready where looked: return .signedIn(account: account)
         default: return .finding
         }
     }
@@ -339,9 +339,12 @@ struct TailnetBanner: View {
     }
 
     static let finding = "Looking for your apps…"
+    static let couldNotConnect = (title: "Couldn’t Connect", button: "Try Again")
+    static var couldNotConnectBody: String { "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale." }
     static let signedInTitle = "You’re Signed In"
     static let signedInBody = "Apps you publish on your computer show up here on their own."
-    static func signedInAs(_ account: String) -> String { "Signed in as \(account)" }
+    static let signedInAs = "Signed in as"
+    static func signedInAs(_ account: String) -> String { "\(signedInAs) \(account)" }
 
     /// The first Connect card's way back, which undoes owner mode: to the welcome screen and an
     /// invite when that is where it lands, else Not Now for someone with shared apps. None on
@@ -392,6 +395,17 @@ struct TailnetBanner: View {
                     }
                     prominent("Set Up My Computer", action: setUp)
                     DifferentAccountButton()
+                }
+            }
+        case .couldNotConnect:
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(Self.couldNotConnect.title, symbol: "exclamationmark.triangle")
+                    Text(Self.couldNotConnectBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // Through the sign-in, so the Connect card takes over if one turns out to be needed.
+                    prominent(Self.couldNotConnect.button) { connect(nil) }
                 }
             }
         case .lockedOut:
