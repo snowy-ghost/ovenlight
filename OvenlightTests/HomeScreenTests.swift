@@ -489,3 +489,22 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(said, [])
     }
 }
+
+@MainActor
+final class PrivacyCoverTests: XCTestCase {
+    /// A passkey's sheet over Tailscale's sign-in page puts the cover up on UIKit's notice. When
+    /// the sheet goes with no phase change SwiftUI reports, UIKit's notice that Ovenlight is
+    /// active again takes it down, so the launcher isn't left under the wordmark alone.
+    func testTheCoverComesDownWhenOvenlightIsActiveAgain() async throws {
+        for _ in 0..<300 where OverlayPresenter.installed == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first { $0 is UIWindowScene })
+        overlay.update(isLocked: false, isActive: true)
+        defer { overlay.update(isLocked: false, isActive: true) }
+        NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
+        XCTAssertFalse(overlay.isActive, "the cover goes up")
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        XCTAssertTrue(overlay.isActive, "the cover stayed up with Ovenlight active")
+        XCTAssertTrue(OverlayPresenter.showsPages)
+    }
+}

@@ -779,6 +779,15 @@ final class OverlayPresenter: ObservableObject {
                 }
             }
         }
+        // And comes down on it: a sheet iOS shows over Tailscale's sign-in page, a passkey's or
+        // an Apple Account's, can come and go with no phase change SwiftUI reports, and the
+        // cover would then stay over the launcher with nothing to take it away.
+        NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: scene, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.update(isLocked: self.isLocked, isActive: true)
+            }
+        }
     }
 
     /// Face ID's prompt for an owner's change held the cover back (see `RootView`). One the
