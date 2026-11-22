@@ -3453,11 +3453,27 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
     }
 
-    /// A subscriber sees that Pilot Light is on and their computers before what it does; anyone
-    /// else sees what it does first.
+    /// A subscriber sees that Pilot Light is on and their computers, then how it works in place of
+    /// the pitch; anyone else sees what it does first.
     func testASubscriberSeesStatusBeforeThePitch() {
-        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .pitch])
+        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .howItWorks])
         XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
+    }
+
+    /// Each row a short title and one plain sentence, inside the budget that keeps it to two
+    /// lines; the exceptions the rows leave out are in How It Works and the sharing footer.
+    func testThePitchRowsFitTheirBudget() {
+        XCTAssertEqual(PilotLightPitch.rows.map(\.title), ["Your apps open with the latest", "Invites open right away",
+                                                          "Our servers deliver notifications", "Know when your computer is offline"])
+        for row in PilotLightPitch.rows {
+            XCTAssertLessThanOrEqual(row.title.count, 34, row.title)
+            XCTAssertLessThanOrEqual(row.detail.count, 75, row.detail)
+            XCTAssertFalse(row.detail.contains("("), row.detail)
+        }
+        XCTAssertEqual(PilotLightHowItWorks.lines, ["A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+                                                    "Guests keep a copy too only if you choose that on your computer."])
+        XCTAssertEqual(SharingCopy.starterCopyFooter("Recipe Box"),
+                       "With Pilot Light, a personal invite shows a copy of Recipe Box while your computer sleeps, until the person can join. A group link waits for your computer.")
     }
 
     /// A subscriber who bought on this iPhone sees no store: no Upgrade, no plans, no Restore,

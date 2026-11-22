@@ -104,6 +104,10 @@ enum SharingCopy {
     /// What makes an app shareable on its computer. It asks there who the app is for, which the
     /// phone doesn't know, so it names no one.
     static func shareCommand(_ slug: String) -> String { "ovenlight share \(slug)" }
+    /// Under the Keep Warm command, for an app only its owner keeps a copy of.
+    static func starterCopyFooter(_ app: String) -> String {
+        "With Pilot Light, a personal invite shows a copy of \(app) while your computer sleeps, until the person can join. A group link waits for your computer."
+    }
     static let inviteGroup = "Invite a Group"
     static let groupName = "Group name"
     static let groupNamePrompt = "Family chat"
@@ -456,7 +460,7 @@ struct SharingAppView: View {
                                         Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                             .font(.footnote.monospaced())
                                             .textSelection(.enabled)
-                                        Text("With Pilot Light, someone you invite by name sees a copy of \(app.name) while your computer sleeps, until they can join.")
+                                        Text(SharingCopy.starterCopyFooter(app.name))
                                     }
                                 }
                             }

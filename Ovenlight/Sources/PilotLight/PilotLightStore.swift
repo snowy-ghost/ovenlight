@@ -958,6 +958,7 @@ struct PilotLightView: View {
                             case .status: statusLines(offer)
                             case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                             case .pitch: PilotLightPitch()
+                            case .howItWorks: PilotLightHowItWorks()
                             }
                         }
                         footnote
@@ -1082,11 +1083,11 @@ struct PilotLightView: View {
         return ember.resolvedColor(with: traits.modifyingTraits { $0.userInterfaceStyle = .light })
     })
 
-    enum Part { case status, computers, pitch }
+    enum Part { case status, computers, pitch, howItWorks }
 
-    /// The screen's parts above the footnote, in order: a subscriber's status and computers come
-    /// before what Pilot Light does, and after it for anyone else.
-    static func order(covered: Bool) -> [Part] { covered ? [.status, .computers, .pitch] : [.pitch, .computers, .status] }
+    /// The screen's parts above the footnote, in order: a subscriber's status and computers, then
+    /// how it works in place of the pitch they already bought; anyone else sees the pitch first.
+    static func order(covered: Bool) -> [Part] { covered ? [.status, .computers, .howItWorks] : [.pitch, .computers, .status] }
 
     /// Above the plans: the parts in `order`, the status being what the purchase says; then the terms.
     private var subscriptionStore: some View {
@@ -1098,6 +1099,7 @@ struct PilotLightView: View {
                     case .status: purchaseLines
                     case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
                     case .pitch: PilotLightPitch()
+                    case .howItWorks: PilotLightHowItWorks()
                     }
                 }
                 footnote
@@ -1602,8 +1604,8 @@ enum PilotLightCopy {
     }
 }
 
-/// What Pilot Light does, above the store's prices: a headline, a subhead and a row for each
-/// thing it does, a title and a quieter line. The footnote goes by the terms.
+/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
+/// does, a title and a quieter line. The footnote goes by the terms.
 struct PilotLightPitch: View {
     struct Row {
         let symbol: String
@@ -1612,17 +1614,17 @@ struct PilotLightPitch: View {
     }
 
     static let headline = "When your computer sleeps, Pilot Light stays lit."
-    static let subhead = "Our servers send your apps’ notifications and keep copies for when it sleeps."
     static let rows = [
         Row(symbol: "moon.zzz", title: "Your apps open with the latest",
-            detail: "While your computer sleeps, your phone still shows what changed before it fell asleep."),
+            detail: "Even while your computer sleeps, your phone shows what changed."),
         Row(symbol: "envelope.open", title: "Invites open right away",
-            detail: "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes."),
-        Row(symbol: "app.badge", title: "Our servers deliver your apps’ notifications",
-            detail: "When an app on your computer sends one, it reaches you and the people you share the app with."),
-        Row(symbol: "bell.badge", title: "Know when your computer can’t be reached",
-            detail: "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed."),
+            detail: "Invite someone and they see a copy, even while your computer sleeps."),
+        Row(symbol: "app.badge", title: "Our servers deliver notifications",
+            detail: "When an app sends one, it reaches you and the people you share with."),
+        Row(symbol: "bell.badge", title: offlineTitle,
+            detail: "Get an alert when it stops answering, and another when it’s back."),
     ]
+    static let offlineTitle = "Know when your computer is offline"
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     static let phoneLine = "Each computer’s notifications reach up to 15 different phones in any 30 days."
 
@@ -1632,15 +1634,10 @@ struct PilotLightPitch: View {
                 .font(.system(size: 44))
                 .foregroundStyle(Color.ember)
                 .accessibilityHidden(true)
-            VStack(spacing: 6) {
-                Text(Self.headline)
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(Self.subhead)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.secondaryText)
-            }
-            .multilineTextAlignment(.center)
+            Text(Self.headline)
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(Self.rows, id: \.title) { row in
                     Label {
@@ -1657,6 +1654,29 @@ struct PilotLightPitch: View {
             }
             .font(.subheadline)
         }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+    }
+}
+
+/// For a subscriber, in place of the pitch: what the pitch's rows leave out.
+struct PilotLightHowItWorks: View {
+    static let title = "How It Works"
+    static let lines = [
+        "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+        "Guests keep a copy too only if you choose that on your computer.",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Self.title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(Self.lines, id: \.self) { Text($0) }
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
     }
