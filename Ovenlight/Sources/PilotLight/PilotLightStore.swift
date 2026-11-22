@@ -1554,8 +1554,8 @@ enum PilotLightCopy {
 
     static func cardRefused(app: String, count: Int) -> String {
         count == 1
-            ? "\(app) tried to send 1 notification this week. With Pilot Light, it would have arrived."
-            : "\(app) tried to send \(count) notifications this week. With Pilot Light, they’d have arrived."
+            ? "\(app) tried to send 1 notification this week, with no server to deliver it."
+            : "\(app) tried to send \(count) notifications this week, with no server to deliver them."
     }
 
     static func cardMissed(app: String, count: Int) -> String {

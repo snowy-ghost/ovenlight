@@ -1404,9 +1404,9 @@ object PilotLightCopy {
         "$guest tapped your invite to $app while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
 
     fun cardRefused(app: String, count: Int) = if (count == 1) {
-        "$app tried to send 1 notification this week. With Pilot Light, it would have arrived."
+        "$app tried to send 1 notification this week, with no server to deliver it."
     } else {
-        "$app tried to send $count notifications this week. With Pilot Light, they’d have arrived."
+        "$app tried to send $count notifications this week, with no server to deliver them."
     }
 
     fun cardMissed(app: String, count: Int) =
