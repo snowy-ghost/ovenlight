@@ -142,8 +142,20 @@ enum Discovery {
     /// as a newly published app's first answer can, or after a send that may go again
     /// (`MembershipNode.lookSoon`). Not otherwise: each look wakes every app node's
     /// connection, and keeps it out of idle.
-    static func lookAgain(hostsChanged: Bool, lastLook: Date?, missed: Bool, now: Date) -> Bool {
-        hostsChanged || missed && lastLook.map { now.timeIntervalSince($0) > 60 } == true
+    static func lookAgain(hostsChanged: Bool, lastLook: Date?, missed: Bool, wait: TimeInterval = 60, now: Date) -> Bool {
+        hostsChanged || missed && lastLook.map { now.timeIntervalSince($0) > wait } == true
+    }
+
+    /// The wait before the look after one that missed a host: sooner while a host seen for the
+    /// first time hasn't answered, since a newly published app's node takes a few seconds to
+    /// come up, then a minute. `newMisses`: looks in a row that missed, counted from one that
+    /// missed a new host, else 0.
+    static func missWait(newMisses: Int) -> TimeInterval {
+        switch newMisses {
+        case 1: 10
+        case 2: 20
+        default: 60
+        }
     }
 
     /// Fetches every candidate's manifest concurrently. `firstAnswer` runs as the first host
