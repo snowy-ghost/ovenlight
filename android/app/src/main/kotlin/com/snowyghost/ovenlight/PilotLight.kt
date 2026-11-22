@@ -1285,13 +1285,20 @@ object PilotLightCopy {
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
-    const val SUBHEAD = "Our servers send your apps’ notifications and keep copies for when it sleeps."
+    /** Pitch row 4's title, where the sleep alert is named. */
+    const val OFFLINE_ALERT = "Know when your computer is offline"
     /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
-        "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
-        "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
-        "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
-        "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
+        "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
+        "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
+        "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
+        OFFLINE_ALERT to "Get an alert when it stops answering, and another when it’s back.",
+    )
+    /** A subscriber's screen, in place of [pitch]: what the pitch no longer says. */
+    const val HOW_IT_WORKS = "How it works"
+    val howItWorks = listOf(
+        "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+        "Guests keep a copy too only if you choose that on your computer.",
     )
     const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
     /** Small print under [FOOTNOTE]. */

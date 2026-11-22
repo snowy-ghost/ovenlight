@@ -110,7 +110,8 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
             }
         }
-        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
+        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.HEADLINE, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
+        assertLacks(PilotLightCopy.HOW_IT_WORKS, *PilotLightCopy.howItWorks.toTypedArray())
         fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
         assertTrue("the phones line right under the footnote", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.PHONES) && top(PilotLightCopy.PHONES) < top(PilotLightCopy.TRY_FREE))
         assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
@@ -118,6 +119,17 @@ class PilotLightScreenTests {
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
         assertTrue("nothing missed stays above them", top(PilotLightCopy.NOTHING_MISSED) < top(PilotLightCopy.TRY_FREE))
+    }
+
+    /** A subscriber reads how it works in place of the pitch they already bought, by the same footnote and small print. */
+    @Test
+    fun testASubscriberSeesHowItWorksInPlaceOfThePitch() {
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true), onBack = {}) } }
+        inEveryLook {
+            assertShows(PilotLightCopy.HEADLINE, PilotLightCopy.HOW_IT_WORKS, *PilotLightCopy.howItWorks.toTypedArray(), PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES)
+            assertLacks(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray())
+        }
+        composeRule.onNodeWithText(PilotLightCopy.HOW_IT_WORKS).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     /**

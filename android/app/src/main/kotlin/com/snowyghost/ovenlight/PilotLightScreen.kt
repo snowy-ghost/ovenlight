@@ -228,16 +228,22 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                Text(PilotLightCopy.SUBHEAD, style = MaterialTheme.typography.bodyLarge)
             }
-            Column {
-                PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
-                    ListItem(
-                        headlineContent = { Text(title) },
-                        supportingContent = { Text(detail) },
-                        leadingContent = { Icon(painterResource(icon), contentDescription = null, tint = primary) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
+            if (subscribed) {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(PilotLightCopy.HOW_IT_WORKS, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                    for (line in PilotLightCopy.howItWorks) Text(line, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Column {
+                    PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
+                        ListItem(
+                            headlineContent = { Text(title) },
+                            supportingContent = { Text(detail) },
+                            leadingContent = { Icon(painterResource(icon), contentDescription = null, tint = primary) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                    }
                 }
             }
             if (!subscribed) {

@@ -1898,7 +1898,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -1928,17 +1928,32 @@ class PilotLightTests {
 
     @Test
     fun testThePitchSaysWhatPilotLightDoes() {
-        assertEquals("Our servers send your apps’ notifications and keep copies for when it sleeps.", PilotLightCopy.SUBHEAD)
         assertEquals(
             listOf(
-                "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
-                "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
-                "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
-                "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
+                "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
+                "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
+                "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
+                "Know when your computer is offline" to "Get an alert when it stops answering, and another when it’s back.",
             ),
             PilotLightCopy.pitch,
         )
         assertEquals("Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
+    }
+
+    /** Two lines at most at the row's size: a title of 34 characters at most, a sentence of 75, with no aside. */
+    @Test
+    fun testThePitchRowsFitTheirBudget() {
+        for ((title, sentence) in PilotLightCopy.pitch) {
+            assertTrue(title, title.length <= 34)
+            assertTrue(sentence, sentence.length <= 75 && '(' !in sentence)
+        }
+        assertEquals(
+            listOf(
+                "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+                "Guests keep a copy too only if you choose that on your computer.",
+            ),
+            PilotLightCopy.howItWorks,
+        )
     }
 
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */

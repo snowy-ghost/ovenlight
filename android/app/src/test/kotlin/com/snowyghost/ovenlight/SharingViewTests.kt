@@ -471,7 +471,7 @@ class SharingViewTests {
             composeRule.waitForIdle()
         }
         val nudge = "Only you keep a saved copy of Book Club for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
-        val starter = "With Pilot Light, someone you invite by name sees a copy of Book Club while your computer sleeps, until they can join."
+        val starter = "With Pilot Light, a personal invite shows a copy of Book Club while your computer sleeps, until the person can join. A group link waits for your computer."
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()
