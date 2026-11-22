@@ -374,7 +374,7 @@ class AdminAPITests {
      * slug, and no other answer does. Never on silence or doubt.
      */
     @Test
-    fun testAnUnpublishedAppIsOneItsComputerStoppedListing() {
+    fun testAnAppItsComputerNoLongerListsWasUnpublished() {
         fun app(slug: String, url: Boolean = true) = AdminApp(slug = slug, name = slug, url = if (url) "https://$slug.t.ts.net/" else null, online = true)
         fun answer(vararg apps: AdminApp, skipped: List<Int> = emptyList()) = EachDecoded(apps.toList(), skipped)
         fun phone(slug: String) = WebApp(name = slug, startURL = URI("https://$slug.t.ts.net/"), discovered = true)
@@ -528,7 +528,7 @@ class AdminAPITests {
      * answer ever still removes nothing, and signing out forgets the listing.
      */
     @Test
-    fun testTheLastListingOutlivesARestart() = runTest {
+    fun testTheLastListingOutlivesARelaunch() = runTest {
         var listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
         // An app taken off its computer no longer answers on its own node.
         val nodes = connectedOwner { request ->

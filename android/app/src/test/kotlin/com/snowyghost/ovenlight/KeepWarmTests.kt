@@ -414,7 +414,7 @@ class KeepWarmTests {
      * days when it's missing or null, and 30 days at most. Any other value and it's no manifest.
      */
     @Test
-    fun testAManifestsMaxAgeSetsItsCopysAge() {
+    fun testMaxAgeIsTheCopysLimitUpTo30Days() {
         val rows: List<Pair<JsonElement?, Duration?>> = listOf(
             null to 30.days,
             JsonNull to 30.days,
@@ -458,7 +458,7 @@ class KeepWarmTests {
 
     /** A newer copy replaces an older one with its own `maxAge`, shorter or longer, and ages by it. */
     @Test
-    fun testANewerCopyAgesByItsOwnMaxAge() {
+    fun testANewerCopyReplacesTheLimit() {
         val week = JsonPrimitive(604_800)
         for ((first, second, age) in listOf(Triple(week, null, 30.days), Triple(null, week, 7.days))) {
             val seal = KeySeal.random()
@@ -1589,7 +1589,7 @@ class KeepWarmTests {
 
     /** The same for a copy whose `maxAge` is an hour: its page shows it past the hour until it closes, and the close deletes it. */
     @Test
-    fun testACopyOnScreenPastItsMaxAgeGoesWhenItsPageCloses() = runTest {
+    fun testACopyOnScreenPastItsMaxAgeGoesWhenItsPageAppears() = runTest {
         val app = sessionApp
         val id = app.dataStoreID
         val now = Instant.now()

@@ -1127,7 +1127,7 @@ class MailboxTests {
 
     /** A relay serving a copy made a day before its `maxAge` gives it one more day, and refused once it's that old. */
     @Test
-    fun testAMailboxCopyIsRefusedAtItsMaxAge() = runTest {
+    fun testAMailboxCopyShowsForItsMaxAgeFromWhenItWasMade() = runTest {
         serveCopy(made = "2026-10-18T08:00:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(604_800))
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         val end = now.plus(java.time.Duration.ofDays(1))
@@ -1138,17 +1138,31 @@ class MailboxTests {
     }
 
     /**
-     * A `maxAge` that doesn't decode makes no manifest: the copy here stays, as it does for any
-     * fetch or mailbox copy that doesn't decode. An `off` or a `removed` ignores the field.
+     * A copy from its computer whose `maxAge` doesn't decode makes no manifest: it fails, and the
+     * copy here stays, as it does for any fetch that doesn't decode. One that decodes brings its limit.
      */
     @Test
-    fun testAMaxAgeThatDoesntDecodeKeepsTheCopyHere() = runTest {
+    fun testACopyWithABadMaxAgeFailsAndTheCopyHereStays() = runTest {
         assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T10:00:00Z", into = storeID))
-        val fields = listOf(JsonPrimitive(0), JsonPrimitive(-1), JsonPrimitive(1.5), JsonPrimitive("604800"), JsonPrimitive(true), JsonPrimitive(BigInteger.TWO.pow(64)))
-        for ((n, field) in fields.withIndex()) {
-            assertEquals("from the computer, maxAge $field", CopyFetcher.Outcome.Failed, commitDirect(made = "2026-10-23T20:00:00Z", into = storeID, maxAge = field))
+        for (field in badMaxAges) {
+            assertEquals("maxAge $field", CopyFetcher.Outcome.Failed, commitDirect(made = "2026-10-23T20:00:00Z", into = storeID, maxAge = field))
+            assertEquals("the copy here, maxAge $field", AdminAPI.parseDate("2026-10-23T10:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        }
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T20:00:00Z", into = storeID, maxAge = JsonPrimitive(604_800)))
+        assertEquals(7.days, store.stamp(storeID, now)?.maxAge)
+    }
+
+    /**
+     * A mailbox copy whose `maxAge` doesn't decode makes no manifest: it's never shown, and the
+     * copy here stays, as it does for any mailbox copy that doesn't decode. An `off` or a
+     * `removed` ignores the field.
+     */
+    @Test
+    fun testABadMaxAgeRefusesTheCopyAndARevocationIgnoresIt() = runTest {
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T10:00:00Z", into = storeID))
+        for ((n, field) in badMaxAges.withIndex()) {
             serveCopy(made = "2026-10-23T20:00:00Z", seq = 1761244200001 + n, etag = "\"$n\"", maxAge = field)
-            assertEquals("from the mailbox, maxAge $field", Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+            assertEquals("maxAge $field", Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
             assertEquals("the copy here, maxAge $field", AdminAPI.parseDate("2026-10-23T10:00:00Z"), store.copy(storeID, now)?.manifest?.made)
         }
         for ((n, revocation) in listOf("off" to Mailbox.Outcome.Off, "removed" to Mailbox.Outcome.Removed).withIndex()) {
@@ -1161,9 +1175,26 @@ class MailboxTests {
         }
     }
 
+    private val badMaxAges = listOf(JsonPrimitive(0), JsonPrimitive(-1), JsonPrimitive(1.5), JsonPrimitive("604800"), JsonPrimitive(true), JsonPrimitive(BigInteger.TWO.pow(64)))
+
+    /** A newer mailbox copy brings its own limit, longer or shorter than the one it replaces. */
+    @Test
+    fun testANewerMailboxCopyReplacesTheLimit() = runTest {
+        val made = Instant.parse("2026-10-23T18:30:00Z")
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"1\"", maxAge = JsonPrimitive(86_400))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, made))
+        assertEquals(1.days, store.stamp(storeID, made)?.maxAge)
+        serveCopy(made = "2026-10-23T18:31:00Z", seq = 1761244260000, etag = "\"2\"")
+        assertEquals("longer", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, made.plusSeconds(60)))
+        assertNotNull(store.copy(storeID, made.plus(java.time.Duration.ofDays(2))))
+        serveCopy(made = "2026-10-23T18:32:00Z", seq = 1761244320000, etag = "\"3\"", maxAge = JsonPrimitive(86_400))
+        assertEquals("shorter", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, made.plusSeconds(120)))
+        assertNull(store.copy(storeID, made.plusSeconds(120 + 86_400)))
+    }
+
     /** A copy staged while the phone is locked takes its `maxAge` as it's committed after the unlock. */
     @Test
-    fun testACopyStagedWhileLockedTakesItsMaxAgeAtCommit() = runTest {
+    fun testAStagedCopyTakesItsMaxAgeAtTheUnlock() = runTest {
         serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(86_400))
         assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
         relayStub.answers.clear()
@@ -1179,7 +1210,7 @@ class MailboxTests {
      * `maxAge`: a copy's own age applies at the next read once it's unlocked.
      */
     @Test
-    fun testTheLockedSweepStaysAt30Days() = runTest {
+    fun testALockedCopysLimitAppliesAtTheNextUnlockedRead() = runTest {
         serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(86_400))
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         val made = Instant.parse("2026-10-23T18:30:00Z")

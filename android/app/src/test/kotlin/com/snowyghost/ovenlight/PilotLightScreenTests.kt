@@ -613,7 +613,7 @@ class PilotLightScreenTests {
      * the sleep alert's channel turned off, while the alert is on.
      */
     @Test
-    fun testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() {
+    fun testTheSleepAlertOpensSettingsWhileNotificationsAreOff() {
         var opened = 0
         var channelOpened = 0
         var state by mutableStateOf(
@@ -766,7 +766,7 @@ class PilotLightScreenTests {
      * then the alert off.
      */
     @Test
-    fun testTheSleepAlertSheetSavesAPartialChange() {
+    fun testTheSleepAlertSavesAPartialChange() {
         val changes = mutableListOf<Pair<String, SleepAlertChange>>()
         val computer = "riley-mini"
         var alert = SleepAlert(on = true, utcOffset = 0)
@@ -819,7 +819,7 @@ class PilotLightScreenTests {
 
     /** The sheet closes as Pilot Light lapses, and stays closed when it comes back. */
     @Test
-    fun testTheSleepAlertSheetClosesAsPilotLightLapses() {
+    fun testTheSleepAlertClosesAsPilotLightLapses() {
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), appsOn = { listOf("Recipes") }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         openSheet()

@@ -57,6 +57,7 @@ testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no tr
 testOnlyTLSGoesThrough                          # iPhone only: the front proxy. Android's proxy takes CONNECT only, and a page's http:// gets 405 (TestOnlyAConnectIsChallenged)
 testALongPressOnALinkCanOnlyCopyIt             # iPhone only: WKWebView's link preview and its Safari sheet; Android's WebView shows no link preview
 testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: the sign-in sheet's onDisappear routing
+testTheJoinSheetCancelsOnlyAJoinNotRunning      # iPhone only: a sheet bar's Cancel or Done; Android's join page has one Close in its bar
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testTheFrontProxySaysWhetherACallReachedTheComputer  # iPhone only: no front proxy. The one proxy says it: proxy_test.go, TestTheProxySaysWhetherAnAppsCallReachedItsHost
 testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: proxy_test.go, TestAnUnansweredCallOnAnOpenTunnelSaysSo

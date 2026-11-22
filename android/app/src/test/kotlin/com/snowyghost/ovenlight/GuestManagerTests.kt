@@ -455,7 +455,7 @@ class GuestManagerTests {
      * dismissed, so publishing it again brings the tile back.
      */
     @Test
-    fun testARepublishedAppComesBack() = runTest {
+    fun testAnUnpublishedAppGoesAndComesBackWhenPublishedAgain() = runTest {
         val wiped = mutableListOf<String>()
         val s = setup(wiping = { wiped += it })
         val found = DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1))
@@ -1395,7 +1395,7 @@ class GuestManagerTests {
      * guest's node (GuestSilence), and the looks Ovenlight makes on its own still are.
      */
     @Test
-    fun testAPullIsntALookThatRestartsAGuestsNode() = runTest {
+    fun testAPullIsntCountedAsALook() = runTest {
         val s = setup()
         s.clients.anyStatus = guestRunning
         var answering = true
