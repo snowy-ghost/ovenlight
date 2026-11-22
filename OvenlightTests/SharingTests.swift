@@ -2497,6 +2497,30 @@ final class GuestSilenceTests: XCTestCase {
         for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
     }
 
+    /// A pull moves neither the clock the automatic looks run from nor the stale clocks, so
+    /// pulling again and again can't put off the looks a silent guest's restart counts, or the
+    /// restart a stale node is owed. Coming back to the front resets the stale clocks.
+    @MainActor
+    func testAPullLeavesTheAutomaticClocksRunning() async throws {
+        let node = MembershipNode(id: "pull-clock-test") { nil }
+        node.pretend(readyWith: StubProtocol.session())
+        await node.rediscover()
+        let automatic = try XCTUnwrap(node.lastProbe)
+        try await Task.sleep(for: .milliseconds(20))
+        await node.rediscover(pulled: true)
+        XCTAssertEqual(node.lastProbe, automatic, "a pull put off the automatic looks")
+
+        let owner = NodeManager.shared.owner
+        var outOfPoll = StaleNode()
+        _ = outOfPoll.polled(outOfMapPoll: true, canHear: true, now: .now)
+        owner.pretend(stale: outOfPoll)
+        defer { owner.pretend(stale: StaleNode()) }
+        await NodeManager.shared.didBecomeActive(pulled: true)
+        XCTAssertEqual(owner.staleClocks, outOfPoll, "a pull reset the stale clocks")
+        await NodeManager.shared.didBecomeActive()
+        XCTAssertEqual(owner.staleClocks, StaleNode())
+    }
+
     func testAnAnswerOrNothingOnlineNeverRestarts() {
         var silence = GuestSilence()
         let hosts = ["two-nights.example.ts.net"]

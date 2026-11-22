@@ -359,7 +359,9 @@ final class MembershipNode: ObservableObject {
     private var lifecycle: Task<Void, Never>?
     private var isCheckingHealth = false
     private var probedHosts: [String]?
-    private var lastProbe: Date?
+    /// The last look Ovenlight made on its own. A pull doesn't move it, so pulling again and
+    /// again can't put off the looks a guest's silence counts (`GuestSilence`).
+    private(set) var lastProbe: Date?
     /// The next look comes a minute after the last: that one had a host that didn't answer, or
     /// something since asked for it (`lookSoon`).
     private(set) var lastProbeMissed = false
@@ -825,8 +827,8 @@ final class MembershipNode: ObservableObject {
     private var onlineReported: Bool { isOwner || UserDefaults.standard.bool(forKey: onlineReportedKey) }
     private var onlineReportedKey: String { "onlineReported.\(id)" }
 
-    private func probe(_ hosts: [String], firstAnswer: @MainActor () -> Void = {}) async -> Discovery.Outcome {
-        lastProbe = .now
+    private func probe(_ hosts: [String], pulled: Bool = false, firstAnswer: @MainActor () -> Void = {}) async -> Discovery.Outcome {
+        if !pulled { lastProbe = .now }
         // The hosts count as looked at even when none answers: they come back with a change
         // to the list, or in a minute, not every poll.
         probedHosts = hosts
@@ -894,7 +896,7 @@ final class MembershipNode: ObservableObject {
         guard state == .ready else { return }
         let current = generation
         let hosts = probeHosts
-        let outcome = await probe(hosts)
+        let outcome = await probe(hosts, pulled: pulled)
         guard current == generation else { return }
         record(outcome, probed: hosts)
         looked()
@@ -984,6 +986,10 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: as `event` would move the node.
     func pretend(_ event: NodeEvent) { send(event) }
+
+    /// For tests: the stale clocks (`StaleNode`), set and read.
+    func pretend(stale: StaleNode) { self.stale = stale }
+    var staleClocks: StaleNode { stale }
 
     /// For tests: a look as the node comes up came back with `outcome`.
     func pretend(looked outcome: Discovery.Outcome, probed hosts: [String]) { _ = settle(outcome, probed: hosts) }
@@ -1353,7 +1359,7 @@ struct NodePins {
 /// the restarts are bounded: a minute out of the poll, only while Ovenlight is in front with a
 /// network (`canHear`), after a look since it left the poll that heard no computer, and one per
 /// node every `spacing`, counted from a restart that ran.
-struct StaleNode {
+struct StaleNode: Equatable {
     /// Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds.
     static let outOfPollLimit = 6
     static let spacing: Duration = .seconds(600)
@@ -1843,14 +1849,14 @@ final class NodeManager: ObservableObject {
     /// `pulled`, a pull down on the launcher: the nodes' stale clocks run on, so pulling
     /// again and again doesn't put off the restart a stale node is owed.
     func didBecomeActive(pulled: Bool = false) async {
-        guard !Self.isRunningTests else { return }
-        // A prewarmed launch before the first unlock after a restart reads no defaults, so the
-        // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
-        // reads owner mode, and starts the owner's node if it's on.
         if !pulled {
             owner.cameToFront()
             guests.values.forEach { $0.cameToFront() }
         }
+        guard !Self.isRunningTests else { return }
+        // A prewarmed launch before the first unlock after a restart reads no defaults, so the
+        // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
+        // reads owner mode, and starts the owner's node if it's on.
         let finishing = signingOut
         if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
