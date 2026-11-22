@@ -784,6 +784,7 @@ final class MembershipNode: ObservableObject {
     /// that it asks (`asksForSignInPage`), and the page shows up in the status as at first
     /// sign-in.
     private func watchOwnerLogin(_ status: TailnetStatus) {
+        // A phone deleted from the account reads as NeedsLogin, as an expired key does, so it gets Sign In Again and nothing is wiped.
         let noPage = status.backendState == "NeedsLogin" && status.authURL.isEmpty
         loginLostPolls = noPage ? loginLostPolls + 1 : 0
         guard Self.asksForSignInPage(atPoll: loginLostPolls),
