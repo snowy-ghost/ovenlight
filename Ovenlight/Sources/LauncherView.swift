@@ -191,6 +191,12 @@ struct LauncherView: View {
                 }
             }
         }
+        // As on the Home Screen: Edit near the bottom, over the destructive actions.
+        Section {
+            Button { withAnimation { isEditing = true } } label: {
+                Label("Edit Apps", systemImage: "apps.iphone")
+            }
+        }
         Section {
             Button { clearing = app } label: {
                 Label("Clear App Data", systemImage: "eraser")

@@ -203,12 +203,6 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                 Button { open(app) } label: { content }
                     .buttonStyle(TilePressStyle())
                     .contextMenu {
-                        // As on the Home Screen: Edit first, the destructive actions last.
-                        Section {
-                            Button { withAnimation { isEditing = true } } label: {
-                                Label("Edit Apps", systemImage: "apps.iphone")
-                            }
-                        }
                         menu(app)
                     } preview: {
                         preview(app)
