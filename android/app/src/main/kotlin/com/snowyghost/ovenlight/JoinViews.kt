@@ -371,8 +371,8 @@ internal fun clearClipboard(context: Context, text: String) {
 
 /** A link that isn't an invite Ovenlight can use, and why. */
 @Composable
-private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScroll(contentPadding = 32.dp) {
-    Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
+private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScroll(contentPadding = 24.dp) {
+    Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
     Text(
         stringResource(R.string.join_cant_use), Modifier.padding(top = 16.dp).semantics { heading() },
         style = OvenType.displayTitle, textAlign = TextAlign.Center,
@@ -381,7 +381,7 @@ private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScr
         message, Modifier.padding(top = 8.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
     )
-    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).heightIn(min = 56.dp)) {
+    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
         Text(stringResource(R.string.join_try_another), style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -503,7 +503,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         // At a compact height the icon gives way, so the question still shows above the actions.
         val compact = maxHeight < 480.dp
-        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 Column(
                     Modifier.verticalScroll(scroll).heightIn(min = maxHeight).fillMaxWidth().animateContentSize(),
@@ -511,7 +511,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     verticalArrangement = Arrangement.Bottom,
                 ) {
                     Spacer(Modifier.height(24.dp))
-                    if (!compact) Box(Modifier.padding(bottom = 22.dp)) {
+                    if (!compact) Box(Modifier.padding(bottom = 24.dp)) {
                         AppIconView(added ?: preview, image = image, size = 88.dp)
                         // Named in full: the column's own AnimatedVisibility is in scope too.
                         androidx.compose.animation.AnimatedVisibility(
@@ -526,8 +526,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     }
                     // Announced as the join goes along.
                     Column(
-                        Modifier.padding(bottom = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+                        Modifier.padding(bottom = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         @Composable
                         fun title(text: String) = Text(text, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
@@ -561,7 +561,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 // An app already here, joined again, by its own names.
                                 title(ConnectionCopy.joining(added?.sharedBy ?: invite.owner, added?.name ?: invite.name))
                                 detail(ConnectionCopy.joiningDetail)
-                                CircularProgressIndicator(Modifier.padding(top = 6.dp))
+                                CircularProgressIndicator(Modifier.padding(top = 8.dp))
                             }
                             preflight is Preflight.Refused -> {
                                 title(preflight.error.title(invite.owner, invite.name))
@@ -607,7 +607,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         )
                     }
                     if (warns) {
-                        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
                             Text(
                                 ConnectionCopy.privateServer(invite.control.bareHost.orEmpty(), invite.owner),
@@ -801,7 +801,7 @@ internal fun SignInButtonView(label: String, button: SignInButton, signIn: () ->
     ) {
         if (button.busy) {
             CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
         }
         val text = when (button) {
             SignInButton.Idle -> label
