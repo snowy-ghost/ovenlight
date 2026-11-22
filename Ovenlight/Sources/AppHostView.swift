@@ -532,7 +532,7 @@ struct NodeActionOverlay: View {
             }
             Button(action: close) { Text("Back to Apps").minimumHitArea() }
         }
-        .padding(28)
+        .padding(24)
         .ovenlightGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(24)
     }
@@ -628,6 +628,6 @@ struct LoadErrorView: View {
             .padding(.top, 22)
         }
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 24)
     }
 }

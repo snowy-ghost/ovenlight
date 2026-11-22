@@ -294,14 +294,14 @@ private struct JoinInviteView: View {
             AppIconView(app: app ?? preview, image: app.flatMap(registry.icon(for:)), size: 88)
                 .shadow(color: .black.opacity(0.1), radius: 8, y: 4)
                 .overlay(alignment: .bottomTrailing) { badge(for: phase) }
-                .padding(.bottom, 22)
+                .padding(.bottom, 24)
             // Anchored just above the buttons rather than floating mid-sheet.
             content(for: phase)
-                .padding(.bottom, 32)
+                .padding(.bottom, 40)
             controls(for: phase)
                 .padding(.bottom, 12)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
     }
 
@@ -324,7 +324,7 @@ private struct JoinInviteView: View {
 
     @ViewBuilder
     private func content(for phase: JoinPhase?) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             switch (phase, guests.preflight(invite)) {
             case (.joined, _), (nil, .alreadyAdded):
                 // The app's own names, which its owner's computer gave (`claimed`), not the link's.
@@ -621,7 +621,7 @@ struct PendingInvitesBanner: View {
             Spacer(minLength: 8)
             switch guests.phase(for: invite) {
             case .failed, .nameTaken:
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             default:
                 ProgressView()
             }

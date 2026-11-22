@@ -159,7 +159,7 @@ struct SetUpComputerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(Self.title)
                             .font(.display(.title2))
                             .accessibilityAddTraits(.isHeader)
@@ -167,7 +167,7 @@ struct SetUpComputerSheet: View {
                             .foregroundStyle(Color.secondaryText)
                     }
                     ComputerHandoff(text: AppLinks.setUp.absoluteString, prominent: status.arrival == nil)
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 24) {
                         row(1, done: status.done(1)) { Text(Self.openStep) }
                         row(2, done: status.done(2)) {
                             Text(Self.signInStep)

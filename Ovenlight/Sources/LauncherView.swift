@@ -395,7 +395,7 @@ struct TailnetBanner: View {
             panel { OwnerApprovalPrompt(approve: approve) }
         case .finding:
             panel {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ProgressView()
                     Text(Self.finding).font(.subheadline)
                 }
