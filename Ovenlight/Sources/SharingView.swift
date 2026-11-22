@@ -330,7 +330,7 @@ struct SharingList: View {
                         NavigationLink {
                             SharingAppView(machineID: machine.id, slug: app.slug)
                         } label: {
-                            SharingAppRow(app: app)
+                            SharingAppRow(app: app, connected: sharing.isAvailable)
                         }
                     }
                 } header: {
@@ -418,24 +418,27 @@ private struct SharingSymbolRow: View {
     }
 }
 
-private struct SharingAppRow: View {
+struct SharingAppRow: View {
     let app: AdminApp
+    /// While not connected the list is the last one read: it keeps who has each app, and says
+    /// nothing of whether the app can be reached now.
+    let connected: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             AdminAppIcon(app: app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name)
-                Text(summary).font(.caption).foregroundStyle(Color.secondaryText)
+                Text(Self.summary(app, connected: connected)).font(.caption).foregroundStyle(Color.secondaryText)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var summary: String {
-        let state = app.online ? "Online" : ConnectionCopy.cantBeReached
-        guard app.shareable else { return "\(state) · Only you" }
-        return "\(state) · " + (app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people")
+    static func summary(_ app: AdminApp, connected: Bool) -> String {
+        let people = !app.shareable ? "Only you" : app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
+        guard connected else { return people }
+        return "\(app.online ? "Online" : ConnectionCopy.cantBeReached) · \(people)"
     }
 }
 

@@ -661,6 +661,23 @@ final class MembershipTests: XCTestCase {
         }
     }
 
+    /// While not connected a Sharing row keeps its app's people and drops whether it's online,
+    /// which only the last read said.
+    func testARowSaysOnlineOnlyWhileConnected() {
+        let app = AdminApp(slug: "chores", name: "Chores", online: true, shareable: true, guests: 2)
+        XCTAssertEqual(SharingAppRow.summary(app, connected: true), "Online · 2 people")
+        XCTAssertEqual(SharingAppRow.summary(app, connected: false), "2 people")
+        var off = app
+        off.online = false
+        off.guests = 1
+        XCTAssertEqual(SharingAppRow.summary(off, connected: true), "\(ConnectionCopy.cantBeReached) · 1 person")
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "1 person")
+        off.guests = 0
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Not shared yet")
+        off.shareable = false
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Only you")
+    }
+
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
     /// waits for nothing.
     func testAReconnectTappedTwiceRestartsOnce() async throws {
