@@ -486,7 +486,7 @@ hold() {
   [[ ${#box[@]} == 4 ]] || return 1
   a shell input swipe $(((box[0] + box[2]) / 2)) $(((box[1] + box[3]) / 2)) $(((box[0] + box[2]) / 2)) $(((box[1] + box[3]) / 2)) 900
 }
-# The first app Ovenlight opens shows its pill with a one-time tip, in a popup of its own: closed here.
+# The first app Ovenlight opens shows a one-time tip under its handle once its page loads: closed here.
 close_tip() { if await_text ${1:-10} "Got it"; then tap_text "Got it"; sleep 1; fi; }
 # Waits up to $1 seconds for an app to open by itself once its join lands: its one-time tip, or its handle once the tip is closed.
 await_opened() {
@@ -967,16 +967,17 @@ EOF
   say "keepwarm: with the connector stopped, Recipes opens its copy, at its own address"
   to_launcher
   stop_connector
-  # The tile's "Copy from" is a state description, which uiautomator's dump leaves out: the
+  # The tile's "Opens a saved copy from" is a state description, which uiautomator's dump leaves out: the
   # screenshot shows its badge.
   sleep 10; shot keepwarm-tile
   tap_text Recipes
   await_matching 60 '^copy at ' || { shot keepwarm-copy-failed; fail "Recipes never opened its copy: $(screen_text | tr '\n' '|')"; }
   await_text 10 "origin https://recipes.e2e.ts.net" "kept yes" "data Soup" "save 503 read_only" ||
     fail "the copy isn't the app as it was: $(screen_text | tr '\n' '|')"
-  await_matching 10 '^Copy (from )?' || fail "the screen doesn't say it's a copy: $(screen_text | tr '\n' '|')"
+  # The handle's tag: today's time on either clock (no-break space before AM or PM), or the day.
+  await_matching 10 '^Saved ([0-9]{1,2}:[0-9]{2}([^0-9]+[AP]M)?|[A-Z][a-z]{2} [0-9]{1,2})$' || fail "the screen doesn't say it's a copy: $(screen_text | tr '\n' '|')"
   shot keepwarm-copy
-  note "the copy: $(screen_text | grep -E '^(copy at|Copy )' | tr '\n' '|')"
+  note "the copy: $(screen_text | grep -E '^(copy at|Saved )' | tr '\n' '|')"
 
   say "keepwarm: the connector back, and the copy goes live"
   start_connector
@@ -1003,10 +1004,10 @@ EOF
   if ! await_text 20 Recipes Pantry; then a shell cmd connectivity airplane-mode disable; fail "no launcher after a cold start: $(screen_text | tr '\n' '|')"; fi
   tap_text Recipes
   if ! await_matching 5 '^copy at '; then a shell cmd connectivity airplane-mode disable; fail "no copy at once in airplane mode: $(screen_text | tr '\n' '|')"; fi
-  # Over a copy, the handle says the copy's time before "Show app menu".
+  # Over a copy, the handle says the copy's tag before "Show app menu", and the pill "Saved copy from".
   tap_matching 'Show app menu$' || true
   sleep 1
-  tap_matching '^Copy from ' || { a shell cmd connectivity airplane-mode disable; fail "no copy label in the pill: $(screen_text | tr '\n' '|')"; }
+  tap_matching '^Saved copy from ' || { a shell cmd connectivity airplane-mode disable; fail "no copy label in the pill: $(screen_text | tr '\n' '|')"; }
   if ! await_matching 5 '^This phone is offline, so '; then a shell cmd connectivity airplane-mode disable; fail "the copy didn't say the phone is offline: $(screen_text | tr '\n' '|')"; fi
   shot keepwarm-offline
   note "offline: $(screen_text | grep -E '^This phone is offline' | head -1)"
@@ -1474,16 +1475,16 @@ if [[ $SCENARIO == chrome ]]; then
   set_owner $D/config.json "$(status_json | owner_of recipes)" Owen
   owner_launcher
   tap_text Recipes
-  # Until its tip is closed, the pill shows with it, even before the page loads.
-  await_text 20 "Your apps are up here" "Got it" || { shot chrome-failed; fail "no tip over the pill: $(screen_text | tr '\n' '|')"; }
+  # Once the page loads, its tip shows under the handle.
+  await_text 20 "Your apps are up here" "Got it" || { shot chrome-failed; fail "no tip under the handle: $(screen_text | tr '\n' '|')"; }
   shot chrome-tip
   tap_text "Got it"
   await_text 40 "Recipe Box" || { shot chrome-failed; fail "Recipes never loaded: $(screen_text | tr '\n' '|')"; }
-  # The tip closed, the pill tucks itself away as the page appears, leaving its handle.
+  # The tip closed, the handle stays and the pill stays tucked away.
   await_text 10 "Show app menu" || { shot chrome-failed; fail "the pill didn't tuck away: $(screen_text | tr '\n' '|')"; }
   absent "the pill still shows beside its handle" -xF "Recipes options" -- screen_text
   shot chrome-tucked
-  note "the tip showed with the pill; once closed, the pill tucked away to its handle after the load"
+  note "the tip showed under the handle once the page loaded; once closed, the handle stayed"
   tap_text "Show app menu"
   await_text 5 "All apps" "Recipes options" || fail "the handle didn't bring the pill back: $(screen_text | tr '\n' '|')"
   # Where the pill reaches down to, for the screenshot's check.
@@ -1983,10 +1984,10 @@ if [[ $SCENARIO == sharing ]]; then
   share_recipes() {
     for i in 1 2 3 4 5 6; do
       hold Recipes || fail "no Recipes tile"
-      await_text 5 "Share…" && break
+      await_text 5 "Share" && break
       a shell input keyevent KEYCODE_BACK; sleep 3
     done
-    tap_text "Share…" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
+    tap_text "Share" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
     await_text 10 "Share Recipes" "Their name, like Sam" || fail "no composer: $(screen_text | tr '\n' '|')"
     tap_class android.widget.EditText
     a shell input text "$1"; sleep 1
@@ -2182,10 +2183,10 @@ print(g["name"], g["person"], g["deviceId"])' "$1"; }
   owner_launcher
   for i in 1 2 3 4 5 6; do
     hold Recipes || fail "no Recipes tile"
-    await_text 5 "Share…" && break
+    await_text 5 "Share" && break
     a shell input keyevent KEYCODE_BACK; sleep 3
   done
-  tap_text "Share…" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
+  tap_text "Share" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
   # Offered only once GET /v1/guests lists "group" under can.
   await_text 15 "Share Recipes" "Invite a group" || { shot groups-failed; fail "the composer offers no Invite a group: $(screen_text | tr '\n' '|')"; }
   shot groups-composer
