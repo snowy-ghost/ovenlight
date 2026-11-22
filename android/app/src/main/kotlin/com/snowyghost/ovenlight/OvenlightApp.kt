@@ -358,7 +358,7 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
     }
 
-    /** Restore purchases, then [found] with what it found to say, if anything. */
+    /** Restore subscription, then [found] with what it found to say, if anything. */
     fun pilotLightRestore(found: (String?) -> Unit) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }

@@ -687,7 +687,7 @@ class PilotLightStore(
     private var restoreProblem: BillingProblem? = null
 
     /**
-     * Restore purchases as the person started it: what Play found when nothing else on the
+     * Restore subscription as the person started it: what Play found when nothing else on the
      * screen changes for it, for the visit that asked to show (null when it found one).
      */
     suspend fun restoreStarted(): String? {
@@ -1284,7 +1284,8 @@ object PilotLightCopy {
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
+    /** "Pilot Light" never breaks across lines. */
+    const val HEADLINE = "When your computer sleeps, Pilot\u00A0Light stays lit."
     /** Pitch row 4's title, where the sleep alert is named. */
     const val OFFLINE_ALERT = "Know when your computer is offline"
     /** What Pilot Light does, each a title and its one line. */
@@ -1305,11 +1306,13 @@ object PilotLightCopy {
     const val PHONES = "Each computer’s notifications reach up to 15 different phones in any 30 days."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
-    const val RESTORE = "Restore purchases"
+    const val RESTORE = "Restore subscription"
+    /** Under Try it free, as Play's subscription terms want it by the offer. */
+    const val RENEWS = "Renews until you cancel in Google Play."
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
-    /** Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
+    /** Restore subscription where Google Play can't take payments ([BillingProblem.Unavailable]). */
     const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
-    /** Restore purchases where Google Play failed for another reason ([BillingProblem.Failed]). */
+    /** Restore subscription where Google Play failed for another reason ([BillingProblem.Failed]). */
     const val RESTORE_FAILED = "Google Play couldn’t check your purchases. Try again in a moment."
     /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
     const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
@@ -1341,10 +1344,10 @@ object PilotLightCopy {
         else -> basePlan.replaceFirstChar { it.uppercase() }
     }
 
-    /** What a plan costs, as Play's terms say it: "$39.99 a year", or after a trial "Free for 1 month, then $39.99 a year". */
+    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] follows under the button.) */
     fun terms(plan: PilotLightPlan): String {
         val price = "${plan.price} ${every(plan.period)}"
-        return plan.trial?.let { "Free for ${length(it)}, then $price. Renews until you cancel in Google Play." } ?: "$price. Renews until you cancel in Google Play."
+        return plan.trial?.let { "Free for ${length(it)}, then $price." } ?: "$price."
     }
 
     /** "a year", "a month", or "every 3 months", from an ISO 8601 period. */

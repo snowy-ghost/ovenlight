@@ -5,11 +5,14 @@ import android.content.Intent
 import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -491,7 +495,8 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
  * to refresh, and Refresh on the title for TalkBack, which can't pull, one swipe past Back: an
  * action shows only on what it lands on. [actions] gets the same refresh, for an overflow menu
  * that keyboards and Switch Access reach. The title also names the pane for TalkBack, since it
- * replaces another screen in the same window.
+ * replaces another screen in the same window. [bottomBar], with [scroll], is pinned under the
+ * content ([PinnedBar]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -504,9 +509,11 @@ internal fun GroupedScreen(
     actions: @Composable RowScope.(refresh: () -> Unit) -> Unit = {},
     refresh: (suspend () -> Unit)? = null,
     paneTitle: String = title,
+    bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val background = LocalOvenColors.current.groupedBackground
+    val pinned = bottomBar.takeIf { scroll != null && pinsBar() }
     val direction = LocalLayoutDirection.current
     // A page coming back keeps its place in [scroll], and its bar starts as tinted as that leaves it.
     val barHeight = with(LocalDensity.current) { TopAppBarDefaults.TopAppBarExpandedHeight.toPx() }
@@ -545,6 +552,7 @@ internal fun GroupedScreen(
                 scrollBehavior = bar,
             )
         },
+        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, pinned) },
     ) { bars ->
         // Clear of a navigation bar or cutout at the side, in landscape.
         val start = bars.calculateStartPadding(direction)
@@ -559,18 +567,37 @@ internal fun GroupedScreen(
             }
         }
         // The keyboard shrinks the scrolling area, so the field being typed in scrolls into view above it.
-        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end)
+        // A pinned bar ends it too, so what scrolls into view is never under the bar.
+        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end, bottom = if (pinned != null) bars.calculateBottomPadding() else 0.dp)
         val column = @Composable {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(8.dp))
                 content(PaddingValues())
-                Spacer(Modifier.height(bars.calculateBottomPadding() + 24.dp))
+                if (bottomBar != null && pinned == null) Column(Modifier.padding(top = 24.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = bottomBar)
+                Spacer(Modifier.height(if (pinned != null) 24.dp else bars.calculateBottomPadding() + 24.dp))
             }
         }
         if (refresh == null) return@Scaffold Box(modifier, contentAlignment = Alignment.TopCenter) { column() }
         PullToRefreshBox(refreshing, onRefresh, modifier, contentAlignment = Alignment.TopCenter) { column() }
     }
 }
+
+/**
+ * A screen's purchase or "done, open it" action, pinned under its scrolling content, above the
+ * navigation bar: on the page's [background], a step deeper while content passes beneath, as the
+ * top bar does ([scrollingBarColors]). [content] sets its own padding.
+ */
+@Composable
+internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composable ColumnScope.() -> Unit) {
+    val color by animateColorAsState(if (scroll.canScrollForward) MaterialTheme.colorScheme.surfaceContainerHigh else background, label = "bar")
+    Box(Modifier.fillMaxWidth().background(color).navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
+}
+
+/** Below accessibility text sizes: at 1.5 and over a pinned bar would take much of the screen, so it ends the scroll instead. */
+@Composable
+internal fun pinsBar(): Boolean = LocalDensity.current.fontScale < 1.5f
 
 /**
  * A top app bar's colors on [background], a step deeper once content scrolls under it, as

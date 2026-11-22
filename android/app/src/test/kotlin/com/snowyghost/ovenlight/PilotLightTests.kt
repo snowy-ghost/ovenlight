@@ -994,7 +994,7 @@ class PilotLightTests {
         assertFalse(store.unsettled)
     }
 
-    /** Restore purchases finds the account's subscription and hands it on; one acknowledged already isn't again. */
+    /** Restore subscription finds the account's subscription and hands it on; one acknowledged already isn't again. */
     @Test
     fun testRestoreHandsOnTheAccountsPurchase() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
@@ -1895,10 +1895,10 @@ class PilotLightTests {
         )
         val plans = PilotLightPlans.from(listOf(yearly, monthly))
         assertEquals("no trial for an account that had one", listOf("year" to null, "month" to null), plans.map { it.offerToken to it.trial })
-        assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
-        assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
+        assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
+        assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -1910,7 +1910,7 @@ class PilotLightTests {
         val monthlyTrial = PilotLightPlans.Offer("monthly", "free-month", "month-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
         val plan = PilotLightPlans.from(listOf(monthly, monthlyTrial)).single()
         assertEquals(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), plan)
-        assertEquals("Free for 1 month, then $4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plan))
+        assertEquals("Free for 1 month, then $4.99 a month.", PilotLightCopy.terms(plan))
     }
 
     /** The pitch's words, as the iPhone's. */
