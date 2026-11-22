@@ -365,9 +365,8 @@ final class MembershipNode: ObservableObject {
     private(set) var lastProbeMissed = false
     /// Every host this node has looked at.
     private var seenHosts: Set<String> = []
-    /// Looks in a row that missed a host, counted from one that missed a host seen for the
-    /// first time (`Discovery.missWait`); 0 otherwise.
-    private var newMisses = 0
+    /// Each host's looks in a row that missed it from its first (`Discovery.misses`).
+    private var misses: [String: Int] = [:]
     private var loginLostPolls = 0
     private var absence = PeerAbsence()
     private var silence = GuestSilence()
@@ -719,7 +718,7 @@ final class MembershipNode: ObservableObject {
             hasLooked = false
             discovered = []
             seenHosts = []
-            newMisses = 0
+            misses = [:]
             loggingOut = nil
         }
         loggingOut = task
@@ -760,7 +759,7 @@ final class MembershipNode: ObservableObject {
                     continue
                 }
                 if state == .ready, Discovery.lookAgain(hostsChanged: probeHosts != probedHosts, lastLook: lastProbe, missed: lastProbeMissed,
-                                                        wait: Discovery.missWait(newMisses: newMisses), now: .now) {
+                                                        wait: Discovery.missWait(misses, hosts: probedHosts ?? []), now: .now) {
                     await rediscover()
                 }
             }
@@ -848,10 +847,9 @@ final class MembershipNode: ObservableObject {
             ? Discovery.watchedHosts(hosts, in: status, found: Set(discovered.map(\.host)), apps: launcherApps(), seenBefore: seenHosts)
             : Set(hosts)
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
-        let new = isOwner && outcome.reachable ? Set(hosts).subtracting(seenHosts) : []
         if isOwner, outcome.reachable { seenHosts.formUnion(hosts) }
+        if isOwner { misses = Discovery.misses(misses, hosts: hosts, answered: outcome.answered) }
         lastProbeMissed = watched.contains { outcome.answered[$0] != true }
-        newMisses = new.contains { outcome.answered[$0] != true } ? 1 : lastProbeMissed && newMisses > 0 ? newMisses + 1 : 0
         stale.looked(answered: outcome.reachable)
         onLooked(Set(outcome.answered.filter(\.value).keys))
         return outcome

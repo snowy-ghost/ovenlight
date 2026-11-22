@@ -3760,15 +3760,24 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, now: t0.addingTimeInterval(61)))
     }
 
-    /// A host seen for the first time that didn't answer, as a newly published app's node still
-    /// coming up, is looked at again after 10 seconds, then 20, then each minute.
-    func testANewHostThatMissedIsLookedAtSooner() {
+    /// Each host is looked at again 10 seconds after its first miss and 20 after its second,
+    /// then each minute, whatever the other hosts did. The first-run owner's case: their
+    /// computer has no connector, so no look hears anything until their first app's node does.
+    func testEachNewHostGetsItsSoonerLooksThoughNothingAnswers() {
+        let laptop = "laptop.t.ts.net", chores = "chores.t.ts.net", both = [chores, laptop]
+        var misses: [String: Int] = [:]
+        func look(_ hosts: [String], answering: Set<String> = []) -> TimeInterval {
+            misses = Discovery.misses(misses, hosts: hosts, answered: Dictionary(uniqueKeysWithValues: hosts.map { ($0, answering.contains($0)) }))
+            return Discovery.missWait(misses, hosts: hosts)
+        }
+        XCTAssertEqual([look([laptop]), look([laptop]), look([laptop]), look([laptop])], [10, 20, 60, 60])
+        XCTAssertEqual([look(both), look(both)], [10, 20], "a new app's node gets its own, though nothing answered")
+        XCTAssertEqual(look(both, answering: [chores]), 60)
+        XCTAssertEqual(look(both), 60, "an app that answered once gets none again")
+        XCTAssertEqual(look([]), 60)
         let t0 = Date(timeIntervalSince1970: 1_790_000_000)
-        XCTAssertEqual((0...4).map { Discovery.missWait(newMisses: $0) }, [60, 10, 20, 60, 60])
-        XCTAssertTrue(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, wait: Discovery.missWait(newMisses: 1),
-                                          now: t0.addingTimeInterval(11)))
-        XCTAssertFalse(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, wait: Discovery.missWait(newMisses: 2),
-                                           now: t0.addingTimeInterval(11)))
+        XCTAssertTrue(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, wait: 10, now: t0.addingTimeInterval(11)))
+        XCTAssertFalse(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, wait: 20, now: t0.addingTimeInterval(11)))
     }
 
     func testRoutesOnlyTheOwnersTailnetThroughTheOwnersNode() {
