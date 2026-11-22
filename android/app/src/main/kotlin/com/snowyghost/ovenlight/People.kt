@@ -356,7 +356,14 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
             SettingsGroup {
                 val only = devices.singleOrNull()?.takeIf(machine.guests::canMove)?.first()?.deviceId
                 if (only != null && !working) {
-                    row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(machine, person, only) }) }
+                    row { shape ->
+                        SettingsRow(
+                            shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary,
+                            // As its menu item shows it, so its text lines up with Remove's below.
+                            leading = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { moving = Moving(machine, person, only) },
+                        )
+                    }
                 }
                 row { shape ->
                     if (working) {
