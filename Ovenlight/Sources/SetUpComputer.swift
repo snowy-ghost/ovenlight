@@ -175,7 +175,7 @@ struct SetUpComputerSheet: View {
                         }
                         row(3, done: status.done(3)) { publishState(status) }
                     }
-                    if Self.offersStop(node, status) {
+                    if Self.offersStop(node, status, offline: !network.isSatisfied) {
                         Button(action: stop) { Text("Stop Using My Own Computers").minimumHitArea() }
                             .buttonStyle(.borderless)
                             .frame(maxWidth: .infinity)
@@ -225,11 +225,13 @@ struct SetUpComputerSheet: View {
     }
 
     /// As Settings and the Connect card's way back offer it: only while no account is signed in,
-    /// and not while a sign-in is under way, whose Cancel is the way back.
+    /// and not while step 2 offers a sign-in's Cancel, which is the way back then. A login that
+    /// landed has no Cancel, so this stays.
     /// Nor once step 2 reads Signed in, before the node has read the account: Settings keeps the
     /// way back.
-    static func offersStop(_ node: NodeManager, _ status: SetUpStatus) -> Bool {
-        node.ownerHasNoAccount && !node.signInPending && !status.signedIn
+    static func offersStop(_ node: NodeManager, _ status: SetUpStatus, offline: Bool = false) -> Bool {
+        let shown = SignInShown.of(node.signInIntent, offline: offline)
+        return node.ownerHasNoAccount && (shown == .idle || shown.isLanding) && !status.signedIn
     }
 
     /// Settings' Reconnect, by Settings' rule, here under the sheet's cover.
@@ -262,7 +264,10 @@ struct SetUpComputerSheet: View {
     @ViewBuilder
     private func signInState(_ status: SetUpStatus) -> some View {
         let shown = SignInShown.of(node.signInIntent, offline: !network.isSatisfied)
-        if shown != .idle {
+        if shown.isLanding {
+            // Tailscale's page is done with, so nothing is left to cancel: the node connects.
+            connecting
+        } else if shown != .idle {
             signInButton(shown)
         } else {
             switch status {
@@ -272,13 +277,19 @@ struct SetUpComputerSheet: View {
                 Text(Self.approve).foregroundStyle(Color.secondaryText)
                 rowButton("Open Machines Page") { tailscale = .approve }
             case .connecting:
-                Text(node.summary).foregroundStyle(Color.secondaryText)
-                if Self.offersReconnect(node) { rowButton("Reconnect") { Task { await node.owner.restart() } } }
+                connecting
             case .waiting, .arrived:
                 Text(Self.signedIn(node.status?.account?.loginName)).foregroundStyle(Color.secondaryText)
                 DifferentAccountButton(fullWidth: false)
             }
         }
+    }
+
+    /// Settings' words for the node, and its Reconnect where Settings offers one.
+    @ViewBuilder
+    private var connecting: some View {
+        Text(node.summary).foregroundStyle(Color.secondaryText)
+        if Self.offersReconnect(node) { rowButton("Reconnect") { Task { await node.owner.restart() } } }
     }
 
     /// The account once the node has read it; until then, that it's signed in.
@@ -354,27 +365,40 @@ enum SignInCopy {
 /// What the sign-in button shows of `SignInIntent`: the phone offline is a failure at once.
 enum SignInShown: Equatable {
     case idle, starting, slow, failed
+    /// A login that landed (`SignInIntent.landing`): Tailscale's part is done, and the node
+    /// connects as any other does, so it reads as connecting.
+    case landing(slow: Bool)
 
     static func of(_ intent: SignInIntent, offline: Bool) -> SignInShown {
         guard let phase = intent.phase else { return .idle }
         if offline || phase == .failed { return .failed }
+        if intent.landing { return .landing(slow: phase == .slow) }
         return phase == .slow ? .slow : .starting
     }
 
     /// The line under the button.
     var line: String? {
         switch self {
-        case .slow: SignInCopy.slow
+        case .slow, .landing(slow: true): SignInCopy.slow
         case .failed: SignInCopy.failed
-        case .idle, .starting: nil
+        case .idle, .starting, .landing(slow: false): nil
         }
     }
 
-    var isWorking: Bool { self == .starting || self == .slow }
+    var isWorking: Bool { self != .idle && self != .failed }
+
+    var isLanding: Bool {
+        if case .landing = self { return true }
+        return false
+    }
+
+    /// The working button's words.
+    var working: String { isLanding ? ConnectionCopy.connecting : SignInCopy.starting }
 }
 
 /// Connect My Computer, or Sign In: a light tap, then a spinner and the starting words at the
-/// same size until Tailscale's page opens, and Try Again once it gives up.
+/// same size until Tailscale's page opens, Connecting… once a login landed, and Try Again once
+/// it gives up.
 struct SignInButton: View {
     let title: String
     let shown: SignInShown
@@ -390,7 +414,7 @@ struct SignInButton: View {
             HStack(spacing: 8) {
                 // Small, so the button keeps its height.
                 if shown.isWorking { ProgressView().controlSize(.small) }
-                Text(shown.isWorking ? SignInCopy.starting : shown == .failed ? SignInCopy.tryAgain : title)
+                Text(shown.isWorking ? shown.working : shown == .failed ? SignInCopy.tryAgain : title)
             }
             .frame(maxWidth: fullWidth ? .infinity : nil)
         }

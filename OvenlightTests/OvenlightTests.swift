@@ -5650,13 +5650,15 @@ final class SignInIntentTests: XCTestCase {
         _ = intent.take()
         let landing = start + .seconds(5)
         intent.landed(now: landing)
-        XCTAssertEqual(SignInShown.of(intent, offline: false), .starting, "a login that landed showed an idle button")
+        XCTAssertEqual(SignInShown.of(intent, offline: false), .landing(slow: false), "a login that landed showed an idle button")
+        XCTAssertEqual(SignInShown.of(intent, offline: false).working, ConnectionCopy.connecting, "a login that landed still said it was opening Tailscale")
         intent.tick(now: landing + SignInIntent.slowAfter)
-        XCTAssertEqual(SignInShown.of(intent, offline: false), .slow)
+        XCTAssertEqual(SignInShown.of(intent, offline: false), .landing(slow: true))
+        XCTAssertEqual(SignInShown.of(intent, offline: false).line, SignInCopy.slow)
         XCTAssertEqual(intent.pageLeft(intent.page, signedIn: false, ownerEnabled: true), .none, "the page closing backed out")
         // The node's wait is the one clock: the attempt's own fails nothing that landed.
         intent.tick(now: landing + SignInIntent.givesUpAfter)
-        XCTAssertEqual(SignInShown.of(intent, offline: false), .slow, "the attempt's own clock failed a login that landed")
+        XCTAssertEqual(SignInShown.of(intent, offline: false), .landing(slow: true), "the attempt's own clock failed a login that landed")
         var mark = intent
         mark.follow(.failed(ConnectionCopy.couldNotStart))
         XCTAssertEqual(SignInShown.of(mark, offline: false), .failed)
@@ -5679,7 +5681,8 @@ final class SignInIntentTests: XCTestCase {
 
     /// Test 7 on every screen, and a sign-in opened from any of them (the Connect card, Settings,
     /// the setup sheet, an app's cover) with no first-screen attempt: a login that lands shows
-    /// busy until the network map, with no page offered, and Couldn't Connect at the mark. A
+    /// busy until the network map, connecting with no page offered and no Cancel, and Couldn't
+    /// Connect at the mark. A
     /// restart from any of them waits again, closing nothing, and a late network map clears it.
     @MainActor
     func testALandedLoginIsBusyEverywhereThenCouldntConnect() async throws {
@@ -5707,6 +5710,11 @@ final class SignInIntentTests: XCTestCase {
                            "\(name): the app's cover", line: line)
             XCTAssertEqual(state.summary(lockedOut: false), busy ? "Connecting" : ConnectionCopy.couldNotStart, "\(name): Settings", line: line)
         }
+        /// The welcome's and step 2's sign-in button, and step 2's Stop, which stays while no Cancel shows.
+        func signIn(_ shown: SignInShown, stop: Bool, _ name: String, line: UInt = #line) {
+            XCTAssertEqual(SignInShown.of(nodes.signInIntent, offline: false), shown, "\(name): the sign-in button", line: line)
+            XCTAssertEqual(SetUpComputerSheet.offersStop(nodes, .connecting), stop, "\(name): step 2's Stop", line: line)
+        }
         for attempt in [true, false] {
             let name = attempt ? "the first screen" : "another screen"
             if attempt { _ = pageOut(nodes) } else { nodes.pretend(ownerEnabled: true) }
@@ -5720,8 +5728,10 @@ final class SignInIntentTests: XCTestCase {
             let record = node.$state.sink { states.append($0) }
             expect(busy: true, name)
             XCTAssertEqual(nodes.signInIntent.landing, attempt, name)
+            signIn(attempt ? .landing(slow: false) : .idle, stop: true, name)
             try await Task.sleep(for: .milliseconds(900))
             expect(busy: false, "\(name), at the mark")
+            signIn(attempt ? .failed : .idle, stop: !attempt, "\(name), at the mark")
             XCTAssertTrue(nodes.ownerEnabled, name)
             XCTAssertFalse(nodes.signInHoldsWelcome, "\(name): the welcome held past the mark")
 
@@ -5730,9 +5740,11 @@ final class SignInIntentTests: XCTestCase {
             for _ in 0..<20 where nodes.state != .starting { try await Task.sleep(for: .milliseconds(20)) }
             expect(busy: true, "\(name), Try Again on the card")
             XCTAssertTrue(nodes.signInIntent.landing, name)
+            signIn(.landing(slow: false), stop: true, "\(name), Try Again on the card")
             XCTAssertTrue(node.loginLanded, "\(name): Try Again on the card ended the landing")
             try await Task.sleep(for: .milliseconds(900))
             expect(busy: false, "\(name), at the next mark")
+            signIn(.failed, stop: false, "\(name), at the next mark")
             await node.restart()
             expect(busy: true, "\(name), Try Again elsewhere")
             XCTAssertTrue(node.loginLanded, "\(name): Try Again elsewhere ended the landing")
