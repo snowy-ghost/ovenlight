@@ -124,7 +124,7 @@ private struct AppPage: View {
                             } else if node.state == .awaitingApproval {
                                 sheet = .approve
                             } else if !node.ownerEnabled {
-                                node.enableOwner()
+                                node.signIn()
                             }
                         } retry: {
                             Task { await nodeAction.node.restart() }
@@ -274,6 +274,10 @@ private struct AppPage: View {
         }
         .sheet(item: $feedback) { capture in
             FeedbackSheet(app: app, screenshot: capture.image, pageURL: capture.pageURL)
+        }
+        // The sign-in page the overlay's Connect waited for: the root can't present over the app.
+        .onChange(of: node.signInIntent.login) {
+            if sheet == nil, feedback == nil, let url = node.takeSignInLogin() { sheet = .login(url) }
         }
         .mailComposer($mail)
         .leaveConfirmation($leaving, before: onLeave)
