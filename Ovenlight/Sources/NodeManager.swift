@@ -1774,10 +1774,13 @@ final class NodeManager: ObservableObject {
     /// owner's node logs out and is forgotten with its tailnet, the apps found on the owner's
     /// computers go with their data, and the launcher goes back to its welcome when nothing
     /// else is saved. Guest nodes are untouched.
-    func disableOwner() async {
+    /// `backingOut`, from `undoSignIn`: a launch that finishes it keeps a login saved meanwhile.
+    func disableOwner(backingOut: Bool = false) async {
         ownerEnabled = false
         endSignIn()
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // Before the Sign Out's mark, so a mark from an earlier back-out never rides a Sign Out.
+        UserDefaults.standard.set(backingOut, forKey: Self.backOutPendingKey)
         // The mark goes first: a force quit between the two writes leaves it with owner mode
         // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
         // login with neither, which no launch finishes.
@@ -1792,6 +1795,7 @@ final class NodeManager: ObservableObject {
     func useDifferentAccount() async {
         // The marks in `disableOwner`'s order, the tap's between them: a force quit after the
         // first ends off, as a Sign Out cut short there does.
+        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
@@ -1880,7 +1884,7 @@ final class NodeManager: ObservableObject {
                 return await owner.holdsLoginNow(afterPage: offered) != false
             }
             defer { owner.keepsLogin = nil }
-            await disableOwner()
+            await disableOwner(backingOut: true)
         }
     }
 
@@ -1939,13 +1943,8 @@ final class NodeManager: ObservableObject {
         await PushRegistration.shared.forgetOwnersApps(in: owner.launcherApps())
         await owner.forget()
         if owner.keptLogin {
-            // A back-out found a login right before the logout: owner mode stays on. Owner mode
-            // goes first: a force quit before the marks go ends off at launch, as a Sign Out cut
-            // short does (`disableOwner`).
-            ownerEnabled = true
-            UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
-            UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
-            UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+            // A back-out found a login right before the logout: owner mode stays on.
+            keepOwnerLogin()
             return
         }
         // Once the node has stopped, so no discovery from before can bring them back.
@@ -1965,7 +1964,19 @@ final class NodeManager: ObservableObject {
         // the mark to a launch that ends off and loses the tap.
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
+    }
+
+    /// A back-out (`undoSignIn`) ends on a login that landed: owner mode back on, its marks gone
+    /// after it. A force quit before the marks go leaves the launch to keep the login again, if
+    /// it was saved (`finishSignOut`).
+    private func keepOwnerLogin() {
+        ownerEnabled = true
+        UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
     }
 
     /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
@@ -1979,6 +1990,8 @@ final class NodeManager: ObservableObject {
     /// Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out
     /// after a force quit.
     static let enableAfterSignOutKey = "ownerEnableAfterSignOut"
+    /// The Sign Out under way is a back-out's (`disableOwner(backingOut:)`).
+    static let backOutPendingKey = "ownerBackOutPending"
 
     /// Finishes a Sign Out that Ovenlight quit during, at launch: the computers are told to
     /// forget this iPhone through the node its saved login brings back, then the owner's node
@@ -1987,6 +2000,13 @@ final class NodeManager: ObservableObject {
     func finishSignOut() async {
         // Use My Own Computers tapped before this ran waits for its end (`enableOwner`).
         guard signingOut else { return }
+        // A back-out cut short before the check right before its logout: it began on a node that
+        // held no login, so a login saved since landed, and stays.
+        if UserDefaults.standard.bool(forKey: Self.backOutPendingKey),
+           !Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) {
+            keepOwnerLogin()
+            return await owner.ensureRunning()
+        }
         // Through the same steps as `disableOwner`: a saved login logs out too, so the device
         // doesn't stay listed.
         await forgetOwner()

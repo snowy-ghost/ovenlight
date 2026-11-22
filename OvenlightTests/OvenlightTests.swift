@@ -2680,6 +2680,60 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
+    /// A back-out (`NodeManager.undoSignIn`) Ovenlight quit during, past its marks and before its
+    /// last check: a login saved since then landed, and the launch keeps it, with owner mode on
+    /// and no logout. A Sign Out cut short with the same saved login still logs it out.
+    func testALaunchKeepsALoginSavedDuringABackOutCutShort() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", "controlURL", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
+                    NodeManager.enableAfterSignOutKey, NodeManager.backOutPendingKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        defer { try? FileManager.default.removeItem(at: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+        defaults.set("http://127.0.0.1:9", forKey: "controlURL")
+        let profiles = Data("{}".utf8).base64EncodedString()
+        let login = Data(#"{"_machinekey":"\#(profiles)","_profiles":"\#(profiles)"}"#.utf8)
+
+        // As `disableOwner` leaves it for a back-out, with the login saved since.
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try login.write(to: state.appendingPathComponent("tailscaled.state"))
+        XCTAssertFalse(NodeManager.hasNoLogin(in: state))
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.backOutPendingKey)
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: false)
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 0, "the launch logged out a login that landed")
+        XCTAssertFalse(NodeManager.hasNoLogin(in: state))
+        XCTAssertTrue(nodes.ownerEnabled)
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.backOutPendingKey))
+
+        // A Sign Out's marks: the saved login goes.
+        nodes.onOwnerForgotten = { forgotten += 1 }
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.backOutPendingKey)
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: false)
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "a Sign Out's saved login stayed")
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
     /// A Sign Out a force quit cut short between its mark and owner mode going (`disableOwner`):
     /// the launch that finishes it leaves owner mode off.
     func testASignOutMarkedWithOwnerModeOnFinishesWithOwnerModeOff() async throws {
