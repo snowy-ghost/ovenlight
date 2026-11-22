@@ -209,13 +209,13 @@ These commands help along the way, and [Commands](#commands) lists every one:
 
 ### Open it on your phone
 
-On your phone, open Ovenlight, choose Use My Own Computers, tap Connect, and sign in with
-the same Tailscale account. If you've already joined someone else's app, Use My Own
-Computers is in Settings, under the More button. If your tailnet has device approval on,
-approve the phone in the admin console. An app you signed in with a login link waits
-there for approval too, listed by its slug. Ovenlight then finds your published apps by
-itself. Add App, under the More button, also takes an app's address, but only one on your
-own tailnet; apps on other people's computers come by invite.
+On your phone, open Ovenlight, tap Connect My Computer, and sign in with the same
+Tailscale account. If you've already joined someone else's app, choose Use My Own
+Computers in Settings, under the More button, then tap Connect. If your tailnet has
+device approval on, approve the phone in the admin console. An app you signed in with a
+login link waits there for approval too, listed by its slug. Ovenlight then finds your
+published apps by itself. Add App, under the More button, also takes an app's address,
+but only one on your own tailnet; apps on other people's computers come by invite.
 
 ### Keep Warm
 
@@ -735,8 +735,8 @@ Without a backup, first delete the old computer's app nodes in the admin console
 invite points at the old name. Then publish each app again and send new invites; existing
 guests lose access.
 
-On a new or restored phone, your own apps come back once you tap Connect again. Apps
-shared with you don't move: ask for a new invite.
+On a new or restored phone, your own apps come back once you tap Connect My Computer and
+sign in again. Apps shared with you don't move: ask for a new invite.
 
 ## Uninstall
 

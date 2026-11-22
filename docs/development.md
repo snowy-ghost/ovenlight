@@ -623,9 +623,11 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 
 - **First launch** asks nothing of a guest: no Face ID until the iPhone keeps something
   (an app, an invite or a node). The empty launcher, "Welcome to Ovenlight", offers Join
-  with Invite and Use My Own Computers. Only the second (also in Settings) starts the
-  owner's node and shows "Connect Your Computers"; Connect opens Tailscale's sign-in page
-  in Ovenlight and closes it once connected. With device approval on, the sign-in page
+  with Invite, Connect My Computer, and "Not set up yet? Here's How", which opens the Set
+  Up Your Computer sheet. Connect My Computer starts the owner's node and opens
+  Tailscale's sign-in page in Ovenlight in one tap. Use My Own Computers in Settings
+  starts the node and shows "Connect Your Computers", whose Connect opens the same page.
+  Either way the page closes once connected. With device approval on, the sign-in page
   stays open until the iPhone is approved. Closed before that, it gives way to
   Tailscale's Machines page, in Ovenlight's browser rather than Safari, which stays until
   Done so an app waiting there can be approved too. An "Approve This iPhone" card names

@@ -327,10 +327,10 @@ adds one device to your tailnet, and `ovenlight unpublish ovenlight-welcome` sto
 
 ### 3. Open it on your phone
 
-In Ovenlight, choose Use My Own Computers, tap Connect and sign in with the same Tailscale
-account. If you've already joined someone else's app, Use My Own Computers is in Settings,
-under the More button. If your tailnet has device approval on, approve the phone and the
-app (listed as `recipe-box`) in the
+In Ovenlight, tap Connect My Computer and sign in with the same Tailscale account. If
+you've already joined someone else's app, choose Use My Own Computers in Settings, under
+the More button, then tap Connect. If your tailnet has device approval on, approve the
+phone and the app (listed as `recipe-box`) in the
 [admin console](https://console.tailscale.com/admin/machines). Your apps then appear on
 their own. If one doesn't, run `ovenlight doctor` on the computer, and see
 [Troubleshooting](docs/connector.md#troubleshooting).

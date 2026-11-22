@@ -655,10 +655,10 @@ tap. Don't work around them. Doctor marks the checks only the person can fix wit
   line from The loop, step 2, in a terminal.
 - **Allow a protected folder** when a Mac asks (see Keep it running); after Don't
   Allow, it's in System Settings > Privacy & Security > Files and Folders.
-- **Connect the phone.** Install Ovenlight from the App Store or Google Play, choose Use
-  My Own Computers, then Connect, and sign in with the same Tailscale account. If the
-  tailnet has device approval on, approve the phone in the admin console (Machines), and
-  any app they signed in with a login link, listed by its slug.
+- **Connect the phone.** Install Ovenlight from the App Store or Google Play, tap Connect
+  My Computer and sign in with the same Tailscale account. If the tailnet has device
+  approval on, approve the phone in the admin console (Machines), and any app they signed
+  in with a login link, listed by its slug.
 - **Change a shared app.** Once an app is shareable, the person changes its name, port,
   command or folder, or unpublishes it, in a terminal. Give them the command the error
   prints.
