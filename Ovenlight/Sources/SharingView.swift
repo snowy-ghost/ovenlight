@@ -371,7 +371,8 @@ private struct SharingSymbolRow: View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
                 .foregroundStyle(Color.ember)
-                .frame(width: AdminAppIcon.size)
+                // At least the icon's width: the largest sizes outgrow it.
+                .frame(minWidth: AdminAppIcon.size)
                 .accessibilityHidden(true)
             Text(title)
         }
