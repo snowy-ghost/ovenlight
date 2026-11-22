@@ -164,9 +164,9 @@ func (m *sim) sealsLimit(name string, man mailbox.Manifest) {
 	keeps := man.Kind == mailbox.KindCopy || man.Kind == mailbox.KindStarter && len(man.Entries) > 0
 	switch {
 	case keeps && !slices.Contains(limits, man.MaxAge):
-		m.fail("%s: a %s with %d entries went up for %d seconds, though the app's limit since its round began is %v (limit)", name, man.Kind, len(man.Entries), man.MaxAge, limits)
+		m.fail("%s: the %s with %d entries went up for %d seconds, though the app's limit since its round began is %v (limit)", name, man.Kind, len(man.Entries), man.MaxAge, limits)
 	case !keeps && man.MaxAge != 0:
-		m.fail("%s: a %s with %d entries went up for %d seconds, though a phone keeps nothing of it (limit)", name, man.Kind, len(man.Entries), man.MaxAge)
+		m.fail("%s: the %s with %d entries went up for %d seconds, though a phone keeps nothing of it (limit)", name, man.Kind, len(man.Entries), man.MaxAge)
 	}
 }
 
