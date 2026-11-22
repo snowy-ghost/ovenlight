@@ -229,10 +229,11 @@ final class PullHomeTests: XCTestCase {
 }
 
 /// Writes the launcher's apps into Ovenlight's container, beside this runner's own in the
-/// simulator, with no guest memberships. xcodebuild installs Ovenlight at its first launch,
-/// which then finds no saved apps, so this launches it once first if need be.
+/// simulator, with no guest memberships, and with `signedIn` the owner's node's saved state
+/// as a login leaves it, else none. xcodebuild installs Ovenlight at its first launch, which
+/// then finds no saved apps, so this launches it once first if need be.
 @MainActor
-private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws {
+private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication, signedIn: Bool = false) throws {
     let files = FileManager.default
     func container() throws -> URL? {
         let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
@@ -250,6 +251,12 @@ private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws 
     try files.createDirectory(at: saved, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
     try Data("[]".utf8).write(to: saved.appendingPathComponent("memberships.json"))
+    let owner = saved.appendingPathComponent("tailscale/owner")
+    try? files.removeItem(at: owner)
+    guard signedIn else { return }
+    try files.createDirectory(at: owner, withIntermediateDirectories: true)
+    // Tailscale's profiles, none of them current: past the machine key, so a login.
+    try Data(#"{"_profiles":"e30="}"#.utf8).write(to: owner.appendingPathComponent("tailscaled.state"))
 }
 
 /// Set Up My Computer, end to end: from the welcome screen, below Join with Invite, the sheet
@@ -275,10 +282,11 @@ final class SetUpComputerUITests: XCTestCase {
     }
 
     /// Launches Ovenlight over `apps`, past a new install's ask to send notifications and the
-    /// lock, until `shown` shows.
+    /// lock, until `shown` shows. `ownerOn` launches over a saved sign-in, without which a
+    /// launch turns owner mode off (`NodeManager.savedOwnerMode`).
     @MainActor
     private func launch(_ arguments: [String], apps: [[String: Any]] = [], until shown: XCUIElement) throws {
-        try saveApps(apps, for: app)
+        try saveApps(apps, for: app, signedIn: arguments.starts(with: ownerOn))
         app.launchArguments = arguments
         app.launch()
         let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
