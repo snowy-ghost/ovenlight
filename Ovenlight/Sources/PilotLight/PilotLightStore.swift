@@ -1451,8 +1451,44 @@ struct PilotLightCard: View {
             PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
-                .padding(.horizontal, 26)
+                .tipViewStyle(Style())
                 .padding(.bottom, 8)
+        }
+    }
+
+    /// Drawn as `TailnetBanner` draws its cards, above which it sits.
+    private struct Style: TipViewStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    SettingsSymbol(systemName: "flame.fill", color: .ember)
+                    VStack(alignment: .leading, spacing: 4) {
+                        configuration.title
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        configuration.message?
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { configuration.tip.invalidate(reason: .tipClosed) } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.secondaryText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close")
+                    .padding(.top, -12)
+                    .padding(.trailing, -12)
+                }
+                ForEach(configuration.actions) { action in
+                    Button(action: action.handler) { action.label().fontWeight(.semibold).minimumHitArea() }
+                        .tint(Color.ember)
+                }
+            }
+            .launcherCard()
         }
     }
 }
@@ -1836,19 +1872,6 @@ struct SleepAlertSheet: View {
                 failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
             changed = Self.settled(changed, after: wanted, answer: SleepAlert(self.status ?? status))
-        }
-    }
-}
-
-private extension View {
-    /// On iOS 26 the pinned controls' soft scroll edge lets the page show through under them,
-    /// whatever their background: a hard edge covers it.
-    @ViewBuilder
-    func opaqueBottomEdge() -> some View {
-        if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.hard, for: .bottom)
-        } else {
-            self
         }
     }
 }

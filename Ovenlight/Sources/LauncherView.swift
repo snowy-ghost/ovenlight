@@ -332,6 +332,9 @@ struct TailnetBanner: View {
     var setUp: () -> Void = {}
     /// Under Connect, the way back from owner mode (`wayBack`).
     var wayBack: (label: String, action: () -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Half a headline capital: a badge's middle sits that far above the title's first baseline.
+    @ScaledMetric(relativeTo: .headline) private var halfCap = 6.0
 
     static func signIn(before: Bool) -> (title: String, message: String, button: String) {
         before ? ("Sign In Again", "This \(ConnectionCopy.device)’s Tailscale sign-in ended. Sign in again to reach your computers.", "Sign In")
@@ -389,9 +392,21 @@ struct TailnetBanner: View {
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                     if let account {
-                        Text(Self.signedInAs(account))
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondaryText)
+                        Group {
+                            // At the largest sizes an address would break mid-word, so it gets its
+                            // own line and shrinks to fit there.
+                            if typeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(Self.signedInAs)
+                                    Text(account).lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Text(Self.signedInAs(account))
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondaryText)
                     }
                     prominent("Set Up My Computer", action: setUp)
                     DifferentAccountButton()
@@ -421,8 +436,9 @@ struct TailnetBanner: View {
     }
 
     private func title(_ text: String, symbol: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             SettingsSymbol(systemName: symbol, color: .ember)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + halfCap }
             Text(text)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -442,9 +458,7 @@ struct TailnetBanner: View {
 
     private func panel(@ViewBuilder _ content: () -> some View) -> some View {
         content()
-            .padding(18)
-            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .padding(.horizontal, 26)
+            .launcherCard()
             .padding(.top, 6)
             .padding(.bottom, 4)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))

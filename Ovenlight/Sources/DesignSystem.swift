@@ -260,6 +260,24 @@ struct WorkingIndicator: View {
 }
 
 extension View {
+    /// Under a pinned bottom bar. On iOS 26 its soft scroll edge lets the page show through,
+    /// whatever the bar's background: a hard edge covers it.
+    @ViewBuilder
+    func opaqueBottomEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            self
+        }
+    }
+
+    /// A card on the launcher, between its side margins: `TailnetBanner`'s and Pilot Light's.
+    func launcherCard() -> some View {
+        padding(18)
+            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 26)
+    }
+
     /// At least 44 points tall, all of it taking the tap: for a plain text button's label.
     func minimumHitArea() -> some View {
         frame(minHeight: 44).contentShape(Rectangle())
