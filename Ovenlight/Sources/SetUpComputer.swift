@@ -140,6 +140,7 @@ struct SetUpComputerSheet: View {
     /// Tailscale's sign-in or Machines page, over the sheet.
     @State private var tailscale: RootSheet?
     @ObservedObject private var network = NetworkPath.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static let title = "Set Up Your Computer"
     static let intro = "Your apps run on your own computer, and Ovenlight opens them here. On that computer, open:"
@@ -154,7 +155,7 @@ struct SetUpComputerSheet: View {
         let status = SetUpStatus.of(ownerEnabled: node.ownerEnabled, state: node.state, apps: registry.apps)
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(Self.title)
                             .font(.display(.title2))
@@ -163,7 +164,7 @@ struct SetUpComputerSheet: View {
                             .foregroundStyle(Color.secondaryText)
                     }
                     ComputerHandoff(text: AppLinks.setUp.absoluteString, prominent: status.arrival == nil)
-                    VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 20) {
                         row(1, done: status.done(1)) { Text(Self.openStep) }
                         row(2, done: status.done(2)) {
                             Text(Self.signInStep)
@@ -180,6 +181,18 @@ struct SetUpComputerSheet: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
             }
+            // The one thing left to do stays in sight below the steps, until the largest text
+            // sizes, where it ends step 3.
+            .safeAreaInset(edge: .bottom) {
+                if let app = status.arrival, !typeSize.isAccessibilitySize {
+                    openButton(app)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                        .padding(.bottom, 8)
+                        .background(Color.groupedBackground)
+                }
+            }
+            .opaqueBottomEdge()
             .ovenlightGroupedBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
@@ -283,17 +296,23 @@ struct SetUpComputerSheet: View {
     private func publishState(_ status: SetUpStatus) -> some View {
         if let app = status.arrival {
             Text(Self.arrived(app.name))
-            // The one thing left to do, so the sheet's prominent button.
-            Button { router.open(app) } label: {
-                Text("Open \(app.name)").font(.headline).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.ovenlightProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
+            if typeSize.isAccessibilitySize { openButton(app) }
         } else {
             Text(Self.publishStep)
-            Text(Self.publishWait).foregroundStyle(Color.secondaryText)
+            Text(Self.publishWait).font(.footnote).foregroundStyle(Color.secondaryText)
         }
+    }
+
+    /// The one thing left to do, so the sheet's prominent button.
+    private func openButton(_ app: WebApp) -> some View {
+        Button { router.open(app) } label: {
+            Text("Open \(app.name)").font(.headline).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.ovenlightProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .frame(maxWidth: 440)
+        .frame(maxWidth: .infinity)
     }
 
     private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
