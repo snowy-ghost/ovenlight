@@ -4,7 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,12 +38,15 @@ class SetUpComputerDeviceTests {
                 SetUpComputerScreen(LauncherState(apps = listOf(chores), ownerEnabled = true, ownerState = NodeState.Ready, open = { opened += it }), onClose = {})
             }
         }
-        composeRule.onNodeWithText(SetUpComputer.signedIn).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText(SetUpComputer.arrived("Chores")).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SetUpComputer.signedIn).scrolledTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SetUpComputer.arrived("Chores")).scrolledTo().assertIsDisplayed()
         composeRule.saveShot("android-setup-sheet-arrived")
-        composeRule.onNodeWithText(SetUpComputer.open("Chores")).performScrollTo().performClick()
+        composeRule.onNodeWithText(SetUpComputer.open("Chores")).scrolledTo().performClick()
         assertEquals(listOf(chores), opened)
     }
+
+    /** Scrolled into view where the sheet scrolls: on a tall phone, with Open pinned, it shows whole. */
+    private fun SemanticsNodeInteraction.scrolledTo() = apply { if (hasAnyAncestor(hasScrollAction()).matches(fetchSemanticsNode())) performScrollTo() }
 
     /**
      * The first run's screens as Connect my computer's sign-in goes, in every look, saved for the
