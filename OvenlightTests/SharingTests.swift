@@ -642,6 +642,22 @@ final class MembershipTests: XCTestCase {
         }
     }
 
+    /// People & Sharing's Not Connected card: Sign In Again while the node asks for a sign-in,
+    /// progress while it connects after Try Again, and Try Again where Reconnect shows.
+    func testTheNotConnectedCardsStep() throws {
+        let login = try XCTUnwrap(URL(string: "https://login.example"))
+        typealias Step = SharingList.NotConnectedStep
+        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: false), Step.signIn(login))
+        XCTAssertEqual(SharingList.notConnectedStep(.needsLogin(login), reconnects: false, retried: true), Step.signIn(login))
+        for state: NodeState in [.starting, .connecting, .retrying(attempt: 1)] {
+            XCTAssertEqual(SharingList.notConnectedStep(state, reconnects: true, retried: true), Step.connecting, "\(state)")
+        }
+        XCTAssertEqual(SharingList.notConnectedStep(.connecting, reconnects: true, retried: false), Step.tryAgain, "as Reconnect shows")
+        XCTAssertEqual(SharingList.notConnectedStep(.failed("No network"), reconnects: true, retried: true), Step.tryAgain)
+        XCTAssertNil(SharingList.notConnectedStep(.awaitingApproval, reconnects: false, retried: false))
+        XCTAssertNil(SharingList.notConnectedStep(.starting, reconnects: false, retried: false))
+    }
+
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
     /// waits for nothing.
     func testAReconnectTappedTwiceRestartsOnce() async throws {
