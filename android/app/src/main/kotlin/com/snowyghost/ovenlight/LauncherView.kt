@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -494,7 +495,7 @@ private fun HomeTopBar(state: LauncherState) {
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 // Connect my computer's button says how its sign-in is going.
-                if (!state.signInPending) TailnetStatusPill(state.ownerState, state.ownerLockedOut, state.phoneOffline, state.retry)
+                if (!state.signInPending) TailnetStatusPill(state.ownerState, state.ownerLockedOut, state.phoneOffline, state.ownerCard?.isProblem == true, state.retry)
             }
             Box {
                 var expanded by remember { mutableStateOf(false) }
@@ -534,13 +535,13 @@ private sealed interface Pill {
 }
 
 /**
- * Connecting, a failure with a retry, or You're offline while the phone has no network (over
- * anything but a stuck node), in a small pill between the corner controls, fading from one to the
- * next. Nothing when connected or off; signing in and approval have a card instead. Ready and
- * [lockedOut] isn't connected.
+ * Connecting, a failure with a retry, or Offline while the phone has no network (over anything
+ * but a stuck node), in a small pill between the corner controls, fading from one to the next.
+ * Nothing when connected or off. Beside a card that explains a problem ([cardUp]) only Offline
+ * shows, since the card is the one surface for the rest. Ready and [lockedOut] isn't connected.
  */
 @Composable
-private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline: Boolean, retry: () -> Unit) {
+private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline: Boolean, cardUp: Boolean, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Only after a beat busy, as an app's placeholder waits, so a quick reconnect never shows it.
     var busyAWhile by remember { mutableStateOf(false) }
@@ -554,7 +555,8 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
     // With no network the phone is what can't reach anything, whatever the node last said: a node
     // that still reads ready, a failure Try again can't fix, or a guest's apps.
     val shown = when {
-        phoneOffline && !state.isStuck -> Pill.Offline
+        phoneOffline && (cardUp || !state.isStuck) -> Pill.Offline
+        cardUp -> null
         state.isBusy -> if (busyAWhile) Pill.Connecting else null
         state.isStuck -> Pill.Notice(ConnectionCopy.stuck)
         state is NodeState.Failed -> Pill.Failed(state.message)
@@ -573,7 +575,7 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
         when (current) {
             null -> Unit
             Pill.Connecting, Pill.Offline -> Row(
-                pill.semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp),
+                pill.semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (current == Pill.Offline) {
@@ -585,8 +587,8 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
             }
             // Nothing to try, and the message is the instruction.
             is Pill.Notice -> Row(
-                block.semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                block.semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
                 Text(current.message, style = text, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
@@ -595,8 +597,8 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
                 val tryAgain = stringResource(R.string.try_again)
                 Row(
                     // Read as what it shows, "Try again" included.
-                    Modifier.minimumInteractiveComponentSize().then(block).clickable(role = Role.Button, onClick = retry).padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.minimumInteractiveComponentSize().then(block).clickable(role = Role.Button, onClick = retry).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
                     Text(current.message, style = text, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
@@ -620,8 +622,8 @@ sealed interface OwnerEmptyState {
 
     /**
      * The node failed: its button starts it again ([NodeManager.signIn]), [tryAgain]. Not for a
-     * stuck node, which only reopening Ovenlight gets past ([NodeState.isStuck]): the pill says
-     * so, and the card offers nothing.
+     * stuck node, which only reopening Ovenlight gets past ([NodeState.isStuck]): the card says
+     * so, and offers nothing.
      */
     data class Failed(val tryAgain: Boolean) : OwnerEmptyState
 
@@ -633,6 +635,9 @@ sealed interface OwnerEmptyState {
 
     /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
     data object LockedOut : OwnerEmptyState
+
+    /** A card that explains a problem or the step past it, beside which the pill stays quiet. */
+    val isProblem: Boolean get() = this is Connect || this == Approve || this is Failed || this == LockedOut
 
     companion object {
         fun of(ownerEnabled: Boolean, state: NodeState, hasAccount: Boolean, lockedOut: Boolean, apps: List<WebApp>, looked: Boolean): OwnerEmptyState? = when {
@@ -736,7 +741,9 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
         is OwnerEmptyState.Failed -> {
             val button = SignInButton.of(state.signInStage, state.phoneOffline)
             LauncherCard(
-                R.drawable.ic_warning, stringResource(R.string.launcher_failed_title), AnnotatedString(stringResource(R.string.launcher_failed_body)),
+                R.drawable.ic_warning,
+                if (card.tryAgain) stringResource(R.string.launcher_failed_title) else ConnectionCopy.stuckTitle,
+                AnnotatedString(if (card.tryAgain) stringResource(R.string.launcher_failed_body) else ConnectionCopy.stuckBody),
                 if (!card.tryAgain) null else if (button.busy) LauncherWelcome.starting else stringResource(R.string.launcher_failed_button),
                 modifier, busy = button.busy,
                 below = { if (card.tryAgain) SignInLine(button, Modifier.align(Alignment.CenterHorizontally), textAlign = TextAlign.Center) },
@@ -777,7 +784,7 @@ private fun UseDifferentAccount(state: LauncherState, modifier: Modifier = Modif
 private fun FindingCard(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = cardColor), modifier = modifier.fillMaxWidth()) {
-        Row(Modifier.padding(20.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(16.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(24.dp).clearAndSetSemantics {}, strokeWidth = 2.5.dp)
             }
@@ -793,7 +800,7 @@ private fun PilotLightCardView(line: String, state: LauncherState) {
     LauncherCard(
         R.drawable.ic_local_fire_department, stringResource(R.string.settings_pilot_light), AnnotatedString(line), PilotLightCopy.SEE_PILOT_LIGHT,
         Modifier.padding(horizontal = 24.dp, vertical = 6.dp), action = { state.present(RootSheet.Settings(SettingsPage.PilotLight)) },
-        close = state.closePilotLightCard,
+        close = state.closePilotLightCard, tonal = true,
     )
 }
 
@@ -835,10 +842,12 @@ internal fun LauncherCard(
     footnote: String? = null,
     /** The button's work is under way: a spinner, and it can't be tapped again. */
     busy: Boolean = false,
+    /** An offer rather than a step: a tonal button at Material's height, below the apps in rank. */
+    tonal: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = container), modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(painterResource(icon), contentDescription = null, tint = colors.onPrimaryContainer)
@@ -853,7 +862,9 @@ internal fun LauncherCard(
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = read)
             }
             footnote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-            button?.let {
+            if (tonal) {
+                button?.let { FilledTonalButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(it) } }
+            } else button?.let {
                 val filled = ButtonDefaults.buttonColors()
                 Button(
                     onClick = { if (!busy) action() }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !busy,
@@ -862,7 +873,7 @@ internal fun LauncherCard(
                 ) {
                     if (busy) {
                         CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
                     Text(it, style = MaterialTheme.typography.titleMedium)
                 }

@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -438,7 +439,8 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
     val title = when (action) {
         NodeActionOverlay.Action.SignIn -> ConnectionCopy.signIn(toOpen = app.name)
         NodeActionOverlay.Action.OwnerApproval -> stringResource(R.string.approve_this_phone)
-        is NodeActionOverlay.Action.Failed -> action.message
+        // The stuck card is titled as the launcher's, its fix the body.
+        is NodeActionOverlay.Action.Failed -> if (NodeState.Failed(action.message).isStuck) ConnectionCopy.stuckTitle else action.message
     }
     CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }) {
         val card = Modifier.padding(24.dp).widthIn(max = 480.dp)
@@ -454,10 +456,13 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(deviceName), stringResource(R.string.launcher_open_machines),
                 card, container, back, connect, spoken = approveSpoken(deviceName),
             )
-            is NodeActionOverlay.Action.Failed -> LauncherCard(
-                R.drawable.ic_warning, action.message, null,
-                stringResource(R.string.try_again).takeUnless { NodeState.Failed(action.message).isStuck }, card, container, back, retry,
-            )
+            is NodeActionOverlay.Action.Failed -> {
+                val stuck = NodeState.Failed(action.message).isStuck
+                LauncherCard(
+                    R.drawable.ic_warning, title, if (stuck) AnnotatedString(ConnectionCopy.stuckBody) else null,
+                    stringResource(R.string.try_again).takeUnless { stuck }, card, container, back, retry,
+                )
+            }
         }
     }
 }

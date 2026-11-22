@@ -224,8 +224,13 @@ object ConnectionCopy {
     const val stopped = "Ovenlight lost its connection."
     const val couldNotStart = "Ovenlight couldn’t connect."
 
-    /** A start or stop that never ended: only a new process gets past it (see [MembershipNode]). */
-    const val stuck = "Ovenlight is stuck. Swipe it away in your recent apps, then open it again."
+    /**
+     * A start or stop that never ended: only a new process gets past it (see [MembershipNode]).
+     * The launcher's card shows [stuckTitle] and [stuckBody]; anywhere it's one line, [stuck].
+     */
+    const val stuckTitle = "Ovenlight is stuck"
+    const val stuckBody = "Swipe it away in your recent apps, then open it again."
+    const val stuck = "$stuckTitle. $stuckBody"
 
     fun connecting(to: String) = "Connecting to $to…"
     fun cantReach(app: String) = "Can’t reach $app"
@@ -276,16 +281,16 @@ object ConnectionCopy {
     /** The app's cover for [notConnected]. */
     const val couldNotConnect = "Couldn’t connect"
     const val couldNotConnectDetail = "Check that your phone is online, then try again."
+    /** The app cover's title for a phone with no network. */
     const val offline = "You’re offline"
+    /** The same as a status: the launcher's pill, a tile's badge and TalkBack's state for it. */
+    const val offlineStatus = "Offline"
     const val offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     /** For an app someone shared, [owner] is who to tell. */
     fun notResponding(app: String, owner: String?) =
         owner?.let { "$app isn’t responding on $it’s computer right now. Try again in a moment, or let $it know." }
-    /** The app cover's title for a phone with no network. */
             ?: "$app isn’t responding on its computer right now. Try again in a moment."
 
-    /** The same as a status: the launcher's pill, a tile's badge and TalkBack's state for it. */
-    const val offlineStatus = "Offline"
     /** [notResponding], or for the owner's own app what to run on its computer. */
     fun notResponding(app: WebApp) =
         if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run $doctor there, then try again."

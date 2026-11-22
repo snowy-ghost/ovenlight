@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsEnabled
@@ -407,7 +408,7 @@ class LauncherViewTests {
         assertEquals("Signed in", SetUpComputer.signedIn)
     }
 
-    /** Signed in and failed: the card says so, and its Try again starts the connection again through the sign-in, not the pill's retry. */
+    /** Signed in and failed: the card alone says so, the pill quiet beside it, and its Try again starts the connection again through the sign-in. */
     @Test
     fun testAFailedConnectionsCardTriesAgain() {
         var signIns = 0
@@ -417,8 +418,8 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Your apps show up here once this phone reaches Tailscale.").assertIsDisplayed()
         composeRule.onNodeWithText("Sign in again").assertDoesNotExist()
         val buttons = composeRule.onAllNodesWithText("Try again")
-        assertEquals("the pill's and the card's", 2, buttons.fetchSemanticsNodes().size)
-        buttons[1].performClick()
+        assertEquals("the card's alone", 1, buttons.fetchSemanticsNodes().size)
+        buttons[0].performClick()
         assertEquals(1, signIns)
         assertEquals(0, retries)
         composeRule.checkAccessibility()
@@ -431,8 +432,11 @@ class LauncherViewTests {
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
         for (signedIn in listOf(true, false)) {
             state = state.copy(signedInBefore = signedIn)
-            composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
-            composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.stuckBody).assertIsDisplayed()
+            // The card is the one surface: the pill says nothing beside it.
+            composeRule.onNodeWithText(ConnectionCopy.stuck).assertDoesNotExist()
+            composeRule.onNodeWithText("Couldn’t connect").assertDoesNotExist()
             composeRule.onNodeWithText("Try again").assertDoesNotExist()
             composeRule.onNodeWithText(LauncherWelcome.connect).assertDoesNotExist()
         }
@@ -455,7 +459,7 @@ class LauncherViewTests {
             NodeState.Idle to "Looking for your apps…", NodeState.Starting to "Looking for your apps…", NodeState.Connecting to "Looking for your apps…",
             NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Sign in again",
             NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Couldn’t connect",
-            NodeState.Failed(ConnectionCopy.stuck) to "Couldn’t connect",
+            NodeState.Failed(ConnectionCopy.stuck) to ConnectionCopy.stuckTitle,
         )
         for ((state, card) in cards) {
             node = state
@@ -511,8 +515,8 @@ class LauncherViewTests {
     }
 
     /**
-     * A ready node Tailnet Lock keeps out isn't shown as connected: the pill says so, and the
-     * card says how to let this phone in rather than pointing at the computers.
+     * A ready node Tailnet Lock keeps out isn't shown as connected: the card says so, with the
+     * pill quiet beside it, and how to let this phone in rather than pointing at the computers.
      */
     @Test
     fun testALockedOutOwnerIsToldOnTheLauncher() {
@@ -524,7 +528,7 @@ class LauncherViewTests {
         composeRule.checkAccessibility()
         val detail =
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
-        assertEquals(2, composeRule.onAllNodesWithText("Locked out by Tailnet Lock").fetchSemanticsNodes().size)
+        assertEquals(1, composeRule.onAllNodesWithText("Locked out by Tailnet Lock").fetchSemanticsNodes().size)
         composeRule.onNodeWithText(detail).assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").assertDoesNotExist()
         status = TailnetStatus.decode("""{"BackendState":"Running"}""")
@@ -845,6 +849,18 @@ class LauncherViewTests {
         composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
     }
 
+    /** One card, one action: beside a card about a problem the pill says nothing, unless the phone is offline. */
+    @Test
+    fun testAProblemCardKeepsThePillQuietButOffline() {
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart), signedInBefore = true))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Try again").assertCountEquals(1)
+        state = state.copy(phoneOffline = true)
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
+    }
+
     @Test
     fun testStatusPillFailure() {
         var retried = false
@@ -1000,7 +1016,8 @@ class LauncherViewTests {
         composeRule.setContent {
             OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.Failed(ConnectionCopy.stuck), "pixel-9", {}, {}, {}) }
         }
-        composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.stuckBody).assertIsDisplayed()
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
