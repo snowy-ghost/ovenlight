@@ -141,6 +141,9 @@ struct SetUpComputerSheet: View {
     @State private var tailscale: RootSheet?
     @ObservedObject private var network = NetworkPath.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The step column: a number's circle and the done check share one width, so a step's
+    /// words stay put as it completes.
+    @ScaledMetric(relativeTo: .subheadline) private var stepWidth: CGFloat = 24
 
     static let title = "Set Up Your Computer"
     static let intro = "Your apps run on your own computer, and Ovenlight opens them here. On that computer, open:"
@@ -231,7 +234,7 @@ struct SetUpComputerSheet: View {
     /// One step: its number, or a check once the phone sees it done, then its words and what
     /// they lead to, read by VoiceOver as one element.
     private func row(_ number: Int, done: Bool, @ViewBuilder content: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             Group {
                 if done {
                     Image(systemName: "checkmark.circle.fill")
@@ -240,10 +243,11 @@ struct SetUpComputerSheet: View {
                 } else {
                     Text(verbatim: "\(number)")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .frame(minWidth: 26, minHeight: 26)
-                        .background(Circle().fill(Color.groupedRow))
+                        .frame(height: stepWidth)
+                        .background(Circle().fill(Color.groupedRow).frame(width: stepWidth, height: stepWidth))
                 }
             }
+            .frame(width: stepWidth)
             .accessibilityLabel(done ? "Step \(number), done" : "Step \(number)")
             VStack(alignment: .leading, spacing: 10) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
