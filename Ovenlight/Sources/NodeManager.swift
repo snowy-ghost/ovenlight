@@ -884,8 +884,8 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Looks again: newly published apps for the owner (pull to refresh), and for a guest
-    /// whether its apps still answer and still admit it.
-    func rediscover() async {
+    /// whether its apps still answer and still admit it. `pulled`: the person pulled down.
+    func rediscover(pulled: Bool = false) async {
         guard state == .ready else { return }
         let current = generation
         let hosts = probeHosts
@@ -896,7 +896,7 @@ final class MembershipNode: ObservableObject {
         if outcome.reachable, isOwner, discovered != outcome.apps { discovered = outcome.apps }
         if outcome.reachable || hosts.isEmpty { onAnswers() }
         // A phone with no network at all hears nothing from anyone: that look says nothing.
-        guard !isOwner, NetworkPath.shared.isSatisfied, silence.record(probed: hosts, reachable: outcome.reachable) else { return }
+        guard !isOwner, NetworkPath.shared.isSatisfied, silence.record(probed: hosts, reachable: outcome.reachable, pulled: pulled) else { return }
         log.notice("\(self.id, privacy: .private(mask: .hash)): no app has answered for a while, restarting the node")
         Task { await restart() }
     }
@@ -1245,14 +1245,15 @@ struct GuestSilence {
     private var looks = 0
     private var gap = firstRestart
 
-    /// Records one look; true when the node should restart.
-    mutating func record(probed hosts: [String], reachable: Bool) -> Bool {
+    /// Records one look; true when the node should restart. A pull that hears nothing doesn't
+    /// count: pulling again and again would restart the node sooner.
+    mutating func record(probed hosts: [String], reachable: Bool, pulled: Bool = false) -> Bool {
         guard !reachable else {
             self = GuestSilence()
             return false
         }
         // Nothing listed online says nothing: the computers are asleep.
-        guard !hosts.isEmpty else { return false }
+        guard !pulled, !hosts.isEmpty else { return false }
         looks += 1
         guard looks >= gap else { return false }
         looks = 0
@@ -1867,11 +1868,11 @@ final class NodeManager: ObservableObject {
         refreshCopies()
     }
 
-    func rediscover() async {
+    func rediscover(pulled: Bool = false) async {
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.owner.rediscover() }
+            group.addTask { await self.owner.rediscover(pulled: pulled) }
             for node in guests.values {
-                group.addTask { await node.rediscover() }
+                group.addTask { await node.rediscover(pulled: pulled) }
             }
         }
     }

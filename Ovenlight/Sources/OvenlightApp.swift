@@ -680,7 +680,7 @@ struct RootView: View {
         await GuestManager.shared.resumePending()
         // Ovenlight looks for new apps, and brings new copies of the apps whose computers
         // answer (NodeManager.refreshCopies).
-        await node.rediscover()
+        await node.rediscover(pulled: pulled)
         await registry.refreshAllMissingIcons()
         // A purchase reaches each of the owner's computers that lacks one the next time
         // Ovenlight opens, and a subscription set not to renew in Settings loses its trial

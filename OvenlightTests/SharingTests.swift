@@ -2484,6 +2484,19 @@ final class GuestSilenceTests: XCTestCase {
         XCTAssertEqual(looksUntilRestart(), GuestSilence.maxGap)
     }
 
+    /// A pull that hears nothing isn't counted, however often the person pulls; one that hears
+    /// an answer still starts over.
+    func testAPullIsntCountedAsALook() {
+        var silence = GuestSilence()
+        let hosts = ["two-nights.example.ts.net"]
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+        for _ in 0..<10 { XCTAssertFalse(silence.record(probed: hosts, reachable: false, pulled: true), "a pull counted") }
+        XCTAssertTrue(silence.record(probed: hosts, reachable: false), "the pulls reset the count")
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+        XCTAssertFalse(silence.record(probed: hosts, reachable: true, pulled: true))
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+    }
+
     func testAnAnswerOrNothingOnlineNeverRestarts() {
         var silence = GuestSilence()
         let hosts = ["two-nights.example.ts.net"]
