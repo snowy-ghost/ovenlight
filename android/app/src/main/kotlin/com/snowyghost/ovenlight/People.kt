@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -464,9 +465,10 @@ private fun MoveDeviceSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = !working),
     ) {
         FullScreenDialogBars()
+        // The question heads the content rather than the bar, which would cut it; TalkBack still hears it as the pane changes.
         GroupedScreen(
-            SharingCopy.moveTitle(device), onBack = { if (!working) onDismiss() }, scroll = rememberScrollState(),
-            navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
+            "", onBack = { if (!working) onDismiss() }, scroll = rememberScrollState(),
+            navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close), paneTitle = SharingCopy.moveTitle(device),
             actions = {
                 if (working) {
                     LabeledProgress(stringResource(R.string.people_moving))
@@ -478,6 +480,10 @@ private fun MoveDeviceSheet(
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Text(
+                    SharingCopy.moveTitle(device), Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
                 if (choices.isNotEmpty()) {
                     SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {
