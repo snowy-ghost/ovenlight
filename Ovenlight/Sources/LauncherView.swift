@@ -1096,7 +1096,11 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                     Section {
-                        NavigationLink("Advanced") { AdvancedSettingsView() }
+                        NavigationLink { AdvancedSettingsView() } label: {
+                            Label { Text("Advanced") } icon: {
+                                SettingsSymbol(systemName: "gearshape.2.fill", color: .gray)
+                            }
+                        }
                     }
                     .ovenlightRows()
                 }
