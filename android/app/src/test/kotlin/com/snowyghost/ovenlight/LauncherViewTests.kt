@@ -499,7 +499,8 @@ class LauncherViewTests {
 
     /**
      * A pull down on the launcher refreshes, for a guest, an owner with apps and an owner's empty
-     * launcher with its card, and TalkBack reaches it from More. The welcome has nothing to refresh.
+     * launcher with its card, and More's menu and TalkBack's action on it do the same. The welcome
+     * has nothing to refresh.
      */
     @Test
     fun testAPullDownRefreshes() {
@@ -515,9 +516,16 @@ class LauncherViewTests {
             val more = composeRule.onNodeWithContentDescription("More").fetchSemanticsNode()
             more.config[SemanticsActions.CustomActions].single { it.label == "Refresh" }.action()
             assertEquals(2, pulls)
+            composeRule.onNodeWithContentDescription("More").performClick()
+            composeRule.onNodeWithText("Refresh").performClick()
+            assertEquals(3, pulls)
+            composeRule.onNodeWithText("Refresh").assertDoesNotExist()
         }
         state = LauncherState(refresh = { pulls++ })
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("More").performClick()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertDoesNotExist()
         assertTrue(composeRule.onNodeWithContentDescription("More").fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty())
     }
 

@@ -497,7 +497,7 @@ private fun HomeTopBar(state: LauncherState) {
                 var expanded by remember { mutableStateOf(false) }
                 // As the launcher's dialogs: covered, the menu goes rather than stay over what covers it.
                 LaunchedEffect(state.covered) { if (state.covered) expanded = false }
-                // TalkBack's way to the pull, where the welcome isn't up.
+                // TalkBack's way to the pull, where the welcome isn't up, besides the menu's.
                 val refreshLabel = stringResource(R.string.refresh)
                 val refresh = if (state.showsWelcome) Modifier else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { state.refresh(); true }) }
                 IconButton(onClick = { expanded = true }, modifier = refresh) {
@@ -511,6 +511,8 @@ private fun HomeTopBar(state: LauncherState) {
                     if (state.showsSharing) {
                         AppMenuItem(close, stringResource(R.string.launcher_people_sharing), R.drawable.ic_group) { state.present(RootSheet.Sharing()) }
                     }
+                    // What a pull does, for someone who doesn't know to pull.
+                    if (!state.showsWelcome) AppMenuItem(close, refreshLabel, R.drawable.ic_refresh, action = state.refresh)
                     HorizontalDivider()
                     AppMenuItem(close, stringResource(R.string.settings), R.drawable.ic_settings) { state.present(RootSheet.Settings()) }
                 }
