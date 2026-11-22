@@ -354,7 +354,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             ("Can’t Use This Invite", AnyView(JoinFlowView(request: JoinRequest(invite: .failure(.notAnInvite))))),
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
-            ("When your computer sleeps, Pilot Light stays lit.", AnyView(PilotLightPitch())),
+            (PilotLightPitch.headline, AnyView(PilotLightPitch())),
             (PilotLightHowItWorks.title, AnyView(PilotLightHowItWorks())),
             ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
         ]

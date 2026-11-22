@@ -3535,10 +3535,10 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// A subscriber sees that Pilot Light is on and their computers, then how it works in place of
-    /// the pitch; anyone else sees what it does first.
+    /// the pitch; anyone else sees what it does first, with its terms right under it.
     func testASubscriberSeesStatusBeforeThePitch() {
-        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .howItWorks])
-        XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
+        XCTAssertEqual(PilotLightView.order(covered: true), [[.status], [.warnings], [.computers], [.howItWorks]])
+        XCTAssertEqual(PilotLightView.order(covered: false), [[.status, .pitch, .terms], [.computers]])
     }
 
     /// Each row a short title and one plain sentence, inside the budget that keeps it to two

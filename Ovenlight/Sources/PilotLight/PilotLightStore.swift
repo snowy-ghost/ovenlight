@@ -939,6 +939,7 @@ struct PilotLightView: View {
     @State private var purchasing = false
     /// What Restore Subscription found, for this visit.
     @State private var restored: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -952,14 +953,9 @@ struct PilotLightView: View {
                 subscriptionStore
             } else {
                 ScrollView {
-                    VStack(spacing: 16) {
-                        ForEach(Self.order(covered: true), id: \.self) { part in
-                            switch part {
-                            case .status: statusLines(offer)
-                            case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
-                            case .pitch: PilotLightPitch()
-                            case .howItWorks: PilotLightHowItWorks()
-                            }
+                    VStack(spacing: 24) {
+                        ForEach(Self.order(covered: true), id: \.self) { group in
+                            self.group(group, offer: offer, covered: true)
                         }
                         footnote
                         // A purchase on this iPhone's App Store account, one a remembered
@@ -972,6 +968,7 @@ struct PilotLightView: View {
                                 }
                             }
                             .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
                             .disabled(store.restoring)
                         }
                         if let restored {
@@ -982,6 +979,7 @@ struct PilotLightView: View {
                                 .padding(.horizontal, 24)
                         }
                     }
+                    .padding(.vertical, 24)
                 }
                 .announcing(restored)
             }
@@ -1007,37 +1005,55 @@ struct PilotLightView: View {
         return purchasing
     }
 
-    /// Where the purchase stands, at the top of the covered screen: Pilot Light on, with the
-    /// plan and Manage Subscription for this iPhone's own purchase, or who manages it.
-    @ViewBuilder
+    /// Where the purchase stands, at the top of the covered screen: the flame and Pilot Light on,
+    /// with the plan and Manage Subscription for this iPhone's own purchase, or who manages it.
     private func statusLines(_ offer: PilotLightStore.Offer) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 0) {
             // Not in billing retry, where the relay takes no purchase.
             if store.coverage != .none {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(Color.ember)
+                    .accessibilityHidden(true)
                 PilotLightOnTitle()
+                    .padding(.top, 8)
             }
-            if offer == .status {
-                Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
-            } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
-                Text(line).font(.subheadline).foregroundStyle(Color.secondaryText)
+            Group {
+                if offer == .status {
+                    Text(PilotLightCopy.managedElsewhere)
+                } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
+                    Text(line)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Color.secondaryText)
+            .padding(.top, 4)
+            if case .own = offer {
+                // The store has no control of its own for changing or cancelling a subscription.
+                Button(PilotLightCopy.manage) { managing = true }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .padding(.top, 12)
+                // Set not to renew: the one way to hear why, with no accounts.
+                if !store.willAutoRenew {
+                    Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .padding(.top, 8)
+                }
             }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
+    }
+
+    /// What's wrong with a subscriber's Pilot Light: another subscription, notifications off.
+    @ViewBuilder
+    private func warnings(_ offer: PilotLightStore.Offer) -> some View {
         if case .own(anotherSubscription: true) = offer {
             ProblemLabel(PilotLightCopy.anotherSubscription)
                 .font(.subheadline)
                 .padding(.horizontal, 24)
-        }
-        if case .own = offer {
-            // The store has no control of its own for changing or cancelling a subscription.
-            Button(PilotLightCopy.manage) { managing = true }
-                .buttonStyle(.bordered)
-            // Set not to renew: the one way to hear why, with no accounts.
-            if !store.willAutoRenew {
-                Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
-                    .buttonStyle(.bordered)
-            }
         }
         notificationsOff
     }
@@ -1083,43 +1099,72 @@ struct PilotLightView: View {
         return ember.resolvedColor(with: traits.modifyingTraits { $0.userInterfaceStyle = .light })
     })
 
-    enum Part { case status, computers, pitch, howItWorks }
+    enum Part { case status, warnings, computers, pitch, terms, howItWorks }
 
-    /// The screen's parts above the footnote, in order: a subscriber's status and computers, then
-    /// how it works in place of the pitch they already bought; anyone else sees the pitch first.
-    static func order(covered: Bool) -> [Part] { covered ? [.status, .computers, .howItWorks] : [.pitch, .computers, .status] }
+    /// The screen's parts above the small print, in groups 24 apart, 16 within one. A subscriber
+    /// sees where Pilot Light stands, what's wrong, the computers, then how it works in place of
+    /// the pitch they already bought. Anyone else sees the pitch, with its terms right under it.
+    static func order(covered: Bool) -> [[Part]] {
+        covered ? [[.status], [.warnings], [.computers], [.howItWorks]] : [[.status, .pitch, .terms], [.computers]]
+    }
 
-    /// Above the plans: the parts in `order`, the status being what the purchase says; then the terms.
+    /// A lone part that shows nothing leaves no gap.
+    @ViewBuilder
+    private func group(_ parts: [Part], offer: PilotLightStore.Offer, covered: Bool) -> some View {
+        if parts.count == 1 {
+            part(parts[0], offer: offer, covered: covered)
+        } else {
+            VStack(spacing: 16) { ForEach(parts, id: \.self) { part($0, offer: offer, covered: covered) } }
+        }
+    }
+
+    @ViewBuilder
+    private func part(_ part: Part, offer: PilotLightStore.Offer, covered: Bool) -> some View {
+        switch part {
+        case .status: if Self.showsStore(offer, purchasing: purchasing) { purchaseLines } else { statusLines(offer) }
+        case .warnings: warnings(offer)
+        case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
+        case .pitch: PilotLightPitch()
+        case .terms: terms
+        case .howItWorks: PilotLightHowItWorks()
+        }
+    }
+
+    /// Terms and Privacy, as App Review asks of a subscription, where the store would show its
+    /// own. Those push Safari under this page's Back, a second way out whose Close shuts the
+    /// whole sheet. These open in a sheet, as Settings opens the privacy policy.
+    private var terms: some View {
+        Text(LocalizedStringKey("Renews until you cancel in Settings. " + Self.policies))
+            .font(.footnote)
+            .foregroundStyle(Color.secondaryText)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+            .environment(\.openURL, OpenURLAction { url in
+                policy = url
+                return .handled
+            })
+    }
+
+    /// Above the plans: the parts in `order`, the status being what the purchase says, then the
+    /// small print. The plans, Try It Free and Restore stay pinned below, until the largest text
+    /// sizes, where they end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             let covered = store.shownCoverage != .none
-            VStack(spacing: 16) {
-                ForEach(Self.order(covered: covered), id: \.self) { part in
-                    switch part {
-                    case .status: purchaseLines
-                    case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
-                    case .pitch: PilotLightPitch()
-                    case .howItWorks: PilotLightHowItWorks()
-                    }
+            let offer = store.offer(purchasing: purchasing)
+            VStack(spacing: 24) {
+                ForEach(Self.order(covered: covered), id: \.self) { group in
+                    self.group(group, offer: offer, covered: covered)
                 }
                 footnote
-                // Terms and Privacy, as App Review asks of a subscription, where the store would
-                // show its own. Those push Safari under this page's Back, a second way out whose
-                // Close shuts the whole sheet. These open in a sheet, as Settings opens the
-                // privacy policy.
-                Text(LocalizedStringKey("Renews until you cancel in Settings. " + Self.policies))
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .environment(\.openURL, OpenURLAction { url in
-                        policy = url
-                        return .handled
-                    })
+                if covered { terms }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 24)
             // The page's own controls keep the app's ember, which their labels are made for.
             .tint(Color.ember)
         }
-        .subscriptionStoreControlStyle(.prominentPicker)
+        .subscriptionStoreControlStyle(.compactPicker, placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
         .tint(Self.storeTint)
         // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
         // never shows through them, in light or dark.
@@ -1353,7 +1398,7 @@ struct PilotLightComputers: View {
 /// The covered screen's title, a heading for VoiceOver's headings rotor.
 struct PilotLightOnTitle: View {
     var body: some View {
-        Text(PilotLightCopy.isOn).font(.headline).accessibilityAddTraits(.isHeader)
+        Text(PilotLightCopy.isOn).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1649,7 +1694,8 @@ struct PilotLightPitch: View {
         let detail: String
     }
 
-    static let headline = "When your computer sleeps, Pilot Light stays lit."
+    /// "Pilot Light" never breaks across lines.
+    static let headline = "When your computer sleeps, Pilot\u{00A0}Light stays lit."
     static let rows = [
         Row(symbol: "moon.zzz", title: "Your apps open with the latest",
             detail: "Even while your computer sleeps, your phone shows what changed."),
@@ -1669,24 +1715,20 @@ struct PilotLightPitch: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "flame.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(Color.ember)
-                .accessibilityHidden(true)
             Text(Self.headline)
                 .font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(Self.rows, id: \.title) { row in
-                    Label {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Image(systemName: row.symbol)
+                            .frame(width: symbolWidth)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).fontWeight(.semibold)
                             Text(row.detail).foregroundStyle(Color.secondaryText)
                         }
-                    } icon: {
-                        Image(systemName: row.symbol)
-                            .frame(width: symbolWidth)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // One stop for VoiceOver, the title then its line.
                     .accessibilityElement(children: .combine)
@@ -1695,7 +1737,6 @@ struct PilotLightPitch: View {
             .font(.subheadline)
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 12)
     }
 }
 
@@ -1718,7 +1759,6 @@ struct PilotLightHowItWorks: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 24)
-        .padding(.vertical, 12)
     }
 }
 
