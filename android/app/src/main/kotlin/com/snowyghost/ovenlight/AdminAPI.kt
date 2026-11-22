@@ -1114,7 +1114,7 @@ class OwnerSharing(
          * The owner's apps that [answers], this pass's listings by the host each came from, show
          * unpublished: a computer that answered no longer lists an app it listed the last time it
          * answered ([before]), by host or by slug, and no answer lists its host. Only apps found
-         * on the owner's computers, never one shared with this phone or added by hand. Nothing on
+         * on the owner's computers, never one shared with this phone or added by its address ([WebApp.addedByAddress]). Nothing on
          * silence or doubt: no answer, a computer's first answer, one that matches two computers
          * of last time, or any entry that couldn't be read, which might be the app.
          */
@@ -1129,7 +1129,8 @@ class OwnerSharing(
                 val slugs = answer.elements.map { it.slug }.toSet()
                 gone += last.apps.filter { it.slug !in slugs }.mapNotNull { it.host }.filter { it !in listed }
             }
-            return apps.filter { !it.isShared && it.discovered && Discovery.normalizedHost(it.host) in gone }
+            // The last app on a computer never goes this way: with no app left there, nothing there answers.
+            return apps.filter { !it.isShared && it.discovered && !it.addedByAddress && Discovery.normalizedHost(it.host) in gone }
         }
 
         /**

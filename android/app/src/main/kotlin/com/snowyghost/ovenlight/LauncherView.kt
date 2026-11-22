@@ -982,7 +982,7 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
         add = { url ->
             val listed = registry.apps
             val app = registry.add(url)
-            if (app in listed) {
+            if (listed.any { it.id == app.id }) {
                 // Already here: it opens rather than coming twice.
                 model.router.open(app)
             } else {

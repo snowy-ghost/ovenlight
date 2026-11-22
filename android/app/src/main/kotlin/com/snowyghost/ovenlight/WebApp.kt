@@ -30,6 +30,11 @@ data class WebApp(
     val themeColorHex: String? = null,
     /** Found on the tailnet through a connector's ovenlight.json, rather than added by URL. */
     val discovered: Boolean = false,
+    /**
+     * The person added it by its address, before or after discovery found it: it stays until
+     * they remove it, even once its computer stops publishing it ([OwnerSharing.unpublished]).
+     */
+    val addedByAddress: Boolean = false,
     val id: UUID = UUID.randomUUID(),
     /** File name of the cached icon inside the icons directory, if one was fetched. */
     val iconFile: String? = null,
@@ -114,6 +119,7 @@ data class WebApp(
                 themeColorHex = keptThemeColor(fields.string("themeColorHex")),
                 iconFile = fields.string("iconFile"),
                 discovered = fields.boolean("discovered") ?: false,
+                addedByAddress = fields.boolean("addedByAddress") ?: false,
                 manifestName = fields.string("manifestName"),
                 slug = keptSlug(fields.string("slug")),
                 sharedBy = fields.string("sharedBy"),
@@ -134,6 +140,7 @@ data class WebApp(
                     value.iconFile?.let { put("iconFile", it) }
                     put("dataStoreID", value.dataStoreID.toString().uppercase())
                     put("discovered", value.discovered)
+                    put("addedByAddress", value.addedByAddress)
                     value.manifestName?.let { put("manifestName", it) }
                     value.slug?.let { put("slug", it) }
                     value.membershipID?.let { put("membershipID", it) }

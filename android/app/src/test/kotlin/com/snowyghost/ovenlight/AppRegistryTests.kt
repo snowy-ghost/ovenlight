@@ -47,6 +47,23 @@ class AppRegistryTests {
     val temp = TemporaryFolder()
     private val dir: File get() = temp.root
 
+    /** An app added by its address stays when its computer stops publishing it, whether discovery found it after it was added or before. */
+    @Test
+    fun testAnAppAddedByItsAddressOutlivesUnpublishing() = runTest {
+        val registry = offlineRegistry(dir)
+        val notes = "notes.tail0000.ts.net"
+        val chores = "chores.tail0000.ts.net"
+        registry.add(URI("https://$notes/"))
+        registry.mergeDiscovered(listOf(DiscoveredApp(notes, OvenlightManifest(name = "Notes", version = 1)), DiscoveredApp(chores, OvenlightManifest(name = "Chores", version = 1))))
+        registry.add(URI("https://$chores/"))
+        assertEquals("both are a connector's apps", listOf(true, true), registry.apps.map { it.discovered })
+        fun listed(vararg slugs: String) = slugs.map { AdminApp(slug = it, name = it, url = "https://$it.tail0000.ts.net/", online = true) }
+        val before = listOf(OwnerSharing.LastListing.of(OwnerSharing.Machine(adminHost = "desk.tail0000.ts.net", apps = listed("notes", "chores", "desk"))))
+        val answers = mapOf("desk.tail0000.ts.net" to EachDecoded(listed("desk")))
+        assertEquals("an app added by its address went", emptyList<WebApp>(), OwnerSharing.unpublished(before, answers, registry.apps))
+        assertEquals("the mark is saved", listOf(true, true), offlineRegistry(dir).apps.map { it.addedByAddress })
+    }
+
     /** A write the process died in leaves its temporary file, which the next launch's load of that list or of the icons removes. */
     @Test
     fun testALaunchRemovesTheTemporaryFilesAWriteLeft() {
