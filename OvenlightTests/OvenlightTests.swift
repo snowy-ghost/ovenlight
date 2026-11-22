@@ -5114,6 +5114,82 @@ final class SignInIntentTests: XCTestCase {
         XCTAssertEqual(pendingAtJoin, false)
         XCTAssertFalse(nodes.signInHoldsWelcome)
     }
+
+    private func status(_ backend: String) -> TailnetStatus {
+        TailnetStatus.decode(Data(#"{"BackendState":"\#(backend)"}"#.utf8))!
+    }
+
+    func testALoginIsAnyStatePastNeedsLoginOrANamedAccount() throws {
+        XCTAssertFalse(status("NoState").holdsLogin)
+        XCTAssertFalse(status("NeedsLogin").holdsLogin)
+        for backend in ["Starting", "NeedsMachineAuth", "Running", "Stopped"] { XCTAssertTrue(status(backend).holdsLogin, backend) }
+        let named = try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"NeedsLogin","Self":{"UserID":7},"User":{"7":{"LoginName":"riley@example.com","DisplayName":"Riley"}}}"#.utf8)))
+        XCTAssertTrue(named.holdsLogin, "an account named")
+    }
+
+    /// Signed in, then the page closed by hand while the node still connects: the attempt is
+    /// over as the node's status shows a login, before any status names the account. So the
+    /// welcome doesn't hold, and Join with Invite or Cancel (both `cancelSignIn`), or a failure
+    /// as the closed page settles, leaves the node signed in.
+    @MainActor
+    func testASignInEndsOnceTheNodeHoldsALogin() async throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending || node.state != .idle, "the owner's node runs")
+        defer {
+            node.pretend(status: nil)
+            node.pretend(fresh: nil)
+            node.pretend(.stop)
+            nodes.pretend(signIn: SignInIntent())
+            nodes.pretend(ownerEnabled: false)
+        }
+        let leaves: [(String, (UUID?) -> Void)] = [
+            ("Join with Invite or Cancel", { page in nodes.cancelSignIn(); nodes.signInPageLeft(page) }),
+            ("a failure", { page in node.pretend(.error("Can’t connect.")); nodes.signInPageLeft(page) }),
+        ]
+        for (leave, act) in leaves {
+            var intent = SignInIntent()
+            _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+            intent.follow(.needsLogin(login))
+            _ = intent.take()
+            nodes.pretend(ownerEnabled: true)
+            nodes.pretend(signIn: intent)
+            node.pretend(status: status("NeedsLogin"))
+            XCTAssertTrue(nodes.signInIntent.holdsWelcome, leave)
+            // Logged in: the node starts on its login.
+            node.pretend(fresh: status("Starting"))
+            node.pretend(status: status("Starting"))
+            XCTAssertEqual(nodes.signInIntent, SignInIntent(), "\(leave): the attempt outlived the login")
+            XCTAssertFalse(nodes.signInHoldsWelcome, leave)
+            act(intent.page)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(nodes.ownerEnabled, "\(leave) logged out a node that holds a login")
+            node.pretend(.stop)
+        }
+    }
+
+    /// The back-out asks the node at that moment: a stored status still at NeedsLogin while the
+    /// node already holds a login undoes nothing, and the attempt ends as signed in.
+    @MainActor
+    func testTheBackOutLogsNothingOutThatAFreshReadFindsSignedIn() async throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending || node.state != .idle, "the owner's node runs")
+        defer {
+            node.pretend(status: nil)
+            node.pretend(fresh: nil)
+            nodes.pretend(signIn: SignInIntent())
+            nodes.pretend(ownerEnabled: false)
+        }
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        nodes.pretend(ownerEnabled: true)
+        nodes.pretend(signIn: intent)
+        node.pretend(status: status("NeedsLogin"))
+        node.pretend(fresh: status("Starting"))
+        nodes.cancelSignIn()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(nodes.ownerEnabled, "a stale NeedsLogin logged out a node that holds a login")
+        XCTAssertFalse(nodes.signInPending)
+    }
 }
 
 /// The owner's empty launcher always carries exactly one card.

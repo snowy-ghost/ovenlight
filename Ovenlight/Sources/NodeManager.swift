@@ -240,6 +240,11 @@ struct TailnetStatus: Decodable, Equatable {
         return users[String(id)]
     }
 
+    /// The node holds a login: past NoState and NeedsLogin, or naming its account. A sign-in
+    /// under way is over from then, and nothing that backs one out logs it out
+    /// (`NodeManager.undoSignIn`).
+    var holdsLogin: Bool { !["NoState", "NeedsLogin"].contains(backendState) || account != nil }
+
     var event: NodeEvent {
         .backend(state: backendState, authURL: authURL.isEmpty ? nil : URL(string: authURL))
     }
@@ -646,6 +651,17 @@ final class MembershipNode: ObservableObject {
         return TailnetStatus.decode(data)
     }
 
+    /// Whether the node holds a login now (`TailnetStatus.holdsLogin`): asked of the node, not
+    /// the last poll, or with no node running, read from its state on disk. Nil when the node
+    /// doesn't answer.
+    func holdsLoginNow() async -> Bool? {
+        #if DEBUG
+        if let freshForTests { return freshForTests.holdsLogin }
+        #endif
+        guard node != nil else { return !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)) }
+        return await currentStatus()?.holdsLogin
+    }
+
     /// From a `forget` on, or while the node logs out, so a start or restart meanwhile can't
     /// bring the node back over the state being deleted, or for a membership being removed.
     var forgetting: Bool { forgotten || loggingOut != nil }
@@ -996,6 +1012,10 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: what a fresh read of the node finds (`holdsLoginNow`), in place of asking it.
+    func pretend(fresh status: TailnetStatus?) { freshForTests = status }
+    private var freshForTests: TailnetStatus?
 
     /// For tests: a poll that read `status`, as far as `StaleNode` goes.
     func pretend(polled status: TailnetStatus) async {
@@ -1565,6 +1585,13 @@ final class NodeManager: ObservableObject {
         observers["signIn"] = owner.$state.sink { [weak self] state in
             MainActor.assumeIsolated { self?.followSignIn(state) }
         }
+        // A sign-in is over the moment the node holds a login, whatever its phase.
+        observers["signedIn"] = owner.$status.sink { [weak self] status in
+            MainActor.assumeIsolated {
+                guard let self, status?.holdsLogin == true, self.signInIntent != SignInIntent() else { return }
+                self.endSignIn()
+            }
+        }
         observers["memberships"] = memberships.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Every membership has its node from the moment it's saved, so views only look nodes up.
         observers["guests"] = memberships.$memberships.sink { [weak self] memberships in
@@ -1692,7 +1719,9 @@ final class NodeManager: ObservableObject {
     var ownerWasEnabled: Bool { signInIntent.ownerWasEnabled }
     /// The welcome screen stays, with no status pill or Connect card, from the tap until the
     /// person is signed in or backs out.
-    var signInHoldsWelcome: Bool { signInIntent.holdsWelcome && ownerHasNoAccount }
+    var signInHoldsWelcome: Bool { (signInIntent.holdsWelcome || backingOut) && ownerHasNoAccount }
+    /// `undoSignIn` asks the node before it takes anything back.
+    @Published private var backingOut = false
     private var signInClock: Task<Void, Never>?
 
     /// Turns owner mode on and opens Tailscale's sign-in by itself as soon as the node has its
@@ -1720,7 +1749,7 @@ final class NodeManager: ObservableObject {
     func cancelSignIn() {
         let effect = signInIntent.cancel(ownerEnabled: ownerEnabled)
         signInClock?.cancel()
-        if effect == .turnOff { Task { await disableOwner() } }
+        if effect == .turnOff { undoSignIn() }
     }
 
     /// The sign-in page the tap brought, for the screen that shows it; nil once one has taken it.
@@ -1735,7 +1764,20 @@ final class NodeManager: ObservableObject {
         default: true
         }
         let effect = signInIntent.pageLeft(page, signedIn: signedIn, ownerEnabled: ownerEnabled)
-        if effect == .turnOff { Task { await disableOwner() } }
+        if effect == .turnOff { undoSignIn() }
+    }
+
+    /// Takes back the owner mode a sign-in's tap turned on, unless the node holds a login when
+    /// asked now, whatever the last poll said: then the attempt ends as signed in, as it does
+    /// when the node doesn't answer. The welcome stays meanwhile, and a tap since keeps its own.
+    private func undoSignIn() {
+        backingOut = true
+        Task {
+            let holds = await owner.holdsLoginNow()
+            backingOut = false
+            guard holds == false, ownerEnabled, signInIntent == SignInIntent() else { return }
+            await disableOwner()
+        }
     }
 
     private func followSignIn(_ state: NodeState) {
