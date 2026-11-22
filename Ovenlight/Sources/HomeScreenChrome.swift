@@ -132,7 +132,7 @@ struct TailnetStatusPill: View {
         // With no network the phone is what can't reach anything, whatever the node last said:
         // a node that still reads ready, a failure Try Again can't fix, or a guest's apps.
         if offline && !state.isStuck {
-            status(ConnectionCopy.offline, busy: false)
+            status(ConnectionCopy.offlineStatus, busy: false)
         } else {
             switch state {
             case .starting, .connecting, .retrying:

@@ -252,7 +252,10 @@ enum ConnectionCopy {
     }
     static func signIn(toOpen app: String) -> String { "Sign In to Open \(app)" }
     static func cantOpen(_ app: String) -> String { "Can’t Open \(app)" }
+    /// The error page's title, since it is one.
     static let offline = "You’re Offline"
+    /// The phone has no network, as a status: the pill, a tile's badge and its value.
+    static let offlineStatus = "Offline"
     static let offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     static let pageFailed = "This page couldn’t load. Try again in a moment."
 

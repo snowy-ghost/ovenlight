@@ -1184,14 +1184,14 @@ final class KeepWarmTrustTests: XCTestCase {
                        "the handle gives an older copy's day without its year")
     }
 
-    /// As the app goes live again, Live Again takes the label's spot, and only while no copy's
+    /// As the app goes live again, Live again takes the label's spot, and only while no copy's
     /// label or Can't reach is there. It's plain text, where they're buttons.
     func testLiveAgainShowsInTheLabelsSpot() {
         let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
         let calls = CopyLabel(cantReach: nil, looking: false)
         XCTAssertEqual(CopyLabel.shown(copy: nil, calls: nil, liveAgain: true), .liveAgain)
-        XCTAssertEqual(CopyLabel.liveAgain.text, "Live Again")
-        XCTAssertEqual(CopyLabel.liveAgain.tag, "Live Again")
+        XCTAssertEqual(CopyLabel.liveAgain.text, "Live again")
+        XCTAssertEqual(CopyLabel.liveAgain.tag, "Live again")
         XCTAssertNil(CopyLabel.shown(copy: nil, calls: nil, liveAgain: false))
         XCTAssertEqual(CopyLabel.shown(copy: copy, calls: nil, liveAgain: true), copy)
         XCTAssertEqual(CopyLabel.shown(copy: nil, calls: calls, liveAgain: true), calls)
@@ -4227,9 +4227,9 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(coordinator.liveAgain, "back live, and nothing on screen said so")
         XCTAssertNil(coordinator.notice, "said in the label's spot, with no notice at the bottom")
         try await Task.sleep(for: .seconds(2.5))
-        XCTAssertTrue(coordinator.liveAgain, "Live Again went before three seconds")
+        XCTAssertTrue(coordinator.liveAgain, "Live again went before three seconds")
         for _ in 0..<20 where coordinator.liveAgain { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertFalse(coordinator.liveAgain, "Live Again stayed past three seconds")
+        XCTAssertFalse(coordinator.liveAgain, "Live again stayed past three seconds")
 
         try await Task.sleep(for: .seconds(CallWatch.confirm))
         coordinator.called(reached: false)

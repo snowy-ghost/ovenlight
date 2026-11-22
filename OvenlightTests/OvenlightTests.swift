@@ -4378,7 +4378,7 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: made, phoneOffline: true, now: now),
                        "Opens a saved copy from \(ConnectionCopy.copyTime(made, now: now))")
         XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: false, now: now), "Can’t be reached")
-        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: true, now: now), "You’re Offline",
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: true, now: now), "Offline",
                        "the phone is what's offline")
         XCTAssertNil(AppPreviewCard.badge(offline: false, copyMade: made, phoneOffline: false, now: now), "no badge on the tile")
     }

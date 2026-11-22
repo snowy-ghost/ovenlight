@@ -226,7 +226,7 @@ private struct AppPage: View {
             if !Task.isCancelled { notSaved = false }
         }
         // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens. The
-        // way back is the coordinator's Live Again.
+        // way back is the coordinator's Live again.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
         }

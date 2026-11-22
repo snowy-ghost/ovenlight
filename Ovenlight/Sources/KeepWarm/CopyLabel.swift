@@ -5,7 +5,7 @@ import SwiftUI
 /// over a live page, that its calls can't reach its computer. The capsule says it in full,
 /// and its handle in short, so it shows as one whether the capsule is out or tucked away,
 /// and nothing covers the app's own controls. As either goes because the app is live again,
-/// Live Again shows in the same spot for a moment.
+/// Live again shows in the same spot for a moment.
 struct CopyLabel: Equatable {
     var text: String
     var tag: String
@@ -34,7 +34,7 @@ struct CopyLabel: Equatable {
     /// `wentLive` announces it.
     static let liveAgain = CopyLabel(text: ConnectionCopy.liveAgainTag, tag: ConnectionCopy.liveAgainTag, symbol: "checkmark.circle")
 
-    /// The chrome's label: the copy's, else the calls', else Live Again while it lasts.
+    /// The chrome's label: the copy's, else the calls', else Live again while it lasts.
     static func shown(copy: CopyLabel?, calls: CopyLabel?, liveAgain: Bool) -> CopyLabel? {
         copy ?? calls ?? (liveAgain ? .liveAgain : nil)
     }

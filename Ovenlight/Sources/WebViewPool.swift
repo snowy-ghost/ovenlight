@@ -393,7 +393,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A brief message over the page, such as a download that failed; it goes by itself.
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
-    /// The live app just came back: for three seconds the chrome's label says Live Again
+    /// The live app just came back: for three seconds the chrome's label says Live again
     /// (`CopyLabel.liveAgain`).
     @Published private(set) var liveAgain = false
     private var liveAgainTask: Task<Void, Never>?
@@ -1326,7 +1326,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if wasFailing { wentLive() }
     }
 
-    /// The live app came back: on screen, Live Again takes the label's place for three seconds,
+    /// The live app came back: on screen, Live again takes the label's place for three seconds,
     /// as the copy's label or Can't reach goes, and VoiceOver hears the app is live again.
     private func wentLive() {
         backLive += 1

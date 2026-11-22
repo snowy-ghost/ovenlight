@@ -901,7 +901,7 @@ struct AppPreviewCard: View {
     }
 
     /// An offline tile with no copy: the phone is offline, or else its computer can't be reached.
-    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offline : ConnectionCopy.cantBeReached }
+    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offlineStatus : ConnectionCopy.cantBeReached }
 
     var body: some View {
         VStack(spacing: 14) {
