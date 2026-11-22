@@ -1472,14 +1472,17 @@ struct SignInIntent: Equatable {
         return .none
     }
 
-    /// The owner's node moved on.
+    /// The owner's node moved on: from the tap, and while its page waits for a screen to take
+    /// it (a sheet or an app went up first), so a page the node no longer asks for never opens.
     mutating func follow(_ state: NodeState) {
-        guard isPending else { return }
+        guard isPending || login != nil else { return }
         switch state {
         case .needsLogin(let url): open(url)
         // Signed in already: nothing to open.
         case .ready, .awaitingApproval: self = SignInIntent()
-        case .failed: phase = .failed
+        case .failed:
+            phase = .failed
+            if login != nil { (login, pageOut, page) = (nil, false, nil) }
         default: break
         }
     }
@@ -1736,7 +1739,6 @@ final class NodeManager: ObservableObject {
     }
 
     private func followSignIn(_ state: NodeState) {
-        guard signInIntent.isPending else { return }
         signInIntent.follow(state)
         if !signInIntent.isPending { signInClock?.cancel() }
     }

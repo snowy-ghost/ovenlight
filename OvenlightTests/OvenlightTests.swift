@@ -4954,6 +4954,66 @@ final class SignInIntentTests: XCTestCase {
                        "the newer page closing still undoes the first tap's owner mode")
     }
 
+    /// Every phase against every event, so a path that leaves the sign-in stuck shows as a row.
+    /// Each cell: the phase after (- for none), the page if one is out (waiting for a screen, or
+    /// shown), and what the event returned. A page still waiting goes with the node: it never
+    /// opens once the node stops asking for it, and a failure shows Try Again.
+    func testEveryPhaseMeetsEveryEvent() {
+        let other = URL(string: "https://login.tailscale.com/a/def456")!
+        func starting() -> SignInIntent {
+            var intent = SignInIntent()
+            _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+            return intent
+        }
+        let phases: [(String, () -> SignInIntent)] = [
+            ("idle", { SignInIntent() }),
+            ("starting", starting),
+            ("slow", { var i = starting(); i.tick(now: self.start + .seconds(8)); return i }),
+            ("failed", { var i = starting(); i.tick(now: self.start + .seconds(30)); return i }),
+            ("pageWaiting", { var i = starting(); i.follow(.needsLogin(self.login)); return i }),
+            ("pageShown", { var i = starting(); i.follow(.needsLogin(self.login)); _ = i.take(); return i }),
+        ]
+        let later = start + .seconds(31)
+        let events: [(inout SignInIntent) -> String] = [
+            { "\($0.start(ownerEnabled: true, state: .starting, now: later))" },
+            { "\($0.start(ownerEnabled: true, state: .failed("Can’t connect."), now: later))" },
+            { "\($0.start(ownerEnabled: true, state: .needsLogin(other), now: later))" },
+            { $0.follow(.needsLogin(other)); return "" },
+            { $0.follow(.ready); return "" },
+            { $0.follow(.awaitingApproval); return "" },
+            { $0.follow(.failed("Can’t connect.")); return "" },
+            { $0.follow(.connecting); return "" },
+            { $0.tick(now: later); return "" },
+            { "\($0.cancel(ownerEnabled: true))" },
+            { intent in intent.take().map { $0 == self.login ? "login" : "other" } ?? "nil" },
+            { "\($0.pageLeft($0.page, signedIn: false, ownerEnabled: true))" },
+            { "\($0.pageLeft($0.page, signedIn: true, ownerEnabled: true))" },
+            { "\($0.pageLeft(UUID(), signedIn: false, ownerEnabled: true))" },
+        ]
+        // Tap, Try Again on a failed node, a tap while the node asks; the node asks, is ready, waits
+        // for approval, fails, moves on; the clock past 30 seconds; Cancel; a screen takes the
+        // page; the page closes, signed out or in; an older page closes.
+        let table: [String: [String]] = [
+            "idle": ["starting none", "starting restart", "- page:waiting none", "-", "-", "-", "-", "-", "-", "- none", "- nil", "- none", "- none", "- none"],
+            "starting": ["starting none", "starting none", "starting none", "- page:waiting", "-", "-", "failed", "starting", "failed", "- turnOff", "starting nil", "starting none", "starting none", "starting none"],
+            "slow": ["slow none", "slow none", "slow none", "- page:waiting", "-", "-", "failed", "slow", "failed", "- turnOff", "slow nil", "slow none", "slow none", "slow none"],
+            "failed": ["starting restart", "starting restart", "- page:waiting none", "- page:waiting", "-", "-", "failed", "failed", "failed", "- turnOff", "failed nil", "failed none", "failed none", "failed none"],
+            "pageWaiting": ["starting page:waiting none", "starting page:waiting restart", "- page:waiting none", "- page:waiting", "-", "-", "failed", "- page:waiting", "- page:waiting", "- turnOff", "- page:shown login", "- turnOff", "- none", "- page:waiting none"],
+            "pageShown": ["starting page:shown none", "starting page:shown restart", "- page:waiting none", "- page:shown", "- page:shown", "- page:shown", "- page:shown", "- page:shown", "- page:shown", "- turnOff", "- page:shown nil", "- turnOff", "- none", "- page:shown none"],
+        ]
+        for (name, make) in phases {
+            let expected = table[name] ?? []
+            XCTAssertEqual(expected.count, events.count, name)
+            for (column, (event, cell)) in zip(events, expected).enumerated() {
+                var intent = make()
+                let returned = event(&intent)
+                let page = intent.pageOut ? (intent.login != nil ? " page:waiting" : " page:shown") : ""
+                let got = "\(intent.phase.map { "\($0)" } ?? "-")\(page)" + (returned.isEmpty ? "" : " \(returned)")
+                XCTAssertEqual(got, cell, "\(name), event \(column)")
+            }
+        }
+    }
+
     /// VoiceOver can activate a button that ignores touches: a tap while it starts does nothing.
     func testATapWhileStartingDoesNothing() {
         var intent = SignInIntent()
