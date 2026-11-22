@@ -678,6 +678,7 @@ func TestSyncRemovesAGuestOnlyOnASecondListAfterAStart(t *testing.T) {
 // sync goes: the sharing state and the registry read back, on the same clocks.
 func restartSync(t *testing.T, d *daemon) {
 	t.Helper()
+	d.background.Wait() // the old process's work, such as a claim's key deletion, is over before the new one reads
 	sh, err := openSharing(d.stateDir)
 	if err != nil {
 		t.Fatal(err)
