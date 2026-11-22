@@ -175,7 +175,7 @@ struct SetUpComputerSheet: View {
                         }
                         row(3, done: status.done(3)) { publishState(status) }
                     }
-                    if Self.offersStop(node) {
+                    if Self.offersStop(node, status) {
                         Button(action: stop) { Text("Stop Using My Own Computers").minimumHitArea() }
                             .buttonStyle(.borderless)
                             .frame(maxWidth: .infinity)
@@ -226,7 +226,11 @@ struct SetUpComputerSheet: View {
 
     /// As Settings and the Connect card's way back offer it: only while no account is signed in,
     /// and not while a sign-in is under way, whose Cancel is the way back.
-    static func offersStop(_ node: NodeManager) -> Bool { node.ownerHasNoAccount && !node.signInPending }
+    /// Nor once step 2 reads Signed in, before the node has read the account: Settings keeps the
+    /// way back.
+    static func offersStop(_ node: NodeManager, _ status: SetUpStatus) -> Bool {
+        node.ownerHasNoAccount && !node.signInPending && !status.signedIn
+    }
 
     /// Settings' Reconnect, by Settings' rule, here under the sheet's cover.
     static func offersReconnect(_ node: NodeManager) -> Bool { node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) }

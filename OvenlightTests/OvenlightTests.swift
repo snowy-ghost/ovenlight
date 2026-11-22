@@ -4837,16 +4837,20 @@ final class SetUpComputerTests: XCTestCase {
             node.pretend(status: nil)
             node.pretend(.stop)
         }
+        func offersStop() -> Bool {
+            SetUpComputerSheet.offersStop(nodes, SetUpStatus.of(ownerEnabled: nodes.ownerEnabled, state: node.state, apps: []))
+        }
         nodes.pretend(ownerEnabled: false)
-        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "nothing to take back")
+        XCTAssertFalse(offersStop(), "nothing to take back")
         nodes.pretend(ownerEnabled: true)
         node.pretend(status: nil)
-        XCTAssertTrue(SetUpComputerSheet.offersStop(nodes), "on, with no account yet")
+        XCTAssertTrue(offersStop(), "on, with no account yet")
+        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes, .waiting), "step 2 reads Signed in before the account is read")
         XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "off, with no account yet")
         node.pretend(.backend(state: "Running", authURL: nil))
         XCTAssertFalse(SetUpComputerSheet.offersReconnect(nodes), "on the way in, a restart sets the sign-in back")
         node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8)))
-        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "signed in, nothing published yet")
+        XCTAssertFalse(offersStop(), "signed in, nothing published yet")
         XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "signed in and connecting, as in Settings")
         node.pretend(.stop)
         XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "signed in and off")
