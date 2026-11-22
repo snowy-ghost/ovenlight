@@ -5075,7 +5075,7 @@ final class SignInIntentTests: XCTestCase {
     /// Join with Invite cancels the sign-in before the invite screen opens. What the cancel
     /// undoes is `testCancelUndoesOnlyWhatTheTapTurnedOn`'s.
     @MainActor
-    func testJoinCancelsTheSignInFirst() throws {
+    func testJoinCancelsTheSignInFirst() async throws {
         let nodes = NodeManager.shared
         try XCTSkipIf(nodes.ownerEnabled || nodes.signInPending, "the owner's node runs")
         var intent = SignInIntent()
@@ -5083,7 +5083,30 @@ final class SignInIntentTests: XCTestCase {
         nodes.pretend(signIn: intent)
         XCTAssertTrue(nodes.signInPending)
         var pendingAtJoin: Bool?
-        LauncherWelcome.joinInstead(nodes) { pendingAtJoin = nodes.signInPending }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: LauncherWelcome(join: { pendingAtJoin = nodes.signInPending }, setUp: {})
+            .environmentObject(nodes))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            nodes.cancelSignIn()
+        }
+        func find(_ element: NSObject) -> NSObject? {
+            if element.isAccessibilityElement, element.accessibilityLabel == ConnectionCopy.joinWithInvite { return element }
+            let count = element.accessibilityElementCount()
+            let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+            let all = children.compactMap { $0 as? NSObject } + ((element as? UIView)?.subviews ?? [])
+            return all.lazy.compactMap(find).first
+        }
+        var join: NSObject?
+        for _ in 0..<40 where join == nil {
+            window.layoutIfNeeded()
+            join = find(window)
+            if join == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(try XCTUnwrap(join, "no Join with Invite").accessibilityActivate())
         XCTAssertEqual(pendingAtJoin, false)
         XCTAssertFalse(nodes.signInHoldsWelcome)
     }
