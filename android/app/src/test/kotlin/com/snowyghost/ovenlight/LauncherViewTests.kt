@@ -221,15 +221,28 @@ class LauncherViewTests {
         assertTrue(presented.single() is RootSheet.Sharing)
     }
 
+    /** An owner with nothing found yet sees the empty slot and the way to set up, whatever the node is doing. */
     @Test
     fun testOwnersEmptyGrid() {
         val presented = mutableListOf<RootSheet>()
-        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }))
+        var node by mutableStateOf<NodeState>(NodeState.Ready)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = node, present = { presented += it })) } }
+        composeRule.checkAccessibility()
         composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
         composeRule.onNodeWithText("Add app").performClick()
         composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").performClick()
         assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
+        val states = listOf(
+            NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(1), NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")),
+            NodeState.AwaitingApproval, NodeState.Failed("Couldn’t connect."), NodeState.Failed(ConnectionCopy.stuck),
+        )
+        for (state in states) {
+            node = state
+            composeRule.onNodeWithText("Add app").assertIsDisplayed()
+            composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertIsDisplayed()
+            composeRule.onNodeWithText("Set up my computer").assertIsDisplayed()
+        }
     }
 
     /**
