@@ -28,7 +28,7 @@ const (
 	codeUnknownCaller = "unknown_caller" // the node doesn't know the device yet; worth another try
 	codeInternal      = "internal"
 	codeUnavailable   = "unavailable"
-	codeNotSubscribed = "not_subscribed" // notifications need Pilot Light
+	codeNotSubscribed = "not_subscribed" // no server delivers notifications for this computer without Pilot Light
 	codeOtherNode     = "other_node"     // the request names another app node (nodeHeader)
 )
 

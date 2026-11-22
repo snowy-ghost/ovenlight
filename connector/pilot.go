@@ -81,7 +81,7 @@ const (
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.
-var errNotSubscribed = errors.New("notifications need Pilot Light, which the owner subscribes to in Ovenlight on their phone (Settings, Pilot Light)")
+var errNotSubscribed = errors.New("no server delivers notifications for this computer: Pilot Light's do once the owner subscribes in Ovenlight on their phone (Settings, Pilot Light)")
 
 // pilotState is <state>/pilot-light.json.
 type pilotState struct {
