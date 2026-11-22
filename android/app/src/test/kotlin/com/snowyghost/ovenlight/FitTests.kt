@@ -1,13 +1,17 @@
 package com.snowyghost.ovenlight
 
+import android.content.res.Configuration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -54,16 +58,19 @@ class FitTests {
      * The paid screen: the plans, Try it free, the line that it renews and the links under them,
      * with the pitch's last row clear of them. The setup sheet signed in: the third step's number
      * clears the fold; arrived, Open is in view. At the largest text the bar ends the scroll, and
-     * a scroll reaches each button.
+     * a scroll reaches each button, and so it does in landscape, too short for a pinned bar.
      */
     @Test
     fun testEachScreensActionFitsASmallPhone() {
         var paid by mutableStateOf(true)
         var state by mutableStateOf(signedIn)
         var fontScale by mutableStateOf(1f)
+        var landscape by mutableStateOf(false)
         composeRule.setContent {
             Looked(Look.Light) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                val upright = LocalConfiguration.current
+                val configuration = if (!landscape) upright else Configuration(upright).apply { screenWidthDp = 800; screenHeightDp = 360 }
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale), LocalConfiguration provides configuration) {
                     if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
                 }
             }
@@ -80,9 +87,19 @@ class FitTests {
         composeRule.waitForIdle()
         assertInside(SetUpComputer.open(found.name))
 
-        fontScale = 2f
-        composeRule.onNodeWithText(SetUpComputer.open(found.name)).performScrollTo().assertIsDisplayed()
-        paid = true
-        composeRule.onNodeWithText(PilotLightCopy.TRY_FREE).performScrollTo().assertIsDisplayed()
+        for ((scale, sideways) in listOf(2f to false, 1f to true)) {
+            fontScale = scale
+            landscape = sideways
+            paid = false
+            assertEndsTheScroll(SetUpComputer.open(found.name))
+            paid = true
+            assertEndsTheScroll(PilotLightCopy.TRY_FREE)
+        }
+    }
+
+    private fun assertEndsTheScroll(text: String) {
+        val button = composeRule.onNodeWithText(text)
+        assertTrue("$text is in the scroll", hasAnyAncestor(hasScrollAction()).matches(button.fetchSemanticsNode()))
+        button.performScrollTo().assertIsDisplayed()
     }
 }

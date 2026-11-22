@@ -73,6 +73,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -595,9 +596,16 @@ internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composa
     }
 }
 
-/** Below accessibility text sizes: at 1.5 and over a pinned bar would take much of the screen, so it ends the scroll instead. */
+/**
+ * Below accessibility text sizes and with the height of a phone held upright: at 1.5 and over, or
+ * in landscape or a short split screen, a pinned bar would take much of the window, so it ends the
+ * scroll instead.
+ */
 @Composable
-internal fun pinsBar(): Boolean = LocalDensity.current.fontScale < 1.5f
+internal fun pinsBar(): Boolean = LocalDensity.current.fontScale < 1.5f && LocalConfiguration.current.screenHeightDp >= PINNED_BAR_MIN_HEIGHT_DP
+
+/** The least window height, in dp, a pinned bar keeps its place in. */
+internal const val PINNED_BAR_MIN_HEIGHT_DP = 480
 
 /**
  * A top app bar's colors on [background], a step deeper once content scrolls under it, as
