@@ -256,7 +256,7 @@ private fun Subscribed(state: PilotLightScreenState, alertHost: MutableState<Str
             Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
             Spacer(Modifier.height(8.dp))
             // Play's purchase never says which base plan it's on, so no plan line follows.
-            Text(PilotLightCopy.ON, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(PilotLightCopy.ON, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
             val lines = listOfNotNull(
                 PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
                 PilotLightCopy.TWO_SUBSCRIPTIONS.takeIf { state.twoSubscriptions },
@@ -307,7 +307,7 @@ private fun Pitch(state: PilotLightScreenState, alertHost: MutableState<String?>
                 for (warning in warnings) Warning(warning)
             }
         }
-        Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(PilotLightCopy.HEADLINE, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
                 Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -566,7 +566,7 @@ private fun SleepAlertSheet(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
+            Text(PilotLightCopy.SLEEP_ALERT, style = OvenType.displayTitle, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
             if (away && problem != AlertProblem.Unanswered) {
                 // Announced as it appears: TalkBack's focus is on the switch.
                 Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { Footer(PilotLightCopy.changeWhileOnline(computer)) }
