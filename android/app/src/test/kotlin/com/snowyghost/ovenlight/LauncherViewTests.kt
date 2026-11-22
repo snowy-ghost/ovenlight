@@ -128,7 +128,7 @@ class LauncherViewTests {
     @Test
     fun testGuestsSeeNoNetworkName() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body")
+        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body")
         val labels = R.string::class.java.fields.filter { it.name.startsWith("launcher_") && it.name !in ownerOnly }
         assertTrue(labels.size > 20)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley"))
@@ -325,9 +325,9 @@ class LauncherViewTests {
             Row(true, NodeState.Starting, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Connecting, true, false, emptyList(), true, OwnerEmptyState.Finding),
             Row(true, NodeState.Retrying(2), true, false, emptyList(), false, OwnerEmptyState.Finding),
-            Row(true, failed, true, false, emptyList(), true, connect),
-            Row(true, stuck, true, false, emptyList(), false, connect),
-            Row(true, failed, true, false, listOf(guide), false, connect),
+            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Failed),
+            Row(true, stuck, true, false, emptyList(), false, OwnerEmptyState.Failed),
+            Row(true, failed, true, false, listOf(guide), false, OwnerEmptyState.Failed),
             Row(true, failed, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
             Row(true, NodeState.Ready, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Ready, true, false, emptyList(), true, OwnerEmptyState.SignedIn),
@@ -402,6 +402,23 @@ class LauncherViewTests {
         assertEquals("Signed in", SetUpComputer.signedIn)
     }
 
+    /** Signed in and failed: the card says so, and its Try again starts the connection again through the sign-in, not the pill's retry. */
+    @Test
+    fun testAFailedConnectionsCardTriesAgain() {
+        var signIns = 0
+        var retries = 0
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), signedInBefore = true, signIn = { signIns++ }, retry = { retries++ }))
+        composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+        composeRule.onNodeWithText("Your apps show up here once this phone reaches Tailscale.").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in again").assertDoesNotExist()
+        val buttons = composeRule.onAllNodesWithText("Try again")
+        assertEquals("the pill's and the card's", 2, buttons.fetchSemanticsNodes().size)
+        buttons[1].performClick()
+        assertEquals(1, signIns)
+        assertEquals(0, retries)
+        composeRule.checkAccessibility()
+    }
+
     /** The owner's empty launcher keeps the Add app slot under its card in every node state, and no footer line. */
     @Test
     fun testOwnersEmptyGrid() {
@@ -417,8 +434,8 @@ class LauncherViewTests {
         val cards = mapOf(
             NodeState.Idle to "Looking for your apps…", NodeState.Starting to "Looking for your apps…", NodeState.Connecting to "Looking for your apps…",
             NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Sign in again",
-            NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Sign in again",
-            NodeState.Failed(ConnectionCopy.stuck) to "Sign in again",
+            NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Couldn’t connect",
+            NodeState.Failed(ConnectionCopy.stuck) to "Couldn’t connect",
         )
         for ((state, card) in cards) {
             node = state
