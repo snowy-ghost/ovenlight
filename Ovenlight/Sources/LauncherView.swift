@@ -1091,11 +1091,15 @@ struct SettingsView: View {
                         }
                         // While no account is signed in, "Use My Own Computers" can still be taken back.
                         if node.ownerHasNoAccount {
-                            Button("Stop Using My Own Computers") {
+                            Button {
                                 if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
                                     confirming = true
                                 } else {
                                     stopUsingMyOwnComputers()
+                                }
+                            } label: {
+                                Label { Text("Stop Using My Own Computers") } icon: {
+                                    SettingsSymbol(systemName: "rectangle.portrait.and.arrow.right", color: .gray)
                                 }
                             }
                         }
