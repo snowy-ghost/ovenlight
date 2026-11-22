@@ -1369,6 +1369,23 @@ class NodeManagerTests {
     }
 
     /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
+    /** A pull asks a connected owner's node for its status at once, so Tailnet Lock letting it in shows without the 10 second wait. */
+    @Test
+    fun testAPullReadsTheOwnersStatusAtOnce() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val locked = """"Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"],"""
+        clients.status[Membership.ownerID] = status("Running", self = locked + ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(30_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertTrue(nodes.owner.isLockedOut)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.rediscover(pulled = true)
+        advanceTimeBy(500)
+        assertFalse("read at the pull", nodes.owner.isLockedOut)
+    }
+
     @Test
     fun testAPullSpendsNoEarlyLook() = runTest {
         val clients = FakeClients()

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -431,6 +432,18 @@ class MembershipNode(
     private val silence = GuestSilence()
     private val stale = StaleNode()
 
+    /** Ends a poll's wait early ([pollNow]). */
+    private val pollWake = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * A connected node's next poll, now rather than at its 10 seconds, as a pull asks: Tailnet
+     * Lock letting the node in shows at once ([TailnetStatus.isLockedOut]). In any other state
+     * the node polls every second or faster.
+     */
+    fun pollNow() {
+        if (mutableState.value == NodeState.Ready) pollWake.trySend(Unit)
+    }
+
     /** Bumped on every start and stop so work from an older node can't touch the new one. */
     private var generation = 0
     private val restarting = AtomicBoolean(false)
@@ -743,13 +756,12 @@ class MembershipNode(
             // its once a second, which the login watches count in.
             val after = mutableState.value
             val comingUp = (after == NodeState.Starting || after == NodeState.Connecting) && status?.backendState != "NeedsLogin"
-            delay(
-                when {
-                    after == NodeState.Ready -> 10_000
-                    comingUp && canHear() -> 250
-                    else -> 1_000
-                },
-            )
+            val wait = when {
+                after == NodeState.Ready -> 10_000L
+                comingUp && canHear() -> 250L
+                else -> 1_000L
+            }
+            withTimeoutOrNull(wait) { pollWake.receive() }
         }
     }
 
@@ -1540,6 +1552,7 @@ class NodeManager(
 
     /** Every node looks again ([MembershipNode.rediscover]), [pulled] on a pull down. */
     suspend fun rediscover(pulled: Boolean = false) = coroutineScope {
+        if (pulled) owner.pollNow()
         launch { owner.rediscover() }
         for (node in mutableGuests.value.values) launch { node.rediscover(pulled) }
     }

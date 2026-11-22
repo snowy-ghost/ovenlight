@@ -757,8 +757,10 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
             footnote = state.ownerStatus?.account?.loginName?.let { stringResource(R.string.launcher_signed_in_as, it) },
             below = { UseDifferentAccount(state, Modifier.align(Alignment.CenterHorizontally)) },
         )
+        // Try again is a pull: the node's status read now, then a look for apps.
         OwnerEmptyState.LockedOut -> LauncherCard(
-            R.drawable.ic_warning, ConnectionCopy.lockedOut, AnnotatedString(ConnectionCopy.lockedOutDetail), null, modifier, action = {},
+            R.drawable.ic_warning, ConnectionCopy.lockedOut, AnnotatedString(ConnectionCopy.lockedOutDetail), stringResource(R.string.try_again), modifier,
+            busy = state.refreshing, action = state.refresh,
         )
     }
 }

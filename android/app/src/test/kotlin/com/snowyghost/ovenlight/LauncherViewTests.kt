@@ -517,6 +517,7 @@ class LauncherViewTests {
     /**
      * A ready node Tailnet Lock keeps out isn't shown as connected: the card says so, with the
      * pill quiet beside it, and how to let this phone in rather than pointing at the computers.
+     * Its Try again is a pull ([NodeManager.rediscover] asks the node at once), busy while one runs.
      */
     @Test
     fun testALockedOutOwnerIsToldOnTheLauncher() {
@@ -524,13 +525,24 @@ class LauncherViewTests {
             """{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}""",
         )
         var status by mutableStateOf(lockedOut)
-        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status, signedInBefore = true, ownerLooked = true)) } }
+        var pulls = 0
+        var refreshing by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme {
+                LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status, signedInBefore = true, ownerLooked = true, refreshing = refreshing, refresh = { pulls++ }))
+            }
+        }
         composeRule.checkAccessibility()
         val detail =
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
         assertEquals(1, composeRule.onAllNodesWithText("Locked out by Tailnet Lock").fetchSemanticsNodes().size)
         composeRule.onNodeWithText(detail).assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").assertDoesNotExist()
+        composeRule.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(1, pulls)
+        refreshing = true
+        composeRule.onNodeWithText("Try again").assertIsNotEnabled()
+        refreshing = false
         status = TailnetStatus.decode("""{"BackendState":"Running"}""")
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
         composeRule.onNodeWithText(detail).assertDoesNotExist()
