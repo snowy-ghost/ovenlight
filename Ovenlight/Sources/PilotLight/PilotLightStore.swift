@@ -1164,14 +1164,16 @@ struct PilotLightView: View {
             .padding(.bottom, 24)
             // The page's own controls keep the app's ember, which their labels are made for.
             .tint(Color.ember)
+            // Warm paper behind the page, as every other sheet: the store reads it from its
+            // content, not from a modifier on the store view.
+            .containerBackground(Color.groupedBackground, for: .subscriptionStoreFullHeight)
         }
         .subscriptionStoreControlStyle(.compactPicker, placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
         .tint(Self.storeTint)
-        // Warm paper, as every other sheet.
-        .containerBackground(Color.groupedBackground, for: .subscriptionStore)
-        // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
-        // never shows through them, in light or dark: the same paper, so the bar has no seam.
+        // The paper under the pinned price, Try It Free and Restore where the system takes it.
+        // iOS 26's bottom bar paints its own white over it, with or without the hard edge.
         .subscriptionStoreControlBackground(Color.groupedBackground)
+        // Opaque under that bar, so the page scrolling past never shows through it.
         .opaqueBottomEdge()
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
