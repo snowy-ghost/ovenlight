@@ -668,7 +668,7 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.Login(login)), presented)
     }
 
-    /** Before a sign-in, the Connect card undoes Use my own computers, and back on the welcome screen opens Join with invite. */
+    /** Before a sign-in, the Connect card's I have an invite instead turns owner mode off and, back on the welcome screen, opens Join with invite. */
     @Test
     fun testTheConnectCardHasAWayBack() {
         val presented = mutableListOf<RootSheet>()
