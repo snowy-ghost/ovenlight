@@ -81,23 +81,32 @@ sealed class NodeState {
     val isOff: Boolean get() = this == Idle || (this is Failed && !isStuck)
 
     /**
-     * Whether Settings offers Reconnect: at Off, and for a signed-in owner's node that's up or
-     * coming up, which can look ready and carry nothing. Not on the way in, where a restart would
-     * only set the sign-in back, and not stuck (see [isStuck]).
+     * At a sign-in control took, with no netmap yet ([NeedsLogin] with no URL). [signInPending]
+     * says whether the landed wait still runs; past its mark it's Couldn't connect, whose Reconnect
+     * waits again ([NodeManager.restart]).
      */
-    fun offersReconnect(signedIn: Boolean): Boolean = when (this) {
-        Connecting, Ready, is Retrying -> signedIn
+    val landed: Boolean get() = this is NeedsLogin && url == null
+
+    /**
+     * Whether Settings offers Reconnect: at Off, for a signed-in owner's node that's up or coming
+     * up, which can look ready and carry nothing, and for a landed sign-in past its wait. Not on
+     * the way in, where a restart would only set the sign-in back, and not stuck (see [isStuck]).
+     */
+    fun offersReconnect(signedIn: Boolean, signInPending: Boolean = false): Boolean = when {
+        landed -> !signInPending
+        this == Connecting || this == Ready || this is Retrying -> signedIn
         else -> isOff
     }
 
     /**
      * What Settings and a problem report call the state. A node Tailnet Lock keeps out runs and
-     * reaches nothing, so it isn't called connected ([TailnetStatus.isLockedOut]).
+     * reaches nothing, so it isn't called connected ([TailnetStatus.isLockedOut]). A landed
+     * sign-in is connecting while its wait runs ([signInPending]), and couldn't connect after.
      */
-    fun summary(lockedOut: Boolean): String = when (this) {
+    fun summary(lockedOut: Boolean, signInPending: Boolean = false): String = when (this) {
         Idle -> "Off"
         Starting, Connecting, is Retrying -> "Connecting"
-        is NeedsLogin -> "Not signed in"
+        is NeedsLogin -> if (url != null) "Not signed in" else if (signInPending) "Connecting" else ConnectionCopy.couldNotConnect
         AwaitingApproval -> "Waiting for approval"
         Ready -> if (lockedOut) ConnectionCopy.lockedOut else "Connected"
         is Failed -> message
@@ -242,7 +251,7 @@ data class TailnetStatus(
      * At NeedsLogin with no sign-in URL. A node says so for a moment after its start, before it
      * has one; after a page from it was offered, it's control's yes to the login before the first
      * netmap (ipnlocal resets the URL at LoggedIn and stays at NeedsLogin while the netmap is
-     * nil). So only a sign-in past its offer reads it as a login ([NodeManager.SignInAttempt.offered]).
+     * nil). So only the page's URL going reads it as a login ([NodeManager.watchLanding]).
      */
     val signInURLGone: Boolean get() = backendState == "NeedsLogin" && authURL.isEmpty()
 
@@ -472,7 +481,7 @@ class MembershipNode(
      */
     suspend fun restart(): Boolean {
         val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
-        val landed = state.value.let { it is NodeState.NeedsLogin && it.url == null }
+        val landed = state.value.landed
         if (state.value.isStuck || forgotten || signingOut || landed || !restarting.compareAndSet(false, true)) return false
         try {
             stop()
@@ -1058,6 +1067,7 @@ class NodeManager(
         if (debugAuthKey != null) return true
         if (!preferences.getBoolean(OWNER_ENABLED_KEY)) return false
         val directory = stateDirectory(Membership.ownerID)
+        // On the main thread, as the manager is made: no start may race the delete, and both are a few small files.
         if (preferences.getBoolean(SIGN_OUT_PENDING_KEY) || !hasNoLogin(directory)) return true
         directory.deleteRecursively()
         preferences.remove(OWNER_ENABLED_KEY)
@@ -1338,7 +1348,7 @@ class NodeManager(
         scope.launch {
             var before: NodeState = owner.state.value
             owner.state.collect { state ->
-                val landed = (before as? NodeState.NeedsLogin)?.url != null && state is NodeState.NeedsLogin && state.url == null
+                val landed = (before as? NodeState.NeedsLogin)?.url != null && state.landed
                 before = state
                 if (landed && mutableOwnerEnabled.value) signIn(onCover = attempt.stage != SignInStage.None && attempt.quiet)
             }
@@ -1373,7 +1383,7 @@ class NodeManager(
         val live = running || owner.isRunning
         val retry = live && (before is NodeState.Failed || before == NodeState.Idle)
         if (!running) enableOwner()
-        val landed = before is NodeState.NeedsLogin && before.url == null
+        val landed = before.landed
         feed(if (onCover) SignInAttempt.Event.TappedOnCover else SignInAttempt.Event.Tapped, ownerOn = running, nodeLanded = landed)
         markTime()
         signInWait = scope.launch {
@@ -1410,10 +1420,10 @@ class NodeManager(
 
     /**
      * Back from the sign-in's page. When the page went with the keep-alive, the attempt waits
-     * for the node's next polls: still at its sign-in for [SIGN_IN_CLOSE_POLLS] of them, the
-     * person backed out ([cancelSignIn]). Without it Android may have frozen Ovenlight behind
-     * the page, and a node that hasn't heard of a sign-in yet says the same, so the wait ends at
-     * once and owner mode stays on with the Connect card.
+     * for the node's next polls: still at its sign-in for [SIGN_IN_CLOSE_POLLS] of them, it backs
+     * out ([backOut]), and a URL gone meanwhile starts the landed wait ([watchLanding]). Without
+     * it Android may have frozen Ovenlight behind the page, and a node that hasn't heard of a
+     * sign-in yet says the same, so the wait ends at once and owner mode stays on with the Connect card.
      */
     fun signInPageClosed() {
         feed(SignInAttempt.Event.Returned)
@@ -1553,20 +1563,23 @@ class NodeManager(
     }
 
     /**
-     * Closes every node, keeping its state: a minute after Ovenlight leaves. Not the owner's while
-     * a sign-in is with control ([signInInFlight]), whose key lives only in its memory.
+     * Closes every node, keeping its state: a minute after Ovenlight leaves. Never the owner's at
+     * its sign-in ([NodeState.NeedsLogin], with a page or without), by its own state and not an
+     * attempt's: a node that needs a sign-in holds nothing worth closing, one control just said yes
+     * to holds its key in memory only, and a stale read can only keep it.
      */
     suspend fun closeAll() = coroutineScope {
-        if (!signInInFlight) launch { owner.stop() }
+        if (owner.state.value !is NodeState.NeedsLogin) launch { owner.stop() }
         for (node in mutableGuests.value.values) launch { node.stop() }
     }
 
-    /** A page of this attempt is out or open, or a page's URL went with no netmap yet ([NodeState.NeedsLogin] with no URL). */
-    private val signInInFlight: Boolean
-        get() = attempt.offered && attempt.stage != SignInStage.None || owner.state.value.let { it is NodeState.NeedsLogin && it.url == null }
-
-    /** Tries the owner's node again (see [MembershipNode.restart]). */
-    suspend fun restart() = owner.restart()
+    /**
+     * Tries the owner's node again (see [MembershipNode.restart]). At a sign-in control took with
+     * no netmap yet, which a restart would drop, it waits on that again instead ([signIn]).
+     */
+    suspend fun restart() {
+        if (owner.state.value.landed) signIn() else owner.restart()
+    }
 
     /** Every node looks again ([MembershipNode.rediscover]), [pulled] on a pull down. */
     suspend fun rediscover(pulled: Boolean = false) = coroutineScope {

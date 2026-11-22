@@ -179,12 +179,17 @@ class SharingViewTests {
         assertEquals(emptyList<NotConnectedStep>(), taken)
     }
 
-    /** The step by the owner's node: none while owner mode is off or the node is ready. */
+    /**
+     * The step by the owner's node: none while owner mode is off or the node is ready. A landed
+     * sign-in ([NodeState.landed]) is busy while its wait runs and Try again past it.
+     */
     @Test
-    fun testNotConnectedsStepFollowsTheOwnersNode() {
+    fun testTheNotConnectedCardsStep() {
         val page = URI("https://login.tailscale.com/a/1")
+        assertEquals(NotConnectedStep.Busy, NotConnectedStep.of(ownerEnabled = true, NodeState.NeedsLogin(null), signInPending = true))
+        assertEquals(NotConnectedStep.SignIn(page), NotConnectedStep.of(ownerEnabled = true, NodeState.NeedsLogin(page), signInPending = true))
         val cases = listOf(
-            NodeState.NeedsLogin(page) to NotConnectedStep.SignIn(page), NodeState.NeedsLogin(null) to NotConnectedStep.Busy,
+            NodeState.NeedsLogin(page) to NotConnectedStep.SignIn(page), NodeState.NeedsLogin(null) to NotConnectedStep.TryAgain,
             NodeState.AwaitingApproval to NotConnectedStep.Approve, NodeState.Idle to NotConnectedStep.TryAgain,
             NodeState.Failed(ConnectionCopy.couldNotStart) to NotConnectedStep.TryAgain, NodeState.Failed(ConnectionCopy.stuck) to NotConnectedStep.Stuck,
             NodeState.Starting to NotConnectedStep.Busy, NodeState.Connecting to NotConnectedStep.Busy, NodeState.Retrying(1) to NotConnectedStep.Busy,
@@ -302,7 +307,7 @@ class SharingViewTests {
 
     /** Not connected, the last answer's apps keep their names and who they're for, but not whether they're online, which no one knows now. */
     @Test
-    fun testNotConnectedRowsDropTheirReachability() {
+    fun testARowSaysOnlineOnlyWhileConnected() {
         show(state().copy(isAvailable = false))
         text("Not connected").assertIsDisplayed()
         text("Book Club").assertIsDisplayed()

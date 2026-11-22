@@ -194,7 +194,7 @@ data class LauncherState(
         get() = when {
             signInPending && !ownerWasEnabled -> null
             // A sign-in control took before its netmap, waited on: the Connect card, busy.
-            signInPending && ownerState is NodeState.NeedsLogin && ownerState.url == null -> OwnerEmptyState.Connect(null)
+            signInPending && ownerState.landed -> OwnerEmptyState.Connect(null)
             else -> OwnerEmptyState.of(ownerEnabled, ownerState, ownerHasAccount, ownerLockedOut, apps, ownerLooked)
         }
 

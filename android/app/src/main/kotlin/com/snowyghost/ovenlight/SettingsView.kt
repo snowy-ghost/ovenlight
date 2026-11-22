@@ -125,16 +125,18 @@ data class OwnerSettings(
     val hasFoundApps: Boolean = false,
     /** See [TailnetStatus.isLockedOut]. */
     val lockedOut: Boolean = false,
+    /** See [NodeManager.signInPending]: a landed sign-in is connecting while it waits. */
+    val signInPending: Boolean = false,
 ) {
     /** Who "Connected as" names: only once connected with an account. */
     val connectedAs: String?
         get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
-    val summary: String get() = state.summary(lockedOut)
+    val summary: String get() = state.summary(lockedOut, signInPending)
 
     companion object {
         /** As Settings shows the owner's node: its [state], and its account, tailnet and lock from its last [status]. */
-        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false) = OwnerSettings(
-            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true,
+        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false, signInPending: Boolean = false) = OwnerSettings(
+            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true, signInPending,
         )
     }
 }
@@ -184,6 +186,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val ownerEnabled by nodes.ownerEnabled.collectAsState()
     val nodeState by nodes.owner.state.collectAsState()
     val status by nodes.owner.status.collectAsState()
+    val signInStage by nodes.signInStage.collectAsState()
     val noScreenLock by model.lock.noPasscode.collectAsState()
     // Read in every recomposition, not remembered, since the grace window moves with the clock.
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
@@ -208,6 +211,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             hasNoAccount = nodes.ownerHasNoAccount,
             deviceName = nodes.deviceName,
             hasFoundApps = apps.any { !it.isShared && it.discovered },
+            signInPending = signInStage != NodeManager.SignInStage.None,
         ),
         version = version,
         setLockAfter = { seconds ->
@@ -419,7 +423,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             if (owner.state == NodeState.AwaitingApproval) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
             }
-            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount)) {
+            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount, owner.signInPending)) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
             }
             // Node up or not, so an owner is never left without a way out.

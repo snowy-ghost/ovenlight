@@ -96,14 +96,17 @@ object NodeActionOverlay {
      * [overPage]: the app shows a page that loaded, live or its copy, whose Try again restarts a
      * failed node (the copy's, or a live page's under Can't reach), so a failure shows nothing
      * over it. A stuck node, which no Try again restarts, still shows its words and Back to Apps.
+     * A sign-in control took before its netmap ([NodeState.landed]) is the sign-in, busy, while
+     * its wait runs ([signInPending]), and Couldn't connect after, whose Try again waits again.
      */
-    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false): Action? {
+    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false, signInPending: Boolean = false): Action? {
         if (overPage && state is NodeState.Failed && !state.isStuck) return null
         if (app.isShared) {
             // A lost login means the share ended; Ovenlight removes the app.
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
         }
         return when {
+            state.landed && !signInPending -> Action.Failed(ConnectionCopy.couldNotConnect)
             state is NodeState.NeedsLogin -> Action.SignIn
             state == NodeState.Idle && !ownerEnabled -> Action.SignIn
             state == NodeState.AwaitingApproval -> Action.OwnerApproval
@@ -154,6 +157,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val error by page.loadError.collectAsState()
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
+    val signInStage by model.nodes.signInStage.collectAsState()
     val appNode: MembershipNode? = page.node
     val coverNode = NodeActionOverlay.coverNode(appNode, model.nodes.owner, app, refused = appNode == null, model.nodes.owner.magicDNSSuffixSeen)
     val nodeState = coverNode?.state?.collectAsState()?.value
@@ -184,9 +188,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
     val header = if (loaded) color(look.header) else tint
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
-    val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { node.restart() } } }
+    // The owner's through the manager, which waits on a landed sign-in rather than restart ([NodeManager.restart]).
+    val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { if (node === model.nodes.owner) model.nodes.restart() else node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected) {
+    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
@@ -238,7 +243,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                                 onDispose {}
                             }
                             NodeActionCard(
-                                app, cover.action, deviceName = model.nodes.deviceName,
+                                app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
                                 connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
                                 retry = retryNode,
                                 close = close,
@@ -318,10 +323,10 @@ internal sealed interface Cover {
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
-            ownerEnabled: Boolean, neverConnected: Boolean = false, cantReachDetail: () -> String,
+            ownerEnabled: Boolean, neverConnected: Boolean = false, signInPending: Boolean = false, cantReachDetail: () -> String,
         ): Cover {
             val overPage = loaded || copyShown
-            val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage) }
+            val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage, signInPending) }
             return when {
                 error != null -> Cover.Error(error)
                 overPage && action != null -> Cover.Node(action)
@@ -435,7 +440,7 @@ internal fun connectFromCover(state: NodeState, ownerEnabled: Boolean, router: R
  * with the way back to the apps. A guest sees only a failure.
  */
 @Composable
-internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit) {
+internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit, busy: Boolean = false) {
     // A pane, so TalkBack says it as it comes up, over the app's copy among others.
     val title = when (action) {
         NodeActionOverlay.Action.SignIn -> ConnectionCopy.signIn(toOpen = app.name)
@@ -452,7 +457,10 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
         }
         when (action) {
             NodeActionOverlay.Action.SignIn ->
-                LauncherCard(R.drawable.ic_lan, ConnectionCopy.signIn(toOpen = app.name), null, stringResource(R.string.app_sign_in), card, container, back, connect)
+                LauncherCard(
+                    R.drawable.ic_lan, ConnectionCopy.signIn(toOpen = app.name), null, if (busy) LauncherWelcome.starting else stringResource(R.string.app_sign_in),
+                    card, container, back, connect, busy = busy,
+                )
             NodeActionOverlay.Action.OwnerApproval -> LauncherCard(
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(deviceName), stringResource(R.string.launcher_open_machines),
                 card, container, back, connect, spoken = approveSpoken(deviceName),

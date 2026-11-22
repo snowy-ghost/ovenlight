@@ -1870,7 +1870,7 @@ class NodeManagerTests {
      * start, looks again before it counts.
      */
     @Test
-    fun testTheFirstLookCountsWhenNoComputerAnswers() = runTest {
+    fun testAComputerWithNoConnectorYetStillBringsTheSignedInCard() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
@@ -1969,7 +1969,7 @@ class NodeManagerTests {
 
     /** Join with invite cancels the sign-in through the same call as Cancel, which turns off what the tap turned on. */
     @Test
-    fun testJoinCancelsTheSignIn() = runTest {
+    fun testJoinCancelsTheSignInFirst() = runTest {
         val nodes = manager(FakeClients())
         val order = mutableListOf<String>()
         nodes.signIn()
@@ -2044,7 +2044,7 @@ class NodeManagerTests {
      * place of the back-out, keeping what the first tap found was on before it.
      */
     @Test
-    fun testATapWhileTheCloseWaitsStartsAgain() = runTest {
+    fun testAnOlderPageClosingCantUndoANewerTap() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val opened = mutableListOf<URI>()
@@ -2137,7 +2137,7 @@ class NodeManagerTests {
      * the attempt is over, so Join with invite's cancel afterwards leaves the login alone.
      */
     @Test
-    fun testAPageClosedWhileTheNodeConnectsKeepsTheLogin() = runTest {
+    fun testASignInEndsOnceTheNodeHoldsALogin() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         closedPage(clients, nodes, after = status("Running", self = ownerSelf, peers = laptop))
@@ -2218,7 +2218,7 @@ class NodeManagerTests {
      * mode off for now, and the node runs on, so owner mode is on once it hears, however late.
      */
     @Test
-    fun testAPageClosedBeforeTheNodeHearsKeepsItsNode() = runTest {
+    fun testASignInHeardAfterThePageClosedTurnsOwnerModeOn() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         closedPage(clients, nodes)
@@ -2237,7 +2237,7 @@ class NodeManagerTests {
      * off for this run only. A second tap opens the same page from the same node.
      */
     @Test
-    fun testABackOutClosesNothingAndATapReusesItsPage() = runTest {
+    fun testABackOutWithNoSignInClosesNothingAndASecondTapReusesThePage() = runTest {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = manager(clients, preferences)
@@ -2262,7 +2262,11 @@ class NodeManagerTests {
         assertNodeKept(clients, "second tap")
     }
 
-    /** A status read before the node's close and answered after it turns nothing on: a backed-out run's owner mode stays off. */
+    /**
+     * A status read before the node's close and answered after it turns nothing on: a backed-out
+     * run's owner mode stays off. The node is off its sign-in, as a core starting over says, or
+     * the time-away close would leave it.
+     */
     @Test
     fun testAClosingNodesLastStatusTurnsNothingOn() = runTest {
         val clients = FakeClients()
@@ -2274,6 +2278,10 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         nodes.cancelSignIn()
         runCurrent()
+        assertFalse(nodes.ownerEnabled.value)
+        clients.status[Membership.ownerID] = """{"BackendState":"NoState"}"""
+        advanceTimeBy(1_500)
+        assertTrue("${nodes.owner.state.value}", nodes.owner.state.value !is NodeState.NeedsLogin)
         assertFalse(nodes.ownerEnabled.value)
         io.holding = true
         // The next poll's read goes to the core and is held there.
@@ -2290,11 +2298,12 @@ class NodeManagerTests {
     /**
      * Cancel (which Join with invite goes through) and an app's cover closing, before the landed
      * wait and during it, leave the node alone, and a sign-in that lands then turns owner mode on.
-     * A cover's attempt is quiet only until its page opens, so no landed wait is a cover's.
+     * A cover's attempt is quiet only until its page opens, so no landed wait is a cover's: the
+     * cover closing during one leaves the wait running.
      */
     @Test
-    fun testABackOutBeforeOrDuringTheLandedWaitKeepsTheNode() = runTest {
-        for (case in listOf("cancel before", "surface before", "cancel during")) {
+    fun testEveryBackOutKeepsTheNodeAndALoginThatLandsTurnsOwnerModeOn() = runTest {
+        for (case in listOf("cancel before", "surface before", "cancel during", "surface during")) {
             val clients = FakeClients()
             val nodes = manager(clients)
             nodes.onSignInPage = { true }
@@ -2317,12 +2326,13 @@ class NodeManagerTests {
                     nodes.signInPageClosed()
                     advanceTimeBy(1_500)
                     assertEquals("the landed wait", NodeManager.SignInStage.Starting, nodes.signInStage.value)
-                    nodes.cancelSignIn()
+                    if (case == "cancel during") nodes.cancelSignIn() else nodes.signInSurfaceGone()
                 }
             }
             advanceTimeBy(5_000)
-            assertFalse(case, nodes.signInPending)
-            assertFalse(case, nodes.ownerEnabled.value)
+            val waits = case == "surface during"
+            assertEquals(case, waits, nodes.signInPending)
+            assertEquals(case, waits, nodes.ownerEnabled.value)
             assertNodeKept(clients, case)
             clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
             advanceTimeBy(1_500)
@@ -2331,20 +2341,27 @@ class NodeManagerTests {
     }
 
     /**
-     * The time-away close leaves the owner's node open while a sign-in is with control: its page
-     * open, the landed wait, and past the wait's mark with no netmap yet. A backed-out node at its
-     * page, or a signed-in one, closes as before.
+     * The time-away close never takes the owner's node at its sign-in, by the node's own state:
+     * its page open, the landed wait, past the wait's mark with no netmap yet, backed out, a page
+     * opened outside any attempt, and a close overdue on the return, whose attempt has just ended
+     * on a status from before. Polls are paused while away, so the close reads the last one. A
+     * signed-in node closes.
      */
     @Test
-    fun testTheTimeAwayCloseLeavesASignInInFlight() = runTest {
-        for (case in listOf("page open", "landed wait", "after the mark", "backed out", "signed in")) {
+    fun testAForegroundLeavesANodeAloneWhileItsSignInIsInFlight() = runTest {
+        for (case in listOf("page open", "landed wait", "after the mark", "backed out", "outside an attempt", "overdue on the return", "signed in")) {
             val clients = FakeClients()
             val nodes = manager(clients)
             nodes.onSignInPage = { true }
             clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
-            nodes.signIn()
-            advanceTimeBy(1_500)
-            nodes.signInPageOpened(keptAlive = true)
+            if (case == "outside an attempt") {
+                nodes.enableOwner()
+                advanceTimeBy(2_500)
+            } else {
+                nodes.signIn()
+                advanceTimeBy(1_500)
+                nodes.signInPageOpened(keptAlive = case != "overdue on the return")
+            }
             when (case) {
                 "landed wait", "after the mark" -> {
                     clients.status[Membership.ownerID] = loginAccepted
@@ -2357,13 +2374,23 @@ class NodeManagerTests {
                     advanceTimeBy(5_000)
                     assertFalse(nodes.ownerEnabled.value)
                 }
+                "overdue on the return" -> {
+                    nodes.pollingPaused = true
+                    // As MainActivity.returnedFromTab: the page went with no keep-alive, so the attempt ends at once.
+                    nodes.signInPageClosed()
+                    runCurrent()
+                    assertFalse(nodes.signInPending)
+                }
                 "signed in" -> {
                     clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
                     advanceTimeBy(2_500)
                 }
             }
+            nodes.pollingPaused = true
+            advanceTimeBy(5_000)
             nodes.closeAll()
-            assertEquals(case, case == "backed out" || case == "signed in", clients.nodes.single().closed)
+            assertEquals(case, case == "signed in", clients.nodes.single().closed)
+            if (case != "signed in") assertNodeKept(clients, case)
         }
     }
 
@@ -2374,7 +2401,7 @@ class NodeManagerTests {
      * nothing, so a death at any point of an attempt leaves one of the two.
      */
     @Test
-    fun testALaunchSettlesOwnerModeByTheSavedSignIn() = runTest {
+    fun testALaunchReadsTheSwitchAndTheSavedLoginTogether() = runTest {
         // What the disk holds at each point: after the tap, its page open, a back-out, the landed wait (no key yet), and the netmap.
         val clients = FakeClients()
         val preferences = MemoryStore()
@@ -2422,10 +2449,13 @@ class NodeManagerTests {
         }
     }
 
-    /** The person's own Sign Out, during an attempt and after one: it signs out, and the login the node held never turns owner mode back on. */
+    /**
+     * The person's own Sign Out, during an attempt, after one, and after a back-out: it signs out,
+     * and the login the node held, heard during the Sign Out too, never turns owner mode back on.
+     */
     @Test
-    fun testASignOutDuringOrAfterAnAttemptStaysSignedOut() = runTest {
-        for (during in listOf(true, false)) {
+    fun testYourOwnSignOutStaysSignedOut() = runTest {
+        for (case in listOf("during", "after", "backed out")) {
             val clients = FakeClients()
             val nodes = manager(clients)
             nodes.onSignInPage = { true }
@@ -2433,16 +2463,29 @@ class NodeManagerTests {
             nodes.signIn()
             advanceTimeBy(1_500)
             nodes.signInPageOpened(keptAlive = false)
-            clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
-            if (!during) {
+            var onInside: Boolean? = null
+            if (case == "backed out") {
+                nodes.cancelSignIn()
+                advanceTimeBy(1_500)
+                assertFalse(nodes.ownerEnabled.value)
+                nodes.onOwnerSigningOut = {
+                    clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+                    delay(3_000)
+                    onInside = nodes.ownerEnabled.value
+                }
+            } else {
+                clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+            }
+            if (case == "after") {
                 advanceTimeBy(1_500)
                 assertFalse(nodes.signInPending)
             }
             nodes.disableOwner()
             advanceTimeBy(5_000)
-            assertFalse("during: $during", nodes.signInPending)
-            assertFalse("during: $during", nodes.ownerEnabled.value)
-            assertTrue("during: $during", clients.nodes.single().loggedOut)
+            if (case == "backed out") assertEquals("within the Sign Out", false, onInside)
+            assertFalse(case, nodes.signInPending)
+            assertFalse(case, nodes.ownerEnabled.value)
+            assertTrue(case, clients.nodes.single().loggedOut)
         }
     }
 
@@ -2452,7 +2495,7 @@ class NodeManagerTests {
      * again and never restarts the node, and the netmap, however late, clears the card.
      */
     @Test
-    fun testALandedSignInWithNoNetmapOffersATryAgainThatWaits() = runTest {
+    fun testALandedLoginWaitsAgainAndNeverOffersTheUsedPage() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val opened = mutableListOf<URI>()
@@ -2500,7 +2543,7 @@ class NodeManagerTests {
      * the netmap, and Couldn't connect comes at 30 seconds without one, the node never closed.
      */
     @Test
-    fun testASignInOnAPageOpenedOutsideAnAttemptWaitsBusy() = runTest {
+    fun testALandedLoginIsBusyEverywhereThenCouldntConnect() = runTest {
         for (netmap in listOf(true, false)) {
             val clients = FakeClients()
             val nodes = manager(clients)
@@ -2517,11 +2560,18 @@ class NodeManagerTests {
             assertEquals(OwnerEmptyState.Connect(URI(signInPage)), card())
             clients.status[Membership.ownerID] = loginAccepted
             val name = "netmap: $netmap"
+            val recipes = WebApp(name = "Recipes", startURL = URI("https://recipes.tail0000.ts.net/"), discovered = true)
             for (second in 2..if (netmap) 5 else 29) {
                 advanceTimeBy(if (second == 2) 2_000 else 1_000)
-                assertEquals("$name, at $second s", OwnerEmptyState.Connect(null), card())
-                assertTrue("$name, at $second s", SignInButton.of(nodes.signInStage.value, phoneOffline = false).busy)
-                assertEquals(SetUpStatus.Connecting, SetUpStatus.of(nodes.ownerEnabled.value, nodes.owner.state.value, emptyList()))
+                val at = "$name, at $second s"
+                val state = nodes.owner.state.value
+                assertEquals(at, OwnerEmptyState.Connect(null), card())
+                assertTrue(at, SignInButton.of(nodes.signInStage.value, phoneOffline = false).busy)
+                assertEquals(SetUpStatus.Connecting, SetUpStatus.of(nodes.ownerEnabled.value, state, emptyList()))
+                assertEquals(at, "Connecting", state.summary(lockedOut = false, nodes.signInPending))
+                assertFalse(at, state.offersReconnect(signedIn = true, nodes.signInPending))
+                assertEquals(at, NotConnectedStep.Busy, NotConnectedStep.of(nodes.ownerEnabled.value, state, nodes.signInPending))
+                assertEquals(at, NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(state, recipes, nodes.ownerEnabled.value, signInPending = nodes.signInPending))
             }
             if (netmap) clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
             advanceTimeBy(2_000)
@@ -2529,13 +2579,124 @@ class NodeManagerTests {
                 assertFalse(name, nodes.signInPending)
                 assertSignedInStill(clients, nodes, name)
             } else {
+                val state = nodes.owner.state.value
                 assertFalse(name, nodes.signInPending)
                 assertEquals(name, OwnerEmptyState.Failed(tryAgain = true), card())
+                assertEquals(ConnectionCopy.couldNotConnect, state.summary(lockedOut = false, nodes.signInPending))
+                assertTrue("Reconnect, which waits again", state.offersReconnect(signedIn = true, nodes.signInPending))
+                assertEquals(NotConnectedStep.TryAgain, NotConnectedStep.of(nodes.ownerEnabled.value, state, nodes.signInPending))
+                assertEquals(NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), NodeActionOverlay.action(state, recipes, nodes.ownerEnabled.value))
+                nodes.restart()
+                runCurrent()
+                assertTrue("Try again and Reconnect wait again", nodes.signInPending)
+                assertEquals("Connecting", nodes.owner.state.value.summary(lockedOut = false, nodes.signInPending))
             }
             assertNodeKept(clients, name)
             assertEquals(name, 0, clients.loginRequests)
             assertEquals("$name: no page offered", emptyList<URI>(), opened)
         }
+    }
+
+    /**
+     * Android only: a renewal, a node with its account and node key that needs a sign-in again
+     * (its key expired). Its page and then none is a sign-in control took like any other: the
+     * landed wait runs to its 30 second mark, the time-away close leaves the node, nothing asks for
+     * a new page, a restart refuses, and only a backend state past NeedsLogin ends it.
+     */
+    @Test
+    fun testARenewalThatLandedWaitsLikeAFirstSignIn() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val opened = mutableListOf<URI>()
+        nodes.onSignInPage = { opened += it; true }
+        fun renewal(url: String) = status("NeedsLogin", authURL = url, self = ownerSelf).replaceFirst("{", """{"HaveNodeKey":true,""")
+        assertTrue(TailnetStatus.decode(renewal(""))!!.let { it.haveNodeKey && it.account != null })
+        clients.status[Membership.ownerID] = renewal(signInPage)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.NeedsLogin(URI(signInPage)), nodes.owner.state.value)
+        clients.status[Membership.ownerID] = renewal("")
+        advanceTimeBy(1_500)
+        assertTrue("the landed wait", nodes.signInPending)
+        assertEquals(NodeState.NeedsLogin(null), nodes.owner.state.value)
+
+        nodes.pollingPaused = true
+        nodes.closeAll()
+        nodes.pollingPaused = false
+        assertNodeKept(clients, "the time-away close")
+        assertFalse("a restart refuses", nodes.owner.restart())
+
+        advanceTimeBy(SIGN_IN_LIMIT_MILLIS - 4_000)
+        assertTrue("still waiting before the mark", nodes.signInPending)
+        advanceTimeBy(4_000)
+        assertFalse("it ends at the 30 second mark", nodes.signInPending)
+        assertTrue(nodes.ownerEnabled.value)
+        advanceTimeBy(30_000)
+        assertEquals("still landed", NodeState.NeedsLogin(null), nodes.owner.state.value)
+        assertEquals("nothing asks for a page", 0, clients.loginRequests)
+        assertEquals(emptyList<URI>(), opened)
+        assertNodeKept(clients, "past the mark")
+
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        advanceTimeBy(1_500)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "the netmap")
+        assertNodeKept(clients, "the netmap")
+    }
+
+    /**
+     * The page closed while the sign-in lands: the attempt waits past the polls a page closing
+     * gets, busy with owner mode on and the node kept, until the node holds the login.
+     */
+    @Test
+    fun testAClosedPageWaitsOutALoginThatLanded() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = true)
+        clients.status[Membership.ownerID] = loginAccepted
+        nodes.signInPageClosed()
+        advanceTimeBy((SIGN_IN_CLOSE_POLLS + 2) * 1_000L)
+        assertTrue("owner mode on", nodes.ownerEnabled.value)
+        assertEquals("the landed wait", NodeManager.SignInStage.Starting, nodes.signInStage.value)
+        assertNodeKept(clients, "landed")
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        advanceTimeBy(1_500)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "the netmap")
+        assertNodeKept(clients, "the netmap")
+    }
+
+    /**
+     * A sign-in lands, on the owner's node, only as it drops a page it offered: the same status
+     * from a node just started, before any page, runs no landed wait, and neither does one after
+     * the node held its login.
+     */
+    @Test
+    fun testALoginLandsOnlyAfterThePage() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = loginAccepted
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("a node just started, before any page", NodeState.Starting, nodes.owner.state.value)
+        assertFalse("a node just started", nodes.signInPending)
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        advanceTimeBy(1_500)
+        assertFalse(nodes.signInPending)
+        clients.status[Membership.ownerID] = loginAccepted
+        advanceTimeBy(1_500)
+        assertTrue("the page went", nodes.signInPending)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        advanceTimeBy(1_500)
+        assertFalse("the login is held", nodes.signInPending)
+        clients.status[Membership.ownerID] = loginAccepted
+        advanceTimeBy(1_500)
+        assertFalse("after the login", nodes.signInPending)
     }
 
     /** A backed-out node whose sign-in landed after the back-out: a tap waits on it, busy, with no new page and no restart, and the netmap ends the wait. */

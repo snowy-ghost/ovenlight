@@ -344,19 +344,19 @@ sealed interface NotConnectedStep {
     /** Waiting for its approval: the Machines page. */
     data object Approve : NotConnectedStep
 
-    /** On its way, or a sign-in control took before its netmap ([NodeState.NeedsLogin] with no URL): progress. */
+    /** On its way, or a sign-in control took before its netmap ([NodeState.landed]) while its wait runs: progress. */
     data object Busy : NotConnectedStep
 
-    /** Off or failed ([NodeState.isOff]): Try again. */
+    /** Off or failed ([NodeState.isOff]), or a landed sign-in past its wait: Try again, which waits again ([NodeManager.restart]). */
     data object TryAgain : NotConnectedStep
 
     /** Stuck, which only a relaunch ends: what to do, with no button. */
     data object Stuck : NotConnectedStep
 
     companion object {
-        fun of(ownerEnabled: Boolean, state: NodeState): NotConnectedStep? = when {
+        fun of(ownerEnabled: Boolean, state: NodeState, signInPending: Boolean = false): NotConnectedStep? = when {
             !ownerEnabled || state == NodeState.Ready -> null
-            state is NodeState.NeedsLogin -> state.url?.let(::SignIn) ?: Busy
+            state is NodeState.NeedsLogin -> state.url?.let(::SignIn) ?: if (signInPending) Busy else TryAgain
             state == NodeState.AwaitingApproval -> Approve
             state.isStuck -> Stuck
             state.isOff -> TryAgain
@@ -378,6 +378,7 @@ fun sharingState(model: AppModel): SharingState {
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
     val ownerState by model.nodes.owner.state.collectAsState()
+    val signInStage by model.nodes.signInStage.collectAsState()
     val scope = rememberCoroutineScope()
     val preferences = remember { PreferencesStore(context) }
     var feedbackSeen by remember { mutableStateOf(preferences.getString(SharingList.FEEDBACK_SEEN_KEY)?.let(AdminAPI::parseDate)) }
@@ -400,7 +401,7 @@ fun sharingState(model: AppModel): SharingState {
             }
         },
         refresh = { sharing.refresh(model.registry.apps) },
-        notConnected = NotConnectedStep.of(ownerEnabled, ownerState),
+        notConnected = NotConnectedStep.of(ownerEnabled, ownerState, signInStage != NodeManager.SignInStage.None),
         takeStep = { step ->
             when (step) {
                 is NotConnectedStep.SignIn -> model.router.present(RootSheet.Login(step.url))

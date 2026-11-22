@@ -201,7 +201,7 @@ sealed interface SetUpStatus {
         fun of(ownerEnabled: Boolean, state: NodeState, apps: List<WebApp>): SetUpStatus {
             if (!ownerEnabled) return UseOwnComputers
             when (state) {
-                // With no URL, control took the sign-in and the netmap is on its way: still connecting.
+                // With no URL, control took the sign-in: connecting, and past the landed wait, Couldn’t connect with Reconnect.
                 is NodeState.NeedsLogin -> state.url?.let { return SignIn(it) }
                 NodeState.AwaitingApproval -> return Approve
                 else -> Unit
@@ -280,7 +280,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                         Text(SetUpComputer.approve)
                         StepButton(stringResource(R.string.launcher_open_machines)) { state.present(RootSheet.Approve) }
                     }
-                    status == SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut))
+                    status == SetUpStatus.Connecting -> Text(state.ownerState.summary(lockedOut = state.ownerLockedOut, state.signInPending))
                     else -> {
                         Text(state.ownerStatus?.account?.loginName?.let(SetUpComputer::signedIn) ?: SetUpComputer.signedIn)
                         // Its text starts with the words over it, past the button's own padding.
@@ -291,7 +291,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                 }
                 // The screen covers the launcher's pill, so it offers Reconnect where Settings does, but
                 // not beside a ready node's check, where it reads as a fault, nor once Open is pinned.
-                if (state.ownerEnabled && arrived == null && state.ownerState != NodeState.Ready && state.ownerState.offersReconnect(signedIn = !hasNoAccount)) {
+                if (state.ownerEnabled && arrived == null && state.ownerState != NodeState.Ready && state.ownerState.offersReconnect(signedIn = !hasNoAccount, state.signInPending)) {
                     StepButton(stringResource(R.string.settings_reconnect), action = state.retry)
                 }
             }

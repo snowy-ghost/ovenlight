@@ -305,7 +305,7 @@ class LauncherViewTests {
      * the owner's is here, only a sign-in or an approval.
      */
     @Test
-    fun testEveryCombinationShowsOneCardUntilTheOwnersFirstApp() {
+    fun testEachStateShowsItsCard() {
         val login = URI("https://login.tailscale.com/a/1")
         val failed = NodeState.Failed("Couldn’t connect.")
         val stuck = NodeState.Failed(ConnectionCopy.stuck)
@@ -362,7 +362,7 @@ class LauncherViewTests {
      * button runs Connect my computer, and busy, ignores a second tap and TalkBack's activation.
      */
     @Test
-    fun testTheConnectCardSignsInWhileNoPageIsUp() {
+    fun testATapWhileStartingDoesNothing() {
         var signIns = 0
         var state by mutableStateOf(
             LauncherState(ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), ownerWasEnabled = true, signIn = { signIns++ }),
@@ -503,7 +503,7 @@ class LauncherViewTests {
 
     /** The first app of the owner's to arrive takes the card's place, and TalkBack is told it's here. */
     @Test
-    fun testTheCardGoesAsTheFirstAppArrives() {
+    fun testOnlyTheOwnersFirstAppArrivingIsAnnounced() {
         var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true, ownerLooked = true))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
         composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
@@ -813,6 +813,22 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Use a different account").assertDoesNotExist()
     }
 
+    /** Android only: over an app, the sign-in a landed login waits on is busy, as the launcher's card is, and takes no tap. */
+    @Test
+    fun testACoversSignInIsBusyWhileALandedLoginWaits() {
+        var connects = 0
+        var busy by mutableStateOf(true)
+        composeRule.setContent { OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", { connects++ }, {}, {}, busy = busy) } }
+        val button = composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction())
+        button.assertIsNotEnabled()
+        button.performClick()
+        assertEquals(0, connects)
+        busy = false
+        composeRule.onNodeWithText(LauncherWelcome.starting).assertDoesNotExist()
+        composeRule.onNode(hasText("Sign in") and hasClickAction()).assertIsEnabled().performClick()
+        assertEquals(1, connects)
+    }
+
     @Test
     fun testPendingInvites() {
         val presented = mutableListOf<RootSheet>()
@@ -864,7 +880,7 @@ class LauncherViewTests {
 
     /** One card, one action: beside a card about a problem the pill says nothing, unless the phone is offline. */
     @Test
-    fun testAProblemCardKeepsThePillQuietButOffline() {
+    fun testThePillKeepsQuietBesideACard() {
         var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart), signedInBefore = true))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
         composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
@@ -1106,6 +1122,19 @@ class LauncherViewTests {
         assertEquals(RootSheet.People(machine.id, "recipe-box"), presented.single())
         tile(sharedTile).performTouchInput { longClick() }
         composeRule.onNodeWithText("Share").assertDoesNotExist()
+    }
+
+    /** A tile's menu keeps its order: Rename, Refresh icon, then sharing, then Clear app data and Remove app. */
+    @Test
+    fun testATilesMenuKeepsItsOrder() {
+        val shareable = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = true, guests = 1)
+        val machine = OwnerSharing.Machine(recipes.host, listOf(shareable), AdminGuestList(guests = listOf(AdminGuest("n1", "p1", "Sam", "recipe-box", claimedAt = Instant.ofEpochSecond(1_000)))))
+        show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to shareable else null }))
+        tile("Recipe Box").performTouchInput { longClick() }
+        val tops = listOf("Rename", "Refresh icon", "Share", "People (1)", "Clear app data", "Remove app").map { item ->
+            item to composeRule.onNode(hasText(item) and hasAnyAncestor(isPopup())).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        }
+        for ((above, below) in tops.zipWithNext()) assertTrue("${above.first} isn't above ${below.first}", above.second < below.second)
     }
 
     @Test
