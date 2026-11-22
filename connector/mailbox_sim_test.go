@@ -4440,13 +4440,16 @@ func (m *sim) offLate(p *simPhone, from int) bool {
 type simHeld struct {
 	person, whoami string    // the copy's person, "" for none, and whom the app last answered the phone as (person(of:))
 	made, fetched  time.Time // the copy's Made, and the instant it ages from, in real time
-	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
+	old            bool      // the copy came before a restart without the ledger, which may leave it to its limit
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
 	off            bool      // whether the last record it took is an off
 	seq            int64     // the last seq taken
 	// stored is whether the ledger names the copy store for seq (its record's store): a copy
 	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
 	stored bool
+	// limit is how long the phone keeps the copy from fetched, its manifest's maxAge as the
+	// phone takes it (see copyLimit).
+	limit time.Duration
 	// bodies is the copy's bodies by hash, which the store holds while it holds the copy.
 	bodies []string
 }
@@ -4502,19 +4505,19 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 }
 
 // takeInto is Mailbox.swift's apply (Mailbox.kt's twin) on what h holds, step for step,
-// once a copy 30 days old has aged out (CopyStore.copy(for:)). A manifest under a host
+// once a copy as old as its own limit has aged out (CopyStore.copy(for:)). A manifest under a host
 // other than the one the phone holds the app at, or with a seq below the last taken, is
 // refused, and so is an off naming no one, which MailboxManifest.decode never decodes. Off and removed wipe the copy unless untaken keeps it. A copy is taken
 // only by a fetch, never a wake: the same seq the ledger names the copy store under is
 // unchanged; one without the start page the phone opens the app at is never shown, and
-// wipes the copy as an off does, through untaken; then one 30 days old is refused, one of
+// wipes the copy as an off does, through untaken; then one as old as its limit is refused, one of
 // another person than the computer last took the phone for is refused and takes the copy
 // held with it, one no newer than the same person's held is kept as unchanged, and one naming
 // a body the store lacks and the relay doesn't hold as the phone reads changes nothing (see
 // brings). It says which of these it took, for the phones' replay (see simTraceStep.Branch).
 func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why string) {
 	now := m.clock.now().Add(m.back)
-	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
+	if h.aged(now) {
 		h.person = ""
 	}
 	if sealed == nil {
@@ -4557,8 +4560,8 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 				return "copy without the start page kept for a seq taken"
 			}
 			return "copy without the start page wipes"
-		case now.Sub(man.Made) >= copyMaxAge:
-			return "copy 30 days old"
+		case now.Sub(man.Made) >= copyLimit(man):
+			return "copy older than its limit"
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
 			return "another person's copy"
@@ -4572,7 +4575,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.made, h.fetched, h.seq, h.stored = person, man.Made, fetched, man.Seq, true
+			h.person, h.made, h.fetched, h.limit, h.seq, h.stored = person, man.Made, fetched, copyLimit(man), man.Seq, true
 			h.bodies = make([]string, len(man.Entries))
 			for i, e := range man.Entries {
 				h.bodies[i] = e.Body
@@ -4587,6 +4590,18 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 	}
 	return "unknown kind"
 }
+
+// copyLimit is the limit L a phone keeps man's copy for (the phones' spec, section 8): its
+// maxAge in seconds, capped at the phones' 30 days, which are also what one without it gets.
+func copyLimit(man mailbox.Manifest) time.Duration {
+	if man.MaxAge > 0 && man.MaxAge < int64(copyMaxAge/time.Second) {
+		return time.Duration(man.MaxAge) * time.Second
+	}
+	return copyMaxAge
+}
+
+// aged is whether the copy h holds has aged out at now, in real time: as old as its limit.
+func (h *simHeld) aged(now time.Time) bool { return h.person != "" && now.Sub(h.fetched) >= h.limit }
 
 // brings is Mailbox.swift's bring (Mailbox.kt's twin) as the relay answers it: the copy
 // comes in only when the relay holds each body the store lacks as the phone reads, or a
@@ -4609,7 +4624,7 @@ func (m *sim) untaken(h *simHeld, man mailbox.Manifest) bool {
 	return man.Seq < h.seq || man.Seq == h.seq && !h.stored
 }
 
-// lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
+// lostLedger marks what a restart without the ledger leaves to the copies' limits: each
 // copy held, and each a slot holds.
 func (m *sim) lostLedger() {
 	for _, h := range m.holding {
@@ -4630,7 +4645,7 @@ func (m *sim) lostLedger() {
 // app holds no other person's copy; P2, none while the app keeps its person none; P3, a
 // phone that lost the app holds none, and applied removed if it took one, or for a person a
 // restore brought back, an off as the last record it took. A copy from before a restart
-// without the ledger is left to its 30 days, and a revocation the relay answered busy, or
+// without the ledger is left to its limit, and a revocation the relay answered busy, or
 // never answered (see noAnswer), within mailboxRetry of the round's start goes again in the
 // first round to begin after that wait (see answered).
 func (m *sim) checkHeld(from int) {
@@ -10651,5 +10666,82 @@ func TestMailboxSimulatorARemovalWhoseAnswersAreLostGoesAgainEachTry(t *testing.
 	m.live(time.Hour)
 	if man, ok := m.peek(g); !ok || man.Kind != mailbox.KindRemoved || len(removals()) != sent {
 		t.Errorf("the guest's slot holds %q, want removed, with %d more PUTs to it after the landing: %v", man.Kind, len(removals())-sent, m.did)
+	}
+}
+
+// takeUnder waits up to two paces for p's slot to hold a copy under the limit, and has the
+// phone read it.
+func (m *sim) takeUnder(p *simPhone, limit time.Duration) *simHeld {
+	m.t.Helper()
+	for end := m.clock.now().Add(2 * mailboxPace); ; m.live(time.Minute) {
+		if man, ok := m.peek(p); ok && man.Kind == mailbox.KindCopy && man.MaxAge == int64(limit/time.Second) {
+			break
+		}
+		if !m.clock.now().Before(end) {
+			man, _ := m.peek(p)
+			m.t.Fatalf("setup: two paces on, %s's slot holds a %q for %d seconds, want a copy for %v: %v", p.dev.DeviceID, man.Kind, man.MaxAge, limit, m.did)
+		}
+	}
+	m.read(p)
+	h := m.heldOf(p)
+	if h.person != m.personOf(p) || h.limit != limit {
+		m.t.Fatalf("setup: %s holds %q's copy for %v, want %q's for %v: %v", p.dev.DeviceID, h.person, h.limit, m.personOf(p), limit, m.did)
+	}
+	return h
+}
+
+// A copy under a 2-day limit shows until a second before its 2 days and is gone at them,
+// and the copy its slot still holds, as old as its limit by then, is refused (the phones'
+// spec, section 8).
+func TestMailboxSimulatorCopyAgesByItsOwnLimit(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(2)
+	g := m.guest()
+	m.write("coach")
+	limit := 2 * 24 * time.Hour
+	h := m.takeUnder(g, limit)
+	m.sleep(h.fetched.Add(limit - time.Second).Sub(m.realNow()))
+	m.read(g)
+	if v := heldView(*h, m.realNow()); h.person != m.personOf(g) || v.Person != h.person || v.MaxAge != 2*24*60*60 {
+		t.Errorf("a second before its limit, the phone holds %q's copy and shows %+v, want %q's for 172800 seconds: %v", h.person, v, m.personOf(g), m.did)
+	}
+	m.sleep(time.Second)
+	if v := heldView(*h, m.realNow()); v.Person != "" {
+		t.Errorf("at its limit, the phone shows %+v, want no copy", v)
+	}
+	if why := m.takeInto(h, g, m.relay.object(slotName(g.device)), true); why != "copy older than its limit" || h.person != "" {
+		t.Errorf("at its limit, the phone takes its slot's copy as %q and holds %q's copy, want it refused as older than its limit", why, h.person)
+	}
+}
+
+// A copy under a shorter limit replaces one under a longer, and the reverse, and each ages
+// by its own: 30 days, then 3, then 10.
+func TestMailboxSimulatorCopyUnderAnotherLimitAgesByItsOwn(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(0)
+	g := m.guest()
+	m.write("coach")
+	day := 24 * time.Hour
+	shows := func(h *simHeld, at time.Duration) bool { return heldView(*h, h.fetched.Add(at)).Person != "" }
+	if h := m.takeUnder(g, copyMaxAge); !shows(h, 30*day-time.Second) || shows(h, 30*day) {
+		t.Errorf("the copy for 30 days shows until %v, want 30 days", h.limit)
+	}
+	m.setDays(3)
+	if h := m.takeUnder(g, 3*day); !shows(h, 3*day-time.Second) || shows(h, 3*day) {
+		t.Errorf("the copy for 3 days that replaced one for 30 shows at a second before 3 days %v and at 3 days %v, want true then false", shows(h, 3*day-time.Second), shows(h, 3*day))
+	}
+	m.setDays(10)
+	if h := m.takeUnder(g, 10*day); !shows(h, 3*day) || !shows(h, 10*day-time.Second) || shows(h, 10*day) {
+		t.Errorf("the copy for 10 days that replaced one for 3 shows at 3 days %v, a second before 10 days %v and at 10 days %v, want true, true, false", shows(h, 3*day), shows(h, 10*day-time.Second), shows(h, 10*day))
 	}
 }
