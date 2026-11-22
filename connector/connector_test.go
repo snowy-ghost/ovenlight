@@ -1547,22 +1547,23 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 	}
 }
 
-// The Keep Warm limit is kept beside the setting, for the app it was set for, and a
-// hand-edited one that isn't 2 to 30 days turns Keep Warm off for that app.
+// The Keep Warm limit is kept beside the setting. Unlike the setting, it stays for another
+// app at the slug, as an off does, since it never keeps more. A hand-edited one that isn't
+// 2 to 30 days turns Keep Warm off for that app.
 func TestKeepWarmDaysStaysWithItsApp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	var logs strings.Builder
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	coach := App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarmDays: 7}
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmEveryone, KeepWarmDays: 7}
 	if err := (&Config{Apps: []App{coach}}).Save(path); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(keepWarmPath(path)); !strings.Contains(string(data), `"days": 7`) {
 		t.Errorf("the file: %s", data)
 	}
-	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 7 || cfg.Apps[0].KeepWarm != "" || logs.Len() > 0 {
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 7 || cfg.Apps[0].KeepWarm != keepWarmEveryone || logs.Len() > 0 {
 		t.Fatalf("the same app: %+v, %v, %q", cfg, err, logs.String())
 	}
 	for name, other := range map[string]App{
@@ -1572,11 +1573,20 @@ func TestKeepWarmDaysStaysWithItsApp(t *testing.T) {
 		logs.Reset()
 		data, _ := json.Marshal(Config{Apps: []App{other}})
 		os.WriteFile(path, data, 0o600)
-		if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 0 || !strings.Contains(logs.String(), "ignoring the Keep Warm setting, which was set for an app with another name or port") {
+		if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 7 || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting, which was set for an app with another name or port") {
 			t.Errorf("%s: %+v, %v, %q", name, cfg, err, logs.String())
 		}
 		(&Config{Apps: []App{coach}}).Save(path)
 	}
+	// A limit alone stays for another app with nothing ignored.
+	logs.Reset()
+	notes, _ := json.Marshal(Config{Apps: []App{{Name: "Notes", Slug: "coach", Port: 4317}}})
+	os.WriteFile(path, notes, 0o600)
+	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"days": 7, "name": "Coach", "port": 4317}}`), 0o600)
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 7 || cfg.Apps[0].KeepWarm != "" || logs.Len() > 0 {
+		t.Errorf("a limit alone: %+v, %v, %q", cfg, err, logs.String())
+	}
+	(&Config{Apps: []App{coach}}).Save(path)
 	for _, days := range []string{"1", "31", "-7"} {
 		for _, setting := range []string{"", keepWarmEveryone} {
 			logs.Reset()

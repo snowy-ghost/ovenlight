@@ -92,8 +92,8 @@ func keepWarmPath(configPath string) string { return besideConfig(configPath, "k
 // keepWarmEntry is an app's Keep Warm setting, as the Keep Warm file keeps it by slug,
 // with the name and port of the app it was set for. A connector rolled back to 1.1.4
 // leaves the file alone while apps are unpublished and others published under their slug,
-// so a setting applies only to the app it was set for, but for an off, which never keeps
-// more.
+// so a setting applies only to the app it was set for, but for an off or a limit, neither
+// of which ever keeps more.
 type keepWarmEntry struct {
 	KeepWarm string `json:"keepWarm"`
 	Days     int    `json:"days,omitempty"` // App.KeepWarmDays
@@ -304,7 +304,11 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 			case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
 				app = set
 			default:
-				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
+				// A limit stays, as an off does, so an entry that holds only a limit ignores nothing.
+				app.KeepWarmDays = kw.Days
+				if kw.KeepWarm != "" || kw.Days == 0 {
+					log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
+				}
 			}
 		}
 		// Only a hand edit lists a slug twice, since every write replaces an app by its
