@@ -513,9 +513,11 @@ type sim struct {
 	ends         map[int]time.Time            // by round (see simPut.round), real time at the watch after it: as it ended
 	next         *simNext                     // a first slot whose copy the round past the pace's end moved to the next (see judgePlan)
 	// plan is the round a tick runs, as live and the relay saw it (see judgePlan), and
-	// movedOut by slot the round the last judgePlan found moved a copy out of by its turn's pace.
+	// movedOut by slot the round the last judgePlan found moved a copy out of by its turn's pace,
+	// and handOn that turn's pace, zero when it moved none.
 	plan     simPlan
 	movedOut map[string]int
+	handOn   mailbox.RelayTime
 	// waits is each slot's revocation wait as the connector keeps it since its last start:
 	// the kind its last put sent that went with no answer, until a plan finds the slot owing
 	// another kind or none (see noAnswer). put writes it under mu, and plan's turns under the
@@ -711,6 +713,7 @@ type simRound struct {
 	// by its turn's pace.
 	deferred bool
 	moved    map[string]int
+	handOn   mailbox.RelayTime // the moved copies' turn's pace (see sim.handOn)
 	// tick is the loop's tick that ran it (sim.ticks): the round after it came at the loop's
 	// next tick when its tick is the next (see jammed). handedOn is whether it ended on a
 	// write the relay cut whose failure ended in a later pace than its plan's (see failedOn).
@@ -3054,7 +3057,7 @@ func (m *sim) live(d time.Duration) {
 		}
 		m.judgePlan(ran)
 		if round {
-			m.timed[len(m.timed)-1].moved = maps.Clone(m.movedOut)
+			m.timed[len(m.timed)-1].moved, m.timed[len(m.timed)-1].handOn = maps.Clone(m.movedOut), m.handOn
 		}
 		if m.clock.now().Minute()%3 == 0 {
 			m.sync()
@@ -3127,7 +3130,10 @@ func (m *sim) owedAnew(owing map[string]string) bool {
 //	      too, with no first try in it, reds past it.
 //	(iii) the hand-on for s: judgePlan found the round moved s's copy to the next by its
 //	      turn's pace (boxRound.send's pace check, see sim.movedOut). A product that moves a guest's
-//	      copy a round with its turn in the plan's pace reds past it.
+//	      copy a round with its turn in the plan's pace reds past it. A round that sent no PUT
+//	      at all, as every copy's turn read past the plan, is a link of no length, from its
+//	      start to its end, and the next round starts at the next tick. One that hands s's copy
+//	      on to the pace the round before it already handed it on to is no link.
 //	(iv)  s's own copy landing, which ends the chain, and the span with it at that
 //	      copy's PUT, past the cap too when s's last body went before it in the round
 //	      (see capped). A product that holds a guest's manifest a round after a cap reds
@@ -3160,10 +3166,31 @@ rounds:
 	for i := len(m.timed) - 1; i >= 0; i-- {
 		r := m.timed[i]
 		puts, end := m.puts[r.first:r.last], r.to
-		if next.Sub(r.to) > simTick || len(puts) == 0 || !r.to.Add(r.rel).After(s.since) {
+		_, moved := r.moved[key]
+		if next.Sub(r.to) > simTick {
 			break
 		}
-		_, moved := r.moved[key]
+		if len(puts) == 0 {
+			// (iii) in a round that sent no PUT: a zero-length link, the next round at the
+			// next tick. One right after another hand-on of s's copy to the same pace is no
+			// link, as that one's next round planned in the pace its turn read.
+			again := false
+			if i > 0 && r.from.Sub(m.timed[i-1].to) <= simTick {
+				_, again = m.timed[i-1].moved[key]
+				again = again && m.timed[i-1].handOn.Equal(r.handOn)
+			}
+			if !moved || again || r.to.Add(r.rel).Before(s.since) {
+				break
+			}
+			from, next = r.from.Add(r.rel), r.from
+			if to.IsZero() {
+				to = end.Add(r.rel)
+			}
+			continue
+		}
+		if !r.to.Add(r.rel).After(s.since) {
+			break
+		}
 		own := slices.IndexFunc(puts, func(w simPut) bool { return w.slot == key && w.kind == mailbox.KindCopy })
 		if own >= 0 {
 			if !to.IsZero() || !puts[own].landed() {
@@ -5812,6 +5839,7 @@ func paceIn(reading time.Time, at mailbox.RelayTime) mailbox.RelayTime {
 // (see simNext).
 func (m *sim) judgePlan(ran bool) {
 	clear(m.movedOut)
+	m.handOn = mailbox.RelayTime{}
 	box, pl := m.d.pilot.box, m.plan
 	rec := box.ledger.Read()
 	puts := m.puts[m.watched:]
@@ -5862,7 +5890,7 @@ func (m *sim) judgePlan(ran bool) {
 				paceName(mailbox.Wire(plan)), who)
 			continue
 		}
-		m.movedOut[key] = m.indexes()
+		m.movedOut[key], m.handOn = m.indexes(), paceIn(turn.at, paceAt)
 	}
 }
 
@@ -9610,6 +9638,72 @@ func TestMailboxSimulatorASharedPacesBudgetHoldsAGuestsCopy(t *testing.T) {
 // (item 60, see heldByBudget).
 func TestMailboxSimulatorRevocationsSpendTheShareThatHoldsAnOwnersCopy(t *testing.T) {
 	newSim(t, 9610295).run()
+}
+
+// Seed 9600422's guest nG2 goes stale at the first round after a start, which plans on the
+// computer's clock in the pace before the relay's and hands every copy on as the index's
+// answer dates the relay's (boxRound.send's pace check), so it sends no PUT. The owners'
+// copies then cap each round to the pace's end, and the hand-on round is the chain's first
+// link (item 59, see saturated).
+func TestMailboxSimulatorAStartsHandOnLinksTheCappedChain(t *testing.T) {
+	newSim(t, 9600422).run()
+}
+
+// After a start the relay's answers carry no Date, so the first round's copies read the
+// computer's clock standing in though an answer came, and send hands them all on (its
+// !dated && known check): the round sends no PUT. The relay dates its answers again, and an
+// owner's long copy on a slow link caps the rounds after it, ahead of a guest's copy. The
+// hand-on round links the capped chain (item 59, see saturated), so the chain covers the
+// guest's wait from that round's start.
+func TestMailboxSimulatorAnUndatedHandOnLinksTheCappedChain(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	g := m.guest()
+	m.newOwnerPhone()
+	o := m.phones[len(m.phones)-1]
+	m.live(2 * time.Minute)
+	for _, p := range []*simPhone{g, o} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy {
+			t.Fatalf("setup: %s's slot holds %q, want a copy: %v", p.device, man.Kind, m.did)
+		}
+	}
+	m.restart(false, false)
+	m.relay.mu.Lock()
+	m.relay.date, m.relay.undated = nil, true
+	m.relay.mu.Unlock()
+	m.slow = 110 * time.Second
+	m.opened(o, 20)
+	m.write("coach")
+	m.live(simTick)
+	key := slotOf(t, g.device)
+	hand := m.timed[len(m.timed)-1]
+	if hand.last > hand.first || m.plan.reading.dated {
+		t.Fatalf("setup: the round after the start sent %d PUTs on a plan dated %t, want none on an undated one: %v", hand.last-hand.first, m.plan.reading.dated, m.did)
+	}
+	m.relay.mu.Lock()
+	m.relay.date, m.relay.undated = m.relayNow, false
+	m.relay.mu.Unlock()
+	s := m.slots[key]
+	for i := 0; ; i++ {
+		if i == 60 {
+			t.Fatalf("setup: no capped round after the hand-on with the guest still stale: %v", m.did)
+		}
+		m.live(simTick)
+		if from, to := m.saturated(s); !to.IsZero() {
+			start := hand.from.Add(hand.rel)
+			if s.since.After(start) {
+				start = s.since
+			}
+			if !from.Before(start.Add(simTick)) {
+				t.Errorf("the capped chain after the hand-on runs from %s, want from the hand-on round's start, %s", from.UTC().Format("15:04:05"), start.UTC().Format("15:04:05"))
+			}
+			break
+		}
+	}
 }
 
 // heldByBudget excuses a guest's pace only once the pace has spent its share, revocations'
