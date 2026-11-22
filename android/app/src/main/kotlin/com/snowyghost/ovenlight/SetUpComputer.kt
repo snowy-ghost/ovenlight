@@ -272,7 +272,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
                     state.signInPending || status == SetUpStatus.UseOwnComputers || status is SetUpStatus.SignIn -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SignInButtonView(stringResource(R.string.app_sign_in), button, state.signIn)
-                            if (state.signInPending) TextButton(onClick = state.cancelSignIn) { Text(stringResource(R.string.cancel)) }
+                            if (button != SignInButton.Idle) TextButton(onClick = state.cancelSignIn) { Text(stringResource(R.string.cancel)) }
                         }
                         SignInLine(button)
                     }

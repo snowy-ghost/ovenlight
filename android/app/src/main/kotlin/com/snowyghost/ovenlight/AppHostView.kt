@@ -238,7 +238,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                             }
                             NodeActionCard(
                                 app, cover.action, deviceName = model.nodes.deviceName,
-                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router, model.nodes::signIn) },
+                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
                                 retry = retryNode,
                                 close = close,
                             )

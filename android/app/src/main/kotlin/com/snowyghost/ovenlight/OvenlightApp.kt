@@ -489,12 +489,13 @@ class AppModel(context: Context) {
             pilotLight.ownerForgotten()
         }
         scope.launch { nodes.finishSignOut() }
-        // Opening an app, from anywhere, clears its new dot. Closing one drops its Send feedback;
-        // the lock, which leaves the app open, doesn't.
+        // Opening an app, from anywhere, clears its new dot. Closing one drops its Send feedback,
+        // and ends a sign-in its Connect cover began; the lock, which leaves the app open, doesn't.
         scope.launch {
             router.openApp.collect { app ->
                 app?.let { registry.markOpened(it.id) }
                 pool.appClosed(open = app?.id)
+                nodes.signInSurfaceGone()
             }
         }
         sharing.onUnpublished = guests::unpublished
@@ -802,6 +803,13 @@ class Router(
             else -> false
         }
     }
+
+    /**
+     * A tab's page after the wait for the browser: still the sheet up, and for Connect my
+     * computer's sign-in, its attempt not ended meanwhile ([signInPending]), by Cancel say.
+     */
+    fun stillWanted(page: RootSheet, signInPending: Boolean): Boolean =
+        sheet.value?.id == page.id && (page !is RootSheet.Login || !page.signIn || signInPending)
 
     /** The app or sheet to show next, once all have closed. The last one asked for wins, and it goes before anything in [whenClear]. */
     private var showNext: (() -> Unit)? = null

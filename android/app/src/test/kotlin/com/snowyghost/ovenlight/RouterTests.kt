@@ -59,6 +59,24 @@ class RouterTests {
         assertFalse("over a sheet the page waits for a tap", router.offerSignInPage(page))
     }
 
+    /**
+     * A tab's page after the wait for the browser opens only while its sheet is still up, and a
+     * sign-in page only while Connect my computer's attempt goes on: a Cancel meanwhile leaves it shut.
+     */
+    @Test
+    fun testATabsPageAfterTheWaitOpensOnlyWhileStillWanted() {
+        val router = Router()
+        val page = RootSheet.Login(URI("https://login.tailscale.com/a/1"), signIn = true)
+        router.present(page)
+        assertTrue(router.stillWanted(page, signInPending = true))
+        assertFalse("cancelled during the wait", router.stillWanted(page, signInPending = false))
+        val asked = RootSheet.Login(URI("https://login.tailscale.com/a/1"))
+        router.sheet.value = asked
+        assertTrue("a page the person tapped for needs no attempt", router.stillWanted(asked, signInPending = false))
+        router.sheet.value = RootSheet.Approve
+        assertFalse("replaced meanwhile", router.stillWanted(page, signInPending = true))
+    }
+
     /** iOS's twin waits for the closing cover; on Android the open app closes, then Join shows. */
     @Test
     fun testInviteOverAnOpenAppWaitsForItToClose() {

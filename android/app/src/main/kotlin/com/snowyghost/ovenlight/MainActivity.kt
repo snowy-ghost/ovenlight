@@ -189,9 +189,8 @@ class MainActivity : ComponentActivity() {
         // recreated activity, say) is returned from rather than opened again.
         if (model.openTab != null || locked || !started) return
         CustomTabs.awaitSession()
-        // Still the sheet up, unlocked and in front after the wait, and Connect my computer's sign-in not cancelled during it.
-        if (model.router.sheet.value?.id != sheet.id || lock.isLocked.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        if (sheet is RootSheet.Login && sheet.signIn && !model.nodes.signInPending) return
+        // Unlocked and in front after the wait, with the page still wanted.
+        if (!model.router.stillWanted(sheet, model.nodes.signInPending) || lock.isLocked.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         model.openTab = sheet
         model.router.sheetAppeared()
         val opened = CustomTabs.open(this, url, model.lifecycle, keepAlive = true)

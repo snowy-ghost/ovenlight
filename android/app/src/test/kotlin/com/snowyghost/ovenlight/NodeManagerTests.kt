@@ -1913,10 +1913,11 @@ class NodeManagerTests {
     }
 
     /**
-     * A close ends the wait at once. Owner mode goes off again only when the page went with
-     * Ovenlight's keep-alive: without it Android may have frozen Ovenlight behind the page, so a
-     * node still at its sign-in may be one that hasn't heard yet, and owner mode stays on with
-     * the Connect card.
+     * Owner mode goes off again only when the page went with Ovenlight's keep-alive: without it
+     * Android may have frozen Ovenlight behind the page, so a node still at its sign-in may be one
+     * that hasn't heard yet, and the wait ends at once with owner mode on for the Connect card.
+     * Kept alive, the wait goes on through the node's next polls, the welcome up with its button
+     * idle and no card under it, and owner mode goes off once they still read the sign-in.
      */
     @Test
     fun testAClosedPageUndoesOwnerModeOnlyWhenKeptAlive() = runTest {
@@ -1929,9 +1930,79 @@ class NodeManagerTests {
             advanceTimeBy(1_500)
             nodes.signInPageOpened(keptAlive)
             nodes.signInPageClosed()
-            assertFalse("$keptAlive", nodes.signInPending)
+            assertEquals("$keptAlive", keptAlive, nodes.signInPending)
+            val launcher = LauncherState(
+                ownerEnabled = nodes.ownerEnabled.value, ownerState = nodes.owner.state.value, signInStage = nodes.signInStage.value, ownerWasEnabled = nodes.ownerWasEnabled,
+            )
+            assertEquals("$keptAlive", keptAlive, launcher.showsWelcome)
+            if (keptAlive) {
+                assertNull("no Connect card while it waits", launcher.ownerCard)
+                assertEquals(SignInButton.Idle, SignInButton.of(nodes.signInStage.value, phoneOffline = false))
+            }
             advanceTimeBy(5_000)
+            assertFalse("$keptAlive", nodes.signInPending)
             assertEquals("$keptAlive", !keptAlive, nodes.ownerEnabled.value)
+        }
+    }
+
+    /**
+     * Back from a kept-alive page, a new tap before the polls decide starts a new attempt in
+     * place of the back-out, keeping what the first tap found was on before it.
+     */
+    @Test
+    fun testATapWhileTheCloseWaitsStartsAgain() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val opened = mutableListOf<URI>()
+        nodes.onSignInPage = { opened += it; true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        nodes.signInPageOpened(keptAlive = true)
+        nodes.signInPageClosed()
+        advanceTimeBy(500)
+        nodes.signIn()
+        runCurrent()
+        assertEquals("the page again", 2, opened.size)
+        assertFalse("owner mode was off before the first tap", nodes.ownerWasEnabled)
+        advanceTimeBy(5_000)
+        assertTrue(nodes.signInPending)
+        assertTrue(nodes.ownerEnabled.value)
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertFalse("Cancel undoes the first tap's owner mode", nodes.ownerEnabled.value)
+    }
+
+    /**
+     * A sign-in begun from an app's Connect cover shows no progress and offers no Cancel, so it
+     * ends by itself, owner mode off again: when the node fails, at the 30 second mark, and once
+     * the app closes. No page opens after.
+     */
+    @Test
+    fun testASignInFromTheCoverEndsByItself() = runTest {
+        for (end in listOf("failed", "limit", "closed")) {
+            val clients = FakeClients()
+            val nodes = manager(clients)
+            val opened = mutableListOf<URI>()
+            nodes.onSignInPage = { opened += it; true }
+            clients.status[Membership.ownerID] = status("NeedsLogin")
+            if (end == "failed") clients.startError = "tsnet: listen failed"
+            nodes.signIn(onCover = true)
+            when (end) {
+                "failed" -> advanceTimeBy(100)
+                "limit" -> advanceTimeBy(SIGN_IN_LIMIT_MILLIS + 100)
+                else -> {
+                    advanceTimeBy(1_500)
+                    nodes.signInSurfaceGone()
+                }
+            }
+            assertFalse(end, nodes.signInPending)
+            advanceTimeBy(1_500)
+            assertFalse(end, nodes.ownerEnabled.value)
+            clients.startError = null
+            clients.status[Membership.ownerID] = status("NeedsLogin", authURL = "https://login.tailscale.com/a/later")
+            advanceTimeBy(5_000)
+            assertTrue(end, opened.isEmpty())
         }
     }
 
@@ -1951,7 +2022,10 @@ class NodeManagerTests {
         assertTrue(nodes.ownerEnabled.value)
     }
 
-    /** A kept-alive close with the node a moment from signing in gives it 2 seconds: signed in by then, nothing backs out. */
+    /**
+     * A kept-alive close waits for the node's polls, not a clock: a sign-in that reaches the node
+     * two polls after the close, on a slow network, still backs nothing out.
+     */
     @Test
     fun testAClosedPageWaitsForASignInAMomentAway() = runTest {
         val clients = FakeClients()
@@ -1962,9 +2036,11 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         nodes.signInPageOpened(keptAlive = true)
         nodes.signInPageClosed()
+        advanceTimeBy(2_200)
+        assertTrue("two polls still at the sign-in", nodes.signInPending)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
         advanceTimeBy(5_000)
         assertFalse(nodes.signInPending)
-        assertTrue("signed in just after the close", nodes.ownerEnabled.value)
+        assertTrue("signed in after the close", nodes.ownerEnabled.value)
     }
 }

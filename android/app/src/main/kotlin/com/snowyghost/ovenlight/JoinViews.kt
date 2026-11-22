@@ -769,9 +769,9 @@ enum class SignInButton {
     val busy: Boolean get() = this == Starting || this == Slow
 
     companion object {
-        /** With the page open it goes on starting; with the phone offline the sign-in can't get anywhere. */
+        /** With the page open it goes on starting; with the phone offline the sign-in can't get anywhere. Back from the page, it's idle again. */
         fun of(stage: NodeManager.SignInStage, phoneOffline: Boolean): SignInButton = when {
-            stage == NodeManager.SignInStage.None -> Idle
+            stage == NodeManager.SignInStage.None || stage == NodeManager.SignInStage.Closing -> Idle
             stage == NodeManager.SignInStage.Failed || phoneOffline -> Failed
             stage == NodeManager.SignInStage.Slow -> Slow
             else -> Starting
