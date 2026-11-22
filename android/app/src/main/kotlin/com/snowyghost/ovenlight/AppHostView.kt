@@ -238,13 +238,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                             }
                             NodeActionCard(
                                 app, cover.action, deviceName = model.nodes.deviceName,
-                                connect = {
-                                    when (val state = model.nodes.owner.state.value) {
-                                        is NodeState.NeedsLogin -> model.router.presentTab(RootSheet.Login(state.url))
-                                        NodeState.AwaitingApproval -> model.router.presentTab(RootSheet.Approve)
-                                        else -> if (!ownerEnabled) model.nodes.enableOwner()
-                                    }
-                                },
+                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router, model.nodes::signIn) },
                                 retry = retryNode,
                                 close = close,
                             )
@@ -419,6 +413,18 @@ internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (()
             }
         }
         TextButton(onClick = close, Modifier.padding(top = if (retry == null) 24.dp else 8.dp)) { Text(stringResource(R.string.app_back_to_apps)) }
+    }
+}
+
+/**
+ * The app's Connect cover: the page the owner's node asks for, over the app, or with owner mode
+ * off, Connect my computer's one tap, whose sign-in opens over the app too ([Router.offerSignInPage]).
+ */
+internal fun connectFromCover(state: NodeState, ownerEnabled: Boolean, router: Router, signIn: () -> Unit) {
+    when (state) {
+        is NodeState.NeedsLogin -> router.presentTab(RootSheet.Login(state.url))
+        NodeState.AwaitingApproval -> router.presentTab(RootSheet.Approve)
+        else -> if (!ownerEnabled) signIn()
     }
 }
 

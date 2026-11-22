@@ -34,6 +34,31 @@ class RouterTests {
         assertNull(router.sheet.value)
     }
 
+    /**
+     * An app's Connect cover with owner mode off is Connect my computer's one tap: its sign-in
+     * page opens over the app, which stays beneath, and over a sheet nothing opens by itself.
+     */
+    @Test
+    fun testTheCoversConnectOpensTheSignInOverTheApp() {
+        val router = Router()
+        router.open(WebApp(name = "Coach", startURL = URI("https://coach.example.com/")))
+        router.appAppeared()
+        var signIns = 0
+        connectFromCover(NodeState.Idle, ownerEnabled = false, router) { signIns++ }
+        assertEquals(1, signIns)
+        val page = URI("https://login.tailscale.com/a/1")
+        assertTrue(router.offerSignInPage(page))
+        assertEquals(RootSheet.Login(page, signIn = true), router.sheet.value)
+        assertEquals("Coach", router.openApp.value?.name)
+        // Owner mode on and waiting: the cover's tap opens the page the node asks for, with no second sign-in.
+        router.sheet.value = null
+        router.sheetDismissed()
+        connectFromCover(NodeState.NeedsLogin(page), ownerEnabled = true, router) { signIns++ }
+        assertEquals(1, signIns)
+        assertEquals(RootSheet.Login(page), router.sheet.value)
+        assertFalse("over a sheet the page waits for a tap", router.offerSignInPage(page))
+    }
+
     /** iOS's twin waits for the closing cover; on Android the open app closes, then Join shows. */
     @Test
     fun testInviteOverAnOpenAppWaitsForItToClose() {

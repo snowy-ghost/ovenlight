@@ -498,14 +498,7 @@ class AppModel(context: Context) {
             }
         }
         sharing.onUnpublished = guests::unpublished
-        // Connect my computer opens Tailscale's sign-in over the screen it was tapped on, the
-        // welcome or Set up my computer, and over nothing else (see NodeManager.signIn).
-        nodes.onSignInPage = { url ->
-            val sheet = router.sheet.value
-            val clear = router.openApp.value == null && (sheet == null || sheet == RootSheet.SetUpComputer)
-            if (clear) router.present(RootSheet.Login(url, signIn = true))
-            clear
-        }
+        nodes.onSignInPage = router::offerSignInPage
         // A Tailscale page opened over Set up my computer, the sign-in or the Machines page,
         // brings the sheet back once it closes, at its new step, unless something else has
         // opened meanwhile. The router holds one sheet, so the page can't stack over it.
@@ -793,6 +786,21 @@ class Router(
         }
         openApp.value = null
         showWhenClear { this.sheet.value = sheet }
+    }
+
+    /**
+     * Connect my computer's sign-in page ([NodeManager.onSignInPage]) opens over the screen it was
+     * tapped on, the welcome, Set up my computer or an app's Connect cover, and over nothing else.
+     * Over an app it is a tab, with the app beneath, as the cover's own sign-in is.
+     */
+    fun offerSignInPage(url: URI): Boolean {
+        val sheet = sheet.value
+        val page = RootSheet.Login(url, signIn = true)
+        return when {
+            openApp.value != null -> (sheet == null).also { if (it) presentTab(page) }
+            sheet == null || sheet == RootSheet.SetUpComputer -> true.also { present(page) }
+            else -> false
+        }
     }
 
     /** The app or sheet to show next, once all have closed. The last one asked for wins, and it goes before anything in [whenClear]. */
