@@ -3334,7 +3334,7 @@ final class AdminAPITests: XCTestCase {
         let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
         let pc = ["coach.t.ts.net": "coach"]
         func run(_ answers: [Listing], _ previous: [[String: String]]) -> Set<String> {
-            OwnerSharing.unpublished(answers, previous: previous).gone
+            OwnerSharing.unpublished(answers, previous: previous.map(last)).gone
         }
         let unread = try JSONDecoder().decode(EachDecoded<AdminApp>.self, from: Data("""
             [{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/","online":true,"shareable":true,"guests":0},{"slug":7}]
@@ -3361,10 +3361,15 @@ final class AdminAPITests: XCTestCase {
             XCTAssertEqual(run(answers, previous), gone, label)
         }
         let kept = OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"], unaddressed: ["notes"])],
-                                            previous: [mac]).listed
-        XCTAssertEqual(kept, [mac], "an app node still starting keeps its host for next time")
-        XCTAssertEqual(OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", unread)], previous: [mac]).listed, [mac],
+                                            previous: [last(mac)]).listed
+        XCTAssertEqual(kept, [last(mac)], "an app node still starting keeps its host for next time")
+        XCTAssertEqual(OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", unread)], previous: [last(mac)]).listed, [last(mac)],
                        "a listing in doubt leaves the one before")
+    }
+
+    /// A computer's listing as it is kept, from its apps' hosts and slugs: it answered on the first host.
+    private func last(_ hosts: [String: String]) -> OwnerSharing.LastListing {
+        OwnerSharing.LastListing(adminHost: hosts.keys.min()!, apps: hosts.sorted { $0.value < $1.value }.map { .init(slug: $1, host: $0) })
     }
 
     /// A computer that doesn't answer (asleep, offline, its connector stopped) removes nothing,
@@ -3372,10 +3377,38 @@ final class AdminAPITests: XCTestCase {
     func testAComputerThatDoesntAnswerRemovesNothing() {
         let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
         let pc = ["coach.t.ts.net": "coach"]
-        let pass = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: [mac, pc])
+        let pass = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: [last(mac), last(pc)])
         XCTAssertEqual(pass.gone, [])
-        XCTAssertEqual(Set(pass.listed), [mac, pc])
-        XCTAssertEqual(OwnerSharing.unpublished([], previous: [mac, pc]).gone, [], "no computer answered")
+        XCTAssertEqual(Set(pass.listed), [last(mac), last(pc)])
+        XCTAssertEqual(OwnerSharing.unpublished([], previous: [last(mac), last(pc)]).gone, [], "no computer answered")
+    }
+
+    /// Each computer's last listing is kept on the phone, in Android's shape, so the first
+    /// answer after Ovenlight starts again removes an app its computer stopped listing. A first
+    /// answer ever still removes nothing, and Sign Out forgets the listing.
+    @MainActor
+    func testTheLastListingOutlivesARelaunch() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let both = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"])
+        let first = OwnerSharing.unpublished([both], previous: defaults.ownerComputerListings)
+        XCTAssertEqual(first.gone, [], "a first answer ever removes nothing")
+        defaults.ownerComputerListings = first.listed
+
+        let saved = try XCTUnwrap(defaults.data(forKey: "ownerComputerListings"))
+        let shape = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        XCTAssertEqual(shape.first?["adminHost"] as? String, "chores.t.ts.net")
+        XCTAssertEqual(shape.first?["apps"] as? [[String: String]], [["slug": "chores", "host": "chores.t.ts.net"],
+                                                                   ["slug": "notes", "host": "notes.t.ts.net"]])
+
+        // Started again: only what was saved is left, and the computer answers without Notes.
+        let relaunched = try XCTUnwrap(UserDefaults(suiteName: #function))
+        let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
+        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: relaunched.ownerComputerListings).gone, ["notes.t.ts.net"])
+
+        UserDefaults.standard.ownerComputerListings = first.listed
+        OwnerSharing.shared.forget()
+        XCTAssertNil(UserDefaults.standard.data(forKey: "ownerComputerListings"), "Sign Out forgets the listing")
     }
 
     /// An unpublished app goes as Remove App takes it, a shared app and one added by its

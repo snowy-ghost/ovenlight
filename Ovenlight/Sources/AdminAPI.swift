@@ -743,6 +743,18 @@ final class OwnerSharing: ObservableObject {
         }
     }
 
+    /// What a computer listed the last time it answered in full: the host it answered on and
+    /// each app's slug and host, none while its node is still starting.
+    struct LastListing: Codable, Hashable {
+        struct ListedApp: Codable, Hashable {
+            var slug: String
+            var host: String?
+        }
+        var adminHost: String
+        var apps: [ListedApp]
+        var hosts: Set<String> { Set([adminHost] + apps.compactMap(\.host)) }
+    }
+
     @Published private(set) var machines: [Machine] = []
     @Published private(set) var isLoading = false
     @Published private(set) var problem: String?
@@ -751,12 +763,6 @@ final class OwnerSharing: ObservableObject {
     private var loading: Task<Void, Never>?
     private var again = false
     private var latestApps: [WebApp] = []
-    /// What each computer listed the last time it answered in full, host to slug, for `unpublished`.
-    private static let listedKey = "ownerAppListings"
-    private var lastListed: [[String: String]] {
-        get { UserDefaults.standard.array(forKey: Self.listedKey) as? [[String: String]] ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: Self.listedKey) }
-    }
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "sharing")
 
     /// The admin API goes over the owner's node, so it needs the owner connected.
@@ -838,7 +844,7 @@ final class OwnerSharing: ObservableObject {
         machines = []
         problem = nil
         lastRefresh = nil
-        UserDefaults.standard.removeObject(forKey: Self.listedKey)
+        UserDefaults.standard.ownerComputerListings = []
     }
 
     /// Everything, unless it was read in the last few seconds or is being read: for the
@@ -915,8 +921,8 @@ final class OwnerSharing: ObservableObject {
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
         problem = found.isEmpty ? Self.problem(failed: failedHosts, lockedOut: nodes.owner.isLockedOut) : nil
-        let unpublished = Self.unpublished(answers, previous: lastListed)
-        lastListed = unpublished.listed
+        let unpublished = Self.unpublished(answers, previous: UserDefaults.standard.ownerComputerListings)
+        UserDefaults.standard.ownerComputerListings = unpublished.listed
         if !unpublished.gone.isEmpty { GuestManager.shared.unpublished(unpublished.gone) }
     }
 
@@ -927,24 +933,30 @@ final class OwnerSharing: ObservableObject {
     /// Silence and doubt take nothing: a computer that didn't answer keeps what it listed, an
     /// answer with an entry that didn't read leaves the one before, and a first answer, or one
     /// that shares hosts with two computers from before, has nothing to compare.
-    nonisolated static func unpublished(_ answers: [Listing], previous: [[String: String]]) -> (gone: Set<String>, listed: [[String: String]]) {
+    nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing]) -> (gone: Set<String>, listed: [LastListing]) {
         let named = Set(answers.flatMap { [$0.adminHost] + $0.hosts.keys })
         let matches = answers.map { answer in
-            previous.indices.filter { i in previous[i][answer.adminHost] != nil || answer.hosts.keys.contains { previous[i][$0] != nil } }
+            previous.indices.filter { !previous[$0].hosts.isDisjoint(with: [answer.adminHost] + answer.hosts.keys) }
         }
         var gone = Set<String>()
         var replaced = Set<Int>()
-        var listed: [[String: String]] = []
+        var listed: [LastListing] = []
         for (answer, before) in zip(answers, matches) where answer.complete {
             replaced.formUnion(before)
             var now = answer.hosts
+            var unaddressed = answer.unaddressed
             if before.count == 1, let i = before.first, matches.filter({ $0.contains(i) }).count == 1 {
-                for (host, slug) in previous[i] where answer.hosts[host] == nil {
+                for app in previous[i].apps {
+                    guard let host = app.host, answer.hosts[host] == nil else { continue }
                     // Listed without its address, it's still published: its host carries over.
-                    if answer.unaddressed.contains(slug) { now[host] = slug } else if !named.contains(host) { gone.insert(host) }
+                    if answer.unaddressed.contains(app.slug) {
+                        now[host] = app.slug
+                        unaddressed.remove(app.slug)
+                    } else if !named.contains(host) { gone.insert(host) }
                 }
             }
-            listed.append(now)
+            let apps = now.map { LastListing.ListedApp(slug: $1, host: $0) } + unaddressed.map { LastListing.ListedApp(slug: $0) }
+            listed.append(LastListing(adminHost: answer.adminHost, apps: apps.sorted { ($0.slug, $0.host ?? "") < ($1.slug, $1.host ?? "") }))
         }
         return (gone, listed + previous.indices.filter { !replaced.contains($0) }.map { previous[$0] })
     }
@@ -996,4 +1008,17 @@ final class OwnerSharing: ObservableObject {
     #if DEBUG
     func useFixture(_ fixture: [Machine]) { machines = fixture }
     #endif
+}
+
+extension UserDefaults {
+    /// What each of the owner's computers listed the last time it answered in full, written
+    /// after every pass and forgotten at Sign Out, so the first answer after Ovenlight starts
+    /// again is compared with it (`OwnerSharing.unpublished`). Android keeps the same.
+    var ownerComputerListings: [OwnerSharing.LastListing] {
+        get { data(forKey: "ownerComputerListings").flatMap { try? JSONDecoder().decode([OwnerSharing.LastListing].self, from: $0) } ?? [] }
+        set {
+            if newValue.isEmpty { removeObject(forKey: "ownerComputerListings") }
+            else { set(try? JSONEncoder().encode(newValue), forKey: "ownerComputerListings") }
+        }
+    }
 }
