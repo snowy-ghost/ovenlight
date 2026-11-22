@@ -1,12 +1,12 @@
 package com.snowyghost.ovenlight
 
-import android.content.res.Configuration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
@@ -69,9 +70,13 @@ class FitTests {
         var landscape by mutableStateOf(false)
         composeRule.setContent {
             Looked(Look.Light) {
-                val upright = LocalConfiguration.current
-                val configuration = if (!landscape) upright else Configuration(upright).apply { screenWidthDp = 800; screenHeightDp = 360 }
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale), LocalConfiguration provides configuration) {
+                val upright = LocalWindowInfo.current
+                val density = LocalDensity.current.density
+                val window = if (!landscape) upright else object : WindowInfo {
+                    override val isWindowFocused get() = upright.isWindowFocused
+                    override val containerSize get() = IntSize((800 * density).toInt(), (360 * density).toInt())
+                }
+                CompositionLocalProvider(LocalDensity provides Density(density, fontScale), LocalWindowInfo provides window) {
                     if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
                 }
             }

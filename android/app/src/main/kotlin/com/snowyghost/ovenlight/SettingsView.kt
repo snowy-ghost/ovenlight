@@ -76,10 +76,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -607,7 +607,10 @@ internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composa
  * scroll instead.
  */
 @Composable
-internal fun pinsBar(): Boolean = LocalDensity.current.fontScale < 1.5f && LocalConfiguration.current.screenHeightDp >= PINNED_BAR_MIN_HEIGHT_DP
+internal fun pinsBar(): Boolean {
+    val density = LocalDensity.current
+    return density.fontScale < 1.5f && with(density) { LocalWindowInfo.current.containerSize.height.toDp() } >= PINNED_BAR_MIN_HEIGHT_DP.dp
+}
 
 /** The least window height, in dp, a pinned bar keeps its place in. */
 internal const val PINNED_BAR_MIN_HEIGHT_DP = 480
