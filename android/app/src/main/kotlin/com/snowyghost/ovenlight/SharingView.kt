@@ -304,6 +304,8 @@ data class SharingState(
     val feedbackSeen: Instant? = null,
     val seeFeedback: (Instant) -> Unit = {},
     val refresh: suspend () -> Unit = {},
+    /** Starts the owner's node again when it's off or failed, the step past Not connected; null while it's on its way or needs the person. */
+    val retry: (() -> Unit)? = null,
     val refreshIfStale: suspend () -> Unit = {},
     val client: (OwnerSharing.Machine) -> AdminClient? = { null },
     /** The screen lock again, before anything that changes who can open an app (see UnlockPrompt.confirm). */
@@ -346,6 +348,7 @@ fun sharingState(model: AppModel): SharingState {
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
     val ownerState by model.nodes.owner.state.collectAsState()
+    val scope = rememberCoroutineScope()
     val preferences = remember { PreferencesStore(context) }
     var feedbackSeen by remember { mutableStateOf(preferences.getString(SharingList.FEEDBACK_SEEN_KEY)?.let(AdminAPI::parseDate)) }
     return SharingState(
@@ -367,6 +370,7 @@ fun sharingState(model: AppModel): SharingState {
             }
         },
         refresh = { sharing.refresh(model.registry.apps) },
+        retry = if (ownerEnabled && ownerState.isOff) ({ scope.launch { model.nodes.restart() } }) else null,
         refreshIfStale = { sharing.refreshIfStale(model.registry.apps) },
         client = sharing::client,
         confirm = { reason -> activity?.confirmOwner(reason) ?: false },
@@ -483,8 +487,8 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
     GroupedScreen(stringResource(R.string.launcher_people_sharing), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             when {
-                !state.isAvailable -> Unavailable(stringResource(R.string.sharing_not_connected), stringResource(R.string.sharing_not_connected_detail))
-                state.isLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                !state.isAvailable -> Unavailable(stringResource(R.string.sharing_not_connected), stringResource(R.string.sharing_not_connected_detail), state.retry)
+                state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 machines.isEmpty() -> Unavailable(stringResource(R.string.sharing_no_computers), state.problem ?: stringResource(R.string.sharing_no_computers_detail))
             }
             for (machine in machines) {
@@ -583,14 +587,18 @@ internal fun AdminAppIcon(state: SharingState, app: AdminApp) {
 
 /** When there's nothing to list: what, and why or what to do. */
 @Composable
-internal fun Unavailable(title: String, detail: String? = null) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp).semantics(mergeDescendants = true) {},
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+internal fun Unavailable(title: String, detail: String? = null, retry: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+        }
+        // The next step, as the launcher's Couldn't connect card offers it.
+        retry?.let {
+            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
+            }
+        }
     }
 }
 

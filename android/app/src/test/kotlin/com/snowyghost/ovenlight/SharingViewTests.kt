@@ -150,6 +150,26 @@ class SharingViewTests {
         refresh = { refreshes += 1 },
     )
 
+    /** Not connected, with the node off: the page offers Try again, which starts it; on its way, it offers nothing. */
+    @Test
+    fun testNotConnectedOffersTryAgain() {
+        var tries = 0
+        var retry: (() -> Unit)? by mutableStateOf({ tries++ })
+        composeRule.setContent { OvenlightTheme { SharingScreen(state().copy(isAvailable = false, retry = retry), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) } }
+        composeRule.onNodeWithText("Try again").performClick()
+        assertEquals(1, tries)
+        retry = null
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    /** The list's rows start their text in one column, an app's icon or not. */
+    @Test
+    fun testTheListsRowsLineUp() {
+        show(state())
+        val starts = listOf("Book Club", "People", "Feedback").map { composeRule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().left }
+        assertEquals(starts.toString(), 1, starts.toSet().size)
+    }
+
     private fun show(state: SharingState, root: SharingPage = SharingPage.List) = show(state, SharingPlace(root))
 
     private fun show(state: SharingState, place: SharingPlace) {
