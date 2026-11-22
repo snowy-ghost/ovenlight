@@ -406,9 +406,9 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
     @Composable
     fun icon(drawable: Int) = Icon(painterResource(drawable), contentDescription = null, tint = primary)
     SettingsGroup {
-        val login = owner.state as? NodeState.NeedsLogin
+        val login = (owner.state as? NodeState.NeedsLogin)?.url
         if (login != null) {
-            row { shape -> SettingsRow(shape, stringResource(R.string.sign_in_to_your_computers), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = { state.signIn(login.url) }) }
+            row { shape -> SettingsRow(shape, stringResource(R.string.sign_in_to_your_computers), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = { state.signIn(login) }) }
         } else {
             row { shape ->
                 SettingsRow(

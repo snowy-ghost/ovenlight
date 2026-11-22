@@ -66,7 +66,7 @@ class SetUpComputerTests {
         assertEquals(SetUpStatus.UseOwnComputers, SetUpStatus.of(ownerEnabled = false, NodeState.Idle, emptyList()))
         assertEquals(SetUpStatus.SignIn(login), SetUpStatus.of(ownerEnabled = true, NodeState.NeedsLogin(login), emptyList()))
         assertEquals(SetUpStatus.Approve, SetUpStatus.of(ownerEnabled = true, NodeState.AwaitingApproval, emptyList()))
-        for (state in listOf(NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(2), NodeState.Failed("Can’t connect."))) {
+        for (state in listOf(NodeState.NeedsLogin(null), NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(2), NodeState.Failed("Can’t connect."))) {
             assertEquals("$state", SetUpStatus.Connecting, SetUpStatus.of(ownerEnabled = true, state, emptyList()))
         }
         assertEquals(SetUpStatus.Waiting, SetUpStatus.of(ownerEnabled = true, NodeState.Ready, emptyList()))

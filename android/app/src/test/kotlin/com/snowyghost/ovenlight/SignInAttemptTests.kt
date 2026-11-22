@@ -30,7 +30,6 @@ class SignInAttemptTests {
         "~slow*" to SignInAttempt(SignInStage.Slow, offered = true, quiet = true),
         "~open" to SignInAttempt(SignInStage.PageOpen, offered = true, quiet = true),
         "~open+" to SignInAttempt(SignInStage.PageOpen, offered = true, keptAlive = true, quiet = true),
-        "out" to SignInAttempt(backingOut = true),
     )
 
     /** Begun with owner mode already on, which a back-out leaves on. */
@@ -39,39 +38,37 @@ class SignInAttemptTests {
         "!~start" to SignInAttempt(SignInStage.Starting, quiet = true, ownerWasEnabled = true),
     )
 
-    private val effects = mapOf("offer" to Effect.OfferPage, "back" to Effect.BackOut, "wait" to Effect.Wait)
+    private val effects = mapOf("offer" to Effect.OfferPage, "back" to Effect.BackOut)
 
     /**
      * `*` the page has been offered, `+` it opened with the keep-alive, `~` begun from an app's
      * Connect cover, `!` begun with owner mode on, and closeN back from a kept-alive page with N
      * polls since that read no login, land a login control took that waits on the node and lslow
-     * the same past its 8 second mark, out a back-out whose logout isn't settled; after a slash,
-     * what the manager does. Tapped! and OnCover! are the taps with owner mode on; out takes them
-     * as off, since its logout may still come.
+     * the same past its 8 second mark; after a slash, what the manager does. Tapped! and OnCover!
+     * are the taps with owner mode on.
      */
     private val table = listOf(
-        //        Tapped  OnCover  PageArrived    Opened  KeptAlive  PageGone  Returned  Cancelled  Over  NodeFailed  Slow     Limit     StillAt   Holds    SurfaceGone  BackOutDone  Landed     Tapped!  OnCover!
-        "none     start   ~start   none           none    none       none      none      none       none  none        none     none      none      none     none         none         none       !start   !~start",
-        "start    start   ~start   start*/offer   start   start      start     start     out/back   none  failed      slow     start     start     start    start        start        start      start    ~start",
-        "start*   start   ~start   start*         open    open+      none      start*    out/back   none  failed*     slow*    start*    start*    start*   start*       start*       start*     start    ~start",
-        "slow     start   ~start   slow*/offer    slow    slow       slow      slow      out/back   none  failed      slow     failed    slow      slow     slow         slow         slow       start    ~start",
-        "slow*    start   ~start   slow*          open    open+      none      slow*     out/back   none  failed*     slow*    failed*   slow*     slow*    slow*        slow*        slow*      start    ~start",
-        "failed   start   ~start   failed*/offer  failed  failed     failed    failed    out/back   none  failed      failed   failed    failed    failed   failed       failed       failed     start    ~start",
-        "failed*  start   ~start   failed*        open    open+      none      failed*   out/back   none  failed*     failed*  failed*   failed*   failed*  failed*      failed*      failed*    start    ~start",
-        "open     start   ~start   open           open    open       none      none      out/back   none  failed*     open     open      open      open     open         open         open       start    ~start",
-        "open+    start   ~start   open+          open+   open+      none      close0    out/back   none  failed*     open+    open+     open+     open+    open+        open+        open+      start    ~start",
-        "close0   start   ~start   close0         close0  close0     close0    close0    out/back   none  out/back    close0   close0    close1    none     close0       close0       land/wait  start    ~start",
-        "close1   start   ~start   close1         close1  close1     close1    close1    out/back   none  out/back    close1   close1    close2    none     close1       close1       land/wait  start    ~start",
-        "close2   start   ~start   close2         close2  close2     close2    close2    out/back   none  out/back    close2   close2    out/back  none     close2       close2       land/wait  start    ~start",
-        "~start   start   ~start   ~start*/offer  ~start  ~start     ~start    ~start    out/back   none  out/back    ~slow    ~start    ~start    ~start   out/back     ~start       ~start     start    ~start",
-        "~start*  start   ~start   ~start*        ~open   ~open+     none      ~start*   out/back   none  out/back    ~slow*   ~start*   ~start*   ~start*  out/back     ~start*      ~start*    start    ~start",
-        "~slow    start   ~start   ~slow*/offer   ~slow   ~slow      ~slow     ~slow     out/back   none  out/back    ~slow    out/back  ~slow     ~slow    out/back     ~slow        ~slow      start    ~start",
-        "~slow*   start   ~start   ~slow*         ~open   ~open+     none      ~slow*    out/back   none  out/back    ~slow*   out/back  ~slow*    ~slow*   out/back     ~slow*       ~slow*     start    ~start",
-        "~open    start   ~start   ~open          ~open   ~open      none      none      out/back   none  out/back    ~open    ~open     ~open     ~open    ~open        ~open        ~open      start    ~start",
-        "~open+   start   ~start   ~open+         ~open+  ~open+     none      close0    out/back   none  out/back    ~open+   ~open+    ~open+    ~open+   ~open+       ~open+       ~open+     start    ~start",
-        "land     start   ~start   land           land    land       land      land      out/back   none  none        lslow    land      land      land     land         land         land       start    ~start",
-        "lslow    start   ~start   lslow          lslow   lslow      lslow     lslow     out/back   none  none        lslow    none      lslow     lslow    lslow        lslow        lslow      start    ~start",
-        "out      start   ~start   out            out     out        out       out       out        none  out         out      out       out       out      out          none         out        start    ~start",
+        //        Tapped  OnCover  PageArrived    Opened  KeptAlive  PageGone  Returned  Cancelled  Over  NodeFailed  Slow     Limit      StillAt    Holds    SurfaceGone  Tapped!  OnCover!
+        "none     start   ~start   none           none    none       none      none      none       none  none        none     none       none       none     none         !start   !~start",
+        "start    start   ~start   start*/offer   start   start      start     start     none/back  none  failed      slow     start      start      start    start        start    ~start",
+        "start*   start   ~start   start*         open    open+      none      start*    none/back  none  failed*     slow*    start*     start*     start*   start*       start    ~start",
+        "slow     start   ~start   slow*/offer    slow    slow       slow      slow      none/back  none  failed      slow     failed     slow       slow     slow         start    ~start",
+        "slow*    start   ~start   slow*          open    open+      none      slow*     none/back  none  failed*     slow*    failed*    slow*      slow*    slow*        start    ~start",
+        "failed   start   ~start   failed*/offer  failed  failed     failed    failed    none/back  none  failed      failed   failed     failed     failed   failed       start    ~start",
+        "failed*  start   ~start   failed*        open    open+      none      failed*   none/back  none  failed*     failed*  failed*    failed*    failed*  failed*      start    ~start",
+        "open     start   ~start   open           open    open       none      none      none/back  none  failed*     open     open       open       open     open         start    ~start",
+        "open+    start   ~start   open+          open+   open+      none      close0    none/back  none  failed*     open+    open+      open+      open+    open+        start    ~start",
+        "close0   start   ~start   close0         close0  close0     close0    close0    none/back  none  none/back   close0   close0     close1     none     close0       start    ~start",
+        "close1   start   ~start   close1         close1  close1     close1    close1    none/back  none  none/back   close1   close1     close2     none     close1       start    ~start",
+        "close2   start   ~start   close2         close2  close2     close2    close2    none/back  none  none/back   close2   close2     none/back  none     close2       start    ~start",
+        "~start   start   ~start   ~start*/offer  ~start  ~start     ~start    ~start    none/back  none  none/back   ~slow    ~start     ~start     ~start   none/back    start    ~start",
+        "~start*  start   ~start   ~start*        ~open   ~open+     none      ~start*   none/back  none  none/back   ~slow*   ~start*    ~start*    ~start*  none/back    start    ~start",
+        "~slow    start   ~start   ~slow*/offer   ~slow   ~slow      ~slow     ~slow     none/back  none  none/back   ~slow    none/back  ~slow      ~slow    none/back    start    ~start",
+        "~slow*   start   ~start   ~slow*         ~open   ~open+     none      ~slow*    none/back  none  none/back   ~slow*   none/back  ~slow*     ~slow*   none/back    start    ~start",
+        "~open    start   ~start   ~open          ~open   ~open      none      none      none/back  none  none/back   ~open    ~open      ~open      ~open    ~open        start    ~start",
+        "~open+   start   ~start   ~open+         ~open+  ~open+     none      close0    none/back  none  none/back   ~open+   ~open+     ~open+     ~open+   ~open+       start    ~start",
+        "land     start   ~start   land           land    land       land      land      none/back  none  none        lslow    land       land       land     land         start    ~start",
+        "lslow    start   ~start   lslow          lslow   lslow      lslow     lslow     none/back  none  none        lslow    none       lslow      lslow    lslow        start    ~start",
     )
 
     @Test
@@ -97,7 +94,7 @@ class SignInAttemptTests {
      */
     @Test
     fun testABackOutUndoesOnlyWhatTheTapTurnedOn() {
-        for ((name, from) in states - "none" - "out") {
+        for ((name, from) in states - "none") {
             val marked = from.copy(ownerWasEnabled = true)
             for (event in Event.entries) for (ownerOn in listOf(false, true)) {
                 val (next, effect) = from.on(event, ownerOn)
@@ -108,6 +105,15 @@ class SignInAttemptTests {
                 }
                 assertEquals("!$name on $event, owner mode on: $ownerOn", expected, marked.on(event, ownerOn))
             }
+        }
+    }
+
+    /** A tap on a node whose page already went with no netmap starts as the landed wait, never offering that page. */
+    @Test
+    fun testATapOnALandedSignInWaitsOnIt() {
+        for (from in states.values) {
+            assertEquals(states.getValue("land") to Effect.None, from.on(Event.Tapped, nodeLanded = true))
+            assertEquals(states.getValue("land").copy(quiet = true) to Effect.None, from.on(Event.TappedOnCover, nodeLanded = true))
         }
     }
 }

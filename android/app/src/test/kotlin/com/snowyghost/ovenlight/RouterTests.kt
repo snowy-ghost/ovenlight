@@ -57,6 +57,12 @@ class RouterTests {
         assertEquals(1, signIns)
         assertEquals(RootSheet.Login(page), router.sheet.value)
         assertFalse("over a sheet the page waits for a tap", router.offerSignInPage(page))
+        // The page went with no netmap yet: the tap waits on the node, with no page of its own.
+        router.sheet.value = null
+        router.sheetDismissed()
+        connectFromCover(NodeState.NeedsLogin(null), ownerEnabled = true, router) { signIns++ }
+        assertEquals(2, signIns)
+        assertNull(router.sheet.value)
     }
 
     /**

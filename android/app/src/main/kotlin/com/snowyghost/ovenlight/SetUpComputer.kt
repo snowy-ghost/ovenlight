@@ -201,7 +201,8 @@ sealed interface SetUpStatus {
         fun of(ownerEnabled: Boolean, state: NodeState, apps: List<WebApp>): SetUpStatus {
             if (!ownerEnabled) return UseOwnComputers
             when (state) {
-                is NodeState.NeedsLogin -> return SignIn(state.url)
+                // With no URL, control took the sign-in and the netmap is on its way: still connecting.
+                is NodeState.NeedsLogin -> state.url?.let { return SignIn(it) }
                 NodeState.AwaitingApproval -> return Approve
                 else -> Unit
             }

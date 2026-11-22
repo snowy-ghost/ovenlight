@@ -423,7 +423,8 @@ internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (()
  */
 internal fun connectFromCover(state: NodeState, ownerEnabled: Boolean, router: Router, signIn: () -> Unit) {
     when (state) {
-        is NodeState.NeedsLogin -> router.presentTab(RootSheet.Login(state.url))
+        // With no URL, the sign-in control took waits for its netmap ([NodeManager.signIn]), with no page and no restart.
+        is NodeState.NeedsLogin -> state.url?.let { router.presentTab(RootSheet.Login(it)) } ?: signIn()
         NodeState.AwaitingApproval -> router.presentTab(RootSheet.Approve)
         else -> if (!ownerEnabled) signIn()
     }

@@ -191,7 +191,12 @@ data class LauncherState(
 
     /** The owner's card above the grid ([OwnerEmptyState.of]), none while the welcome stays up through Connect my computer's sign-in. */
     val ownerCard: OwnerEmptyState?
-        get() = if (signInPending && !ownerWasEnabled) null else OwnerEmptyState.of(ownerEnabled, ownerState, ownerHasAccount, ownerLockedOut, apps, ownerLooked)
+        get() = when {
+            signInPending && !ownerWasEnabled -> null
+            // A sign-in control took before its netmap, waited on: the Connect card, busy.
+            signInPending && ownerState is NodeState.NeedsLogin && ownerState.url == null -> OwnerEmptyState.Connect(null)
+            else -> OwnerEmptyState.of(ownerEnabled, ownerState, ownerHasAccount, ownerLockedOut, apps, ownerLooked)
+        }
 
     /** The owner's node is signed in to an account, or was before and is coming back ([NodeManager.ownerHasNoAccount]). */
     val ownerHasAccount: Boolean get() = ownerStatus?.account != null || signedInBefore
@@ -642,7 +647,8 @@ sealed interface OwnerEmptyState {
     companion object {
         fun of(ownerEnabled: Boolean, state: NodeState, hasAccount: Boolean, lockedOut: Boolean, apps: List<WebApp>, looked: Boolean): OwnerEmptyState? = when {
             !ownerEnabled -> null
-            state is NodeState.NeedsLogin -> Connect(state.url)
+            // A page whose URL went with no netmap yet: Try again waits on it again ([NodeManager.signIn]).
+            state is NodeState.NeedsLogin -> if (state.url != null) Connect(state.url) else Failed(tryAgain = true)
             state == NodeState.AwaitingApproval -> Approve
             // One someone shared doesn't count, so a guest who turns owner sees the card too.
             apps.any { !it.isShared } -> null
@@ -1043,7 +1049,7 @@ fun AddAppDialog(
     // Before the owner is connected, the way there.
     val next: Pair<String, () -> Unit>? = when {
         ownerSuffix != null -> null
-        ownerState is NodeState.NeedsLogin -> stringResource(R.string.sign_in_to_your_computers) to { present(RootSheet.Login(ownerState.url)) }
+        ownerState is NodeState.NeedsLogin && ownerState.url != null -> stringResource(R.string.sign_in_to_your_computers) to { present(RootSheet.Login(ownerState.url)) }
         ownerState == NodeState.AwaitingApproval -> stringResource(R.string.approve_this_phone) to { present(RootSheet.Approve) }
         else -> null
     }

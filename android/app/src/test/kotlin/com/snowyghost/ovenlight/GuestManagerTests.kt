@@ -398,6 +398,9 @@ class GuestManagerTests {
             putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
             putString(NodeManager.OWNER_SUFFIX_KEY, "taildef456.ts.net")
         }
+        // Signed in at an earlier launch.
+        File(folder, "tailscale/${Membership.ownerID}").mkdirs()
+        File(folder, "tailscale/${Membership.ownerID}/tailscaled.state").writeText("""{"_machinekey":"bWs=","_profiles":"e30="}""")
         val s = setup(preferences = preferences)
         assertNull(s.nodes.owner.status.value)
         assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))

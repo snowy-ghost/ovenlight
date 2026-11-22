@@ -47,7 +47,12 @@ import okhttp3.Request
 sealed class NodeState {
     data object Idle : NodeState()
     data object Starting : NodeState()
-    data class NeedsLogin(val url: URI) : NodeState()
+    /**
+     * At the sign-in, on Tailscale's page at [url]. Null once that page's URL went with no
+     * netmap yet: control took the sign-in, whose key lives only in the node's memory till the
+     * netmap, so nothing restarts the node or offers a page then ([NodeManager.signIn] waits on it).
+     */
+    data class NeedsLogin(val url: URI?) : NodeState()
 
     /** Registered, waiting for the network's owner to approve this phone. */
     data object AwaitingApproval : NodeState()
@@ -119,17 +124,14 @@ sealed class NodeState {
 /** How long a start or stop holds up its caller, and goes on before the state says it's stuck. */
 private const val STEP_LIMIT_MILLIS = 20_000L
 
-/** How long a back-out waits on the node's status before it goes by the saved state. */
-private const val STATUS_READ_LIMIT_MILLIS = 2_000L
-
 /** How long Connect my computer waits for the sign-in page before it says it's slow, and before it gives up. */
 const val SIGN_IN_SLOW_MILLIS = 8_000L
 const val SIGN_IN_LIMIT_MILLIS = 30_000L
 
 /**
  * Back from a kept-alive sign-in page, the polls that must still read the sign-in before owner
- * mode goes off again: one may have started before the return, and the next two give a sign-in
- * finished just before the close its time to reach the node.
+ * mode goes off for the run: one may have started before the return. A sign-in that reaches the
+ * node later still turns it on ([NodeManager.signIn]), since the back-out leaves the node running.
  */
 const val SIGN_IN_CLOSE_POLLS = 3
 
@@ -169,7 +171,7 @@ object NodeMachine {
         is NodeEvent.Backend -> when (event.state) {
             "NeedsLogin" -> when {
                 event.authURL != null -> NodeState.NeedsLogin(event.authURL)
-                state is NodeState.NeedsLogin -> state
+                state is NodeState.NeedsLogin -> NodeState.NeedsLogin(null)
                 else -> NodeState.Starting
             }
             "NeedsMachineAuth" -> NodeState.AwaitingApproval
@@ -465,11 +467,13 @@ class MembershipNode(
     /**
      * Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing
      * to a restart under way. Not the owner's during a Sign Out, from its removals on: a mark left
-     * by a force quit is finished at launch. True when it ran.
+     * by a force quit is finished at launch. Never at a sign-in control took before its netmap
+     * ([NodeState.NeedsLogin] with no URL), whose key a restart would drop. True when it ran.
      */
     suspend fun restart(): Boolean {
         val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
-        if (state.value.isStuck || forgotten || signingOut || !restarting.compareAndSet(false, true)) return false
+        val landed = state.value.let { it is NodeState.NeedsLogin && it.url == null }
+        if (state.value.isStuck || forgotten || signingOut || landed || !restarting.compareAndSet(false, true)) return false
         try {
             stop()
             start()
@@ -650,19 +654,6 @@ class MembershipNode(
         return withContext(io) { runCatching { node.statusJSON() }.getOrNull() }?.let(TailnetStatus::decode)
     }
 
-    /**
-     * The node holds a login, by its status read now, or with none to read (closed, or no answer
-     * within [STATUS_READ_LIMIT_MILLIS]) by its saved state. Once a page was offered
-     * ([pageOffered]), no sign-in URL at NeedsLogin counts too ([TailnetStatus.signInURLGone]).
-     */
-    suspend fun holdsLogin(pageOffered: Boolean): Boolean {
-        val node = node
-        // Not withContext: a Go call that blocks can't be cut short, so the limit stops only the wait for it.
-        val status = node?.let { scope.async(io) { runCatching { it.statusJSON() }.getOrNull() } }
-            ?.let { read -> withTimeoutOrNull(STATUS_READ_LIMIT_MILLIS) { read.await() } }?.let(TailnetStatus::decode)
-        return status?.let { it.holdsLogin || pageOffered && it.signInURLGone } ?: withContext(io) { !NodeManager.hasNoLogin(stateDirectory(id)) }
-    }
-
     /** The MagicDNS suffix of the network the node is in, read from the node now. */
     suspend fun magicDNSSuffix(): String? = readStatus()?.tailnet?.magicDNSSuffix
 
@@ -775,7 +766,7 @@ class MembershipNode(
      * while it runs would wait at NeedsLogin with no page. After some polls like that it asks
      * ([asksForSignInPage]), and the page shows up in the status as at first sign-in. Only with a
      * saved key, and never once a page has shown since NeedsLogin began, which the state keeps
-     * ([NodeState.next]): its URL gone then is control's yes before the first netmap
+     * ([NodeState.NeedsLogin] with no URL): its URL gone then is control's yes before the first netmap
      * ([TailnetStatus.signInURLGone]), and an ask would log in afresh under a new key, dropping it.
      */
     private fun watchOwnerLogin(status: TailnetStatus, node: TailnetNode) {
@@ -995,11 +986,11 @@ class MembershipNode(
 
     companion object {
         /**
-         * Whether an owner node asks for a sign-in page at poll [atPoll] of a run that found none:
-         * every ten, so an ask that failed, or whose page never came, goes again. Longer
-         * than a guest's count, since the first sign-in's own page can take a few seconds.
+         * Whether a keyed owner node at NeedsLogin with no page asks for one at poll [atPoll] of
+         * that run ([watchOwnerLogin]): at the tenth, then at twice the count each time, so an ask
+         * that failed goes again and one whose page is slow to come isn't asked over.
          */
-        fun asksForSignInPage(atPoll: Int): Boolean = atPoll > 0 && atPoll % 10 == 0
+        fun asksForSignInPage(atPoll: Int): Boolean = atPoll >= 10 && atPoll % 10 == 0 && (atPoll / 10).let { it and (it - 1) == 0 }
     }
 }
 
@@ -1044,10 +1035,34 @@ class NodeManager(
 
     /**
      * The owner set Ovenlight up for their own computers. Until then no owner node starts and
-     * nothing mentions signing in, so a guest who only opens invites never sees it.
+     * nothing mentions signing in, so a guest who only opens invites never sees it. Off for the
+     * rest of the run, the saved switch left on, after a sign-in's back-out ([backedOut]).
      */
-    private val mutableOwnerEnabled = MutableStateFlow(preferences.getBoolean(OWNER_ENABLED_KEY) || debugAuthKey != null)
+    private val mutableOwnerEnabled = MutableStateFlow(ownerEnabledAtLaunch())
     val ownerEnabled: StateFlow<Boolean> = mutableOwnerEnabled
+
+    /**
+     * A sign-in's back-out turned owner mode off for this run, in memory only: the node runs on as
+     * it was, and a status from it that holds a login turns owner mode back on ([TailnetStatus.holdsLogin]).
+     */
+    private var backedOut = false
+
+    /**
+     * The saved switch and the owner's saved state together: on with a login saved, owner mode is
+     * on; on with none, nothing is signed in to log out, so the folder goes and the switch goes
+     * off. A back-out never writes the switch, and a sign-in reaches the disk only with its
+     * netmap, so a death anywhere in an attempt leaves one of the two. A launch that finishes a
+     * Sign Out ([finishSignOut]) and a debug build's key are left as they are.
+     */
+    private fun ownerEnabledAtLaunch(): Boolean {
+        if (debugAuthKey != null) return true
+        if (!preferences.getBoolean(OWNER_ENABLED_KEY)) return false
+        val directory = stateDirectory(Membership.ownerID)
+        if (preferences.getBoolean(SIGN_OUT_PENDING_KEY) || !hasNoLogin(directory)) return true
+        directory.deleteRecursively()
+        preferences.remove(OWNER_ENABLED_KEY)
+        return false
+    }
 
     /** Gives each guest node its hooks (see GuestManager), the ones already made included. */
     var configureGuest: (MembershipNode) -> Unit = {}
@@ -1071,10 +1086,15 @@ class NodeManager(
         }
         node.onLooked = { answered -> onLooked(node, answered) }
         node.onStatus = {
+            // Only a running node's statuses come here, none read past a stop ([MembershipNode.stop]).
+            if (node.isOwner && backedOut && it.holdsLogin) {
+                backedOut = false
+                mutableOwnerEnabled.value = true
+            }
             if (node.isOwner) when {
                 it.holdsLogin -> feed(SignInAttempt.Event.HoldsLogin)
-                // Past a page's offer, as every Closing is, control's yes before the netmap: the person signed in.
-                it.signInURLGone -> feed(SignInAttempt.Event.LoginLanded)
+                // Control's yes before the netmap, not a back-out: the landed wait takes it ([watchLanding]).
+                it.signInURLGone -> Unit
                 else -> feed(SignInAttempt.Event.StillAtSignIn)
             }
             onStatus(node, it)
@@ -1134,6 +1154,7 @@ class NodeManager(
         // A fresh start of the owner's node comes up under a fresh name, since a Sign Out before
         // 1.1.0 left the old one behind. Never once its node has state to start from.
         if (!mutableOwnerEnabled.value && !signingOut && hasNoOwnerState()) preferences.remove(HOST_NAME_KEY)
+        backedOut = false
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
@@ -1148,17 +1169,16 @@ class NodeManager(
      * computers go with their data, and the launcher goes back to its welcome when nothing else
      * is saved. Guest nodes are untouched.
      */
-    suspend fun disableOwner(keepIf: (suspend () -> Boolean)? = null) = withContext(NonCancellable) {
+    suspend fun disableOwner() = withContext(NonCancellable) {
+        backedOut = false
         mutableOwnerEnabled.value = false
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
-        // A back-out's own, so a launch after a death meanwhile keeps a login the node saved (finishSignOut).
-        if (keepIf != null) preferences.putBoolean(BACK_OUT_PENDING_KEY, true) else preferences.remove(BACK_OUT_PENDING_KEY)
         // On disk before the node's login goes, so a launch after a death meanwhile finishes the Sign Out.
         withContext(io) { preferences.flush() }
-        forgetOwner(keepIf)
+        forgetOwner()
     }
 
     /**
@@ -1176,10 +1196,8 @@ class NodeManager(
     /**
      * Where a sign-in begun by [signIn] has got to, [SignInStage.None] when none is. [Closing] is
      * the return from a kept-alive page: the welcome stays, its button idle, while the node's
-     * next polls say whether the person signed in; a URL gone says they did, and the attempt
-     * waits on the node as from a tap ([SignInAttempt.landed]). A back-out that Ovenlight leaves within those
-     * few seconds and a process death then cut short shows the Connect card at the next launch,
-     * as a death with the page open does.
+     * next polls say whether the person signed in; a URL gone says they did, and the landed wait
+     * takes over ([watchLanding]).
      */
     enum class SignInStage { None, Starting, Slow, Failed, PageOpen, Closing }
 
@@ -1189,11 +1207,11 @@ class NodeManager(
      * keep-alive ([keptAlive], so the node's polls after its close tell). One begun from an app's
      * Connect cover is [quiet]: nothing shows its progress or offers Cancel, so it ends by itself
      * when it fails, at the 30 second mark, or once the app closes. Closing, [polls] counts the
-     * polls since the return that still read the sign-in. Once they read its URL gone, control took
+     * polls since the return that still read the sign-in. Once the node's URL goes, control took
      * the login, and the attempt has [landed]: busy until the node is past its sign-in, it ends at
      * the 30 second mark or a node failure with owner mode on. A back-out undoes only what the first
-     * tap turned on, so with [ownerWasEnabled] it just ends; until its logout is settled
-     * ([backingOut]) a tap starts one that owner mode wasn't on for. [on] is all it does: the manager and
+     * tap turned on, so with [ownerWasEnabled] it just ends; otherwise owner mode goes off for the
+     * run, and nothing else ([NodeManager.backedOut]). [on] is all it does: the manager and
      * the activity feed it events and carry out what it returns, and nothing else about an
      * attempt lives anywhere. A recreated activity feeds it nothing, since the attempt lives
      * here, beyond the activity.
@@ -1205,7 +1223,6 @@ class NodeManager(
         val quiet: Boolean = false,
         val polls: Int = 0,
         val ownerWasEnabled: Boolean = false,
-        val backingOut: Boolean = false,
         val landed: Boolean = false,
     ) {
         enum class Event {
@@ -1232,29 +1249,26 @@ class NodeManager(
             HoldsLogin,
             /** The app a quiet attempt began over closed. */
             SurfaceGone,
-            /** A back-out's logout is settled, done or kept from. */
-            BackOutDone,
-            /** A poll of the owner's node reads its sign-in URL gone at NeedsLogin ([TailnetStatus.signInURLGone]). */
-            LoginLanded,
         }
 
-        /**
-         * Offer the page, back out (owner mode off again, unless the node holds a login by then,
-         * see [NodeManager.backOut]), or start the 8 and 30 second marks over.
-         */
-        enum class Effect { None, OfferPage, BackOut, Wait }
+        /** Offer the page, or back out (owner mode off for the run, see [NodeManager.backedOut]). */
+        enum class Effect { None, OfferPage, BackOut }
 
-        /** Moves on by [event]; [ownerOn] is whether owner mode is on as a tap comes, which a tap with no attempt under way keeps. */
-        fun on(event: Event, ownerOn: Boolean = false): Pair<SignInAttempt, Effect> {
+        /**
+         * Moves on by [event]. For a tap, [ownerOn] is whether owner mode is on as it comes, which
+         * a tap with no attempt under way keeps, and [nodeLanded] whether the node's page already
+         * went with no netmap yet ([NodeState.NeedsLogin] with no URL), so the tap waits on it.
+         */
+        fun on(event: Event, ownerOn: Boolean = false, nodeLanded: Boolean = false): Pair<SignInAttempt, Effect> {
             // A landed login waits on the node with no page of its own to offer, open or lose.
             val waiting = !landed && (stage == SignInStage.Starting || stage == SignInStage.Slow || stage == SignInStage.Failed)
             val same = this to Effect.None
             val ended = SignInAttempt() to Effect.None
-            val backedOut = if (ownerWasEnabled) ended else SignInAttempt(backingOut = true) to Effect.BackOut
+            val backedOut = if (ownerWasEnabled) ended else SignInAttempt() to Effect.BackOut
             return when (event) {
                 Event.Tapped, Event.TappedOnCover -> SignInAttempt(
-                    SignInStage.Starting, quiet = event == Event.TappedOnCover,
-                    ownerWasEnabled = if (stage == SignInStage.None) ownerOn && !backingOut else ownerWasEnabled,
+                    SignInStage.Starting, offered = nodeLanded, quiet = event == Event.TappedOnCover,
+                    ownerWasEnabled = if (stage == SignInStage.None) ownerOn else ownerWasEnabled, landed = nodeLanded,
                 ) to Effect.None
                 Event.PageArrived -> if (waiting && !offered) copy(offered = true) to Effect.OfferPage else same
                 Event.Opened, Event.OpenedKeptAlive -> if (waiting && offered) copy(stage = SignInStage.PageOpen, keptAlive = event == Event.OpenedKeptAlive) to Effect.None else same
@@ -1286,12 +1300,6 @@ class NodeManager(
                 }
                 Event.HoldsLogin -> if (stage == SignInStage.Closing) ended else same
                 Event.SurfaceGone -> if (quiet && waiting) backedOut else same
-                // Any back-out's end clears the mark, though one begun later may still run: a tap then
-                // keeps owner mode on, so the later one only ends, leaving the Connect card.
-                Event.BackOutDone -> if (stage == SignInStage.None && backingOut) ended else same
-                Event.LoginLanded -> if (stage == SignInStage.Closing) {
-                    SignInAttempt(SignInStage.Starting, offered = true, ownerWasEnabled = ownerWasEnabled, landed = true) to Effect.Wait
-                } else same
             }
         }
     }
@@ -1316,7 +1324,28 @@ class NodeManager(
     private var signInWait: Job? = null
     private var signInMarks: Job? = null
 
-    /** The 8 and 30 second marks, from a tap or a landed login ([SignInAttempt.Effect.Wait]). */
+    init {
+        watchLanding()
+    }
+
+    /**
+     * The landed wait's one way in from the node: the owner's page URL gone with no netmap yet
+     * ([NodeState.NeedsLogin] with no URL), with owner mode on, waits as a tap on it does, busy
+     * for 30 seconds with no page and no restart. So too for a page the Connect card, Settings or
+     * Set up opened with no attempt, and one whose attempt already ended. A quiet attempt's stays quiet.
+     */
+    private fun watchLanding() {
+        scope.launch {
+            var before: NodeState = owner.state.value
+            owner.state.collect { state ->
+                val landed = (before as? NodeState.NeedsLogin)?.url != null && state is NodeState.NeedsLogin && state.url == null
+                before = state
+                if (landed && mutableOwnerEnabled.value) signIn(onCover = attempt.stage != SignInStage.None && attempt.quiet)
+            }
+        }
+    }
+
+    /** The 8 and 30 second marks, from a tap ([signIn]). */
     private fun markTime() {
         signInMarks?.cancel()
         signInMarks = scope.launch {
@@ -1334,20 +1363,24 @@ class NodeManager(
      * slow at 8 seconds and failed at 30, or when the node fails, and ends once the node is
      * past signing in. Back from the page, [signInPageClosed] says whether the person backed out.
      * From an app's Connect cover, [onCover], nothing shows its progress (see [SignInAttempt.quiet]).
+     * A node a back-out left running is used as it is: the page it holds opens, and one whose
+     * page went with no netmap yet is waited on, never restarted ([NodeState.NeedsLogin]).
      */
     fun signIn(onCover: Boolean = false) {
         signInWait?.cancel()
         val before = owner.state.value
         val running = mutableOwnerEnabled.value
-        val retry = running && (before is NodeState.Failed || before == NodeState.Idle)
+        val live = running || owner.isRunning
+        val retry = live && (before is NodeState.Failed || before == NodeState.Idle)
         if (!running) enableOwner()
-        feed(if (onCover) SignInAttempt.Event.TappedOnCover else SignInAttempt.Event.Tapped, ownerOn = running)
+        val landed = before is NodeState.NeedsLogin && before.url == null
+        feed(if (onCover) SignInAttempt.Event.TappedOnCover else SignInAttempt.Event.Tapped, ownerOn = running, nodeLanded = landed)
         markTime()
         signInWait = scope.launch {
             if (retry) launch { owner.restart() }
             // What the node said before a tap that starts it, an old failure or an old page, is
             // left behind until it says something else. With it running, a page it shows opens at once.
-            var heard = running && !retry
+            var heard = live && !retry
             combine(mutableOwnerEnabled, owner.state, ::Pair).collect { (enabled, state) ->
                 if (state != before) heard = true
                 if (!enabled) {
@@ -1357,8 +1390,9 @@ class NodeManager(
                     when (state) {
                         NodeState.AwaitingApproval, NodeState.Connecting, NodeState.Ready, is NodeState.Retrying -> feed(SignInAttempt.Event.Over)
                         is NodeState.Failed -> feed(SignInAttempt.Event.NodeFailed)
-                        is NodeState.NeedsLogin ->
-                            if (feed(SignInAttempt.Event.PageArrived) == SignInAttempt.Effect.OfferPage && !onSignInPage(state.url)) feed(SignInAttempt.Event.PageGone)
+                        is NodeState.NeedsLogin -> state.url?.let { url ->
+                            if (feed(SignInAttempt.Event.PageArrived) == SignInAttempt.Effect.OfferPage && !onSignInPage(url)) feed(SignInAttempt.Event.PageGone)
+                        }
                         NodeState.Idle, NodeState.Starting -> Unit
                     }
                 }
@@ -1368,7 +1402,7 @@ class NodeManager(
 
     /**
      * Cancel, or Join with invite, before signing in: undoes only what [signIn] turned on, so
-     * with owner mode off before the tap it is off again ([disableOwner]).
+     * with owner mode off before the tap it is off again for the run ([backedOut]).
      */
     fun cancelSignIn() {
         feed(SignInAttempt.Event.Cancelled)
@@ -1405,9 +1439,8 @@ class NodeManager(
     }
 
     /** Moves the attempt on by [event] and carries out what that asks, but for the offer, which the caller makes. */
-    private fun feed(event: SignInAttempt.Event, ownerOn: Boolean = false): SignInAttempt.Effect {
-        val pageOffered = attempt.offered
-        val (next, effect) = attempt.on(event, ownerOn)
+    private fun feed(event: SignInAttempt.Event, ownerOn: Boolean = false, nodeLanded: Boolean = false): SignInAttempt.Effect {
+        val (next, effect) = attempt.on(event, ownerOn, nodeLanded)
         attempt = next
         mutableSignInStage.value = next.stage
         if (next.stage == SignInStage.None) {
@@ -1415,60 +1448,49 @@ class NodeManager(
             signInMarks?.cancel()
         }
         when (effect) {
-            SignInAttempt.Effect.BackOut -> scope.launch { backOut(pageOffered) }
-            SignInAttempt.Effect.Wait -> markTime()
+            SignInAttempt.Effect.BackOut -> backOut()
             SignInAttempt.Effect.None, SignInAttempt.Effect.OfferPage -> Unit
         }
         return effect
     }
 
     /**
-     * A back-out's one step that can't be undone, the logout, waits on the node's own word read
-     * now ([MembershipNode.holdsLogin], with [pageOffered] from the attempt it ends): one that
-     * holds a login keeps owner mode on with its card, read again next to the logout itself. A
-     * tap meanwhile starts a new attempt, which this leaves alone.
+     * Owner mode off for the run, and nothing else: the node and its state stay as they are, and
+     * the saved switch on, since closing or restarting the node would drop a sign-in control took
+     * or is about to, whose key lives only in its memory till the netmap.
      */
-    private suspend fun backOut(pageOffered: Boolean) {
-        try {
-            if (owner.holdsLogin(pageOffered) || attempt.stage != SignInStage.None) return
-            disableOwner(keepIf = { owner.holdsLogin(pageOffered) })
-        } finally {
-            feed(SignInAttempt.Event.BackOutDone)
-        }
+    private fun backOut() {
+        if (!mutableOwnerEnabled.value) return
+        backedOut = true
+        mutableOwnerEnabled.value = false
     }
 
     /**
      * The rest of a Sign Out: the computers are told, the owner's node logs out and goes, then
      * what it found. A call while one runs waits for it, and goes again if it marked a Sign Out
-     * after that one cleared its mark. A pass that fails throws in each call waiting on it. Only a
-     * pass this starts heeds [keepIf]: one already running is a Sign Out.
+     * after that one cleared its mark. A pass that fails throws in each call waiting on it.
      */
-    private suspend fun forgetOwner(keepIf: (suspend () -> Boolean)? = null) {
-        var keep = keepIf
+    private suspend fun forgetOwner() {
         do {
             val pass = signOut ?: CompletableDeferred<Unit>().also { pass ->
                 signOut = pass
-                val check = keep
                 scope.launch {
-                    val ended = runCatching { forgetOwnerSteps(check) }
+                    val ended = runCatching { forgetOwnerSteps() }
                     signOut = null
                     pass.completeWith(ended)
                 }
             }
             pass.await()
-            keep = null
         } while (ownerSignOutPending)
     }
 
     private var signOut: CompletableDeferred<Unit>? = null
 
-    /** [keepIf], read just before the logout, keeps the login and owner mode, and ends the Sign Out there: a back-out's, after the computers were told. */
-    private suspend fun forgetOwnerSteps(keepIf: (suspend () -> Boolean)? = null) {
+    private suspend fun forgetOwnerSteps() {
         // A Sign Out finished at launch finds the node down: it starts from its saved login, as
         // the logout would start it anyway, and the removals wait for it to come up.
         if (!withContext(io) { hasNoLogin(stateDirectory(Membership.ownerID)) }) owner.start()
         onOwnerSigningOut()
-        if (keepIf?.invoke() == true) return keepOwner()
         // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
         owner.forget()
         clients.forget(Membership.ownerID)
@@ -1477,26 +1499,17 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
-        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
-        mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
-        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit
+        // may have cut short, and not backed out of since: that stays off for the run.
+        val wished = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
+        mutableOwnerEnabled.value = wished && !backedOut
+        if (wished) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
         // The marks before the wish: a force quit between them leaves a wish no launch reads,
         // not a mark whose end finds no wish and turns owner mode off.
-        preferences.remove(BACK_OUT_PENDING_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         owner.startAfresh(starting = mutableOwnerEnabled.value)
-    }
-
-    /** A back-out's keep: owner mode on with the login, and no Sign Out left marked, on disk at once. */
-    private suspend fun keepOwner() {
-        mutableOwnerEnabled.value = true
-        preferences.putBoolean(OWNER_ENABLED_KEY, true)
-        preferences.remove(SIGN_OUT_PENDING_KEY)
-        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
-        preferences.remove(BACK_OUT_PENDING_KEY)
-        withContext(io) { preferences.flush() }
     }
 
     /**
@@ -1511,8 +1524,6 @@ class NodeManager(
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
         val marked = ownerSignOutPending
         if (!marked && (mutableOwnerEnabled.value || hasNoOwnerState())) return@withContext
-        // A back-out's keeps a login the node saved, as its own read next to the logout would have.
-        if (marked && preferences.getBoolean(BACK_OUT_PENDING_KEY) && !withContext(io) { hasNoLogin(stateDirectory(Membership.ownerID)) }) return@withContext keepOwner()
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         forgetOwner()
@@ -1541,11 +1552,18 @@ class NodeManager(
         for (node in mutableGuests.value.values) launch { node.start() }
     }
 
-    /** Closes every node, keeping its state: a minute after Ovenlight leaves. */
+    /**
+     * Closes every node, keeping its state: a minute after Ovenlight leaves. Not the owner's while
+     * a sign-in is with control ([signInInFlight]), whose key lives only in its memory.
+     */
     suspend fun closeAll() = coroutineScope {
-        launch { owner.stop() }
+        if (!signInInFlight) launch { owner.stop() }
         for (node in mutableGuests.value.values) launch { node.stop() }
     }
+
+    /** A page of this attempt is out or open, or a page's URL went with no netmap yet ([NodeState.NeedsLogin] with no URL). */
+    private val signInInFlight: Boolean
+        get() = attempt.offered && attempt.stage != SignInStage.None || owner.state.value.let { it is NodeState.NeedsLogin && it.url == null }
 
     /** Tries the owner's node again (see [MembershipNode.restart]). */
     suspend fun restart() = owner.restart()
@@ -1693,8 +1711,6 @@ class NodeManager(
         /** Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out after a force quit. */
         const val ENABLE_AFTER_SIGN_OUT_KEY = "ownerEnableAfterSignOut"
 
-        /** Set with [SIGN_OUT_PENDING_KEY] when the Sign Out is a sign-in's back-out, which keeps a login the node holds. */
-        const val BACK_OUT_PENDING_KEY = "ownerBackOutPending"
         const val HOST_NAME_KEY = "tailnetHostName"
         const val CONTROL_URL_KEY = "controlURL"
         const val AUTH_KEY_KEY = "authKey"

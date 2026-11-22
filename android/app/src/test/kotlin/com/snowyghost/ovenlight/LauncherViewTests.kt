@@ -392,6 +392,7 @@ class LauncherViewTests {
     fun testAnOwnerWithAppsSeesOnlySignInAndApproval() {
         val login = URI("https://login.tailscale.com/a/1")
         assertEquals(OwnerEmptyState.Connect(login), OwnerEmptyState.of(true, NodeState.NeedsLogin(login), hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertEquals("the used page is gone", OwnerEmptyState.Failed(tryAgain = true), OwnerEmptyState.of(true, NodeState.NeedsLogin(null), hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
         assertEquals(OwnerEmptyState.Approve, OwnerEmptyState.of(true, NodeState.AwaitingApproval, hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
         assertNull(OwnerEmptyState.of(true, NodeState.Ready, hasAccount = true, lockedOut = true, listOf(recipes), looked = true))
         assertNull(OwnerEmptyState.of(false, NodeState.NeedsLogin(login), hasAccount = false, lockedOut = false, listOf(recipes), looked = true))
