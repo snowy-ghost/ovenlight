@@ -33,8 +33,8 @@ type App struct {
 	// in the Keep Warm file beside the config (see keepWarmPath), not in it, so a connector
 	// that rewrites the config without knowing it keeps it.
 	KeepWarm string `json:"-"`
-	// KeepWarmDays is how many days phones keep a copy of the app without reaching this
-	// computer, 0 for the default, keepWarmMaxDays. It's kept beside KeepWarm.
+	// KeepWarmDays is how many days phones keep a copy of the app without a new one, 0 for
+	// the default, keepWarmMaxDays. It's kept beside KeepWarm.
 	KeepWarmDays int `json:"-"`
 	// Run is a shell command the connector keeps running in Dir, with PORT and HOST set
 	// (see supervise.go). An app without one is started some other way. They are kept in

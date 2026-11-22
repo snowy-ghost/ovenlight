@@ -45,7 +45,7 @@ const (
 )
 
 // Keep Warm's limit, App.KeepWarmDays: how many days phones keep a copy of an app without
-// reaching this computer. The most is the phones' own cap, which is also the default.
+// a new one. The most is the phones' own cap, which is also the default.
 const (
 	keepWarmMinDays = 2
 	keepWarmMaxDays = int(copyMaxAge / (24 * time.Hour))
@@ -54,7 +54,7 @@ const (
 // keepWarmDays is the app's Keep Warm limit in days.
 func (a App) keepWarmDays() int { return cmp.Or(a.KeepWarmDays, keepWarmMaxDays) }
 
-// keepFor is how long phones keep a copy of the app without reaching this computer.
+// keepFor is how long phones keep a copy of the app without a new one.
 func (a App) keepFor() time.Duration { return time.Duration(a.keepWarmDays()) * 24 * time.Hour }
 
 // maxAge is keepFor in seconds, as each copy's manifest carries it.
@@ -88,7 +88,7 @@ func keepWarmLine(name, setting string) string {
 // keepWarmDaysLine says how long phones keep a copy of the app, for publish, status and
 // doctor.
 func keepWarmDaysLine(name string, days int) string {
-	return fmt.Sprintf("Keep Warm: phones delete their copy of %s after %d days without reaching this computer.", name, days)
+	return fmt.Sprintf("Keep Warm: phones delete their copy of %s after %d days without a new one.", name, days)
 }
 
 // keepWarmShareLine says, after an invite whose link is link, whose phones keep a copy of

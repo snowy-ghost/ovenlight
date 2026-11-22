@@ -37,7 +37,7 @@ Usage:
   ovenlight publish --slug <slug> --shareable     make a published app shareable
   ovenlight publish ... --run '<command>' [--dir <path>]   keep the app running (--run= stops)
   ovenlight publish --slug <slug> --keep-warm owner|everyone|off   whose phones keep a copy for when this computer can't be reached
-  ovenlight publish --slug <slug> --keep-warm-days <2-30>   how many days phones keep it without reaching this computer (default 30)
+  ovenlight publish --slug <slug> --keep-warm-days <2-30>   how many days phones keep its copy without a new one (default 30)
   ovenlight logs <slug> [-n <lines>] [-f]         output of an app published with --run
   ovenlight restart <slug>                        stop an app published with --run and start it again
   ovenlight unpublish <slug>
@@ -817,7 +817,7 @@ func publish(args []string, askKeepWarm bool) error {
 	runFlag := fs.String("run", "", `shell command that serves the app on $PORT, which the connector keeps running (--run= stops that)`)
 	dirFlag := fs.String("dir", "", "directory to run the command in (default: the one it runs in now, or for an app's first command the current one)")
 	keepWarm := fs.String("keep-warm", "", "whose phones keep a copy of the app for when this computer can't be reached: owner (yours, the default), everyone (your guests' too) or off")
-	keepWarmDays := fs.Int("keep-warm-days", 0, fmt.Sprintf("how many days phones keep their copy without reaching this computer, %d to %d (default %d)", keepWarmMinDays, keepWarmMaxDays, keepWarmMaxDays))
+	keepWarmDays := fs.Int("keep-warm-days", 0, fmt.Sprintf("how many days phones keep their copy without a new one, %d to %d (default %d)", keepWarmMinDays, keepWarmMaxDays, keepWarmMaxDays))
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}

@@ -879,7 +879,7 @@ func TestPublishKeepWarmDaysFlag(t *testing.T) {
 	out, _, _ := captureOutput(t, func() error {
 		return cmdPublish(append([]string{"--slug", "coach", "--keep-warm-days", "7"}, flags...))
 	}) // fails its checks, with nothing on port 1
-	if !strings.Contains(out, "\nKeep Warm: phones delete their copy of Coach after 7 days without reaching this computer.\n") {
+	if !strings.Contains(out, "\nKeep Warm: phones delete their copy of Coach after 7 days without a new one.\n") {
 		t.Errorf("7 days:\n%s", out)
 	}
 	if cfg, _ := LoadConfig(flags[1]); cfg.Apps[0].KeepWarmDays != 7 {
@@ -928,7 +928,7 @@ func TestStatusAndDoctorShowTheLimit(t *testing.T) {
 	if err := cfg.Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	line := "Keep Warm: phones delete their copy of Coach after 7 days without reaching this computer."
+	line := "Keep Warm: phones delete their copy of Coach after 7 days without a new one."
 	if out := statusOutput(t, p); !strings.Contains(out, "\n"+line+"\n") || strings.Count(out, "phones delete their copy") != 1 {
 		t.Errorf("status:\n%s", out)
 	}
