@@ -1506,7 +1506,7 @@ object PilotLightCopy {
     /** Above [COPY_LINE], for the apps offered the line, in the list's order. */
     fun agentOffer(apps: List<String>) = "Want notifications from ${listed(apps)}? Your agent can add them."
 
-    /** For the apps that don't notify yet, the line the owner gives their agent. */
+    /** The line the owner gives their agent for the offered apps. */
     fun agentLine(apps: List<String>) = "Add Ovenlight notifications to ${listed(apps)} for the moments someone should hear about, like a chore assigned to them."
 
     /** "Budget, Recipes, and Notes", in English like the rest of the copy. */

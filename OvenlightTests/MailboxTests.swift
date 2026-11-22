@@ -3345,15 +3345,15 @@ final class PilotLightActivationTests: XCTestCase {
         let names = try XCTUnwrap(PilotLightComputers.agentApps(three, covered: false, apps: []))
         XCTAssertEqual(names, ["Budget", "Recipes", "Notes"])
         XCTAssertEqual(PilotLightComputers.missed(three)?.map(\.id), ["a/Recipes"], "its row, with no button")
-        XCTAssertEqual(PilotLightCopy.sentNone(names),
+        XCTAssertEqual(PilotLightCopy.agentOffer(names),
                        "Want notifications from Budget, Recipes, and Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: names),
                        "Add Ovenlight notifications to Budget, Recipes, and Notes for the moments someone should hear about, like a chore assigned to them.")
-        XCTAssertEqual(PilotLightCopy.sentNone(["Budget", "Notes"]),
+        XCTAssertEqual(PilotLightCopy.agentOffer(["Budget", "Notes"]),
                        "Want notifications from Budget and Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: ["Budget", "Notes"]),
                        "Add Ovenlight notifications to Budget and Notes for the moments someone should hear about, like a chore assigned to them.")
-        XCTAssertEqual(PilotLightCopy.sentNone(["Notes"]), "Want notifications from Notes? Your agent can add them.")
+        XCTAssertEqual(PilotLightCopy.agentOffer(["Notes"]), "Want notifications from Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: ["Notes"]),
                        "Add Ovenlight notifications to Notes for the moments someone should hear about, like a chore assigned to them.")
         XCTAssertEqual(PilotLightComputers.agentApps(["a": try missedStatus([["slug": "Budget", "refused": 1], ["slug": "Notes"]])], covered: false, apps: []),
@@ -3362,7 +3362,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(PilotLightComputers.agentApps(["a": try missedStatus([["slug": "Budget", "refused": 1]]), "b": .tooOld], covered: false, apps: []))
         // On screen: one button for them all, and none without them.
         XCTAssertEqual(try count(PilotLightCopy.copyLine, in: PilotLightComputers(computers: three, apps: [], covered: false)), 1)
-        XCTAssertEqual(try count(PilotLightCopy.sentNone(names), in: PilotLightComputers(computers: three, apps: [], covered: false)), 1)
+        XCTAssertEqual(try count(PilotLightCopy.agentOffer(names), in: PilotLightComputers(computers: three, apps: [], covered: false)), 1)
         XCTAssertEqual(try count(PilotLightCopy.copyLine, in: PilotLightComputers(computers: three, apps: [], covered: true)), 0)
     }
 

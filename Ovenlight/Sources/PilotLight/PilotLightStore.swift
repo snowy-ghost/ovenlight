@@ -1385,7 +1385,7 @@ struct PilotLightAgentLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(PilotLightCopy.sentNone(apps)).font(.body)
+            Text(PilotLightCopy.agentOffer(apps)).font(.body)
             Button {
                 UIPasteboard.general.string = PilotLightCopy.agentLine(apps: apps)
                 copied = true
@@ -1567,7 +1567,7 @@ enum PilotLightCopy {
     static let copyLine = "Copy a Line for Your Agent"
 
     /// Over the agent's line: the apps it's offered for, joined as a list.
-    static func sentNone(_ apps: [String]) -> String {
+    static func agentOffer(_ apps: [String]) -> String {
         "Want notifications from \(apps.formatted(.list(type: .and)))? Your agent can add them."
     }
 
@@ -1592,7 +1592,7 @@ enum PilotLightCopy {
         return lines
     }
 
-    /// For the apps that don't notify yet, the line the owner gives their agent.
+    /// The line the owner gives their agent for the offered apps.
     static func agentLine(apps: [String]) -> String {
         "Add Ovenlight notifications to \(apps.formatted(.list(type: .and))) for the moments someone should hear about, like a chore assigned to them."
     }
