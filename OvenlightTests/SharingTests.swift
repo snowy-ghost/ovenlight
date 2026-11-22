@@ -3481,6 +3481,29 @@ final class AdminAPITests: XCTestCase {
                        "Your computer no longer publishes Chores and Coach, so Ovenlight removed them and everything they stored on this \(ConnectionCopy.device). Publish one again to bring it back here.")
     }
 
+    /// An app added by its address stays when its computer stops publishing it, whether
+    /// discovery found it after it was added or before.
+    @MainActor
+    func testAnAppAddedByItsAddressOutlivesUnpublishing() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let guests = GuestManager.shared, launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        guests.registry = registry
+        defer { withExtendedLifetime(registry) { guests.registry = launcher } }
+        addTeardownBlock { @MainActor in repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil }
+        let notes = "notes.tail0000.ts.net", chores = "chores.tail0000.ts.net"
+        registry.add(url: URL(string: "https://\(notes)/")!)
+        await registry.mergeDiscovered([DiscoveredApp(host: notes, manifest: OvenlightManifest(name: "Notes", version: 1)),
+                                        DiscoveredApp(host: chores, manifest: OvenlightManifest(name: "Chores", version: 1))])
+        registry.add(url: URL(string: "https://\(chores)/")!)
+        XCTAssertEqual(registry.apps.map(\.discovered), [true, true], "both are a connector's apps")
+        XCTAssertNil(guests.unpublished([notes, chores]), "an app added by its address went")
+        XCTAssertEqual(registry.apps.map(\.host), [notes, chores])
+        let saved = try JSONDecoder().decode(WebApp.self, from: JSONEncoder().encode(registry.apps[1]))
+        XCTAssertTrue(saved.addedByAddress, "the mark isn't saved")
+    }
+
     /// A computer that failed this pass keeps what it had, with why, rather than showing
     /// no one and no apps; one an answer covers, or that wasn't asked, doesn't.
     func testAFailedRefreshKeepsTheMachineAsItWas() {

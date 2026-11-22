@@ -100,12 +100,20 @@ final class AppRegistry: ObservableObject {
         return Screenshot.image(from: data, maxPixels: 288)
     }
 
-    /// Adds an app by its address, or returns the owner's own app already listed for that host.
+    /// Adds an app by its address, or returns the owner's own app already listed for that host,
+    /// now marked as added by it too.
     @discardableResult
     func add(url: URL) -> WebApp {
         let host = Discovery.normalizedHost(url.host ?? "")
-        if let listed = apps.first(where: { !$0.isShared && Discovery.normalizedHost($0.host) == host }) { return listed }
-        let app = WebApp(name: url.host ?? url.absoluteString, startURL: url)
+        if let index = apps.firstIndex(where: { !$0.isShared && Discovery.normalizedHost($0.host) == host }) {
+            if !apps[index].addedByAddress {
+                apps[index].addedByAddress = true
+                save()
+            }
+            return apps[index]
+        }
+        var app = WebApp(name: url.host ?? url.absoluteString, startURL: url)
+        app.addedByAddress = true
         dismissedHosts.remove(Discovery.normalizedHost(app.host))
         apps.append(app)
         save()

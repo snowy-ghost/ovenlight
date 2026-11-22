@@ -1030,11 +1030,11 @@ final class GuestManager: ObservableObject {
     /// The owner's computers stopped publishing `hosts` (`OwnerSharing.unpublished`): the apps
     /// discovery found there close and go with everything they stored, as a guest's do when
     /// sharing ends, and the person is told once. They aren't dismissed, so publishing one again
-    /// brings it back. A shared app, or one added by its address that no connector listed, stays.
+    /// brings it back. A shared app, or one added by its address (`WebApp.addedByAddress`), stays.
     @discardableResult
     func unpublished(_ hosts: Set<String>) -> Task<Void, Never>? {
         let gone = Set(hosts.map(Discovery.normalizedHost))
-        let apps = (registry?.apps ?? []).filter { !$0.isShared && $0.discovered && gone.contains(Discovery.normalizedHost($0.host)) }
+        let apps = (registry?.apps ?? []).filter { !$0.isShared && $0.discovered && !$0.addedByAddress && gone.contains(Discovery.normalizedHost($0.host)) }
         guard !apps.isEmpty else { return nil }
         log.notice("unpublished: \(apps.map(\.host).joined(separator: ", "), privacy: .private(mask: .hash))")
         closePages(of: apps)

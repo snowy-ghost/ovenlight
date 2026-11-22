@@ -12,6 +12,9 @@ struct WebApp: Codable, Identifiable, Hashable {
     var dataStoreID: UUID
     /// Found on the tailnet through a connector's ovenlight.json, rather than added by URL.
     var discovered: Bool
+    /// The person added it by its address, before or after discovery found it: it stays until
+    /// they remove it, even once its computer stops publishing it (`GuestManager.unpublished`).
+    var addedByAddress: Bool
     /// The name the app's manifest gave it last, so a later rename in the manifest can
     /// replace it without overwriting a name the user chose.
     var manifestName: String?
@@ -42,6 +45,7 @@ struct WebApp: Codable, Identifiable, Hashable {
         self.iconFile = nil
         self.dataStoreID = UUID()
         self.discovered = discovered
+        self.addedByAddress = false
         self.isNew = false
     }
 
@@ -93,6 +97,7 @@ extension WebApp {
         themeColorHex = Self.keptThemeColor(try? c.decodeIfPresent(String.self, forKey: .themeColorHex))
         iconFile = try? c.decodeIfPresent(String.self, forKey: .iconFile)
         discovered = (try? c.decodeIfPresent(Bool.self, forKey: .discovered)) ?? false
+        addedByAddress = (try? c.decodeIfPresent(Bool.self, forKey: .addedByAddress)) ?? false
         manifestName = try? c.decodeIfPresent(String.self, forKey: .manifestName)
         slug = Self.keptSlug(try? c.decodeIfPresent(String.self, forKey: .slug))
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
