@@ -1547,6 +1547,60 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 	}
 }
 
+// The Keep Warm limit is kept beside the setting, for the app it was set for, and a
+// hand-edited one that isn't 2 to 30 days turns Keep Warm off for that app.
+func TestKeepWarmDaysStaysWithItsApp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarmDays: 7}
+	if err := (&Config{Apps: []App{coach}}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(keepWarmPath(path)); !strings.Contains(string(data), `"days": 7`) {
+		t.Errorf("the file: %s", data)
+	}
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 7 || cfg.Apps[0].KeepWarm != "" || logs.Len() > 0 {
+		t.Fatalf("the same app: %+v, %v, %q", cfg, err, logs.String())
+	}
+	for name, other := range map[string]App{
+		"another name": {Name: "Notes", Slug: "coach", Port: 4317},
+		"another port": {Name: "Coach", Slug: "coach", Port: 4318},
+	} {
+		logs.Reset()
+		data, _ := json.Marshal(Config{Apps: []App{other}})
+		os.WriteFile(path, data, 0o600)
+		if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarmDays != 0 || !strings.Contains(logs.String(), "ignoring the Keep Warm setting, which was set for an app with another name or port") {
+			t.Errorf("%s: %+v, %v, %q", name, cfg, err, logs.String())
+		}
+		(&Config{Apps: []App{coach}}).Save(path)
+	}
+	for _, days := range []string{"1", "31", "-7"} {
+		for _, setting := range []string{"", keepWarmEveryone} {
+			logs.Reset()
+			os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "`+setting+`", "days": `+days+`, "name": "Coach", "port": 4317}}`), 0o600)
+			want := "coach: ignoring the Keep Warm limit of " + days + " days, which isn't 2 to 30, so Keep Warm is off for coach until publish --keep-warm sets it"
+			if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmOff || !strings.Contains(logs.String(), want) {
+				t.Errorf("%s days, %q: %+v, %v, %q", days, setting, cfg, err, logs.String())
+			}
+		}
+	}
+	// A bad setting is named first, as it was before limits.
+	logs.Reset()
+	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "Off", "days": 1, "name": "Coach", "port": 4317}}`), 0o600)
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmOff || !strings.Contains(logs.String(), `ignoring the Keep Warm setting "Off"`) {
+		t.Errorf("both bad: %+v, %v, %q", cfg, err, logs.String())
+	}
+	for days, ok := range map[int]bool{0: true, 1: false, 2: true, 30: true, 31: false, -1: false} {
+		err := App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarmDays: days}.Validate()
+		if ok != (err == nil) || !ok && err.Error() != fmt.Sprintf("--keep-warm-days is 2 to 30, not %d", days) {
+			t.Errorf("%d days: %v", days, err)
+		}
+	}
+}
+
 func TestSlugAndValidation(t *testing.T) {
 	for in, want := range map[string]string{"Interview Coach": "interview-coach", "  Zoë's  App!! ": "zo-s-app", "API v2": "api-v2"} {
 		if got := Slugify(in); got != want {

@@ -1126,7 +1126,7 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 	if i < 0 || err != nil {
 		return
 	}
-	t := emptyStarter(key, slot.App, slot.Host, invites[i], slot.Hold, signer)
+	t := emptyStarter(key, slot.App, slot.Host, invites[i], slot.Hold, r.maxAge(slot.App), signer)
 	// It goes as a revocation does, so what the slot held leaves the relay at once, but for
 	// its own wait after a failure (see send): whatever the starter's job waits for holds it
 	// no more.
@@ -3097,12 +3097,21 @@ func (r *boxRound) entries(man *copies.Manifest, store *copies.Store, userID str
 	return out
 }
 
+// maxAge is how many seconds phones may keep a copy or starter of the app, which its
+// manifest carries: its Keep Warm limit as the round's config has it, the default for an
+// app it doesn't list. Its sum covers it, so a change sends every slot's copy again.
+func (r *boxRound) maxAge(slug string) int64 {
+	app, _ := r.cfg.Find(slug)
+	return app.maxAge()
+}
+
 // copyTargets are the job's person's copy man for the slots keys.
 func (r *boxRound) copyTargets(app string, j *job, man *copies.Manifest, keys []string) (objs []*boxTarget) {
 	for _, key := range keys {
 		reg := j.reg(key)
 		objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
-			man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: man.Made, Whoami: man.Whoami, Entries: r.entries(man, j.n.copies, j.userID)},
+			man: mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: man.Made, MaxAge: r.maxAge(app), Whoami: man.Whoami,
+				Entries: r.entries(man, j.n.copies, j.userID)},
 			seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(reg.key, plain) }})
 	}
 	return objs
@@ -3132,7 +3141,8 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if hold.IsZero() {
 		hold = starterHold(*j.inv, r.d.pilot.relayTime(r.now))
 	}
-	t := emptyStarter(j.key, j.n.App().Slug, j.host, *j.inv, hold, signer)
+	slug := j.n.App().Slug
+	t := emptyStarter(j.key, slug, j.host, *j.inv, hold, r.maxAge(slug), signer)
 	t.as, t.job = j.as, j
 	t.man.Made, t.man.Whoami, t.man.Entries = j.man.Made, j.man.Whoami, r.entries(&same, j.n.copies, j.userID)
 	return t
@@ -3140,12 +3150,14 @@ func (r *boxRound) starter(j *job) *boxTarget {
 
 // emptyStarter is a starter for the invite with no entries, which a phone opens as none:
 // it holds the name at key for the connector until hold (see holdName and reserveStarter).
-func emptyStarter(key, app, host string, inv Invite, hold mailbox.RelayTime, signer ed25519.PrivateKey) *boxTarget {
+// maxAge is the app's limit in seconds (App.maxAge).
+func emptyStarter(key, app, host string, inv Invite, hold mailbox.RelayTime, maxAge int64, signer ed25519.PrivateKey) *boxTarget {
 	hash, _ := hex.DecodeString(inv.KeyHash) // starterKey checked it
 	_, sealKey := seal.Starter([32]byte(hash), host)
 	expires := inv.Expires.Add(claimGrace).UTC()
 	return &boxTarget{key: key, app: app, expires: hold,
-		man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, Expires: &expires, Invite: inv.ID, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
+		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, MaxAge: maxAge, Expires: &expires, Invite: inv.ID,
+			Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(sealKey, signer, plain) }}
 }
 
@@ -3186,7 +3198,7 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 		return false
 	}
 	hold := starterHold(inv, relayNow)
-	t := emptyStarter(key, app.Slug, host, inv, hold, signer)
+	t := emptyStarter(key, app.Slug, host, inv, hold, app.maxAge(), signer)
 	box.naming.Lock()
 	err := box.ledger.Commit(func(f *mailbox.Record) {
 		f.Slots[key] = mailbox.Slot{App: app.Slug, Host: host, Kind: mailbox.KindStarter, Sent: now, Hold: hold}

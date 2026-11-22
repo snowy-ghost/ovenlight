@@ -253,6 +253,37 @@ func TestBuildDuringWrites(t *testing.T) {
 	}
 }
 
+// A copy carries the store's limit, MaxAge until one is set, and one made under another
+// limit is built again rather than handed out, however fresh.
+func TestBuildCarriesTheLimit(t *testing.T) {
+	s, _ := storeIn(t)
+	opens(t, s, "sam", "/", "")
+	var builds atomic.Int32
+	fetch := func(context.Context, string, string, string) (*http.Response, error) {
+		builds.Add(1)
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "text/html")
+		rec.WriteString("<h1>Hello</h1>")
+		return rec.Result(), nil
+	}
+	man, err := s.Build(t.Context(), "sam", host, nil, fetch)
+	if data, _ := json.Marshal(man); err != nil || man.MaxAge != MaxAge || MaxAge != 2592000 || !strings.Contains(string(data), `"maxAge":2592000,`) {
+		t.Fatalf("the default: %s, %v", data, err)
+	}
+	week := int64(7 * 24 * 60 * 60)
+	s.SetMaxAge(week)
+	if man, err := s.Build(t.Context(), "sam", host, nil, fetch); err != nil || man.MaxAge != week || builds.Load() != 2 {
+		t.Fatalf("a week: %+v, %v after %d builds", man, err, builds.Load())
+	}
+	if man, err := s.Build(t.Context(), "sam", host, nil, fetch); err != nil || man.MaxAge != week || builds.Load() != 2 {
+		t.Errorf("a week again: %+v, %v after %d builds", man, err, builds.Load())
+	}
+	s.SetMaxAge(0)
+	if man, err := s.Build(t.Context(), "sam", host, nil, fetch); err != nil || man.MaxAge != MaxAge || builds.Load() != 3 {
+		t.Errorf("back to the default: %+v, %v after %d builds", man, err, builds.Load())
+	}
+}
+
 func TestBuildReplaysAsTheMember(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)

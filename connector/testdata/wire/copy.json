@@ -1,6 +1,7 @@
 {
   "version": 1,
   "made": "2026-09-28T19:04:05Z",
+  "maxAge": 2592000,
   "whoami": {
     "role": "owner",
     "user": "Alex",

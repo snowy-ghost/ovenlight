@@ -37,6 +37,7 @@ Usage:
   ovenlight publish --slug <slug> --shareable     make a published app shareable
   ovenlight publish ... --run '<command>' [--dir <path>]   keep the app running (--run= stops)
   ovenlight publish --slug <slug> --keep-warm owner|everyone|off   whose phones keep a copy for when this computer can't be reached
+  ovenlight publish --slug <slug> --keep-warm-days <2-30>   how many days phones keep it without reaching this computer (default 30)
   ovenlight logs <slug> [-n <lines>] [-f]         output of an app published with --run
   ovenlight restart <slug>                        stop an app published with --run and start it again
   ovenlight unpublish <slug>
@@ -485,6 +486,16 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			// Like a guest's invite, a copy on a guest's phone is the owner's call.
 			return fmt.Errorf("copies on your guests' phones can only be turned on in a terminal: ovenlight publish --slug %s --keep-warm everyone", app.Slug)
 		}
+		// app.KeepWarmDays is 0 to keep the limit, or the one given.
+		switch days := app.KeepWarmDays; {
+		case days == 0:
+			app.KeepWarmDays = existing.KeepWarmDays // republishing keeps it
+		case days > existing.keepWarmDays() && app.KeepWarm == keepWarmEveryone && !fromTerminal():
+			// Longer on a guest's phone is the owner's call too.
+			return fmt.Errorf("copies on your guests' phones can only be kept longer in a terminal: ovenlight publish --slug %s --keep-warm-days %d", app.Slug, days)
+		case days == keepWarmMaxDays:
+			app.KeepWarmDays = 0 // the default
+		}
 		if !ok {
 			if err := checkRetired(p, app.Slug); err != nil {
 				return err
@@ -806,18 +817,27 @@ func publish(args []string, askKeepWarm bool) error {
 	runFlag := fs.String("run", "", `shell command that serves the app on $PORT, which the connector keeps running (--run= stops that)`)
 	dirFlag := fs.String("dir", "", "directory to run the command in (default: the one it runs in now, or for an app's first command the current one)")
 	keepWarm := fs.String("keep-warm", "", "whose phones keep a copy of the app for when this computer can't be reached: owner (yours, the default), everyone (your guests' too) or off")
+	keepWarmDays := fs.Int("keep-warm-days", 0, fmt.Sprintf("how many days phones keep their copy without reaching this computer, %d to %d (default %d)", keepWarmMinDays, keepWarmMaxDays, keepWarmMaxDays))
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
 	var run, dir *string // nil when not given, so republishing keeps the command
+	daysGiven := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "run":
 			run = runFlag
 		case "dir":
 			dir = dirFlag
+		case "keep-warm-days":
+			daysGiven = true
 		}
 	})
+	if daysGiven {
+		if err := validKeepWarmDays(*keepWarmDays); err != nil {
+			return err
+		}
+	}
 	if *slug == "" {
 		*slug = Slugify(*name)
 	}
@@ -846,7 +866,7 @@ func publish(args []string, askKeepWarm bool) error {
 		}
 		return errors.New(msg)
 	}
-	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm}
+	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm, KeepWarmDays: *keepWarmDays}
 	// For what the owner is shown; publishApp applies --run and --dir again, under the lock.
 	if app.Run, app.Dir, err = resolveRun(existing, run, dir); err != nil {
 		return err
@@ -916,6 +936,9 @@ func publish(args []string, askKeepWarm bool) error {
 			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm == keepWarmOwner {
 				fmt.Println(guestCopiesGoLine)
 			}
+		}
+		if daysGiven && res.App.KeepWarm != keepWarmOff {
+			fmt.Println(keepWarmDaysLine(res.App.Name, cmp.Or(res.App.KeepWarmDays, keepWarmMaxDays)))
 		}
 		printChecks(res.Problems, true)
 		if res.Shareable != "" {
@@ -1351,6 +1374,10 @@ func cmdStatus(args []string) error {
 		for _, a := range out.Apps {
 			if a.KeepWarm == keepWarmEveryone || a.KeepWarm == keepWarmOff {
 				fmt.Printf("%s%s\n", sep, keepWarmLine(a.Name, a.KeepWarm))
+				sep = ""
+			}
+			if a.KeepWarmDays != 0 && a.KeepWarm != keepWarmOff {
+				fmt.Printf("%s%s\n", sep, keepWarmDaysLine(a.Name, a.KeepWarmDays))
 				sep = ""
 			}
 		}

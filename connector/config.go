@@ -33,6 +33,9 @@ type App struct {
 	// in the Keep Warm file beside the config (see keepWarmPath), not in it, so a connector
 	// that rewrites the config without knowing it keeps it.
 	KeepWarm string `json:"-"`
+	// KeepWarmDays is how many days phones keep a copy of the app without reaching this
+	// computer, 0 for the default, keepWarmMaxDays. It's kept beside KeepWarm.
+	KeepWarmDays int `json:"-"`
 	// Run is a shell command the connector keeps running in Dir, with PORT and HOST set
 	// (see supervise.go). An app without one is started some other way. They are kept in
 	// the commands file beside the config (see commandsPath), not in it.
@@ -93,6 +96,7 @@ func keepWarmPath(configPath string) string { return besideConfig(configPath, "k
 // more.
 type keepWarmEntry struct {
 	KeepWarm string `json:"keepWarm"`
+	Days     int    `json:"days,omitempty"` // App.KeepWarmDays
 	Name     string `json:"name"`
 	Port     int    `json:"port"`
 }
@@ -288,11 +292,15 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		// not stop every app.
 		if kw, ok := keepWarm[app.Slug]; ok {
 			set := app
-			set.KeepWarm = kw.KeepWarm
+			set.KeepWarm, set.KeepWarmDays = kw.KeepWarm, kw.Days
 			switch {
 			case set.Validate() != nil:
 				app.KeepWarm = keepWarmOff
-				log.Printf("%s: %s: ignoring the Keep Warm setting %q, which isn't %s, %s or %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff, app.Slug)
+				what := fmt.Sprintf("setting %q, which isn't %s, %s or %s", kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff)
+				if keepWarmSetting(kw.KeepWarm) {
+					what = fmt.Sprintf("limit of %d days, which isn't %d to %d", kw.Days, keepWarmMinDays, keepWarmMaxDays)
+				}
+				log.Printf("%s: %s: ignoring the Keep Warm %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, what, app.Slug)
 			case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
 				app = set
 			default:
@@ -344,8 +352,8 @@ func (c *Config) Save(path string) error {
 		if app.Run != "" {
 			commands[app.Slug] = appCommand{app.Run, app.Dir}
 		}
-		if app.KeepWarm != "" {
-			keepWarm[app.Slug] = keepWarmEntry{app.KeepWarm, app.Name, app.Port}
+		if app.KeepWarm != "" || app.KeepWarmDays != 0 {
+			keepWarm[app.Slug] = keepWarmEntry{KeepWarm: app.KeepWarm, Days: app.KeepWarmDays, Name: app.Name, Port: app.Port}
 		}
 	}
 	var saved Config
@@ -500,12 +508,19 @@ type appInfo struct {
 	Port      int    `json:"port"`
 	Shareable bool   `json:"shareable,omitempty"`
 	KeepWarm  string `json:"keepWarm,omitempty"`
-	Run       string `json:"run,omitempty"`
-	Dir       string `json:"dir,omitempty"`
+	// KeepWarmDays is the app's Keep Warm limit in days, shown only when it isn't the
+	// default, keepWarmMaxDays.
+	KeepWarmDays int    `json:"keepWarmDays,omitempty"`
+	Run          string `json:"run,omitempty"`
+	Dir          string `json:"dir,omitempty"`
 }
 
 func (a App) view() appInfo {
-	return appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, KeepWarm: a.KeepWarm, Run: a.Run, Dir: a.Dir}
+	v := appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, KeepWarm: a.KeepWarm, Run: a.Run, Dir: a.Dir}
+	if d := a.keepWarmDays(); d != keepWarmMaxDays {
+		v.KeepWarmDays = d
+	}
+	return v
 }
 
 func (c *Config) Find(slug string) (App, bool) {
@@ -581,10 +596,24 @@ func (a App) Validate() error {
 	if a.Run == "" && a.Dir != "" {
 		return fmt.Errorf("%s has a directory but no command to run in it", a.Slug)
 	}
-	switch a.KeepWarm {
-	case "", keepWarmOwner, keepWarmEveryone, keepWarmOff:
-	default:
+	if !keepWarmSetting(a.KeepWarm) {
 		return fmt.Errorf("--keep-warm is %s, %s or %s, not %q", keepWarmOwner, keepWarmEveryone, keepWarmOff, a.KeepWarm)
+	}
+	if a.KeepWarmDays != 0 {
+		return validKeepWarmDays(a.KeepWarmDays)
+	}
+	return nil
+}
+
+// keepWarmSetting reports whether s is a Keep Warm setting, unset included.
+func keepWarmSetting(s string) bool {
+	return s == "" || s == keepWarmOwner || s == keepWarmEveryone || s == keepWarmOff
+}
+
+// validKeepWarmDays checks a Keep Warm limit given in days.
+func validKeepWarmDays(days int) error {
+	if days < keepWarmMinDays || days > keepWarmMaxDays {
+		return fmt.Errorf("--keep-warm-days is %d to %d, not %d", keepWarmMinDays, keepWarmMaxDays, days)
 	}
 	return nil
 }

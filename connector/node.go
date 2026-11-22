@@ -205,6 +205,7 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 		cancel:     cancel,
 		guestConns: map[string]map[*http.Request]context.CancelFunc{},
 	}
+	n.copies.SetMaxAge(app.maxAge())
 	prefix := "[" + app.Slug + "] "
 	n.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	n.proxy = &httputil.ReverseProxy{
@@ -258,6 +259,7 @@ func (n *appNode) setApp(app App) {
 	changed := n.app != app
 	n.app = app
 	n.mu.Unlock()
+	n.copies.SetMaxAge(app.maxAge())
 	if changed {
 		n.logf("now proxying %q to 127.0.0.1:%d", app.Name, app.Port)
 	}
