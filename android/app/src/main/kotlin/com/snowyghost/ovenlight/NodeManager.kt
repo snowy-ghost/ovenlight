@@ -448,6 +448,7 @@ class MembershipNode(
     suspend fun stop() = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
+    mutableLooked.value = false // the node started again counts once it has looked
     inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 

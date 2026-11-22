@@ -1737,7 +1737,11 @@ class NodeManagerTests {
         assertFalse("off again, as before the first tap", nodes.ownerEnabled.value)
     }
 
-    /** A computer with Tailscale and no connector never answers: the first look at ready still counts, so the launcher stops looking. */
+    /**
+     * A computer with Tailscale and no connector never answers: the first look at ready still
+     * counts, so the launcher stops looking. A node started again, by Reconnect or a stop and a
+     * start, looks again before it counts.
+     */
     @Test
     fun testTheFirstLookCountsWhenNoComputerAnswers() = runTest {
         val clients = FakeClients()
@@ -1749,6 +1753,19 @@ class NodeManagerTests {
         advanceTimeBy(30_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
         assertNull("no computer answered", nodes.owner.answers.value)
+        assertTrue(nodes.owner.looked.value)
+
+        launch { nodes.restart() }
+        advanceTimeBy(500)
+        assertFalse("Reconnect looks again", nodes.owner.looked.value)
+        advanceTimeBy(30_000)
+        assertTrue(nodes.owner.looked.value)
+        nodes.owner.stop()
+        assertFalse("a stop forgets the look", nodes.owner.looked.value)
+        launch { nodes.owner.start() }
+        advanceTimeBy(500)
+        assertFalse(nodes.owner.looked.value)
+        advanceTimeBy(30_000)
         assertTrue(nodes.owner.looked.value)
     }
 
