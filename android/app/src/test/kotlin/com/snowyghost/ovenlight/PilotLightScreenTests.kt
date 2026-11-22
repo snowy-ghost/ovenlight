@@ -147,7 +147,7 @@ class PilotLightScreenTests {
             assertTrue(top(hasText(PilotLightCopy.MISSED)) < top(hasText("recipes")))
             assertTrue("each count on its own line", top(hasText("Opened 3 times with no saved copy.")) < top(hasText("Opened once with an old copy.")))
             // No button from the heading to what follows the list: the agent's block, or the pitch while Pilot Light is on.
-            val listEnd = top(hasText(if (on) PilotLightCopy.HEADLINE else "recipes and book-club sent no notifications this week. Your agent can add notifications to them."))
+            val listEnd = top(hasText(if (on) PilotLightCopy.HEADLINE else "Want notifications from recipes and book-club? Your agent can add them."))
             val buttons = composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
             for (i in buttons.fetchSemanticsNodes().indices) {
                 val buttonTop = buttons[i].getUnclippedBoundsInRoot().top
@@ -161,13 +161,13 @@ class PilotLightScreenTests {
     }
 
     /**
-     * The apps that sent no notifications this week share one block after the list: a paragraph
+     * The apps offered the line for the agent share one block after the list: a paragraph
      * naming them in the list's order, joined as English lists are, then one Copy a line button,
      * whose copied line names the same apps. An app with misses that qualifies keeps its row and
      * is named too; a covered app, or one whose notifications were refused, is not.
      */
     @Test
-    fun testAppsThatSentNoNotificationsShareOneAgentLine() {
+    fun testAppsOfferedTheAgentLineShareOneBlock() {
         val names = mapOf("budget" to "Budget", "recipes" to "Recipes", "notes" to "Notes", "chores" to "Chores")
         val apps = mutableStateOf(listOf<PilotLightStatus.AppCounts>())
         val active = mutableStateOf(false)
@@ -188,9 +188,9 @@ class PilotLightScreenTests {
         fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
         val add = " for the moments someone should hear about, like a chore assigned to them."
         val cases = listOf(
-            listOf("budget", "recipes", "notes") to ("Budget, Recipes, and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget, Recipes, and Notes$add"),
-            listOf("budget", "notes") to ("Budget and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget and Notes$add"),
-            listOf("notes") to ("Notes sent no notifications this week. Your agent can add notifications to it." to "Add Ovenlight notifications to Notes$add"),
+            listOf("budget", "recipes", "notes") to ("Want notifications from Budget, Recipes, and Notes? Your agent can add them." to "Add Ovenlight notifications to Budget, Recipes, and Notes$add"),
+            listOf("budget", "notes") to ("Want notifications from Budget and Notes? Your agent can add them." to "Add Ovenlight notifications to Budget and Notes$add"),
+            listOf("notes") to ("Want notifications from Notes? Your agent can add them." to "Add Ovenlight notifications to Notes$add"),
         )
         for ((slugs, expected) in cases) {
             apps.value = slugs.map { PilotLightStatus.AppCounts(it) }
@@ -208,7 +208,7 @@ class PilotLightScreenTests {
         // Recipes missed something and qualifies: its row stays, with no button, and it's named.
         // Chores was refused, and so already sends notifications.
         apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 2), PilotLightStatus.AppCounts("chores", refused = 1), PilotLightStatus.AppCounts("notes"))
-        val both = "Recipes and Notes sent no notifications this week. Your agent can add notifications to them."
+        val both = "Want notifications from Recipes and Notes? Your agent can add them."
         inEveryLook { assertShows("Recipes", "Opened 2 times with no saved copy.", "Chores", both) }
         assertLacks(PilotLightCopy.NOTHING_MISSED)
         composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
@@ -218,12 +218,12 @@ class PilotLightScreenTests {
         // No app qualifies: every one was refused, then Pilot Light covers them.
         apps.value = listOf(PilotLightStatus.AppCounts("chores", refused = 1))
         assertLacks(PilotLightCopy.COPY_LINE)
-        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Want notifications from", substring = true).assertDoesNotExist()
         apps.value = listOf(PilotLightStatus.AppCounts("notes"), PilotLightStatus.AppCounts("budget"))
         assertShows(PilotLightCopy.COPY_LINE)
         active.value = true
         assertLacks(PilotLightCopy.COPY_LINE)
-        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Want notifications from", substring = true).assertDoesNotExist()
     }
 
     /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */
