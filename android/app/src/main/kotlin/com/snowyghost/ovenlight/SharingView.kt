@@ -53,10 +53,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -578,7 +578,7 @@ private fun Count(count: Int) = Value("$count")
 
 /** What a row says at its end. */
 @Composable
-private fun Value(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Value(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
 
 /** A connector's app with its icon from the launcher, or a plain tile when it isn't there. */
 @Composable
@@ -966,13 +966,15 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
                 SettingsGroup(header = stringResource(R.string.sharing_shared_with), footer = { Footer(stringResource(R.string.sharing_shared_with_footer)) }) {
                     for (person in choices) {
                         row(person.id) { shape ->
+                            // Add a device is what the row does, in the action's color; the others say where they stand.
+                            val adds = person.guests.any { it.app == app.slug }
                             val value = when {
-                                person.guests.any { it.app == app.slug } -> stringResource(R.string.sharing_add_a_device)
+                                adds -> stringResource(R.string.sharing_add_a_device)
                                 person.guests.isEmpty() -> stringResource(R.string.sharing_invited)
                                 else -> person.devices
                             }
                             SettingsRow(
-                                shape, person.name, trailing = { Value(value) },
+                                shape, person.name, trailing = { if (adds) Value(value, MaterialTheme.colorScheme.primary) else Value(value) },
                                 onClick = { if (!composer.working) create(person) },
                             )
                         }
@@ -1134,7 +1136,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, composer
                         Text(stringResource(R.string.sharing_send_invite), style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         used()
                         copyLink(context, clipLabel, result.link.orEmpty())

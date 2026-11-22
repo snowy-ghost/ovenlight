@@ -35,7 +35,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -154,7 +153,7 @@ fun ComputerHandoff(text: String, snackbars: SnackbarHostState, secondary: Boole
         }
         val wide = Modifier.fillMaxWidth().heightIn(min = 56.dp)
         if (secondary) {
-            OutlinedButton(onClick = { SetUpComputer.send(context, text) }, wide, content = send)
+            FilledTonalButton(onClick = { SetUpComputer.send(context, text) }, wide, content = send)
         } else {
             Button(onClick = { SetUpComputer.send(context, text) }, wide, content = send)
         }
