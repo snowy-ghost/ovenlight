@@ -4792,14 +4792,15 @@ final class SetUpComputerTests: XCTestCase {
         XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared, found]), .arrived(found))
     }
 
-    /// The footer shows until the owner has an app of their own, beside apps someone shared.
+    /// The card shows until the owner has an app of their own, beside apps someone shared.
     func testTheEmptyOwnerLauncherOffersSetUp() {
-        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
-        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: []))
-        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: [shared]), "a guest who turns owner sees it")
-        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: true, apps: [shared, found]))
-        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: false, apps: [shared]), "a guest's launcher")
-        XCTAssertEqual(Grid.emptyFooter(lockedOut: false), "Your apps show up here once your computer is set up.")
+        func card(_ owner: Bool, _ apps: [WebApp]) -> OwnerEmptyState? {
+            OwnerEmptyState.of(ownerEnabled: owner, state: .ready, account: "riley@example.com", listed: true, lockedOut: false, apps: apps)
+        }
+        XCTAssertEqual(card(true, []), .signedIn(account: "riley@example.com"))
+        XCTAssertEqual(card(true, [shared]), .signedIn(account: "riley@example.com"), "a guest who turns owner sees it")
+        XCTAssertNil(card(true, [shared, found]))
+        XCTAssertNil(card(false, [shared]), "a guest's launcher")
     }
 
     /// Stop takes back a mistaken Use My Own Computers. Signed in, it would sign out with one tap,
@@ -4971,5 +4972,60 @@ final class SignInIntentTests: XCTestCase {
         nodes.cancelSignIn()
         XCTAssertFalse(nodes.signInPending)
         XCTAssertFalse(nodes.ownerEnabled)
+    }
+}
+
+/// The owner's empty launcher always carries exactly one card.
+final class OwnerEmptyStateTests: XCTestCase {
+    private let login = URL(string: "https://login.tailscale.com/a/abc123")!
+
+    func testEveryCombinationShowsOneCardUntilTheOwnersFirstApp() {
+        let own = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+        var shared = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        shared.membershipID = "m1"
+        let states: [NodeState] = [.idle, .starting, .needsLogin(login), .awaitingApproval, .connecting, .ready, .retrying(attempt: 2),
+                                   .failed("Can’t connect."), .failed(ConnectionCopy.stuck)]
+        for owner in [false, true] {
+            for state in states {
+                for account in [nil, "riley@example.com"] {
+                    for listed in [false, true] {
+                        for lockedOut in [false, true] {
+                            for apps in [[], [shared], [own], [shared, own]] {
+                                let card = OwnerEmptyState.of(ownerEnabled: owner, state: state, account: account,
+                                                              listed: listed, lockedOut: lockedOut, apps: apps)
+                                let label = "\(owner) \(state) \(account ?? "nil") \(listed) \(lockedOut) \(apps.map(\.name))"
+                                guard owner, !apps.contains(own) else {
+                                    XCTAssertNil(card, label)
+                                    continue
+                                }
+                                let expected: OwnerEmptyState = switch state {
+                                case .needsLogin(let url): .connect(url)
+                                case .awaitingApproval: .approve
+                                default: lockedOut ? .lockedOut : state == .ready && listed ? .signedIn(account: account) : .finding
+                                }
+                                XCTAssertEqual(card, expected, label)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An owner with apps sees a card only for a step to take.
+    func testAnOwnerWithAppsSeesOnlySignInAndApproval() {
+        XCTAssertEqual(OwnerEmptyState.banner(ownerEnabled: true, state: .needsLogin(login)), .connect(login))
+        XCTAssertEqual(OwnerEmptyState.banner(ownerEnabled: true, state: .awaitingApproval), .approve)
+        XCTAssertNil(OwnerEmptyState.banner(ownerEnabled: true, state: .ready))
+        XCTAssertNil(OwnerEmptyState.banner(ownerEnabled: false, state: .needsLogin(login)))
+    }
+
+    func testTheSignedInCardsWords() {
+        XCTAssertEqual(TailnetBanner.finding, "Looking for your apps…")
+        XCTAssertEqual(TailnetBanner.signedInTitle, "You’re Signed In")
+        XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own.")
+        XCTAssertEqual(TailnetBanner.signedInAs("riley@example.com"), "Signed in as riley@example.com")
+        XCTAssertEqual(SetUpComputerSheet.signedIn("riley@example.com"), "Signed in as riley@example.com")
+        XCTAssertEqual(SetUpComputerSheet.signedIn(nil), "Signed in")
     }
 }

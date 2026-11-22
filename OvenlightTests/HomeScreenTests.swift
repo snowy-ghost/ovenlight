@@ -439,9 +439,11 @@ final class TapAndVoiceOverTests: XCTestCase {
         let locked = try frame(of: "Locked Out by Tailnet Lock", in: TailnetStatusPill(state: .ready, lockedOut: true) {})
         XCTAssertGreaterThan(locked.height, 0)
         XCTAssertEqual(UIHostingController(rootView: TailnetStatusPill(state: .ready) {}).sizeThatFits(in: CGSize(width: 400, height: 1000)), .zero, "connected: nothing")
-        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
-        XCTAssertEqual(Grid.emptyFooter(lockedOut: true),
+        XCTAssertEqual(ConnectionCopy.lockedOutDetail,
                        "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.")
+        let card = try frame(of: ConnectionCopy.lockedOutDetail,
+                             in: TailnetBanner(card: .lockedOut, signedInBefore: true, connect: { _ in }, approve: {}))
+        XCTAssertGreaterThan(card.height, 0, "the empty launcher's card says it")
     }
 
     /// With no network the pill says the phone is offline, though the node still reads ready, a

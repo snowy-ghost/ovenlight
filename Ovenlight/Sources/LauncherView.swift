@@ -32,6 +32,9 @@ struct LauncherView: View {
         // Connect My Computer keeps the welcome up until the person is signed in or backs out.
         let welcome = registry.apps.isEmpty && (!node.ownerEnabled || node.signInHoldsWelcome) && GuestManager.shared.shownMemberships.isEmpty
         let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
+        let card = OwnerEmptyState.of(ownerEnabled: node.ownerEnabled, state: node.state, account: node.status?.account?.loginName,
+                                      listed: node.owner.answers != nil, lockedOut: node.owner.isLockedOut, apps: registry.apps)
+            ?? OwnerEmptyState.banner(ownerEnabled: node.ownerEnabled, state: node.state)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
@@ -48,7 +51,7 @@ struct LauncherView: View {
             if welcome {
                 LauncherWelcome(join: { router.present(.join(JoinRequest())) }, setUp: { router.present(.setUpComputer) })
             } else {
-            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
+            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
                            copyMade: { node.copyMade(of: $0) },
                            open: { router.open($0) },
@@ -65,8 +68,10 @@ struct LauncherView: View {
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
                 VStack(spacing: 0) {
-                    TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
-                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) }, wayBack: connectWayBack)
+                    TailnetBanner(card: card, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
+                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) },
+                                  setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack)
+                        .animation(.smooth, value: card)
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -130,8 +135,14 @@ struct LauncherView: View {
                  + (app.discovered ? " It won’t come back on its own. Add it again with Add App." : ""))
         }
         .sensoryFeedback(.success, trigger: removals)
+        // The owner's first app arrives: the card gives way to its tile.
+        .sensoryFeedback(.success, trigger: firstFound?.id) { old, new in old == nil && new != nil }
+        .announcing(firstFound.map { SetUpComputerSheet.arrived($0.name) }, shown: shown)
         .onChange(of: registry.apps.isEmpty) { _, empty in if empty { isEditing = false } }
     }
+
+    /// The first app found on the owner's computers.
+    private var firstFound: WebApp? { registry.apps.first { !$0.isShared && $0.discovered } }
 
     @ViewBuilder
     private func menu(for app: WebApp) -> some View {
@@ -233,17 +244,49 @@ struct LauncherView: View {
     }
 }
 
-/// The owner's sign-in or approval card, a widget above the apps until Ovenlight is
-/// connected to the tailnet. The only place on the Home Screen that names Tailscale;
-/// connecting and failures show in `TailnetStatusPill`.
+/// The one card on the owner's launcher while no app of theirs is found, from owner mode, the
+/// node and the apps: the next step, or that the phone is looking. Never nothing.
+enum OwnerEmptyState: Equatable {
+    case connect(URL)
+    case approve
+    /// Signed in, with the node not ready or its first look not back yet.
+    case finding
+    /// Ready, with no app yet. The account once the node has read it.
+    case signedIn(account: String?)
+    case lockedOut
+
+    /// Nil with owner mode off or an app of the owner's on the launcher (one someone shared
+    /// doesn't count); otherwise exactly one card.
+    static func of(ownerEnabled: Bool, state: NodeState, account: String?, listed: Bool, lockedOut: Bool, apps: [WebApp]) -> OwnerEmptyState? {
+        guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
+        if let card = banner(ownerEnabled: true, state: state) { return card }
+        if lockedOut { return .lockedOut }
+        return state == .ready && listed ? .signedIn(account: account) : .finding
+    }
+
+    /// An owner with apps sees a card only for a step to take: sign in again, or approval.
+    static func banner(ownerEnabled: Bool, state: NodeState) -> OwnerEmptyState? {
+        guard ownerEnabled else { return nil }
+        switch state {
+        case .needsLogin(let url): return .connect(url)
+        case .awaitingApproval: return .approve
+        default: return nil
+        }
+    }
+}
+
+/// The owner's card above the apps (`OwnerEmptyState`). The only place on the Home Screen that
+/// names Tailscale; connecting and failures show in `TailnetStatusPill`.
 struct TailnetBanner: View {
-    let state: NodeState
+    let card: OwnerEmptyState?
     /// Connected before and not signed out since: the sign-in ended (it expired, or the phone
     /// was removed from the account), which the card says rather than starting over.
     let signedInBefore: Bool
     let connect: (URL) -> Void
     let approve: () -> Void
-    /// Under Connect, the way back from Use My Own Computers (`wayBack`).
+    /// Set Up My Computer, from the Signed In card.
+    var setUp: () -> Void = {}
+    /// Under Connect, the way back from owner mode (`wayBack`).
     var wayBack: (label: String, action: () -> Void)?
 
     static func signIn(before: Bool) -> (title: String, message: String, button: String) {
@@ -251,50 +294,95 @@ struct TailnetBanner: View {
             : ("Connect Your Computers", "Sign in with the Tailscale account your computers use, and the apps on them show up here. Ovenlight connects to them privately, without a VPN.", "Connect")
     }
 
-    /// The first Connect card's way back, which undoes Use My Own Computers: to the welcome
-    /// screen and an invite when that is where it lands, else Not Now for someone with shared
-    /// apps. None on Sign In Again.
+    static let finding = "Looking for your apps…"
+    static let signedInTitle = "You’re Signed In"
+    static let signedInBody = "Apps you publish on your computer show up here on their own."
+    static func signedInAs(_ account: String) -> String { "Signed in as \(account)" }
+
+    /// The first Connect card's way back, which undoes owner mode: to the welcome screen and an
+    /// invite when that is where it lands, else Not Now for someone with shared apps. None on
+    /// Sign In Again.
     static func wayBack(signedInBefore: Bool, toWelcome: Bool) -> String? {
         signedInBefore ? nil : toWelcome ? "I Have an Invite Instead" : "Not Now"
     }
 
     var body: some View {
-        switch state {
-        case .needsLogin(let url):
+        switch card {
+        case .connect(let url):
             let copy = Self.signIn(before: signedInBefore)
-            card {
+            panel {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        SettingsSymbol(systemName: "network", color: .ember)
-                        Text(copy.title)
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    title(copy.title, symbol: "network")
                     Text(copy.message)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button { connect(url) } label: {
-                        Text(copy.button)
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ovenlightProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                    prominent(copy.button) { connect(url) }
                     if let wayBack {
                         Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
                             .buttonStyle(.borderless)
                     }
                 }
             }
-        case .awaitingApproval:
-            card { OwnerApprovalPrompt(approve: approve) }
-        default:
+        case .approve:
+            panel { OwnerApprovalPrompt(approve: approve) }
+        case .finding:
+            panel {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(Self.finding).font(.subheadline)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        case .signedIn(let account):
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(Self.signedInTitle, symbol: "checkmark.circle")
+                    Text(Self.signedInBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let account {
+                        Text(Self.signedInAs(account))
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    prominent("Set Up My Computer", action: setUp)
+                    DifferentAccountButton()
+                }
+            }
+        case .lockedOut:
+            panel {
+                Text(ConnectionCopy.lockedOutDetail)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case nil:
             EmptyView()
         }
     }
 
-    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+    private func title(_ text: String, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            SettingsSymbol(systemName: symbol, color: .ember)
+            Text(text)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func prominent(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.ovenlightProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+    }
+
+    private func panel(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .padding(18)
             .ovenlightGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))

@@ -68,8 +68,6 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
     /// Set up for the owner's own machines: the empty grid invites their apps. A guest's
     /// stays blank while the first invite joins.
     let ownerEnabled: Bool
-    /// Tailnet Lock keeps the owner's node out (`TailnetStatus.isLockedOut`), so no app of theirs can show.
-    var lockedOut = false
     @Binding var isEditing: Bool
     let isOffline: (WebApp) -> Bool
     /// For an offline app that opens as its Keep Warm copy: when the copy was made.
@@ -105,16 +103,6 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
 
     private static var space: String { "home" }
 
-    /// Under the grid until the owner has an app of their own (one someone shared doesn't count, so
-    /// a guest who turns owner sees it too): where the owner's apps come from, or what keeps them out.
-    static func emptyFooter(lockedOut: Bool) -> String {
-        lockedOut ? ConnectionCopy.lockedOutDetail : "Your apps show up here once your computer is set up."
-    }
-
-    static func offersSetUp(ownerEnabled: Bool, apps: [WebApp]) -> Bool {
-        ownerEnabled && !apps.contains { !$0.isShared }
-    }
-
     /// An icon being dragged: where the finger is, where on the tile it grabbed it, and
     /// the slot it would drop into. Scrolling stops meanwhile, so grid coordinates hold.
     private struct IconDrag {
@@ -142,21 +130,6 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                             ForEach(Array(order.enumerated()), id: \.element.id) { index, app in
                                 tile(app, index: index, in: order, layout: layout)
                             }
-                        }
-                        // Under the grid, from the first icon's edge. In the tile labels' color,
-                        // which stays legible where the light is brightest.
-                        if Self.offersSetUp(ownerEnabled: ownerEnabled, apps: apps) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(Self.emptyFooter(lockedOut: lockedOut))
-                                    .font(.footnote)
-                                    .foregroundStyle(.primary)
-                                if !lockedOut {
-                                    Button(action: setUp) { Text("Set Up My Computer").minimumHitArea() }
-                                        .font(.subheadline.weight(.semibold))
-                                        .tint(Color.overLightLink)
-                                }
-                            }
-                            .padding(.horizontal, (layout.columnWidth - layout.iconSize) / 2)
                         }
                     }
                     .padding(.horizontal, layout.sideMargin)
