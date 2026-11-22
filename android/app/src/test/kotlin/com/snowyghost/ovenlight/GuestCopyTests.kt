@@ -23,7 +23,7 @@ class GuestCopyTests {
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to = "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(owner = null), ConnectionCopy.cantReachDetail(owner = "Riley"),
-            ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineDetail,
+            ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineStatus, ConnectionCopy.offlineDetail,
             ConnectionCopy.notConnected, ConnectionCopy.notResponding("Echo", owner = "Riley"), ConnectionCopy.notResponding("Echo", owner = null),
             NodeState.Starting.summary(lockedOut = false), NodeMachine.next(NodeState.Ready, NodeEvent.Backend("Stopped", null)).summary(lockedOut = false),
             LauncherWelcome.title, LauncherWelcome.inviteLeadIn, LauncherWelcome.ownerLeadIn, LauncherWelcome.connect, LauncherWelcome.setUpLeadIn,

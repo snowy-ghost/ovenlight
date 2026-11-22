@@ -585,7 +585,7 @@ class LauncherViewTests {
     fun testAnOfflinePhonesTilesSayThePhoneIsOffline() {
         val made = Instant.now().minusSeconds(60)
         show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
-        assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
+        assertEquals(ConnectionCopy.offlineStatus, stateOf("Garden Log"))
         assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Opens a saved copy from "))
     }
 
@@ -834,7 +834,7 @@ class LauncherViewTests {
         composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = node, phoneOffline = true)) } }
         for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Idle, NodeState.Failed(ConnectionCopy.couldNotStart))) {
             node = state
-            composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
             composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
             // Nor does TalkBack hear the failure it hides, or its Try again.
             composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
@@ -1019,7 +1019,7 @@ class LauncherViewTests {
         val cant = "Can’t be reached"
         assertEquals(ConnectionCopy.opensCopy(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
         assertEquals(cant, ConnectionCopy.badge(true, null, phoneOffline = false, cant, hours24 = false, now = now))
-        assertEquals("the phone is what’s offline", "You’re offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
+        assertEquals("the phone is what’s offline", "Offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
         assertNull("no badge on the tile", ConnectionCopy.badge(false, made, phoneOffline = false, cant, hours24 = false, now = now))
         var state by mutableStateOf(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(garden.id)))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
@@ -1032,7 +1032,7 @@ class LauncherViewTests {
         tile("Garden Log").performTouchInput { longClick() }
         composeRule.onNodeWithText(cant).assertIsDisplayed()
         state = state.copy(phoneOffline = true)
-        composeRule.onNode(hasText("You’re offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        composeRule.onNode(hasText("Offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
     @Test

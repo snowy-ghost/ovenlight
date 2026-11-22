@@ -581,7 +581,7 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
                 } else {
                     CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
                 }
-                Text(if (current == Pill.Offline) ConnectionCopy.offline else ConnectionCopy.connecting, style = text, color = colors.onSurfaceVariant, maxLines = 1)
+                Text(if (current == Pill.Offline) ConnectionCopy.offlineStatus else ConnectionCopy.connecting, style = text, color = colors.onSurfaceVariant, maxLines = 1)
             }
             // Nothing to try, and the message is the instruction.
             is Pill.Notice -> Row(

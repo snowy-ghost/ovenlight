@@ -281,8 +281,11 @@ object ConnectionCopy {
     /** For an app someone shared, [owner] is who to tell. */
     fun notResponding(app: String, owner: String?) =
         owner?.let { "$app isn’t responding on $it’s computer right now. Try again in a moment, or let $it know." }
+    /** The app cover's title for a phone with no network. */
             ?: "$app isn’t responding on its computer right now. Try again in a moment."
 
+    /** The same as a status: the launcher's pill, a tile's badge and TalkBack's state for it. */
+    const val offlineStatus = "Offline"
     /** [notResponding], or for the owner's own app what to run on its computer. */
     fun notResponding(app: WebApp) =
         if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run $doctor there, then try again."
