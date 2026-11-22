@@ -508,12 +508,12 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
                 SettingsGroup(footer = tagged?.let { { TaggedDevicesFooter(it, state.openLink) } }) {
                     if (peopleCount > 0) {
                         row { shape ->
-                            SettingsRow(shape, stringResource(R.string.sharing_people), icon = R.drawable.ic_group, trailing = { Count(peopleCount) }, onClick = { open(SharingPage.People) })
+                            SettingsRow(shape, stringResource(R.string.sharing_people), leading = { IconIn40(R.drawable.ic_group) }, trailing = { Count(peopleCount) }, onClick = { open(SharingPage.People) })
                         }
                     }
                     row { shape ->
                         SettingsRow(
-                            shape, stringResource(R.string.sharing_feedback), icon = R.drawable.ic_feedback,
+                            shape, stringResource(R.string.sharing_feedback), leading = { IconIn40(R.drawable.ic_feedback) },
                             trailing = if (feedbackCount > 0) ({ Count(feedbackCount) }) else null, onClick = { open(SharingPage.Feedback()) },
                         )
                     }
@@ -522,6 +522,10 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
         }
     }
 }
+
+/** A row's glyph in the 40 dp an app's icon takes beside it, so the rows' text lines up. */
+@Composable
+private fun IconIn40(icon: Int) = Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(icon), contentDescription = null) }
 
 /** How to make an app shareable, with the command in code type, selectable to copy. */
 @Composable
@@ -582,7 +586,7 @@ internal fun AdminAppIcon(state: SharingState, app: AdminApp) {
     val local = state.localApp(app)
     val tile = local ?: WebApp(name = app.name, startURL = app.url?.let(::uri) ?: URI("https://${app.slug}.invalid/"))
     val image = local?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
-    AppIconView(tile, image, 36.dp)
+    AppIconView(tile, image, 40.dp)
 }
 
 /** When there's nothing to list: what, and why or what to do. */
