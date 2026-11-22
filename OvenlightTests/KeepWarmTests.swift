@@ -25,24 +25,27 @@ private struct Answer {
     var body: String
 }
 
-/// A manifest as the connector writes it, for `answers`.
-private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam") throws -> Data {
+/// A manifest as the connector writes it, for `answers`, naming `maxAge` when given.
+private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam", maxAge: Any? = nil) throws -> Data {
     let entries: [[String: Any]] = answers.map {
         let body = Data($0.body.utf8)
         return ["path": $0.path, "status": $0.status, "headers": $0.headers, "body": sha(body), "size": body.count]
     }
     let whoami: [String: Any] = ["role": "guest", "user": "Sam", "userId": person, "app": "recipes", "appName": "Recipe Box", "owner": "Riley"]
-    return try JSONSerialization.data(withJSONObject: ["version": 1, "made": made, "whoami": whoami, "entries": entries])
+    var fields: [String: Any] = ["version": 1, "made": made, "whoami": whoami, "entries": entries]
+    fields["maxAge"] = maxAge
+    return try JSONSerialization.data(withJSONObject: fields)
 }
 
 /// Saves a copy of `answers` in `store`, as the fetcher would.
 @discardableResult
-private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now) throws -> UUID {
+private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now,
+                      made: String = "2026-10-11T14:02:07Z", maxAge: Any? = nil) throws -> UUID {
     for answer in answers {
         let body = Data(answer.body.utf8)
         try store.writeBody(body, hash: sha(body), in: id)
     }
-    try store.commit(manifest: try manifest(answers), fetched: fetched, for: id)
+    try store.commit(manifest: try manifest(answers, made: made, maxAge: maxAge), fetched: fetched, for: id)
     return id
 }
 
@@ -147,6 +150,23 @@ final class CopyManifestTests: XCTestCase {
         let headers = try XCTUnwrap(CopyManifest.decode(try manifest([answer]))?.entries.first?.headers)
         XCTAssertEqual(headers, ["Content-Type": "text/html", "Location": "/a\tb"])
     }
+
+    /// A copy's `maxAge` is how long it may show, in seconds: 30 days when absent or null, and
+    /// never more. Anything but a whole number above zero that fits 64 bits refuses the manifest.
+    func testMaxAgeIsTheCopysLimitUpTo30Days() throws {
+        let plain = String(decoding: try manifest(recipeBox), as: UTF8.self)
+        func decoded(_ raw: String?) -> CopyManifest? {
+            CopyManifest.decode(Data((raw.map { #"{"maxAge":\#($0),"# + plain.dropFirst() } ?? plain).utf8))
+        }
+        let days30 = 30 * 24 * 60 * 60.0
+        for (raw, limit) in [(nil, days30), ("null", days30), ("1", 1), ("604800", 604_800), ("2592000", days30),
+                             ("2592001", days30), ("4611686018427387904", days30)] as [(String?, TimeInterval)] {
+            XCTAssertEqual(decoded(raw)?.maxAge, limit, raw ?? "absent")
+        }
+        for raw in ["0", "-1", "1.5", #""604800""#, "true", "18446744073709551616"] {
+            XCTAssertNil(decoded(raw), raw)
+        }
+    }
 }
 
 final class CopyStoreTests: XCTestCase {
@@ -206,6 +226,56 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id))
         XCTAssertNil(store.copy(for: id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
+    }
+
+    /// A copy shows for its `maxAge` from when it came: a second short of it, and not at it.
+    func testACopyShowsForItsMaxAge() throws {
+        let store = temporaryStore(self)
+        let fetched = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let id = try saveCopy(recipeBox, in: store, fetched: fetched, maxAge: 604_800)
+        XCTAssertEqual(store.stamp(for: id, now: fetched)?.maxAge, 604_800)
+        XCTAssertNotNil(store.copy(for: id, now: fetched + 604_799))
+        XCTAssertNotNil(CopyStore(root: store.root).readStamp(for: id, now: fetched + 604_799), "read from disk")
+        XCTAssertNil(store.stamp(for: id, now: fetched + 604_800))
+        XCTAssertNil(store.copy(for: id, now: fetched + 604_800))
+        XCTAssertFalse(store.exists(id), "kept past its limit")
+    }
+
+    /// A newer copy brings its own limit, longer or shorter than the one it replaces.
+    func testANewerCopyReplacesTheLimit() throws {
+        let store = temporaryStore(self)
+        let fetched = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let id = try saveCopy(recipeBox, in: store, fetched: fetched, maxAge: 86_400)
+        try saveCopy(recipeBox, in: store, id: id, fetched: fetched + 60, made: "2026-10-12T14:02:07Z")
+        XCTAssertEqual(store.stamp(for: id, now: fetched + 60)?.maxAge, CopyStore.maxAge)
+        XCTAssertNotNil(store.copy(for: id, now: fetched + 2 * 86_400), "aged by the limit it replaced")
+        try saveCopy(recipeBox, in: store, id: id, fetched: fetched + 120, made: "2026-10-13T14:02:07Z", maxAge: 86_400)
+        XCTAssertEqual(CopyStore(root: store.root).readStamp(for: id, now: fetched + 120)?.maxAge, 86_400)
+        XCTAssertNil(store.copy(for: id, now: fetched + 120 + 86_400), "kept by the limit it replaced")
+    }
+
+    /// While the iPhone is locked, a copy can't be read, so its limit waits for the next read
+    /// after the unlock. The sweep of folders by their files' dates stays at 30 days.
+    func testALockedCopysLimitAppliesAtTheNextUnlockedRead() throws {
+        let store = temporaryStore(self)
+        let fetched = Date.now
+        let id = try saveCopy(recipeBox, in: store, fetched: fetched, maxAge: 86_400)
+        let file = store.directory(for: id).appendingPathComponent("copy.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        let locked = CopyStore(root: store.root)
+        locked.warm(now: fetched + 2 * 86_400)
+        XCTAssertTrue(locked.exists(id), "went while it couldn't be read")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+        locked.warm(now: fetched + 2 * 86_400)
+        XCTAssertFalse(locked.exists(id), "kept past its limit once read")
+
+        let bodies = UUID()
+        let body = Data(recipeBox[0].body.utf8)
+        try store.writeBody(body, hash: sha(body), in: bodies)
+        store.warm(now: .now + 2 * 86_400)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.directory(for: bodies).path), "a folder went by a copy's limit")
+        store.warm(now: .now + CopyStore.maxAge + 60)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: bodies).path), "kept past 30 days")
     }
 
     /// The launcher's view of a copy: read once, off the main thread, then kept as copies come
@@ -583,8 +653,8 @@ final class SilentProtocol: URLProtocol {
 }
 
 final class CopyFetcherTests: XCTestCase {
-    private func serve(_ answers: [Answer], person: String = "guest:p-sam") throws {
-        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers, person: person))]
+    private func serve(_ answers: [Answer], person: String = "guest:p-sam", made: String = "2026-10-11T14:02:07Z", maxAge: Any? = nil) throws {
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers, made: made, person: person, maxAge: maxAge))]
         for answer in answers {
             let body = Data(answer.body.utf8)
             StubProtocol.answers["/__ovenlight/copy/" + sha(body)] = (200, [:], body)
@@ -607,6 +677,22 @@ final class CopyFetcherTests: XCTestCase {
         XCTAssertEqual(tampered, .failed)
         let kept = try XCTUnwrap(store.copy(for: id))
         XCTAssertEqual(kept.body(of: kept.manifest.entries[0]).map { String(decoding: $0, as: UTF8.self) }, recipeBox[0].body)
+    }
+
+    /// A copy whose `maxAge` can't be read fails, and the copy here stays. One that can brings its limit.
+    func testACopyWithABadMaxAgeFailsAndTheCopyHereStays() async throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        for bad in [0, -1, 1.5, "604800", true] as [Any] {
+            try serve(recipeBox, made: "2026-10-12T14:02:07Z", maxAge: bad)
+            let fetched = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+            XCTAssertEqual(fetched, .failed, "\(bad)")
+            XCTAssertEqual(store.copy(for: id)?.manifest.made, AdminAPI.parseDate("2026-10-11T14:02:07Z"), "\(bad)")
+        }
+        try serve(recipeBox, made: "2026-10-12T14:02:07Z", maxAge: 604_800)
+        let good = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(good, .updated)
+        XCTAssertEqual(store.stamp(for: id)?.maxAge, 604_800)
     }
 
     /// A copy without its start page, `/` or elsewhere, is never shown, and the one here goes, as
@@ -4642,12 +4728,15 @@ final class KeepWarmSessionTests: XCTestCase {
     /// A guest app's page from the pool, on screen and showing its copy, a minute short of its
     /// age as it opens, by the clock: the copy file keeps whole seconds, so a second short could
     /// be past it by then. `aged` is a minute on, past it. `node` is the app's, down. With
-    /// `tapped`, the page is live first, and a notification's tap there fails into the copy.
-    private func agedCopyOnScreen(tapped: URL? = nil) async throws -> (app: WebApp, coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, aged: Date) {
+    /// `tapped`, the page is live first, and a notification's tap there fails into the copy. With
+    /// `maxAge`, the copy names that limit.
+    private func agedCopyOnScreen(tapped: URL? = nil, maxAge: Int? = nil) async throws
+        -> (app: WebApp, coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, aged: Date) {
         try await waitOutTheLaunchSweep()
         let (app, node) = try await guestApp()
         let aged = Date.now.addingTimeInterval(61)
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: aged.addingTimeInterval(-1 - CopyStore.maxAge))
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID,
+                     fetched: aged.addingTimeInterval(-1 - (maxAge.map(TimeInterval.init) ?? CopyStore.maxAge)), maxAge: maxAge)
         let (webView, coordinator) = WebViewPool.shared.webView(for: app)
         addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
         coordinator.gateTask?.cancel()
@@ -4704,6 +4793,22 @@ final class KeepWarmSessionTests: XCTestCase {
         for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(page.loadError, ConnectionCopy.pageFailed, "the new view doesn't say the page couldn't load")
         XCTAssertNil(page.copyMade)
+    }
+
+    /// A copy on screen as it reaches its own `maxAge`, shorter than 30 days, stays while its
+    /// page does, and goes as the page next appears.
+    func testACopyOnScreenPastItsMaxAgeGoesWhenItsPageAppears() async throws {
+        let (app, coordinator, webView, _, aged) = try await agedCopyOnScreen(maxAge: 7 * 24 * 3600)
+        let id = app.dataStoreID
+        coordinator.pageAppeared(cameToFront: true, now: aged.addingTimeInterval(-120))
+        XCTAssertNotNil(KeepWarmSession.showing[id], "the copy closed before its limit")
+        CopyStore.shared.warm(now: aged)
+        XCTAssertTrue(CopyStore.shared.exists(id), "coming to the front took the files of a copy on screen")
+        coordinator.pageAppeared(cameToFront: true, now: aged)
+        XCTAssertNil(KeepWarmSession.showing[id], "the copy's view stayed open past its limit")
+        XCTAssertNil(webView.window, "the copy's page stayed on screen past its limit")
+        for _ in 0..<50 where CopyStore.shared.exists(id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(id), "the copy outlived its limit")
     }
 
     /// A fetch or the mailbox writing to the store as its aged copy's page appears: the view

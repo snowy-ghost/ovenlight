@@ -1195,6 +1195,81 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: late + 24 * 3600))
     }
 
+    /// A mailbox copy shows for its `maxAge` from when it was made, and the relay can't serve it
+    /// again once that's past: one served a day short of it lasts one more day.
+    func testAMailboxCopyShowsForItsMaxAgeFromWhenItWasMade() async throws {
+        let made = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+        let limit: TimeInterval = 7 * 24 * 3600
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: Int(limit))
+        let fetched = await mailbox.refresh(target, unlocked: true, now: made)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertEqual(store.stamp(for: storeID, now: made)?.maxAge, limit)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + limit - 1))
+        XCTAssertNil(store.copy(for: storeID, now: made + limit))
+
+        try setUpWithError()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: Int(limit))
+        let late = await mailbox.refresh(target, unlocked: true, now: made + limit - 24 * 3600)
+        XCTAssertEqual(late, .updated)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + limit - 1))
+        XCTAssertNil(store.copy(for: storeID, now: made + limit), "more than one more day")
+        let replayed = await mailbox.refresh(target, unlocked: true, now: made + limit)
+        XCTAssertEqual(replayed, .refused)
+    }
+
+    /// A newer mailbox copy brings its own limit, longer or shorter than the one it replaces.
+    func testANewerMailboxCopyReplacesTheLimit() async throws {
+        let made = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", maxAge: 86_400)
+        _ = await mailbox.refresh(target, unlocked: true, now: made)
+        XCTAssertEqual(store.stamp(for: storeID, now: made)?.maxAge, 86_400)
+        try serveCopy(made: "2026-10-23T18:31:00Z", seq: 1761244260000, etag: "\"2\"")
+        let longer = await mailbox.refresh(target, unlocked: true, now: made + 60)
+        XCTAssertEqual(longer, .updated)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + 2 * 86_400))
+        try serveCopy(made: "2026-10-23T18:32:00Z", seq: 1761244320000, etag: "\"3\"", maxAge: 86_400)
+        let shorter = await mailbox.refresh(target, unlocked: true, now: made + 120)
+        XCTAssertEqual(shorter, .updated)
+        XCTAssertNil(store.copy(for: storeID, now: made + 120 + 86_400))
+    }
+
+    /// A mailbox copy whose `maxAge` can't be read is never shown, and the copy here stays. An
+    /// `off` or `removed` naming any wipes the copy as one without it would.
+    func testABadMaxAgeRefusesTheCopyAndARevocationIgnoresIt() async throws {
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        for (index, bad) in ([0, -1, 1.5, "604800", true] as [Any]).enumerated() {
+            try serveCopy(made: "2026-10-23T18:40:00Z", seq: 1761244800000 + index, etag: "\"b\(index)\"", maxAge: bad)
+            let refused = await mailbox.refresh(target, unlocked: true, now: now)
+            XCTAssertEqual(refused, .failed, "\(bad)")
+            XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "\(bad)")
+        }
+        for (kind, outcome) in [("removed", Mailbox.Outcome.removed), ("off", .off)] {
+            for bad in [0, "604800"] as [Any] {
+                try setUpWithError()
+                _ = await mailbox.refresh(target, unlocked: true, now: now)
+                let record = try XCTUnwrap(vectors.manifests.first { $0.kind == kind })
+                var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(record.plain.utf8)) as? [String: Any])
+                plain["maxAge"] = bad
+                StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"2\""],
+                                                                            try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+                let revoked = await mailbox.refresh(target, unlocked: true, now: now)
+                XCTAssertEqual(revoked, outcome, "\(kind) \(bad)")
+                XCTAssertNil(store.copy(for: storeID, now: now), "\(kind) \(bad)")
+            }
+        }
+    }
+
+    /// A copy staged while the iPhone is locked takes its limit when it's committed at the unlock.
+    func testAStagedCopyTakesItsMaxAgeAtTheUnlock() async throws {
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: 86_400)
+        let locked = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(locked, .staged)
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.maxAge, 86_400)
+    }
+
     /// A relay that sends a byte now and then, inside the session's timeout, is given up on
     /// at each object's ceiling, so the store's fetch slot comes free.
     func testADribblingRelayIsGivenUpOn() async throws {
@@ -2117,12 +2192,13 @@ final class MailboxFetchTests: XCTestCase {
     /// to `recipient` (this iPhone's key in the vectors unless given), built for `person` (the
     /// vectors' unless given), its one page at `path`.
     private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil, path: String = "/",
-                           to recipient: Curve25519.KeyAgreement.PublicKey? = nil) throws {
+                           to recipient: Curve25519.KeyAgreement.PublicKey? = nil, maxAge: Any? = nil) throws {
         let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
         var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
         plain["host"] = target.host
         plain["made"] = made
         plain["seq"] = seq
+        plain["maxAge"] = maxAge
         plain["entries"] = (plain["entries"] as? [[String: Any]])?.map { $0.merging(["path": path]) { $1 } }
         if let person, var whoami = plain["whoami"] as? [String: Any] {
             whoami["userId"] = person
@@ -2221,6 +2297,8 @@ final class MailboxFetchTests: XCTestCase {
                     var whoami: String?
                     var seq: Int64
                     var stored: Bool
+                    /// The copy's limit in seconds, absent at 30 days.
+                    var maxAge: Int64?
                 }
                 var now: Date
                 var kind: String
@@ -2238,8 +2316,9 @@ final class MailboxFetchTests: XCTestCase {
             var steps: [Step]
         }
         func seconds(_ date: Date?) -> String { date.map { String(Int64(floor($0.timeIntervalSince1970))) } ?? "none" }
-        func state(person: String?, made: Date?, fetched: Date?, whoami: String?, seq: Int64, stored: Bool) -> String {
-            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)), taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
+        func state(person: String?, made: Date?, fetched: Date?, maxAge: TimeInterval?, whoami: String?, seq: Int64, stored: Bool) -> String {
+            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)) for \(maxAge.map { String(Int64($0)) } ?? "none"), "
+                + "taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
         }
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/mailbox/traces.json")
@@ -2257,7 +2336,7 @@ final class MailboxFetchTests: XCTestCase {
             StubProtocol.answers = Dictionary(uniqueKeysWithValues: (trace.bodies ?? [:]).map { ("/v1/box/c/\($0.key)", (200, [:], $0.value)) })
             for (index, step) in trace.steps.enumerated() {
                 let sealed = try step.manifest.map { try seal(Data(trace.manifests[$0].utf8), to: key.publicKey) }
-                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                // A copy at its limit ages out first, as the app's next look at it would have it.
                 _ = store.copy(for: target.storeID, now: step.now)
                 switch step.kind {
                 case "opens":
@@ -2274,9 +2353,11 @@ final class MailboxFetchTests: XCTestCase {
                 }
                 let stamp = store.stamp(for: target.storeID, now: step.now), record = ledger.read()?[target.slot]
                 let held = step.held
-                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, whoami: store.person(of: target.storeID),
-                                     seq: record?.seq ?? 0, stored: record?.store != nil),
-                               state(person: held.person, made: held.made, fetched: held.fetched, whoami: held.whoami, seq: held.seq, stored: held.stored),
+                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, maxAge: stamp?.maxAge,
+                                     whoami: store.person(of: target.storeID), seq: record?.seq ?? 0, stored: record?.store != nil),
+                               state(person: held.person, made: held.made, fetched: held.fetched,
+                                     maxAge: held.made == nil ? nil : held.maxAge.map(TimeInterval.init) ?? CopyStore.maxAge,
+                                     whoami: held.whoami, seq: held.seq, stored: held.stored),
                                "seed \(trace.seed), phone \(trace.phone), step \(index) (\(step.kind): \(step.branch))")
             }
         }
