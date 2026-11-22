@@ -128,6 +128,7 @@ class FitTests {
         val screens: List<Triple<@Composable () -> Unit, String?, List<SemanticsMatcher>>> = listOf(
             Triple({ JoinFlowScreen(JoinRequest(), JoinState(canScan = true), onClose = {}) }, null, listOf(hasText("Paste"), hasText("Scan invite code"), hasSetTextAction())),
             Triple({ LockScreen(isLocked = true, isAuthenticating = false, lastError = null, onUnlock = {}) }, null, listOf(hasText("Unlock"))),
+            Triple({ LauncherView(LauncherState()) }, null, listOf(hasText(ConnectionCopy.joinWithInvite), hasText(LauncherWelcome.connect))),
             Triple(
                 {
                     val composer = remember { InviteComposer(sharing.machines.value.single(), book).apply { result = AdminShareResult(invite, link = "https://ovenlight.app/join#v=1&key=tskey-auth-k1&owner=Riley&app=book-club&invite=i9&host=book-club.tail1.ts.net&to=Jo") } }

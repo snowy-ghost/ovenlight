@@ -277,6 +277,23 @@ class FitPassShots {
         shot("launcher-stuck")
     }
 
+    /** The Connect card's button once Tailscale's page has closed on a sign-in it took. */
+    @Test
+    fun testLauncherConnectLanded() {
+        show { LauncherView(ready.copy(apps = emptyList(), ownerState = NodeState.NeedsLogin(null), signedInBefore = false, ownerWasEnabled = true, signInStage = NodeManager.SignInStage.Starting)) }
+        shot("launcher-connect-landed-busy")
+    }
+
+    /** The first-run screen, then Connect my computer's button once Tailscale's page has closed on a sign-in it took. */
+    @Test
+    fun testWelcome() {
+        var state by mutableStateOf(LauncherState())
+        show { LauncherView(state) }
+        shot("welcome")
+        state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting)
+        shot("welcome-landed-busy")
+    }
+
     @Test
     fun testLauncherTiles() {
         val chores = WebApp(name = "Chores", startURL = URI("https://chores.tail1.ts.net/"), discovered = true)
@@ -343,9 +360,9 @@ class FitPassShots {
         var busy by mutableStateOf(false)
         show { Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) { NodeActionCard(recipes, action, "pixel-9", {}, {}, {}, busy = busy) } }
         shot("node-card-sign-in")
-        // A sign-in Tailscale took: busy while it waits, Couldn’t connect past the mark.
         busy = true
-        shot("node-card-landed-busy")
+        shot("node-card-sign-in-busy")
+        // A sign-in Tailscale took shows the app's placeholder while it waits (launch-placeholder), and this past the mark.
         busy = false
         action = NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect)
         shot("node-card-landed-past-mark")
@@ -383,10 +400,10 @@ class FitPassShots {
         shot("setup")
         state = signedIn.copy(apps = listOf(recipes))
         shot("setup-arrived")
-        // A sign-in Tailscale took, before its netmap: busy while it waits, Couldn’t connect with Reconnect past the mark.
+        // A sign-in Tailscale took, before its netmap: Connecting while it waits, Couldn’t connect with Reconnect past the mark.
         noAccount = true
         state = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting)
-        shot("setup-landed-busy")
+        shot("setup-landed-connecting")
         state = state.copy(signInStage = NodeManager.SignInStage.None)
         shot("setup-landed-past-mark")
     }
