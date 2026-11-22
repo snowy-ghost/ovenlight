@@ -544,12 +544,18 @@ struct DifferentAccountButton: View {
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
     @State private var confirming = false
+    /// The words' own height, for the compact button's spacing.
+    @State private var height: CGFloat = 44
 
     var body: some View {
         Button { if OwnerApprovalPrompt.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
-            Text(OwnerApprovalPrompt.differentAccount).frame(maxWidth: fullWidth ? .infinity : nil).minimumHitArea()
+            Text(OwnerApprovalPrompt.differentAccount)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .frame(maxWidth: fullWidth ? .infinity : nil).minimumHitArea()
         }
         .buttonStyle(.borderless)
+        // Compact, in a list of steps: spaced by its words, its 44 points still taking the tap.
+        .padding(.vertical, fullWidth ? 0 : -max(0, 44 - height) / 2)
         .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
 
