@@ -1387,6 +1387,33 @@ class GuestManagerTests {
         assertEquals(listOf(echoInvite.host), forgotten)
     }
 
+    /**
+     * A pull, which someone can repeat at will, isn't one of the looks whose silence restarts a
+     * guest's node (GuestSilence), and the looks Ovenlight makes on its own still are.
+     */
+    @Test
+    fun testAPullIsntALookThatRestartsAGuestsNode() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        var answering = true
+        s.clients.respond = { request -> if (request.url.encodedPath == "/__ovenlight/claim") answer(200, "{}") else if (answering) admitted(request) else null }
+        s.guests.accept(echoInvite)
+        advanceTimeBy(5_000)
+        val made = s.clients.nodes.size
+        answering = false
+        repeat(GuestSilence.firstRestart * 2) {
+            s.nodes.rediscover(pulled = true)
+            runCurrent()
+        }
+        assertEquals("no restart", made, s.clients.nodes.size)
+        repeat(GuestSilence.firstRestart) {
+            s.nodes.rediscover()
+            runCurrent()
+        }
+        advanceTimeBy(5_000)
+        assertEquals("restarted", made + 1, s.clients.nodes.size)
+    }
+
     /** A shared app's tile follows the name its connector gives it now, unless the guest renamed it. */
     @Test
     fun testASharedAppTakesItsNewName() = runTest {

@@ -629,7 +629,7 @@ class AppModel(context: Context) {
             registry.reloadIfFailed()
             nodes.memberships.reloadIfFailed()
         }
-        nodes.rediscover()
+        nodes.rediscover(pulled)
         // Nothing reaches an app until its node is connected.
         iconRefresh?.cancel()
         iconRefresh = scope.launch { registry.refreshAllMissingIcons { app -> nodes.node(app)?.state?.first { it == NodeState.Ready } != null } }

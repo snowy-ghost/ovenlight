@@ -802,8 +802,12 @@ class MembershipNode(
         }
     }
 
-    /** Looks again: newly published apps for the owner, and for a guest whether its apps still answer and still admit it. */
-    suspend fun rediscover() {
+    /**
+     * Looks again: newly published apps for the owner, and for a guest whether its apps still
+     * answer and still admit it. A [pulled] look, which someone can repeat at will, isn't one of
+     * the looks whose silence restarts a guest's node ([GuestSilence]), though an answer to it counts.
+     */
+    suspend fun rediscover(pulled: Boolean = false) {
         if (mutableState.value != NodeState.Ready) return
         val current = generation
         val hosts = probeHosts
@@ -814,7 +818,7 @@ class MembershipNode(
         mutableLooked.value = true
         if (outcome.reachable && isOwner && mutableDiscovered.value != outcome.apps) mutableDiscovered.value = outcome.apps
         if (outcome.reachable || hosts.isEmpty()) onAnswers()
-        if (isOwner || !silence.record(hosts, outcome.reachable, heard = canHear())) return
+        if (isOwner || !silence.record(hosts, outcome.reachable, heard = canHear() && !pulled)) return
         log("$id: no app has answered for a while, restarting the node")
         scope.launch { restart() }
     }
@@ -1294,9 +1298,10 @@ class NodeManager(
     /** Tries the owner's node again (see [MembershipNode.restart]). */
     suspend fun restart() = owner.restart()
 
-    suspend fun rediscover() = coroutineScope {
+    /** Every node looks again ([MembershipNode.rediscover]), [pulled] on a pull down. */
+    suspend fun rediscover(pulled: Boolean = false) = coroutineScope {
         launch { owner.rediscover() }
-        for (node in mutableGuests.value.values) launch { node.rediscover() }
+        for (node in mutableGuests.value.values) launch { node.rediscover(pulled) }
     }
 
     // Guest nodes
