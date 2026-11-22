@@ -2586,8 +2586,11 @@ func (m *sim) netmap(context.Context) (*ipnstate.Status, error) {
 
 // send is scene.send, but a device unmap deleted or a gap keeps out reaches no app. It
 // keeps regLost for a registration call (register, not remove) the connector took:
-// answered 200, or 500 for a save that failed. It counts the call too if it came from an
-// owner's phone, with the connector holding the owner's registration with its key after it.
+// answered 200, or 500 for a save that failed. Such a call takes the place of the device's
+// registration with another key (Registry.Set keeps one per device and app), so it marks
+// lost the key of every followed phone and every denied entry from the same device with
+// another key. It counts the call too if it came from an owner's phone, with the
+// connector holding the owner's registration with its key after it.
 func (m *sim) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	m.tmu.Lock()
 	cut := m.unmapped[who.DeviceID] || m.realNow().Before(m.hidden[who.DeviceID])
@@ -2617,6 +2620,11 @@ func (m *sim) send(slug string, who Identity, method, path, body string) *httpte
 	for _, p := range m.phones {
 		if p.dev.DeviceID == who.DeviceID && p.key != call.Key {
 			m.regLost[p.key] = true
+		}
+	}
+	for _, q := range m.denied {
+		if q.dev.DeviceID == who.DeviceID && q.key != call.Key {
+			m.regLost[q.key] = true
 		}
 	}
 	if slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Device == who.DeviceID && r.Key == call.Key }) {
@@ -9459,6 +9467,14 @@ func TestMailboxSimulatorOwnersLiftingOffInAGapWaitsForItsCall(t *testing.T) {
 // the off sent over the unheard removed, which P3 takes as their removed (item 56).
 func TestMailboxSimulatorRevivedGuestsOffStandsForTheirRemoved(t *testing.T) {
 	newSim(t, 9790683).run()
+}
+
+// Seed 9610596's guest takes a new key at a renamed app, answered 500, so the simulator
+// never follows that entry. Once the app takes its old name back, their first key
+// registers again in the denied key's place, and the index leaves out the denied slot's
+// body, which regLost excuses as it does a followed phone's (item 61, see send).
+func TestMailboxSimulatorADeniedKeyIsLostToItsDevicesNextRegistration(t *testing.T) {
+	newSim(t, 9610596).run()
 }
 
 // P3 takes an off as a phone's removed only for a person a restore brought back: a guest's
