@@ -363,7 +363,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
                         // In the row's place, its size and on its background.
                         LabeledProgress(stringResource(R.string.people_removing), Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(LocalOvenColors.current.groupedRow))
                     } else {
-                        SettingsRow(shape, stringResource(R.string.sharing_remove_person, person.name), color = MaterialTheme.colorScheme.error, onClick = { removing = Removal.Everything })
+                        SettingsRow(
+                            shape, stringResource(R.string.sharing_remove_person, person.name), color = MaterialTheme.colorScheme.error,
+                            leading = { Icon(painterResource(R.drawable.ic_person_remove), contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { removing = Removal.Everything },
+                        )
                     }
                 }
             }

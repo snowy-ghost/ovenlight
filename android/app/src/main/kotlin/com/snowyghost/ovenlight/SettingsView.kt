@@ -73,6 +73,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -278,72 +281,74 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
     val error = MaterialTheme.colorScheme.error
     val primary = MaterialTheme.colorScheme.primary
     GroupedScreen(stringResource(R.string.settings), onBack = onClose, scroll = scroll) {
-        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            SettingsGroup(
-                footer = {
-                    if (state.noScreenLock) {
-                        Footer(stringResource(R.string.settings_no_screen_lock))
-                        TextButton(onClick = state.setScreenLock, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(stringResource(R.string.settings_set_screen_lock))
-                        }
-                    } else {
-                        Footer(stringResource(R.string.settings_lock_footer))
-                    }
-                },
-            ) {
-                row { shape ->
-                    SettingsRow(
-                        shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
-                        value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
-                        onClick = { choosingDelay = true },
-                    )
-                }
-            }
-            if (state.shared.isNotEmpty()) {
+        // Most rows here have an icon, so every row's text starts in the same column.
+        CompositionLocalProvider(LocalIconColumn provides true) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 SettingsGroup(
-                    header = stringResource(R.string.settings_shared_with_you),
-                    footer = { Footer(stringResource(R.string.settings_shared_footer)) },
-                ) {
-                    for (owner in state.shared) {
-                        row(owner.membershipID) { shape ->
-                            val joining = stringResource(R.string.settings_joining)
-                            val supporting = when {
-                                owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
-                                owner.joining.isEmpty() -> joining
-                                else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
+                    footer = {
+                        if (state.noScreenLock) {
+                            Footer(stringResource(R.string.settings_no_screen_lock))
+                            TextButton(onClick = state.setScreenLock, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(stringResource(R.string.settings_set_screen_lock))
                             }
-                            SettingsRow(
-                                shape, owner.ownerName,
-                                supporting = supporting,
-                                trailing = {
-                                    // Each says whose apps, so TalkBack tells one Leave from another.
-                                    TextButton(onClick = { leaving = owner }, modifier = Modifier.semantics { contentDescription = ConnectionCopy.leaveApps(owner.ownerName) }) {
-                                        Text(stringResource(R.string.leave), color = error)
-                                    }
-                                },
-                            )
+                        } else {
+                            Footer(stringResource(R.string.settings_lock_footer))
+                        }
+                    },
+                ) {
+                    row { shape ->
+                        SettingsRow(
+                            shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
+                            value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
+                            onClick = { choosingDelay = true },
+                        )
+                    }
+                }
+                if (state.shared.isNotEmpty()) {
+                    SettingsGroup(
+                        header = stringResource(R.string.settings_shared_with_you),
+                        footer = { Footer(stringResource(R.string.settings_shared_footer)) },
+                    ) {
+                        for (owner in state.shared) {
+                            row(owner.membershipID) { shape ->
+                                val joining = stringResource(R.string.settings_joining)
+                                val supporting = when {
+                                    owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
+                                    owner.joining.isEmpty() -> joining
+                                    else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
+                                }
+                                SettingsRow(shape, owner.ownerName, supporting = supporting)
+                            }
+                            // A destructive row of its own, as Remove and Sign out are, naming whose apps.
+                            row("${owner.membershipID} leave") { shape ->
+                                SettingsRow(
+                                    shape, ConnectionCopy.leaveApps(owner.ownerName), color = error,
+                                    leading = { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) },
+                                    onClick = { leaving = owner },
+                                )
+                            }
                         }
                     }
                 }
-            }
-            val owner = state.owner
-            if (owner == null) {
-                SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
-                    row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, onClick = state.useMyOwnComputers) }
+                val owner = state.owner
+                if (owner == null) {
+                    SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
+                        row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, leading = { Icon(painterResource(R.drawable.ic_lan), contentDescription = null, tint = primary) }, onClick = state.useMyOwnComputers) }
+                    }
+                } else {
+                    OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
                 }
-            } else {
-                OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
-            }
-            SettingsGroup(header = stringResource(R.string.settings_support)) {
-                row { shape ->
-                    SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
+                SettingsGroup(header = stringResource(R.string.settings_support)) {
+                    row { shape ->
+                        SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
+                    }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.rate_ovenlight), icon = R.drawable.ic_star, onClick = state.rate) }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
                 }
-                row { shape -> SettingsRow(shape, stringResource(R.string.rate_ovenlight), icon = R.drawable.ic_star, onClick = state.rate) }
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
-            }
-            SettingsGroup {
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
+                SettingsGroup {
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
+                }
             }
         }
     }
@@ -666,6 +671,9 @@ internal fun Footer(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
+/** A screen whose rows have icons: a row without one keeps the icon's column blank ([SettingsRow]). */
+internal val LocalIconColumn = staticCompositionLocalOf { false }
+
 /**
  * One row: a headline, maybe with a value or detail under it, a monochrome icon (or another
  * [leading] view) and a trailing control. A row without [onClick] reads as one element.
@@ -702,7 +710,7 @@ internal fun SettingsRow(
         headlineContent = { Text(headline, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) },
         modifier = Modifier.clip(shape).then(action).then(if (value != null) Modifier.semantics { stateDescription = value } else Modifier),
         supportingContent = value?.let { { Text(it, Modifier.clearAndSetSemantics {}) } } ?: supporting?.let { { Text(it) } },
-        leadingContent = leading,
+        leadingContent = leading ?: if (LocalIconColumn.current) { { Spacer(Modifier.size(24.dp)) } } else null,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow, leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant),
     )
