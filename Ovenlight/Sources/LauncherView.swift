@@ -286,8 +286,10 @@ enum OwnerEmptyState: Equatable {
     case approve
     /// Signed in, with the node on its way to ready or its first look not back yet.
     case finding
-    /// Signed in, and the node failed: nothing waits, so the card's button starts it again.
-    case couldNotConnect
+    /// The node failed: nothing waits, so the card's button starts it again (`tryAgain`). Not
+    /// for a stuck node, which only reopening Ovenlight gets past (`NodeState.isStuck`): the
+    /// pill says so, and the card offers nothing.
+    case couldNotConnect(tryAgain: Bool)
     /// Ready, with no app yet. The account once the node has read it.
     case signedIn(account: String?)
     case lockedOut
@@ -299,10 +301,11 @@ enum OwnerEmptyState: Equatable {
         guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
         if let card = banner(ownerEnabled: true, state: state) { return card }
         if lockedOut { return .lockedOut }
+        if state.isStuck { return .couldNotConnect(tryAgain: false) }
         // No account: the step is to sign in, and the pill says what went wrong.
         guard signedIn else { return .connect(nil) }
         switch state {
-        case .failed: return .couldNotConnect
+        case .failed: return .couldNotConnect(tryAgain: true)
         case .ready where looked: return .signedIn(account: account)
         default: return .finding
         }
@@ -412,7 +415,7 @@ struct TailnetBanner: View {
                     DifferentAccountButton()
                 }
             }
-        case .couldNotConnect:
+        case .couldNotConnect(let tryAgain):
             panel {
                 VStack(alignment: .leading, spacing: 12) {
                     title(Self.couldNotConnect.title, symbol: "exclamationmark.triangle")
@@ -420,7 +423,7 @@ struct TailnetBanner: View {
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                     // Through the sign-in, so the Connect card takes over if one turns out to be needed.
-                    prominent(Self.couldNotConnect.button) { connect(nil) }
+                    if tryAgain { prominent(Self.couldNotConnect.button) { connect(nil) } }
                 }
             }
         case .lockedOut:
