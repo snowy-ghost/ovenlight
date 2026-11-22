@@ -338,7 +338,7 @@ private fun SetUpStep(number: Int, done: Boolean, words: String, live: Boolean =
             if (done) stateDescription = SetUpComputer.done
             if (live) liveRegion = LiveRegionMode.Polite
         }
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Centered on the words' first line at any text size, so it never floats beside a wrapped step.
@@ -425,7 +425,7 @@ internal fun HandoffScreen(
         Box(Modifier.fillMaxSize().padding(bars).consumeWindowInsets(bars), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.verticalScroll(scroll).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Text(title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = MaterialTheme.colorScheme.onSurface)
                 content(snackbars)
