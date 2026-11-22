@@ -315,7 +315,7 @@ class LauncherViewTests {
             Row(true, NodeState.Connecting, false, false, emptyList(), false, connect),
             Row(true, NodeState.Retrying(1), false, false, emptyList(), false, connect),
             Row(true, failed, false, false, emptyList(), false, connect),
-            Row(true, stuck, false, false, emptyList(), false, connect),
+            Row(true, stuck, false, false, emptyList(), false, OwnerEmptyState.Failed(tryAgain = false)),
             Row(true, failed, false, false, listOf(guide), true, connect),
             Row(true, NodeState.NeedsLogin(login), false, false, emptyList(), false, OwnerEmptyState.Connect(login)),
             Row(true, NodeState.NeedsLogin(login), true, false, listOf(recipes), true, OwnerEmptyState.Connect(login)),
@@ -325,9 +325,9 @@ class LauncherViewTests {
             Row(true, NodeState.Starting, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Connecting, true, false, emptyList(), true, OwnerEmptyState.Finding),
             Row(true, NodeState.Retrying(2), true, false, emptyList(), false, OwnerEmptyState.Finding),
-            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Failed),
-            Row(true, stuck, true, false, emptyList(), false, OwnerEmptyState.Failed),
-            Row(true, failed, true, false, listOf(guide), false, OwnerEmptyState.Failed),
+            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Failed(tryAgain = true)),
+            Row(true, stuck, true, false, emptyList(), false, OwnerEmptyState.Failed(tryAgain = false)),
+            Row(true, failed, true, false, listOf(guide), false, OwnerEmptyState.Failed(tryAgain = true)),
             Row(true, failed, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
             Row(true, NodeState.Ready, true, false, emptyList(), false, OwnerEmptyState.Finding),
             Row(true, NodeState.Ready, true, false, emptyList(), true, OwnerEmptyState.SignedIn),
@@ -416,6 +416,21 @@ class LauncherViewTests {
         buttons[1].performClick()
         assertEquals(1, signIns)
         assertEquals(0, retries)
+        composeRule.checkAccessibility()
+    }
+
+    /** A stuck node's card, signed in or not, offers no Try again: a restart refuses it, and only reopening Ovenlight gets past it, as the pill says. */
+    @Test
+    fun testAStuckConnectionsCardOffersNothing() {
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.stuck), signedInBefore = true))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        for (signedIn in listOf(true, false)) {
+            state = state.copy(signedInBefore = signedIn)
+            composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+            composeRule.onNodeWithText("Try again").assertDoesNotExist()
+            composeRule.onNodeWithText(LauncherWelcome.connect).assertDoesNotExist()
+        }
         composeRule.checkAccessibility()
     }
 

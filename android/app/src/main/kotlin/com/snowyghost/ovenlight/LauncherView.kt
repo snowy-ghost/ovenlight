@@ -618,8 +618,12 @@ sealed interface OwnerEmptyState {
 
     data object Approve : OwnerEmptyState
 
-    /** Signed in, and the node failed: its button starts it again ([NodeManager.signIn]). */
-    data object Failed : OwnerEmptyState
+    /**
+     * The node failed: its button starts it again ([NodeManager.signIn]), [tryAgain]. Not for a
+     * stuck node, which only reopening Ovenlight gets past ([NodeState.isStuck]): the pill says
+     * so, and the card offers nothing.
+     */
+    data class Failed(val tryAgain: Boolean) : OwnerEmptyState
 
     /** Signed in, the node on its way to ready or its first look since not back. */
     data object Finding : OwnerEmptyState
@@ -638,9 +642,10 @@ sealed interface OwnerEmptyState {
             // One someone shared doesn't count, so a guest who turns owner sees the card too.
             apps.any { !it.isShared } -> null
             lockedOut -> LockedOut
+            state.isStuck -> Failed(tryAgain = false)
             // Starting, stopped or failed before any account: the step is still the sign-in.
             !hasAccount -> Connect(null)
-            state is NodeState.Failed -> Failed
+            state is NodeState.Failed -> Failed(tryAgain = true)
             state == NodeState.Ready && looked -> SignedIn
             else -> Finding
         }
@@ -728,13 +733,13 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
             modifier, action = { state.present(RootSheet.Approve) }, spoken = approveSpoken(state.deviceName),
             below = { UseDifferentAccount(state, Modifier.align(Alignment.CenterHorizontally)) },
         )
-        OwnerEmptyState.Failed -> {
+        is OwnerEmptyState.Failed -> {
             val button = SignInButton.of(state.signInStage, state.phoneOffline)
             LauncherCard(
                 R.drawable.ic_warning, stringResource(R.string.launcher_failed_title), AnnotatedString(stringResource(R.string.launcher_failed_body)),
-                if (button.busy) LauncherWelcome.starting else stringResource(R.string.launcher_failed_button),
+                if (!card.tryAgain) null else if (button.busy) LauncherWelcome.starting else stringResource(R.string.launcher_failed_button),
                 modifier, busy = button.busy,
-                below = { SignInLine(button, Modifier.align(Alignment.CenterHorizontally), textAlign = TextAlign.Center) },
+                below = { if (card.tryAgain) SignInLine(button, Modifier.align(Alignment.CenterHorizontally), textAlign = TextAlign.Center) },
                 action = state.signIn,
             )
         }
