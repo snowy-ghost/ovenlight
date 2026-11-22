@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.math.BigInteger
 import java.net.URI
 import java.nio.file.Files
 import java.security.InvalidKeyException
@@ -24,6 +25,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -44,6 +47,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -402,6 +407,72 @@ class KeepWarmTests {
         assertFalse("and deleted", store.directory(id).exists())
         store.remove(id)
         assertNull(store.stamp(id, fetched))
+    }
+
+    /**
+     * A manifest's `maxAge`, in whole seconds, sets how long its copy may show after it came: 30
+     * days when it's missing or null, and 30 days at most. Any other value and it's no manifest.
+     */
+    @Test
+    fun testAManifestsMaxAgeSetsItsCopysAge() {
+        val rows: List<Pair<JsonElement?, Duration?>> = listOf(
+            null to 30.days,
+            JsonNull to 30.days,
+            JsonPrimitive(1) to 1.seconds,
+            JsonPrimitive(604_800) to 7.days,
+            JsonPrimitive(2_592_000) to 30.days,
+            JsonPrimitive(2_592_001) to 30.days,
+            JsonPrimitive(1L shl 62) to 30.days,
+            JsonPrimitive(0) to null,
+            JsonPrimitive(-1) to null,
+            JsonPrimitive(1.5) to null,
+            JsonPrimitive("604800") to null,
+            JsonPrimitive(true) to null,
+            JsonPrimitive(BigInteger.TWO.pow(64)) to null,
+        )
+        for ((field, age) in rows) assertEquals("maxAge $field", age, CopyManifest.decode(manifest(recipeBox, maxAge = field))?.maxAge)
+    }
+
+    /**
+     * A copy from the computer shows until its `maxAge` after it came, and from a day before, as
+     * one of 30 days does, by its stamp and once read from disk. Its age deletes it.
+     */
+    @Test
+    fun testACopyShowsForItsMaxAge() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val fetched = Instant.ofEpochSecond(1_791_727_400)
+        val id = saveCopy(recipeBox, store, fetched = fetched, maxAge = JsonPrimitive(3600))
+        val end = fetched + 1.hours.toJavaDuration()
+        assertEquals(1.hours, store.stamp(id, fetched)?.maxAge)
+        assertNotNull(store.stamp(id, end.minusSeconds(1)))
+        assertNull("too old to show", store.stamp(id, end))
+        assertNotNull("a day behind", store.stamp(id, fetched - 1.days.toJavaDuration()))
+        assertNull("more than a day behind", store.stamp(id, fetched - 1.days.toJavaDuration() - 1.seconds.toJavaDuration()))
+        val launched = CopyStore(store.root, seal)
+        launched.warm(end.minusSeconds(1))
+        assertEquals("read from disk", 1.hours, launched.stamp(id, end.minusSeconds(1))?.maxAge)
+        assertNull(launched.copy(id, end))
+        assertFalse("and deleted", store.exists(id))
+    }
+
+    /** A newer copy replaces an older one with its own `maxAge`, shorter or longer, and ages by it. */
+    @Test
+    fun testANewerCopyAgesByItsOwnMaxAge() {
+        val week = JsonPrimitive(604_800)
+        for ((first, second, age) in listOf(Triple(week, null, 30.days), Triple(null, week, 7.days))) {
+            val seal = KeySeal.random()
+            val store = temporaryStore(seal)
+            val fetched = Instant.ofEpochSecond(1_791_727_400)
+            val id = saveCopy(recipeBox, store, fetched = fetched, maxAge = first)
+            val later = fetched + 1.hours.toJavaDuration()
+            store.commit(manifest(recipeBox, maxAge = second), later, id)
+            val end = later + age.toJavaDuration()
+            for (reader in listOf(store, CopyStore(store.root, seal).apply { warm(later) })) {
+                assertNotNull("$second after $first", reader.stamp(id, end.minusSeconds(1)))
+                assertNull("$second after $first", reader.stamp(id, end))
+            }
+        }
     }
 
     /**
@@ -1514,6 +1585,28 @@ class KeepWarmTests {
         repeat(50) { if (shared.exists(id)) Thread.sleep(100) }
         assertFalse("the copy outlived its age", shared.exists(id))
         assertNull("a new page would show it", KeepWarmSession(app, { null }, this).open(app.name))
+    }
+
+    /** The same for a copy whose `maxAge` is an hour: its page shows it past the hour until it closes, and the close deletes it. */
+    @Test
+    fun testACopyOnScreenPastItsMaxAgeGoesWhenItsPageCloses() = runTest {
+        val app = sessionApp
+        val id = app.dataStoreID
+        val now = Instant.now()
+        saveCopy(recipeBox, shared, id, fetched = now - 1.hours.toJavaDuration() + java.time.Duration.ofMinutes(1), maxAge = JsonPrimitive(3600))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNotNull(session.open(app.name))
+        assertFalse("past its age before the hour", session.goesForAge(now))
+        val aged = now + java.time.Duration.ofMinutes(2)
+        shared.warm(aged)
+        assertTrue("coming to the front took the files of a copy on screen", shared.exists(id))
+        assertTrue(session.isOpen)
+        assertTrue("past its age, the copy stays", session.goesForAge(aged))
+        session.drop()
+        testScheduler.advanceUntilIdle()
+        assertFalse("the aged copy's view stayed open", session.isOpen)
+        repeat(50) { if (shared.exists(id)) Thread.sleep(100) }
+        assertFalse("the copy outlived its age", shared.exists(id))
     }
 
     /**

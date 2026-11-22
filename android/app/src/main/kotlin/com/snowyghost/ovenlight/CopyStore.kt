@@ -27,12 +27,15 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -47,6 +50,8 @@ data class CopyManifest(
     val entries: List<Entry>,
     /** The ID of the person the connector built the copy for, as its whoami names them ([CopyManifest.Companion.person]). */
     val person: String? = null,
+    /** How long the copy may show after it came, as its `maxAge` sets it ([CopyManifest.Companion.maxAge]). */
+    val maxAge: Duration = CopyStore.maxAge,
 ) {
     data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long) {
         companion object {
@@ -106,13 +111,25 @@ data class CopyManifest(
          */
         fun person(whoami: JsonElement?): String? = (whoami as? JsonObject)?.string("userId")?.takeIf { it.isNotEmpty() }
 
+        /**
+         * The limit a manifest's `maxAge` sets, in whole seconds: [CopyStore.maxAge] when it's
+         * missing or null, and no more than that when it's larger. Null for any other value, 0 or
+         * less, a fraction, a string, a bool or a number past 64 bits, and the manifest is none.
+         */
+        fun maxAge(json: JsonObject): Duration? {
+            if (json["maxAge"] == null || json["maxAge"] is JsonNull) return CopyStore.maxAge
+            val seconds = json.int("maxAge")?.takeIf { it > 0 } ?: return null
+            return minOf(seconds.seconds, CopyStore.maxAge)
+        }
+
         /** [decode] of a manifest already parsed, as `copy.json` holds it. */
         fun decode(json: JsonObject): CopyManifest? {
             if (!json.numbersFitDoubles()) return null
+            val maxAge = maxAge(json) ?: return null
             val manifest = runCatching {
                 CopyManifest(
                     Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
-                    person(json["whoami"]),
+                    person(json["whoami"]), maxAge,
                 )
             }.getOrNull()?.takeIf { it.version == VERSION && it.entries.size <= MAX_ENTRIES } ?: return null
             val paths = mutableSetOf<String>()
@@ -361,8 +378,8 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
     }
 
-    /** When a copy was made, when this phone brought it, and whom it was built for. */
-    data class Stamp(val made: Instant, val fetched: Instant, val person: String?)
+    /** When a copy was made, when this phone brought it, whom it was built for, and how long it may show after it came ([CopyManifest.maxAge]). */
+    data class Stamp(val made: Instant, val fetched: Instant, val person: String?, val maxAge: Duration = CopyStore.maxAge)
 
     private sealed interface Known {
         data class Copy(val stamp: Stamp) : Known
@@ -428,8 +445,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val manifest = CopyManifest.decode(raw) ?: return null
         // For a copy warm couldn't read yet: a commit or removal meanwhile knows better. An aged
         // one too, so one a fetch keeps goes when it ends.
-        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
-        if (!young(fetched, now)) {
+        val stamp = Stamp(manifest.made, fetched, manifest.person, manifest.maxAge)
+        if (stamps.putIfAbsent(storeID, Known.Copy(stamp)) == null) mutableStamped.update { it + 1 }
+        if (!young(stamp, now)) {
             expire(storeID, opened.sealed)
             return null
         }
@@ -443,7 +461,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
      * draw from it on the main thread.
      */
     fun stamp(storeID: UUID, now: Instant = Instant.now()): Stamp? =
-        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
+        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it, now) }
 
     /**
      * The same as [stamp], read from disk first when it isn't known yet, so a copy [warm] hasn't
@@ -460,11 +478,12 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     /**
      * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
-     * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
-     * a store whose every file is older than that, such as the bodies of a fetch cut off before
-     * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
-     * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
-     * restart) counts as none until it opens: at the next warm, a commit, or [copy]. After an update
+     * comes to the front, and deletes what is too old: a copy fetched longer ago than its age
+     * ([Stamp.maxAge]), and a store whose every file is older than the longest age ([maxAge]), such
+     * as the bodies of a fetch cut off before its commit, or a copy the key no longer opens. A copy
+     * that can't be read yet (from Android 15 it opens only while the phone is unlocked, and below
+     * that from the first unlock after a restart) counts as none, its files' dates alone aging it,
+     * until it opens: at the next warm, a commit, or [copy]. After an update
      * that left an old key, every copy goes, as none opens again, and a new key takes its place,
      * as for a broken key ([sealed]). Only an OS update leaves one, and it restarts Ovenlight, so
      * that's looked for once per launch: each look asks Keystore.
@@ -490,7 +509,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
             // A fetch under way has the store to itself, and its commit waits for the lock.
             locked(id) {
                 if (fetches[id] != null) return@locked
-                val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
+                val aged = known is Known.Copy && !young(known.stamp, now) && stamps[id] == known
                 if (aged || folder.walk().all { java.time.Duration.between(Instant.ofEpochMilli(it.lastModified()), now).toMillis() >= maxAge.inWholeMilliseconds }) remove(id)
             }
         }
@@ -510,9 +529,11 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         val manifest = (file?.get("manifest") as? JsonObject)?.takeIf { it.int("version") == CopyManifest.VERSION.toLong() }
         val made = manifest?.date("made")
         val fetched = file?.date("fetched")
-        if (made == null || fetched == null) return Known.None
-        if (!young(fetched, now)) expire(storeID, opened.sealed)
-        return Known.Copy(Stamp(made, fetched, CopyManifest.person(manifest["whoami"])))
+        val maxAge = manifest?.let(CopyManifest::maxAge)
+        if (made == null || fetched == null || maxAge == null) return Known.None
+        val stamp = Stamp(made, fetched, CopyManifest.person(manifest["whoami"]), maxAge)
+        if (!young(stamp, now)) expire(storeID, opened.sealed)
+        return Known.Copy(stamp)
     }
 
     /** Whether the store has a copy, readable or not yet. */
@@ -550,7 +571,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
             require(direct || !holdsNewer(decoded, storeID, now)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
-            know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
+            know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person, decoded.maxAge)))
             // Never over a whoami written meanwhile.
             if (names && person == null) decoded.person?.let { id ->
                 people.mkdirs()
@@ -590,7 +611,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
 
     /** Whether the store's copy, as [warm] read it or a commit since said, is past its age ([young]). */
     fun hasAged(storeID: UUID, now: Instant = Instant.now()): Boolean =
-        (stamps[storeID] as? Known.Copy)?.let { !young(it.stamp.fetched, now) } == true
+        (stamps[storeID] as? Known.Copy)?.let { !young(it.stamp, now) } == true
 
     /** Deletes the store's copy if it is past its age, as [warm] does, unless a fetch may be writing to it. Off the main thread. */
     fun expireIfAged(storeID: UUID, now: Instant) = locked(storeID) {
@@ -706,13 +727,13 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     }
 
     /**
-     * Whether a copy fetched at [fetched] may still show. One fetched while the clock ran more
-     * than a day ahead isn't, or it would outlive [maxAge] by the difference once the clock is
-     * set back. Less is allowed, so a small correction keeps a copy, which can then outlive
-     * [maxAge] by as much, as can one committed after a reader took [now].
+     * Whether a copy may still show: fetched less than its [Stamp.maxAge] ago. One fetched while
+     * the clock ran more than a day ahead isn't, or it would outlive its age by the difference
+     * once the clock is set back. Less is allowed, so a small correction keeps a copy, which can
+     * then outlive its age by as much, as can one committed after a reader took [now].
      */
-    private fun young(fetched: Instant, now: Instant) =
-        java.time.Duration.between(fetched, now).toMillis() in -java.time.Duration.ofDays(1).toMillis() until maxAge.inWholeMilliseconds
+    private fun young(stamp: Stamp, now: Instant) =
+        java.time.Duration.between(stamp.fetched, now).toMillis() in -java.time.Duration.ofDays(1).toMillis() until stamp.maxAge.inWholeMilliseconds
 
     companion object {
         private const val COPY_FILE = "copy.json"
@@ -753,7 +774,10 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         /** What a file is sealed under: its store and its own name, so it opens only in its own place. */
         private fun sealedName(directory: File, name: String) = "${directory.name}/$name"
 
-        /** A copy not refreshed for this long is deleted: a guest removed while away loses it even if their phone never hears of it. */
+        /**
+         * A copy not refreshed for this long is deleted: a guest removed while away loses it even if
+         * their phone never hears of it. Its manifest may set less ([CopyManifest.maxAge]), never more.
+         */
         val maxAge = 30.days
 
         /** The phone's copies, once [start] has set them up at launch. */

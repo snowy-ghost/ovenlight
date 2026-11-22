@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.math.BigInteger
 import java.nio.file.Files
 import java.security.GeneralSecurityException
 import java.security.KeyPairGenerator
@@ -23,6 +24,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
@@ -1110,6 +1112,94 @@ class MailboxTests {
         assertNull(store.copy(storeID, end))
     }
 
+    /** A mailbox copy shows until its `maxAge` after it was made, and from a day before. */
+    @Test
+    fun testAMailboxCopyShowsForItsMaxAge() = runTest {
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(86_400))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        val made = Instant.parse("2026-10-23T18:30:00Z")
+        assertEquals(made, store.stamp(storeID, now)?.fetched)
+        assertNotNull(store.stamp(storeID, made.plusSeconds(86_399)))
+        assertNull("too old to show", store.stamp(storeID, made.plusSeconds(86_400)))
+        assertNotNull("a day behind", store.stamp(storeID, made.minusSeconds(86_400)))
+        assertNull("more than a day behind", store.stamp(storeID, made.minusSeconds(86_401)))
+    }
+
+    /** A relay serving a copy made a day before its `maxAge` gives it one more day, and refused once it's that old. */
+    @Test
+    fun testAMailboxCopyIsRefusedAtItsMaxAge() = runTest {
+        serveCopy(made = "2026-10-18T08:00:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(604_800))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        val end = now.plus(java.time.Duration.ofDays(1))
+        assertNotNull("one more day", store.copy(storeID, end.minusSeconds(1)))
+        assertNull("deleted at its age", store.copy(storeID, end))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, end))
+        assertNull(store.copy(storeID, end))
+    }
+
+    /**
+     * A `maxAge` that doesn't decode makes no manifest: the copy here stays, as it does for any
+     * fetch or mailbox copy that doesn't decode. An `off` or a `removed` ignores the field.
+     */
+    @Test
+    fun testAMaxAgeThatDoesntDecodeKeepsTheCopyHere() = runTest {
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T10:00:00Z", into = storeID))
+        val fields = listOf(JsonPrimitive(0), JsonPrimitive(-1), JsonPrimitive(1.5), JsonPrimitive("604800"), JsonPrimitive(true), JsonPrimitive(BigInteger.TWO.pow(64)))
+        for ((n, field) in fields.withIndex()) {
+            assertEquals("from the computer, maxAge $field", CopyFetcher.Outcome.Failed, commitDirect(made = "2026-10-23T20:00:00Z", into = storeID, maxAge = field))
+            serveCopy(made = "2026-10-23T20:00:00Z", seq = 1761244200001 + n, etag = "\"$n\"", maxAge = field)
+            assertEquals("from the mailbox, maxAge $field", Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+            assertEquals("the copy here, maxAge $field", AdminAPI.parseDate("2026-10-23T10:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        }
+        for ((n, revocation) in listOf("off" to Mailbox.Outcome.Off, "removed" to Mailbox.Outcome.Removed).withIndex()) {
+            assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T10:00:00Z", into = storeID))
+            val (kind, outcome) = revocation
+            val sealed = sealing.seal(remade(kind, "2026-10-23T21:00:00Z", 1761244300000 + n, MailboxVectors.person.takeIf { kind == "off" }, maxAge = JsonPrimitive("soon")), key)
+            relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealed, mapOf("ETag" to "\"$kind\""))
+            assertEquals(kind, outcome, mailbox.refresh(target, unlocked = true, now))
+            assertNull(kind, store.copy(storeID, now))
+        }
+    }
+
+    /** A copy staged while the phone is locked takes its `maxAge` as it's committed after the unlock. */
+    @Test
+    fun testACopyStagedWhileLockedTakesItsMaxAgeAtCommit() = runTest {
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(86_400))
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals(1.days, store.stamp(storeID, now)?.maxAge)
+        val end = Instant.parse("2026-10-24T18:30:00Z")
+        assertNotNull(store.copy(storeID, end.minusSeconds(1)))
+        assertNull("aged by its maxAge", store.copy(storeID, end))
+    }
+
+    /**
+     * While the phone is locked its copies go by their files' dates, at 30 days whatever their
+     * `maxAge`: a copy's own age applies at the next read once it's unlocked.
+     */
+    @Test
+    fun testTheLockedSweepStaysAt30Days() = runTest {
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200001, etag = "\"2\"", maxAge = JsonPrimitive(86_400))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        val made = Instant.parse("2026-10-23T18:30:00Z")
+        store.directory(storeID).walk().forEach { it.setLastModified(made.toEpochMilli()) }
+        relaunch()
+        seal.refusing = true
+        store.warm(made.plus(java.time.Duration.ofDays(2)))
+        assertTrue("swept by its maxAge while locked", store.exists(storeID))
+        seal.refusing = false
+        store.warm(made.plus(java.time.Duration.ofDays(2)))
+        assertFalse("kept past its maxAge once unlocked", store.exists(storeID))
+
+        assertEquals("the same seq, with the copy gone", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        store.directory(storeID).walk().forEach { it.setLastModified(made.toEpochMilli()) }
+        relaunch()
+        seal.refusing = true
+        store.warm(made.plus(java.time.Duration.ofDays(30)))
+        assertFalse("kept past 30 days while locked", store.exists(storeID))
+    }
+
     /**
      * An ETag no request header can carry is never kept or sent: a request with it couldn't be
      * made, and the slot would never be asked again.
@@ -1353,9 +1443,9 @@ class MailboxTests {
         mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
     }
 
-    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key, built for [person], its one page at [path]. */
-    private fun serveCopy(made: String, seq: Long, etag: String, person: String = MailboxVectors.person, path: String? = null) {
-        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person, path = path), key), mapOf("ETag" to etag))
+    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key, built for [person], its one page at [path], with [maxAge] if given. */
+    private fun serveCopy(made: String, seq: Long, etag: String, person: String = MailboxVectors.person, path: String? = null, maxAge: JsonElement? = null) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person, path = path, maxAge = maxAge), key), mapOf("ETag" to etag))
     }
 
     /** A newer copy without this phone's start page is never shown, and the copy here goes as an `off` takes it: the phone holds the newest its slot says, or nothing. */
@@ -1896,10 +1986,10 @@ class MailboxTests {
         assertEquals("the expiry took the store from under the fetch", true, kept)
     }
 
-    /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
-    private suspend fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person): CopyFetcher.Outcome {
+    /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person], with [maxAge] if given. */
+    private suspend fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person, maxAge: JsonElement? = null): CopyFetcher.Outcome {
         val body = MailboxVectors.bodyPlain
-        relayStub.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person))
+        relayStub.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person, maxAge = maxAge))
         relayStub.answers["/__ovenlight/copy/${MailboxVectors.bodySHA256}"] = FetchResponse(200, body.toByteArray())
         return CopyFetcher.refresh(host, "/", into, relayStub.send, store, at)
     }
@@ -1913,8 +2003,8 @@ class MailboxTests {
     @Test
     fun testReplaysTheSimulatorsTraces() = runTest {
         fun seconds(at: Instant?) = at?.epochSecond?.toString() ?: "none"
-        fun state(person: String?, made: Instant?, fetched: Instant?, whoami: String?, seq: Long, stored: Boolean) =
-            "copy ${person ?: "none"} made ${seconds(made)} fetched ${seconds(fetched)}, taken for ${whoami ?: "no one"}, seq $seq ${if (stored) "stored" else "unstored"}"
+        fun state(person: String?, made: Instant?, fetched: Instant?, maxAge: Long, whoami: String?, seq: Long, stored: Boolean) =
+            "copy ${person ?: "none"} made ${seconds(made)} fetched ${seconds(fetched)} for ${maxAge}s, taken for ${whoami ?: "no one"}, seq $seq ${if (stored) "stored" else "unstored"}"
         val traces = Json.parseToJsonElement(File(System.getProperty("ovenlight.mailboxTraces")!!).readText()).jsonArray.map { it.jsonObject }
         assertTrue(traces.isNotEmpty())
         // Every step that differs, as XCTAssertEqual goes on past one.
@@ -1950,8 +2040,12 @@ class MailboxTests {
                 val stamp = store.stamp(target.storeID, now)
                 val record = ledger.read()?.get(target.slot)
                 val held = step.getValue("held").jsonObject
-                val phone = state(stamp?.person, stamp?.made, stamp?.fetched, store.person(target.storeID), record?.seq ?: 0, record?.store != null)
-                val model = state(held.string("person"), held.date("made"), held.date("fetched"), held.string("whoami"), held.int("seq")!!, held.boolean("stored")!!)
+                // The held copy's maxAge, which a trace leaves out at 30 days.
+                val month = CopyStore.maxAge.inWholeSeconds
+                val phone = state(stamp?.person, stamp?.made, stamp?.fetched, stamp?.maxAge?.inWholeSeconds ?: month, store.person(target.storeID), record?.seq ?: 0, record?.store != null)
+                val model = state(
+                    held.string("person"), held.date("made"), held.date("fetched"), held.int("maxAge") ?: month, held.string("whoami"), held.int("seq")!!, held.boolean("stored")!!,
+                )
                 if (phone != model) {
                     differ += "seed ${trace.int("seed")}, phone ${trace.string("phone")}, step $index (${step.string("kind")}: ${step.string("branch")}): model $model, phone $phone"
                 }
@@ -1965,10 +2059,10 @@ class MailboxTests {
  * The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given, a copy
  * built for [person] if given, and for [host] if given.
  */
-internal fun remade(kind: String, made: String, seq: Long? = null, person: String? = null, host: String? = null, path: String? = null): ByteArray {
+internal fun remade(kind: String, made: String, seq: Long? = null, person: String? = null, host: String? = null, path: String? = null, maxAge: JsonElement? = null): ByteArray {
     val plain = Json.parseToJsonElement(MailboxVectors.plain(kind).decodeToString()).jsonObject
     val whoami = person?.let { mapOf("whoami" to JsonObject(plain.getValue("whoami").jsonObject + ("userId" to JsonPrimitive(it)))) } ?: emptyMap()
     val entries = path?.let { mapOf("entries" to JsonArray(plain.getValue("entries").jsonArray.map { JsonObject(it.jsonObject + ("path" to JsonPrimitive(path))) })) } ?: emptyMap()
-    val changed = listOfNotNull("made" to JsonPrimitive(made), seq?.let { "seq" to JsonPrimitive(it) }, host?.let { "host" to JsonPrimitive(it) })
+    val changed = listOfNotNull("made" to JsonPrimitive(made), seq?.let { "seq" to JsonPrimitive(it) }, host?.let { "host" to JsonPrimitive(it) }, maxAge?.let { "maxAge" to it })
     return JsonObject(plain + changed + whoami + entries).toString().toByteArray()
 }

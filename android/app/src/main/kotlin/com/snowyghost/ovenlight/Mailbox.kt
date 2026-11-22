@@ -312,7 +312,7 @@ class Mailbox(
                 }
                 // A copy this old would be deleted here, so the relay can't serve it again in
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.
-                if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
+                if (java.time.Duration.between(copy.made, now).toMillis() >= copy.maxAge.inWholeMilliseconds) return Outcome.Refused
                 // Only the copies of the person the computer last took this phone for come in, and
                 // another's takes the copy here with it (CopyStore.person). The ledger stays.
                 if (store.person(target.storeID)?.let { it != copy.person } == true) {
@@ -364,7 +364,7 @@ class Mailbox(
         val copy = CopyManifest.decode(plain)?.takeIf { it.entry(KeepWarm.target(invite.appURL)) != null } ?: return null
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old one can't
         // stretch it: one already too old to show is no starter, and the join waits for the computer.
-        if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return null
+        if (java.time.Duration.between(copy.made, now).toMillis() >= copy.maxAge.inWholeMilliseconds) return null
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
