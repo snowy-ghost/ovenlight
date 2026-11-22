@@ -1346,6 +1346,26 @@ class NodeManagerTests {
         assertEquals(listOf(10_000L, 20_000L, 60_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(3))
     }
 
+    /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
+    @Test
+    fun testAPulledLookLeavesTheMinuteAlone() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val looks = mutableListOf<Long>()
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.respond = { request -> if (request.url.host == "desk.tailabc123.ts.net") looks += testScheduler.currentTime; null }
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        nodes.enableOwner()
+        advanceTimeBy(180_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val last = looks.last()
+        advanceTimeBy(last + 30_000 - testScheduler.currentTime)
+        nodes.owner.rediscover(pulled = true)
+        advanceTimeBy(45_000)
+        assertTrue("a look about a minute after Ovenlight's last: ${looks.filter { it > last }.map { it - last }}", looks.any { it - last in 55_000..75_000 })
+    }
+
     /** A probe canceled under way, as when its app's screen closes, says nothing about the host. */
     @Test
     fun testACanceledProbeLeavesTheHostsAnswer() = runTest {

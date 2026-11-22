@@ -758,8 +758,9 @@ class MembershipNode(
     private val onlineReported: Boolean get() = isOwner || preferences.getBoolean(onlineReportedKey)
     private val onlineReportedKey: String get() = "onlineReported.$id"
 
-    private suspend fun probe(hosts: List<String>, firstAnswer: () -> Unit = {}): Discovery.Outcome {
-        lastProbe = now()
+    /** A look at [hosts]; only one Ovenlight makes on its own, not [pulled], times the next ([Discovery.lookAgain]). */
+    private suspend fun probe(hosts: List<String>, pulled: Boolean = false, firstAnswer: () -> Unit = {}): Discovery.Outcome {
+        if (!pulled) lastProbe = now()
         val arrived = hosts.toSet() - probedHosts.orEmpty().toSet()
         // Hosts count as looked at even when none answers: they come back with a change to the
         // list, or in a minute, not every poll.
@@ -826,7 +827,7 @@ class MembershipNode(
         if (mutableState.value != NodeState.Ready) return
         val current = generation
         val hosts = probeHosts
-        val outcome = probe(hosts)
+        val outcome = probe(hosts, pulled)
         // A node stopped or logged out meanwhile: its answers, and the apps it found, are gone with it.
         if (current != generation) return
         record(outcome, hosts)
