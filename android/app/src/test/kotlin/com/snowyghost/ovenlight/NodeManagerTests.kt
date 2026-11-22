@@ -2106,18 +2106,135 @@ class NodeManagerTests {
         assertSignedInStill(clients, nodes, "cancel")
     }
 
-    /** The third poll since the close read the sign-in, and the read just after has a login: the back-out logs nothing out. */
+    /**
+     * What the Go core reports from control's yes to a fresh login until its first netmap: still
+     * NeedsLogin, its sign-in URL reset, no node key saved yet, no user.
+     */
+    private val loginAccepted = """{"BackendState":"NeedsLogin","AuthURL":"","HaveNodeKey":false}"""
+
+    /** The third poll since the close read the sign-in, and control took the login before the read just after: the back-out logs nothing out. */
     @Test
     fun testAStalePollBacksNothingOutOfANodeThatSignedIn() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         closedPage(clients, nodes)
         val flipAt = clients.statusReads + SIGN_IN_CLOSE_POLLS + 1
-        clients.onStatus = { if (clients.statusReads == flipAt) clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","HaveNodeKey":true}""" }
+        clients.onStatus = { if (clients.statusReads == flipAt) clients.status[Membership.ownerID] = loginAccepted }
         advanceTimeBy(5_000)
         assertTrue("the read came", clients.statusReads >= flipAt)
         assertFalse(nodes.signInPending)
         assertSignedInStill(clients, nodes, "stale poll")
+    }
+
+    /**
+     * Back from the page while control has taken the login but no netmap has come: the polls
+     * count for nothing, and Join with invite then logs nothing out. The netmap ends the wait.
+     */
+    @Test
+    fun testALoginControlTookBeforeItsNetmapIsKept() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        closedPage(clients, nodes, after = loginAccepted)
+        advanceTimeBy(10_000)
+        assertTrue("still waiting", nodes.signInPending)
+        assertSignedInStill(clients, nodes, "polls")
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "join")
+
+        val again = FakeClients()
+        val waiting = manager(again)
+        closedPage(again, waiting, after = loginAccepted)
+        advanceTimeBy(5_000)
+        again.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        advanceTimeBy(1_500)
+        assertFalse("the netmap ends it", waiting.signInPending)
+        assertSignedInStill(again, waiting, "netmap")
+    }
+
+    /**
+     * Cancel on an open page: a login control took keeps owner mode on; a sign-in URL, or no URL
+     * before any page was offered, as a node reports just after its start, turns it off.
+     */
+    @Test
+    fun testCancelKeepsOnlyALoginControlTook() = runTest {
+        for ((name, now) in listOf("taken" to loginAccepted, "page" to status("NeedsLogin", authURL = "https://login.tailscale.com/a/other"), "unoffered" to loginAccepted)) {
+            val clients = FakeClients()
+            val nodes = manager(clients)
+            nodes.onSignInPage = { true }
+            clients.status[Membership.ownerID] = if (name == "unoffered") loginAccepted else status("NeedsLogin", authURL = signInPage)
+            nodes.signIn()
+            advanceTimeBy(1_500)
+            if (name != "unoffered") nodes.signInPageOpened(keptAlive = false)
+            clients.status[Membership.ownerID] = now
+            nodes.cancelSignIn()
+            advanceTimeBy(1_500)
+            assertFalse(name, nodes.signInPending)
+            if (name == "taken") assertSignedInStill(clients, nodes, name) else assertFalse(name, nodes.ownerEnabled.value)
+        }
+    }
+
+    /** Control takes the login while the back-out tells the computers: the read next to the logout keeps it, owner mode on and no Sign Out left marked. */
+    @Test
+    fun testALoginDuringTheBackOutsStepsIsKept() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        nodes.onOwnerSigningOut = { clients.status[Membership.ownerID] = loginAccepted }
+        closedPage(clients, nodes)
+        advanceTimeBy(5_000)
+        assertFalse(nodes.signInPending)
+        assertSignedInStill(clients, nodes, "during the steps")
+        assertFalse(nodes.ownerSignOutPending)
+    }
+
+    /** A status read that doesn't answer leaves the back-out to the saved state: one with a login keeps owner mode on, one without turns it off. */
+    @Test
+    fun testABackOutReadThatHangsGoesByTheSavedState() = runTest {
+        // Without a saved login first: both managers keep their state in the one folder.
+        for (saved in listOf(false, true)) {
+            val clients = FakeClients()
+            val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+            val nodes = manager(clients, io = io)
+            nodes.onSignInPage = { true }
+            clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+            nodes.signIn()
+            advanceTimeBy(1_500)
+            nodes.signInPageOpened(keptAlive = false)
+            if (saved) File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText("""{"_machinekey":"bWs=","_current-profile":"cA==","profile-a1":"cA=="}""")
+            io.holding = true
+            nodes.cancelSignIn()
+            runCurrent()
+            // The read stays held; what comes after it runs.
+            io.holding = false
+            advanceTimeBy(3_000)
+            assertEquals("saved login: $saved", saved, nodes.ownerEnabled.value)
+            io.release()
+            advanceTimeBy(1_500)
+        }
+    }
+
+    /** A tap while a back-out reads the node starts an attempt owner mode wasn't on for, so its Cancel turns owner mode off. */
+    @Test
+    fun testATapDuringABackOutIsUndoneByItsCancel() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        nodes.onSignInPage = { true }
+        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        nodes.signIn()
+        advanceTimeBy(1_500)
+        io.holding = true
+        nodes.cancelSignIn()
+        runCurrent()
+        assertTrue("the back-out's read is in flight", nodes.ownerEnabled.value)
+        nodes.signIn()
+        io.release()
+        advanceTimeBy(1_500)
+        assertTrue(nodes.signInPending)
+        nodes.cancelSignIn()
+        advanceTimeBy(1_500)
+        assertFalse(nodes.ownerEnabled.value)
     }
 
     /** Back from the page with the node closed under it and stuck, its saved state holding a login: the back-out leaves owner mode on. */
