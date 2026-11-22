@@ -360,8 +360,6 @@ private fun Offer(
                 if (restored != problem) Small(problem, center, TextAlign.Center)
                 TextButton(onClick = state.retry) { Text(stringResource(R.string.try_again)) }
             }
-            // Covered, and the purchase is still pending: nothing to buy.
-            state.active -> Unit
             state.plans == null -> CircularProgressIndicator()
             else -> {
                 Plans(state.plans, buy)
