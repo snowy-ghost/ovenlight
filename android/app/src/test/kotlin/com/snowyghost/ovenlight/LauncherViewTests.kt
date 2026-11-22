@@ -142,7 +142,7 @@ class LauncherViewTests {
     fun testWelcome() {
         val presented = mutableListOf<RootSheet>()
         var enabled = false
-        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
+        show(LauncherState(present = { presented += it }, signIn = { enabled = true }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
         // Each button's own line sits over it.
         val invite = composeRule.onNodeWithText("Got an invite?").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -167,7 +167,7 @@ class LauncherViewTests {
         assertEquals("Want to make your own apps?", LauncherWelcome.makerLeadIn)
         val presented = mutableListOf<RootSheet>()
         var enabled = false
-        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
+        show(LauncherState(present = { presented += it }, signIn = { enabled = true }))
         composeRule.onNodeWithText("Set up my computer").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
         assertFalse(enabled)

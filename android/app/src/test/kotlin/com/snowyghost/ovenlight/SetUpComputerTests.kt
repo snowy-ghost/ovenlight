@@ -126,7 +126,7 @@ class SetUpComputerTests {
         var state by mutableStateOf(LauncherState())
         composeRule.setContent {
             Looked(look.value) {
-                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, enableOwner = { enabled += 1 }), onClose = {})
+                SetUpComputerScreen(state.copy(present = { presented += it }, open = { opened += it }, signIn = { enabled += 1 }), onClose = {})
             }
         }
         composeRule.inEveryLook(look) {

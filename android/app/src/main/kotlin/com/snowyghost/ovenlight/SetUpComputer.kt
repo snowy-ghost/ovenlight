@@ -220,7 +220,7 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
     SetUpComputerScreen(
         LauncherState(
             apps = apps, ownerEnabled = ownerEnabled, ownerState = ownerState, ownerStatus = ownerStatus,
-            present = model.router::present, open = model.router::open, retry = { scope.launch { nodes.restart() } }, enableOwner = nodes::enableOwner,
+            present = model.router::present, open = model.router::open, retry = { scope.launch { nodes.restart() } }, signIn = model.signIn::begin,
             stopOwner = { scope.launch { nodes.disableOwner() } },
         ),
         hasNoAccount = nodes.ownerHasNoAccount,
@@ -249,7 +249,7 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
             SetUpStep(1, done = arrived != null, SetUpComputer.openStep)
             SetUpStep(2, done = status.signedIn, SetUpComputer.signInStep) {
                 when (status) {
-                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), action = state.enableOwner)
+                    SetUpStatus.UseOwnComputers -> StepButton(stringResource(R.string.use_my_own_computers), action = state.signIn)
                     is SetUpStatus.SignIn -> StepButton(stringResource(R.string.app_sign_in)) { state.present(RootSheet.Login(status.url)) }
                     SetUpStatus.Approve -> {
                         Text(SetUpComputer.approve)

@@ -131,8 +131,9 @@ data class LauncherState(
     val open: (WebApp) -> Unit = {},
     /** Try again, after the owner's node failed. */
     val retry: () -> Unit = {},
-    val enableOwner: () -> Unit = {},
-    /** Undoes [enableOwner] before a sign-in, as Settings' Stop using my own computers does. */
+    /** Use my own computers: owner mode on, then Tailscale's sign-in page as soon as it can open ([SignInIntent]). */
+    val signIn: () -> Unit = {},
+    /** Undoes [signIn] before a sign-in, as Settings' Stop using my own computers does. */
     val stopOwner: () -> Unit = {},
     /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
     val useDifferentAccount: () -> Unit = {},
@@ -244,7 +245,7 @@ fun LauncherView(model: AppModel) {
             present = model.router::present,
             open = model.router::open,
             retry = { scope.launch { nodes.restart() } },
-            enableOwner = nodes::enableOwner,
+            signIn = model.signIn::begin,
             stopOwner = { scope.launch { nodes.disableOwner() } },
             useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
             move = registry::move,
@@ -307,7 +308,7 @@ fun LauncherView(state: LauncherState) {
                 HomeTopBar(state)
                 if (state.showsWelcome) {
                     LauncherWelcome(
-                        join = { state.present(RootSheet.Join(JoinRequest())) }, useOwnComputers = state.enableOwner,
+                        join = { state.present(RootSheet.Join(JoinRequest())) }, useOwnComputers = state.signIn,
                         setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
                     )
                 } else {

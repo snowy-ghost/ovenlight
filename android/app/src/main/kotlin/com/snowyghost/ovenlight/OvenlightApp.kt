@@ -216,6 +216,9 @@ class AppModel(context: Context) {
 
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
     val composer = MutableStateFlow<InviteComposer?>(null)
+
+    /** Use my own computers, one tap to Tailscale's sign-in page. */
+    val signIn = SignInIntent(scope, nodes.ownerEnabled, nodes.owner.state, nodes::enableOwner, router, lock.isLocked)
     /** The router's sheet showing in a Custom Tab, kept with the process so a recreated activity returns from it. */
     var openTab: RootSheet? = null
 
@@ -226,6 +229,7 @@ class AppModel(context: Context) {
             nodes.pollingPaused = it
             pool.timersPaused = it
             KeepWarmSession.setAway(it)
+            if (it) signIn.giveUp()
         }, stopCapture = pool::stopCapture, closeNodes = nodes::closeAll,
         cameToFront = { didBecomeActive(context) },
     )
