@@ -386,6 +386,14 @@ class MembershipNode(
     /** The next look comes a minute after the last: that one had a host that didn't answer, or something since asked for it ([lookSoon]). */
     private var lastProbeMissed = false
 
+    /**
+     * The owner's hosts newly seen that haven't answered yet, and the looks in a row they missed,
+     * which bring the next look sooner ([Discovery.lookAgainAfterMillis]). A guest's looks stay a
+     * minute apart, as [GuestSilence] counts them.
+     */
+    private var newcomers = emptySet<String>()
+    private var newMisses = 0
+
     /** Every host this node has looked at. */
     private var seenHosts = emptySet<String>()
     private var loginLostPolls = 0
@@ -685,7 +693,7 @@ class MembershipNode(
                     checkReachability(current)
                     continue
                 }
-                if (state == NodeState.Ready && Discovery.lookAgain(probeHosts != probedHosts, lastProbe, lastProbeMissed, now())) rediscover()
+                if (state == NodeState.Ready && Discovery.lookAgain(probeHosts != probedHosts, lastProbe, lastProbeMissed, now(), newMisses)) rediscover()
             }
             // Quick while the node comes up, so an app opened on a closed node loads as soon as it
             // can, though not on a phone that can't reach the network; a wait for a login keeps
@@ -750,6 +758,7 @@ class MembershipNode(
 
     private suspend fun probe(hosts: List<String>, firstAnswer: () -> Unit = {}): Discovery.Outcome {
         lastProbe = now()
+        val arrived = hosts.toSet() - probedHosts.orEmpty().toSet()
         // Hosts count as looked at even when none answers: they come back with a change to the
         // list, or in a minute, not every poll.
         probedHosts = hosts
@@ -770,7 +779,10 @@ class MembershipNode(
         }
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
         if (isOwner && outcome.reachable) seenHosts = seenHosts + hosts
-        lastProbeMissed = watched.any { outcome.answered[it] != true }
+        val missing = watched.filter { outcome.answered[it] != true }.toSet()
+        lastProbeMissed = missing.isNotEmpty()
+        newcomers = if (isOwner) (newcomers + arrived).intersect(missing) else emptySet()
+        newMisses = if (newcomers.isEmpty()) 0 else if (arrived.any { it in newcomers }) 1 else newMisses + 1
         stale.looked(answered = outcome.reachable)
         onLooked(outcome.answered.filterValues { it }.keys)
         return outcome

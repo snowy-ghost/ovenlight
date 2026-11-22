@@ -1325,7 +1325,25 @@ class NodeManagerTests {
         val ready = looks.size
         advanceTimeBy(180_000)
         val gaps = looks.drop(ready - 1).zipWithNext { a, b -> b - a }
-        assertTrue("a look each minute while Ready: $gaps", gaps.size in 2..3 && gaps.all { it > 60_000 })
+        assertTrue("a look each minute while Ready: $gaps", gaps.size in 2..3 && gaps.all { it >= 60_000 })
+    }
+
+    /** An app's node that comes online and misses its first look, as one just published can, is looked at again 10 seconds on, then 20, then each minute. */
+    @Test
+    fun testAnAppJustOnlineIsLookedAtSoonerAtFirst() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val looks = mutableListOf<Long>()
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.respond = { request -> if (request.url.host == "desk.tailabc123.ts.net") looks += testScheduler.currentTime; null }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(30_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        advanceTimeBy(150_000)
+        assertEquals(listOf(10_000L, 20_000L, 60_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(3))
     }
 
     /** A probe canceled under way, as when its app's screen closes, says nothing about the host. */

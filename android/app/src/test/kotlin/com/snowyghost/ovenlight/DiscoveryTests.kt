@@ -218,6 +218,18 @@ class DiscoveryTests {
         assertTrue(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 61_000))
     }
 
+    /** A host newly seen that misses its first look is looked at again 10 seconds on, then 20, then each minute. */
+    @Test
+    fun testANewHostThatMissesIsLookedAtSoonerAtFirst() {
+        assertEquals(listOf(60_000L, 10_000L, 20_000L, 60_000L, 60_000L), (0..4).map(Discovery::lookAgainAfterMillis))
+        val t0 = 1_790_000_000_000L
+        assertFalse(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 9_000, newMisses = 1))
+        assertTrue(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 10_000, newMisses = 1))
+        assertFalse(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 10_000, newMisses = 2))
+        assertTrue(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 20_000, newMisses = 2))
+        assertFalse(Discovery.lookAgain(hostsChanged = false, lastLookMillis = t0, missed = true, nowMillis = t0 + 50_000, newMisses = 3))
+    }
+
     /**
      * A host on no known tailnet is refused, never loaded directly, as on iPhone. Android's twin
      * leaves out the iPhone's `localhost` cases: only its debug builds load that directly.
