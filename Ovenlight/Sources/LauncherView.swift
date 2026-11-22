@@ -284,7 +284,7 @@ enum OwnerEmptyState: Equatable {
     /// Sign in: at the node's page, or, with none yet, through `NodeManager.signIn`.
     case connect(URL?)
     case approve
-    /// Signed in, with the node not ready or its first look not back yet.
+    /// Signed in, with the node on its way to ready or its first look not back yet.
     case finding
     /// Ready, with no app yet. The account once the node has read it.
     case signedIn(account: String?)
@@ -299,8 +299,10 @@ enum OwnerEmptyState: Equatable {
         if lockedOut { return .lockedOut }
         switch state {
         // No account and no node on its way to one: the step is to sign in, and the pill says
-        // what went wrong.
-        case .idle, .starting, .failed: return signedIn ? .finding : .connect(nil)
+        // what went wrong. A node that failed with one waits for nothing, so its card's button
+        // starts it again.
+        case .failed: return .connect(nil)
+        case .idle, .starting: return signedIn ? .finding : .connect(nil)
         case .ready: return looked ? .signedIn(account: account) : .finding
         default: return .finding
         }
