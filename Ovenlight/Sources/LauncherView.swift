@@ -75,7 +75,8 @@ struct LauncherView: View {
                     TailnetBanner(card: card, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
                                   connect: { url in if let url { router.present(.login(url)) } else { node.signIn() } },
                                   approve: { router.present(.approve) },
-                                  setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack)
+                                  setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack,
+                                  retry: { Task { await node.owner.restart() } })
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -350,6 +351,8 @@ struct TailnetBanner: View {
     var setUp: () -> Void = {}
     /// Under Connect, the way back from owner mode (`wayBack`).
     var wayBack: (label: String, action: () -> Void)?
+    /// Locked out's Try Again.
+    var retry: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Half a headline capital: a badge's middle sits that far above the title's first baseline.
     @ScaledMetric(relativeTo: .headline) private var halfCap = 6.0
@@ -452,10 +455,14 @@ struct TailnetBanner: View {
             }
         case .lockedOut:
             panel {
-                Text(ConnectionCopy.lockedOutDetail)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(ConnectionCopy.lockedOutDetail)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // The words end "then try again": the node starts over, as the pill's retry does.
+                    prominent(Self.couldNotConnect.button, action: retry)
+                }
             }
         case nil:
             EmptyView()
