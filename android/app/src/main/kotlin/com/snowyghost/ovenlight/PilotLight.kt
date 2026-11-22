@@ -1503,9 +1503,8 @@ object PilotLightCopy {
         return "In the computer’s own time ($offset)"
     }
 
-    /** Above [COPY_LINE], for the apps that sent no notifications this week, in the list's order. */
-    fun agentOffer(apps: List<String>) =
-        "${listed(apps)} sent no notifications this week. Your agent can add notifications to ${if (apps.size == 1) "it" else "them"}."
+    /** Above [COPY_LINE], for the apps offered the line, in the list's order. */
+    fun agentOffer(apps: List<String>) = "Want notifications from ${listed(apps)}? Your agent can add them."
 
     /** For the apps that don't notify yet, the line the owner gives their agent. */
     fun agentLine(apps: List<String>) = "Add Ovenlight notifications to ${listed(apps)} for the moments someone should hear about, like a chore assigned to them."
