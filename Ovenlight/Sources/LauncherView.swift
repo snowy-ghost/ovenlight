@@ -33,7 +33,7 @@ struct LauncherView: View {
         let welcome = registry.apps.isEmpty && (!node.ownerEnabled || node.signInHoldsWelcome) && GuestManager.shared.shownMemberships.isEmpty
         let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
         let card = OwnerEmptyState.of(ownerEnabled: node.ownerEnabled, state: node.state, account: node.status?.account?.loginName,
-                                      signedIn: !node.ownerHasNoAccount, looked: node.owner.hasLooked,
+                                      signedIn: !node.ownerHasNoAccount || node.owner.loginLanded, looked: node.owner.hasLooked,
                                       lockedOut: node.owner.isLockedOut, apps: registry.apps)
             ?? OwnerEmptyState.banner(ownerEnabled: node.ownerEnabled, state: node.state)
         VStack(spacing: 0) {
@@ -624,13 +624,6 @@ struct TailscaleSheet: View {
         return page
     }
 
-    /// The node took the login and waits for its first network map: still at `.needsLogin`,
-    /// which only the map moves on, with the page dropped.
-    static func stillLanding(_ state: NodeState, _ landing: Bool) -> Bool {
-        guard case .needsLogin = state else { return false }
-        return landing
-    }
-
     /// A node the sign-in just started, which may still reach the approval: the status is
     /// read once a second, so it lags what the page said.
     static func mayReachApproval(_ state: NodeState) -> Bool {
@@ -646,8 +639,8 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
-    /// A login that landed holds the wait past `wait` (`SignInIntent.landed`), until the state
-    /// moves on, the node fails, or the attempt's `givesUpAfter` mark.
+    /// A login that landed holds the wait past `wait` (`SignInIntent.landed`), until the node
+    /// holds it, fails, or the attempt's `givesUpAfter` mark.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
                            waiting wait: Duration = .seconds(5),
@@ -659,7 +652,7 @@ struct TailscaleSheet: View {
         return Task {
             defer { SafariData.holds -= 1 }
             let deadline = ContinuousClock.now + wait
-            while mayReachApproval(state()) && ContinuousClock.now < deadline || stillLanding(state(), landing()) {
+            while mayReachApproval(state()) && ContinuousClock.now < deadline || landing() {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             // A page Connect My Computer opened, closed with no account signed in, takes back

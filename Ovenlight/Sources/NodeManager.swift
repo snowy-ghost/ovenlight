@@ -131,8 +131,8 @@ enum NodeMachine {
         case .backend(let backend, let authURL):
             switch backend {
             case "NeedsLogin":
+                // No page, or one dropped as control took the login: none to offer again.
                 if let authURL { return .needsLogin(authURL) }
-                if case .needsLogin = state { return state }
                 return .starting
             case "NeedsMachineAuth":
                 return .awaitingApproval
@@ -246,18 +246,14 @@ struct TailnetStatus: Decodable, Equatable {
     }
 
     /// The node holds a login: past NoState and NeedsLogin, or naming its account. A sign-in
-    /// under way is over from then, and nothing that backs one out logs it out
-    /// (`NodeManager.undoSignIn`).
+    /// under way is over from then, and owner mode is on (`NodeManager`'s "signedIn" watch).
     var holdsLogin: Bool { !["NoState", "NeedsLogin"].contains(backendState) || account != nil }
 
-    /// NeedsLogin with no sign-in page.
+    /// NeedsLogin with no sign-in page. In Tailscale's core, control accepting a login drops the
+    /// page while the state stays at NeedsLogin, with no account, until the node's first network
+    /// map, so after a page this is a login that landed (`MembershipNode.loginLanded`). A node
+    /// just started reads the same before it offers one.
     var needsLoginWithNoPage: Bool { backendState == "NeedsLogin" && authURL.isEmpty }
-
-    /// `holdsLogin`, or NeedsLogin with no page once this sign-in's node has offered one: in
-    /// Tailscale's core, control accepting the login drops the page while the state stays at
-    /// NeedsLogin, with no account, until the node's first network map. Only after a page: a
-    /// node just started reads the same before it offers one.
-    func holdsLogin(afterPage offered: Bool) -> Bool { holdsLogin || offered && needsLoginWithNoPage }
 
     var event: NodeEvent {
         .backend(state: backendState, authURL: authURL.isEmpty ? nil : URL(string: authURL))
@@ -294,7 +290,68 @@ final class MembershipNode: ObservableObject {
     var isOwner: Bool { id == Membership.ownerID }
 
     @Published private(set) var state: NodeState = .idle
-    @Published private(set) var status: TailnetStatus?
+    @Published private(set) var status: TailnetStatus? {
+        didSet { follow(status) }
+    }
+    /// The owner's node offered a sign-in page since it last started, stopped or held a login.
+    private(set) var offeredPage = false
+    /// A sign-in is in flight: the owner's node offered a page and holds no login yet.
+    /// Tailscale's core keeps the key it signs in with in memory only until the first network
+    /// map, so closing the node now would throw away a login Tailscale took or is about to take.
+    var signInInFlight: Bool { offeredPage }
+    /// Control took the login on the page: the page went with no login held yet, and the node
+    /// waits for its first network map (`TailnetStatus.needsLoginWithNoPage`), whichever
+    /// screen opened the page. Its state is `.starting`, busy on every screen, until the map,
+    /// or `.failed` past `landedGivesUpAfter`, and a restart then waits again instead
+    /// (`restart`). Until the node holds the login, fails, starts or stops.
+    private(set) var loginLanded = false
+    /// Called as a login lands (`loginLanded`).
+    var onLoginLanded: (@MainActor () -> Void)?
+    /// How long a login that landed waits for its map before every screen says Couldn't Connect:
+    /// the first screen's own limit.
+    static var landedGivesUpAfter: Duration = SignInIntent.givesUpAfter
+    private var landedWait: Task<Void, Never>?
+    /// A foreground found the loopback listener dead during a sign-in in flight: the node is
+    /// replaced once it holds the login (`ensureRunning`).
+    private var replaceWhenSignedIn = false
+
+    /// Each status the owner's node reads: a page offered, a login that landed, or one held.
+    private func follow(_ status: TailnetStatus?) {
+        guard isOwner, let status else { return }
+        if !status.authURL.isEmpty {
+            offeredPage = true
+            endLanding()
+        } else if status.holdsLogin {
+            offeredPage = false
+            endLanding()
+            if replaceWhenSignedIn {
+                replaceWhenSignedIn = false
+                Task { await ensureRunning() }
+            }
+        } else if offeredPage, status.needsLoginWithNoPage, !loginLanded {
+            loginLanded = true
+            waitForMap()
+            onLoginLanded?()
+        }
+    }
+
+    /// The landed login's wait, busy from now for `landedGivesUpAfter`.
+    private func waitForMap() {
+        log.notice("\(self.id, privacy: .private(mask: .hash)): login landed, waiting for the network map")
+        move(to: .starting)
+        landedWait?.cancel()
+        landedWait = Task { [weak self] in
+            try? await Task.sleep(for: Self.landedGivesUpAfter)
+            guard !Task.isCancelled, let self, loginLanded else { return }
+            move(to: .failed(ConnectionCopy.couldNotStart))
+        }
+    }
+
+    private func endLanding() {
+        loginLanded = false
+        landedWait?.cancel()
+        landedWait = nil
+    }
     /// Apps found on the tailnet in the last reachability check (owner only).
     @Published private(set) var discovered: [DiscoveredApp] = []
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
@@ -419,7 +476,9 @@ final class MembershipNode: ObservableObject {
     /// Starts the node unless one is running, and replaces one whose loopback listener
     /// died while Ovenlight was suspended, and the front proxy likewise. Face ID prompts make
     /// the app briefly inactive without backgrounding it; a live node survives those and every
-    /// other foreground.
+    /// other foreground. Never during a sign-in in flight (`signInInFlight`), which a person
+    /// leaving for Mail or an authenticator app is often in: that node is replaced once it
+    /// holds the login. Its status reads go on meanwhile, since they don't use the listener.
     func ensureRunning() async {
         // Beside the node's check, so coming to the front waits no longer than that.
         async let front: Void = ensureFront()
@@ -428,7 +487,10 @@ final class MembershipNode: ObservableObject {
             isCheckingHealth = true
             let alive = await loopbackIsAlive()
             isCheckingHealth = false
-            if !alive {
+            if !alive, signInInFlight {
+                log.notice("loopback \(self.loopback?.address ?? "?", privacy: .public) is dead, kept for the sign-in in flight")
+                replaceWhenSignedIn = true
+            } else if !alive {
                 log.notice("loopback \(self.loopback?.address ?? "?", privacy: .public) is dead, restarting the node")
                 await stop()
                 replace = true
@@ -467,10 +529,15 @@ final class MembershipNode: ObservableObject {
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
     /// nothing to a restart under way. Never the owner's during a Sign Out, whose removals
     /// and logout go through the node it has. False when it refuses.
+    /// A login that landed waits again instead (`loginLanded`).
     @discardableResult
     func restart() async -> Bool {
         guard !state.isStuck, !restarting, !forgetting,
               !(isOwner && NodeManager.signingOut) else { return false }
+        if loginLanded {
+            waitForMap()
+            return true
+        }
         restarting = true
         defer { restarting = false }
         await stop()
@@ -571,7 +638,6 @@ final class MembershipNode: ObservableObject {
             self.node = node
             self.loopback = loopback
             self.proxy = proxy
-            launchedForLogout = forLogout
             cachedSession = nil
             loginLostPolls = 0
             absence = PeerAbsence()
@@ -664,28 +730,6 @@ final class MembershipNode: ObservableObject {
         return TailnetStatus.decode(data)
     }
 
-    /// Whether the node holds a login now (`TailnetStatus.holdsLogin(afterPage:)`): asked of the
-    /// node, not the last poll, or with no node running, read from its state on disk. Nil when
-    /// the node doesn't answer within `freshReadLimit`.
-    func holdsLoginNow(afterPage offered: Bool) async -> Bool? {
-        var read: (@MainActor () async -> TailnetStatus?)?
-        if node != nil { read = { [weak self] in await self?.currentStatus() } }
-        #if DEBUG
-        if let freshForTests { read = freshForTests }
-        #endif
-        guard let read else { return !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)) }
-        let answer = FirstResult<Bool?>()
-        Task { @MainActor in answer.offer(await read()?.holdsLogin(afterPage: offered)) }
-        let timer = Task {
-            try? await Task.sleep(for: Self.freshReadLimit)
-            answer.offer(nil)
-        }
-        defer { timer.cancel() }
-        return await answer.value
-    }
-
-    static var freshReadLimit: Duration = .seconds(3)
-
     /// From a `forget` on, or while the node logs out, so a start or restart meanwhile can't
     /// bring the node back over the state being deleted, or for a membership being removed.
     var forgetting: Bool { forgotten || loggingOut != nil }
@@ -731,14 +775,7 @@ final class MembershipNode: ObservableObject {
     /// A start and a close, each given a step's time, and the logout its 5 seconds.
     private var logoutStuckAfter: Duration { stepLimit * 2 + .seconds(5) }
 
-    /// Asked right before the logout's request: true keeps the node, its login and its state.
-    var keepsLogin: (@MainActor () async -> Bool)?
-    /// The last logout found a login to keep (`keepsLogin`) and logged nothing out.
-    private(set) var keptLogin = false
-    private var launchedForLogout = false
-
     private func startLogout() -> Task<Void, Never> {
-        keptLogin = false
         let task = Task { [self] in
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
@@ -753,15 +790,6 @@ final class MembershipNode: ObservableObject {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
                 }
-                // A back-out asks once more, here, after the steps before the logout that can
-                // take their time: a login found now keeps the node (`NodeManager.undoSignIn`).
-                if let keepsLogin, await keepsLogin() {
-                    keptLogin = true
-                    // One started here only to log out takes no traffic: it starts again as the
-                    // owner's node does.
-                    if launchedForLogout { await close() }
-                    return
-                }
                 if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
                     await sendLogout(request)
                 }
@@ -769,12 +797,6 @@ final class MembershipNode: ObservableObject {
                 status = nil
                 await close()
                 try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
-            }
-            if keptLogin {
-                forgotten = false
-                loggingOut = nil
-                await ensureFront()
-                return
             }
             registeredWith = nil
             UserDefaults.standard.removeObject(forKey: onlineReportedKey)
@@ -848,7 +870,7 @@ final class MembershipNode: ObservableObject {
     /// that has a key (`loginLostPolls`).
     private func watchOwnerLogin(_ status: TailnetStatus) {
         // A phone deleted from the account reads as NeedsLogin, as an expired key does, so it gets Sign In Again and nothing is wiped.
-        loginLostPolls = Self.loginLostPolls(after: loginLostPolls, status, state)
+        loginLostPolls = Self.loginLostPolls(after: loginLostPolls, status, offered: offeredPage)
         guard Self.asksForSignInPage(atPoll: loginLostPolls),
               let request = localAPIRequest("login-interactive", method: "POST", timeout: 5) else { return }
         log.notice("owner: needs a login and has no sign-in page, asking for one")
@@ -862,12 +884,11 @@ final class MembershipNode: ObservableObject {
 
     /// The owner's polls in a row that found its node at NeedsLogin with no page and a key that
     /// expired or was deleted, `count` before this one. A node with no key has its first page
-    /// under way, or a first login control took (`TailnetStatus.haveNodeKey`). A node that
-    /// offered a page in this run stays at `.needsLogin` until its first network map: its login
-    /// landed, an expired key's included, and asking for another page would drop it.
-    static func loginLostPolls(after count: Int, _ status: TailnetStatus, _ state: NodeState) -> Int {
-        let landing = if case .needsLogin = state { true } else { false }
-        return status.needsLoginWithNoPage && status.haveNodeKey && !landing ? count + 1 : 0
+    /// under way, or a first login control took (`TailnetStatus.haveNodeKey`). After a page
+    /// since the node started (`offered`), its login landed, an expired key's included, and
+    /// asking for another page would drop it.
+    static func loginLostPolls(after count: Int, _ status: TailnetStatus, offered: Bool) -> Int {
+        status.needsLoginWithNoPage && status.haveNodeKey && !offered ? count + 1 : 0
     }
 
     /// Counts polls that found an app host missing from the peers of a connected node; any
@@ -1066,13 +1087,6 @@ final class MembershipNode: ObservableObject {
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
 
-    /// For tests: what a fresh read of the node finds (`holdsLoginNow`), in place of asking it;
-    /// nil asks the node again.
-    func pretend(fresh status: TailnetStatus?) { freshForTests = status.map { status in { status } } }
-    /// For tests: the fresh read, which may answer nothing or never return.
-    func pretend(freshRead read: @escaping @MainActor () async -> TailnetStatus?) { freshForTests = read }
-    private var freshForTests: (@MainActor () async -> TailnetStatus?)?
-
     /// For tests: a poll that read `status`, as far as `StaleNode` goes.
     func pretend(polled status: TailnetStatus) async {
         self.status = status
@@ -1096,10 +1110,22 @@ final class MembershipNode: ObservableObject {
 
     private func send(_ event: NodeEvent) {
         switch event {
-        case .start, .stop: hasLooked = false
+        case .start, .stop:
+            hasLooked = false
+            offeredPage = false
+            replaceWhenSignedIn = false
+            endLanding()
+        case .backend(state: "NeedsLogin", authURL: nil) where loginLanded:
+            // The landed wait moves the state (`waitForMap`).
+            return
         default: break
         }
         let next = NodeMachine.next(state, event)
+        if case .failed = next { endLanding() }
+        move(to: next)
+    }
+
+    private func move(to next: NodeState) {
         if next != state {
             log.notice("\(self.id, privacy: .private(mask: .hash)): state \(self.state.logDescription, privacy: .public) -> \(next.logDescription, privacy: .public)")
             state = next
@@ -1500,7 +1526,7 @@ struct StaleSigns: Decodable {
 /// One tap from Connect My Computer, or the setup sheet's Sign In, to Tailscale's sign-in page:
 /// owner mode on, then the node's first sign-in page opens by itself. Backing out (Cancel, Join
 /// with Invite, or the page closed with no account signed in) undoes only what the tap turned
-/// on. What to start or stop is the caller's (`NodeManager.signIn`).
+/// on, for this run (`NodeManager.backOut`). What to start is the caller's (`NodeManager.signIn`).
 struct SignInIntent: Equatable {
     enum Phase: Equatable {
         case starting
@@ -1525,37 +1551,34 @@ struct SignInIntent: Equatable {
     private(set) var pageOut = false
     /// Which page is out: a page that closes counts only while no newer one has opened.
     private(set) var page: UUID?
-    /// The node offered a page in this attempt, since it last started: NeedsLogin with no page
-    /// since then is a login that landed (`TailnetStatus.holdsLogin(afterPage:)`). A failure
-    /// keeps it.
-    private(set) var offeredPage = false
-    /// Since `landed`.
+    /// Since `landed`, or a tap on a node whose login landed.
     private(set) var landing = false
 
     var isPending: Bool { phase != nil }
     /// From the tap until signed in or backed out, for someone who had owner mode off.
     var holdsWelcome: Bool { (isPending || pageOut) && !ownerWasEnabled }
 
-    /// The tap, or Try Again. A node already asking for a sign-in has its page out at once.
-    /// Another tap while it starts does nothing: VoiceOver can activate a button that ignores touches.
-    /// `backingOut`: a back-out is asking the node whether to turn owner mode off, which this tap
-    /// inherits, so backing out of it turns owner mode off too (`NodeManager.undoSignIn`).
-    mutating func start(ownerEnabled: Bool, state: NodeState, now: ContinuousClock.Instant, backingOut: Bool = false) -> Effect {
+    /// The tap, or Try Again. A node already asking for a sign-in, one backed out of included,
+    /// has that page out at once: it never starts over for a fresh one. On a node whose login
+    /// `landed` it waits again, busy: the node holds the login in memory only, and a restart
+    /// would throw it away. Another tap while it starts does nothing: VoiceOver can activate a
+    /// button that ignores touches.
+    mutating func start(ownerEnabled: Bool, state: NodeState, now: ContinuousClock.Instant, landed: Bool = false) -> Effect {
         if phase == .starting || phase == .slow { return .none }
         let retry = phase == .failed
-        if phase == nil, !pageOut { ownerWasEnabled = ownerEnabled && !backingOut }
-        // Try Again on a login that landed starts over: its page is used.
-        if !landing, ownerEnabled, case .needsLogin(let url) = state {
+        if phase == nil, !pageOut { ownerWasEnabled = ownerEnabled }
+        let turnOn: Effect = ownerEnabled ? .none : .turnOn
+        if case .needsLogin(let url) = state {
             open(url)
-            return .none
+            return turnOn
         }
         phase = .starting
         started = now
-        landing = false
-        let effect: Effect = if !ownerEnabled { .turnOn } else if retry { .restart } else if case .failed = state { .restart } else { .none }
-        // A node started now has offered no page yet.
-        if effect != .none { offeredPage = false }
-        return effect
+        landing = landed
+        guard ownerEnabled, !landed else { return turnOn }
+        if retry { return .restart }
+        if case .failed = state { return .restart }
+        return .none
     }
 
     /// The owner's node moved on: from the tap, and while its page waits for a screen to take
@@ -1568,18 +1591,20 @@ struct SignInIntent: Equatable {
         case .ready, .awaitingApproval: self = SignInIntent()
         case .failed:
             phase = .failed
+            // A login that landed, past its wait or failed: owner mode stays on (`tick`).
+            if landing { ownerWasEnabled = true }
             if login != nil { (login, pageOut, page) = (nil, false, nil) }
         default: break
         }
     }
 
     /// The node dropped the page it offered, with no account yet: control took the login, and
-    /// the node waits for its first network map (`TailnetStatus.holdsLogin(afterPage:)`). The
-    /// tap's busy state comes back from `now`, with its slow and failure lines, until the state
-    /// moves on (`NodeManager`), the node fails, or `givesUpAfter`. Closing the page meanwhile
-    /// backs nothing out, and neither does the failure.
+    /// the node waits for its first network map (`MembershipNode.loginLanded`). The tap's busy
+    /// state comes back from `now`, with its slow and failure lines, until the node holds the
+    /// login (`NodeManager`), fails, or `givesUpAfter`. Closing the page meanwhile backs nothing
+    /// out, and neither does the failure.
     mutating func landed(now: ContinuousClock.Instant) {
-        guard offeredPage, pageOut, phase == nil else { return }
+        guard pageOut, phase == nil else { return }
         phase = .starting
         started = now
         landing = true
@@ -1587,11 +1612,16 @@ struct SignInIntent: Equatable {
 
     /// A login landing, short of the failure (`landed`).
     var isLanding: Bool { landing && phase != .failed }
+    /// A login that landed, past its failure: the launcher's Couldn't Connect card.
+    var landingGaveUp: Bool { landing && phase == .failed }
 
+    /// At `givesUpAfter` on a login that landed, owner mode is on as if before the tap: the
+    /// welcome lets go to the launcher's Couldn't Connect card, and nothing backs it out.
     mutating func tick(now: ContinuousClock.Instant) {
         guard let started, isPending, phase != .failed else { return }
         if now - started >= Self.givesUpAfter {
             phase = .failed
+            if landing { ownerWasEnabled = true }
         } else if now - started >= Self.slowAfter {
             phase = .slow
         }
@@ -1626,7 +1656,6 @@ struct SignInIntent: Equatable {
         login = url
         pageOut = true
         page = UUID()
-        offeredPage = true
         landing = false
     }
 }
@@ -1660,7 +1689,7 @@ final class NodeManager: ObservableObject {
 
     private init() {
         memberships = MembershipStore()
-        ownerEnabled = UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) || Self.debugAuthKey != nil
+        ownerEnabled = Self.debugAuthKey != nil || Self.savedOwnerMode()
         owner = MembershipNode(id: Membership.ownerID) {
             .init(controlURL: NodeManager.ownerControlURL, authKey: NodeManager.debugAuthKey, hostName: NodeManager.hostName)
         }
@@ -1668,18 +1697,25 @@ final class NodeManager: ObservableObject {
         observers["signIn"] = owner.$state.sink { [weak self] state in
             MainActor.assumeIsolated { self?.followSignIn(state) }
         }
-        // A sign-in is over the moment the node holds a login, whatever its phase, and shows
-        // its progress once the login lands.
+        // A node that holds a login means owner mode is on, after a back-out too (`backOut`),
+        // whose tap saved the switch on, but never during the person's own Sign Out, whose node
+        // closes, or from a node that stopped, whose status is gone. A sign-in is over then,
+        // whatever its phase.
         observers["signedIn"] = owner.$status.sink { [weak self] status in
             MainActor.assumeIsolated {
-                guard let self, let status, self.signInIntent != SignInIntent() else { return }
-                if status.holdsLogin {
-                    self.endSignIn()
-                } else if status.needsLoginWithNoPage, !self.signInIntent.isPending {
-                    self.signInIntent.landed(now: .now)
-                    if self.signInIntent.isPending { self.runSignInClock() }
+                guard let self, let status, status.holdsLogin else { return }
+                if self.ownerOffThisRun, !self.signingOut, !self.owner.forgetting {
+                    self.ownerOffThisRun = false
+                    self.ownerEnabled = true
                 }
+                if self.signInIntent != SignInIntent() { self.endSignIn() }
             }
+        }
+        // The first screen's attempt shows the landed wait as its own busy state.
+        owner.onLoginLanded = { [weak self] in
+            guard let self else { return }
+            signInIntent.landed(now: .now)
+            if signInIntent.isPending { runSignInClock() }
         }
         observers["memberships"] = memberships.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Every membership has its node from the moment it's saved, so views only look nodes up.
@@ -1742,15 +1778,37 @@ final class NodeManager: ObservableObject {
 
     private static let ownerEnabledKey = "ownTailnetEnabled"
 
+    /// Owner mode went off for this run of Ovenlight only (`backOut`): the saved switch stays on.
+    private var ownerOffThisRun = false
+
+    /// Owner mode as saved, read at launch and by a launch before the first unlock once it can
+    /// read it. The switch on with no login saved (a tap whose sign-in never landed, or Settings'
+    /// switch alone) goes off with the node's state, with no logout: it has nothing to log out.
+    /// Before the first unlock the switch reads off, and a state file that can't be read counts
+    /// as a login, so nothing goes then. A Sign Out left to finish is `finishSignOut`'s.
+    static func savedOwnerMode(_ defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.bool(forKey: ownerEnabledKey) else { return false }
+        let directory = stateDirectory(for: Membership.ownerID)
+        guard !defaults.bool(forKey: signOutPendingKey), hasNoLogin(in: directory) else { return true }
+        try? FileManager.default.removeItem(at: directory)
+        defaults.removeObject(forKey: ownerEnabledKey)
+        return false
+    }
+
     #if DEBUG
-    /// For tests: owner mode on or off, saving nothing.
-    func pretend(ownerEnabled: Bool) { self.ownerEnabled = ownerEnabled }
+    /// For tests: owner mode on or off, saving nothing, with no back-out in this run.
+    func pretend(ownerEnabled: Bool) {
+        self.ownerEnabled = ownerEnabled
+        ownerOffThisRun = false
+    }
     #endif
 
     func enableOwner() {
+        ownerOffThisRun = false
         // A fresh start of the owner's node comes up under a fresh name, since a Sign Out
-        // before 1.1.0 left the old one behind. Never once its node has a login to start from.
-        if !ownerEnabled, !signingOut, Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) {
+        // before 1.1.0 left the old one behind. Never once its node has a login to start from,
+        // or while a node backed out of still runs.
+        if !ownerEnabled, !signingOut, !owner.isRunning, Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) {
             UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         }
         ownerEnabled = true
@@ -1774,13 +1832,11 @@ final class NodeManager: ObservableObject {
     /// owner's node logs out and is forgotten with its tailnet, the apps found on the owner's
     /// computers go with their data, and the launcher goes back to its welcome when nothing
     /// else is saved. Guest nodes are untouched.
-    /// `backingOut`, from `undoSignIn`: a launch that finishes it keeps a login saved meanwhile.
-    func disableOwner(backingOut: Bool = false) async {
+    func disableOwner() async {
         ownerEnabled = false
+        ownerOffThisRun = false
         endSignIn()
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
-        // Before the Sign Out's mark, so a mark from an earlier back-out never rides a Sign Out.
-        UserDefaults.standard.set(backingOut, forKey: Self.backOutPendingKey)
         // The mark goes first: a force quit between the two writes leaves it with owner mode
         // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
         // login with neither, which no launch finishes.
@@ -1795,7 +1851,7 @@ final class NodeManager: ObservableObject {
     func useDifferentAccount() async {
         // The marks in `disableOwner`'s order, the tap's between them: a force quit after the
         // first ends off, as a Sign Out cut short there does.
-        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
+        ownerOffThisRun = false
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
@@ -1812,16 +1868,18 @@ final class NodeManager: ObservableObject {
     var ownerWasEnabled: Bool { signInIntent.ownerWasEnabled }
     /// The welcome screen stays, with no status pill or Connect card, from the tap until the
     /// person is signed in or backs out.
-    var signInHoldsWelcome: Bool { (signInIntent.holdsWelcome || backingOut) && ownerHasNoAccount }
-    /// `undoSignIn` asks the node before it takes anything back.
-    @Published private var backingOut = false
+    var signInHoldsWelcome: Bool { signInIntent.holdsWelcome && ownerHasNoAccount }
     private var signInClock: Task<Void, Never>?
 
     /// Turns owner mode on and opens Tailscale's sign-in by itself as soon as the node has its
-    /// page (`takeSignInLogin`). Again after a failure, Try Again: it starts the node over.
-    /// Settings' switch never comes here, so turning it on there opens nothing.
+    /// page (`takeSignInLogin`). Again after a failure, Try Again: it starts a failed or idle
+    /// node over, and waits again on one whose login landed. Settings' switch never comes here,
+    /// so turning it on there opens nothing.
     func signIn() {
-        switch signInIntent.start(ownerEnabled: ownerEnabled, state: state, now: .now, backingOut: backingOut) {
+        let landed = owner.loginLanded
+        // Busy for another `MembershipNode.landedGivesUpAfter`, as the attempt is.
+        if landed { Task { await owner.restart() } }
+        switch signInIntent.start(ownerEnabled: ownerEnabled, state: state, now: .now, landed: landed) {
         case .turnOn: enableOwner()
         case .restart: Task { await owner.restart() }
         case .none, .turnOff: break
@@ -1843,12 +1901,12 @@ final class NodeManager: ObservableObject {
         }
     }
 
-    /// Cancel, and Join with Invite tapped meanwhile: undoes only what the tap turned on.
+    /// Cancel, Join with Invite tapped meanwhile, and the setup sheet going: undoes only what
+    /// the tap turned on (`backOut`).
     func cancelSignIn() {
-        let offered = signInIntent.offeredPage
         let effect = signInIntent.cancel(ownerEnabled: ownerEnabled)
         signInClock?.cancel()
-        if effect == .turnOff { undoSignIn(afterPage: offered) }
+        if effect == .turnOff { backOut() }
     }
 
     /// The sign-in page the tap brought, for the screen that shows it; nil once one has taken it.
@@ -1862,30 +1920,19 @@ final class NodeManager: ObservableObject {
         case .needsLogin, .idle, .failed: !ownerHasNoAccount
         default: true
         }
-        let offered = signInIntent.offeredPage
         let effect = signInIntent.pageLeft(page, signedIn: signedIn, ownerEnabled: ownerEnabled)
-        if effect == .turnOff { undoSignIn(afterPage: offered) }
+        if effect == .turnOff { backOut() }
     }
 
-    /// Takes back the owner mode a sign-in's tap turned on, unless the node holds a login when
-    /// asked now, whatever the last poll said, and again right before the logout itself: then
-    /// the attempt ends as signed in, as it does when the node doesn't answer. `offered`, the
-    /// attempt's own, read before it was reset. The welcome stays meanwhile, and a tap since
-    /// keeps its own.
-    private func undoSignIn(afterPage offered: Bool) {
-        backingOut = true
-        Task {
-            let holds = await owner.holdsLoginNow(afterPage: offered)
-            backingOut = false
-            guard holds == false, ownerEnabled, signInIntent == SignInIntent() else { return }
-            owner.keepsLogin = { [weak self] in
-                // A tap since keeps owner mode for its own attempt.
-                guard let self, signInIntent == SignInIntent() else { return true }
-                return await owner.holdsLoginNow(afterPage: offered) != false
-            }
-            defer { owner.keepsLogin = nil }
-            await disableOwner(backingOut: true)
-        }
+    /// Takes back the owner mode a sign-in's tap turned on, for this run only, closing nothing
+    /// and saving nothing: the saved switch stays on, and the node runs on as it is. Tailscale's
+    /// core keeps a login it took in memory until the node's first network map, so a node
+    /// closed now could throw away a sign-in. One it lands turns owner mode back on (the
+    /// "signedIn" watch), a new tap opens the same page (`SignInIntent.start`), and the next
+    /// launch finds no login saved and turns the switch off (`savedOwnerMode`).
+    private func backOut() {
+        ownerEnabled = false
+        ownerOffThisRun = true
     }
 
     private func followSignIn(_ state: NodeState) {
@@ -1942,11 +1989,6 @@ final class NodeManager: ObservableObject {
         // this iPhone.
         await PushRegistration.shared.forgetOwnersApps(in: owner.launcherApps())
         await owner.forget()
-        if owner.keptLogin {
-            // A back-out found a login right before the logout: owner mode stays on.
-            keepOwnerLogin()
-            return
-        }
         // Once the node has stopped, so no discovery from before can bring them back.
         MembershipNode.rememberOwnerSuffix(nil)
         // The next sign-in, on this tailnet or another, shows up under a new name.
@@ -1964,19 +2006,7 @@ final class NodeManager: ObservableObject {
         // the mark to a launch that ends off and loses the tap.
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
-        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
-    }
-
-    /// A back-out (`undoSignIn`) ends on a login that landed: owner mode back on, its marks gone
-    /// after it. A force quit before the marks go leaves the launch to keep the login again, if
-    /// it was saved (`finishSignOut`).
-    private func keepOwnerLogin() {
-        ownerEnabled = true
-        UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
-        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
-        UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
-        UserDefaults.standard.removeObject(forKey: Self.backOutPendingKey)
     }
 
     /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
@@ -1990,8 +2020,6 @@ final class NodeManager: ObservableObject {
     /// Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out
     /// after a force quit.
     static let enableAfterSignOutKey = "ownerEnableAfterSignOut"
-    /// The Sign Out under way is a back-out's (`disableOwner(backingOut:)`).
-    static let backOutPendingKey = "ownerBackOutPending"
 
     /// Finishes a Sign Out that Ovenlight quit during, at launch: the computers are told to
     /// forget this iPhone through the node its saved login brings back, then the owner's node
@@ -2000,13 +2028,6 @@ final class NodeManager: ObservableObject {
     func finishSignOut() async {
         // Use My Own Computers tapped before this ran waits for its end (`enableOwner`).
         guard signingOut else { return }
-        // A back-out cut short before the check right before its logout: it began on a node that
-        // held no login, so a login saved since landed, and stays.
-        if UserDefaults.standard.bool(forKey: Self.backOutPendingKey),
-           !Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) {
-            keepOwnerLogin()
-            return await owner.ensureRunning()
-        }
         // Through the same steps as `disableOwner`: a saved login logs out too, so the device
         // doesn't stay listed.
         await forgetOwner()
@@ -2034,9 +2055,10 @@ final class NodeManager: ObservableObject {
         guard !Self.isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
         // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
-        // reads owner mode, and starts the owner's node if it's on.
+        // reads owner mode, and starts the owner's node if it's on. Owner mode a back-out turned
+        // off for this run stays off.
         let finishing = signingOut
-        if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
+        if !finishing, !ownerEnabled, !ownerOffThisRun, Self.savedOwnerMode() { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch
             // before the first unlock couldn't read.
