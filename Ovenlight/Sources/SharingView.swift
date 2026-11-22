@@ -716,17 +716,19 @@ struct InviteComposer: View {
                             Section {
                                 ForEach(choices) { person in
                                     // The whole row is the button. Add a Device is an action, in the
-                                    // button tint; Invited and the device count are statuses.
+                                    // ember; Invited and the device count are statuses.
                                     let adds = person.guests.contains { $0.app == app.slug }
                                     Button { Task { await create(person) } } label: {
                                         LabeledContent {
                                             Text(adds ? "Add a Device" : person.guests.isEmpty ? "Invited" : person.devices)
                                                 .foregroundStyle(adds ? AnyShapeStyle(Color.ember) : AnyShapeStyle(.secondary))
                                         } label: {
-                                            Text(person.name).foregroundStyle(.primary)
+                                            Text(person.name)
                                         }
                                         .contentShape(Rectangle())
                                     }
+                                    // The name stays in the label colour.
+                                    .tint(.primary)
                                     .disabled(working)
                                 }
                             } header: {
