@@ -980,10 +980,8 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
     val ownerStatus by nodes.owner.status.collectAsState()
     // The owner's tailnet, the only place Add app opens apps from. Null until they sign in.
     val ownerSuffix = remember(ownerEnabled, ownerStatus) { if (ownerEnabled) nodes.owner.magicDNSSuffixSeen else null }
-    // Add app shows only with owner mode on, and goes if it goes off under it.
-    if (!ownerEnabled) LaunchedEffect(Unit) { onClose() }
     AddAppDialog(
-        ownerSuffix, ownerState,
+        ownerSuffix, ownerState, ownerEnabled = ownerEnabled,
         add = { url ->
             val listed = registry.apps
             val app = registry.add(url)
@@ -1010,7 +1008,10 @@ fun AddAppDialog(
     add: (URI) -> Unit,
     present: (RootSheet) -> Unit,
     onClose: () -> Unit,
+    ownerEnabled: Boolean = true,
 ) {
+    // Add app shows only with owner mode on, and goes if it goes off under it.
+    if (!ownerEnabled) LaunchedEffect(Unit) { onClose() }
     val field = rememberTextFieldState()
     val text = field.text.toString()
     // The address Add was tapped with that isn't on the owner's own computers, until it's changed.

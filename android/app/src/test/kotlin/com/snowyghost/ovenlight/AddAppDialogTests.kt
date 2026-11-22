@@ -37,13 +37,26 @@ class AddAppDialogTests {
     private val presented = mutableListOf<RootSheet>()
     private var closed = 0
 
+    private var ownerEnabled by mutableStateOf(true)
+
     private fun show() = composeRule.setContent {
         Looked(look.value) {
             AddAppDialog(
                 ownerSuffix, ownerState, add = { added += it },
-                present = { presented += it }, onClose = { closed += 1 },
+                present = { presented += it }, onClose = { closed += 1 }, ownerEnabled = ownerEnabled,
             )
         }
+    }
+
+    /** Add app goes if owner mode goes off under it, by a Sign Out elsewhere say. */
+    @Test
+    fun testItClosesWhenOwnerModeGoesOff() {
+        show()
+        composeRule.waitForIdle()
+        assertEquals(0, closed)
+        ownerEnabled = false
+        composeRule.waitForIdle()
+        assertEquals(1, closed)
     }
 
     private fun inEveryLook(vararg texts: String) = composeRule.inEveryLook(look) {
