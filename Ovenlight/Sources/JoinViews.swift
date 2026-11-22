@@ -682,9 +682,14 @@ struct LauncherWelcome: View {
                 .font(.headline)
                 .controlSize(.large)
                 .padding(.top, 8)
-            if let line = shown.line {
-                SignInLine(line: line, shown: shown, color: .overLight).padding(.top, 8)
+            // The line's place is kept while it's empty, so nothing jumps when it comes.
+            ZStack {
+                Text(verbatim: " ").font(.footnote).hidden().accessibilityHidden(true)
+                if let line = shown.line {
+                    SignInLine(line: line, shown: shown, color: .overLight)
+                }
             }
+            .padding(.top, 8)
             Group {
                 if shown == .idle {
                     Button(action: setUp) {
