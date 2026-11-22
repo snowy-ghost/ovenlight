@@ -4416,6 +4416,7 @@ type simHeld struct {
 	made, fetched  time.Time // the copy's Made, and the instant it ages from, in real time
 	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
+	off            bool      // whether the last record it took is an off
 	seq            int64     // the last seq taken
 	// stored is whether the ledger names the copy store for seq (its record's store): a copy
 	// taken or kept as unchanged sets it, a revocation or a copy without the start page clears it.
@@ -4512,6 +4513,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			return man.Kind + " kept for a seq taken"
 		}
 		h.person, h.seq, h.stored, h.removed = "", man.Seq, false, h.removed || man.Kind == mailbox.KindRemoved
+		h.off = man.Kind == mailbox.KindOff
 		return man.Kind + " wipes"
 	case mailbox.KindCopy:
 		switch {
@@ -4524,7 +4526,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			if !kept {
 				h.person = ""
 			}
-			h.seq, h.stored = man.Seq, false
+			h.seq, h.stored, h.off = man.Seq, false, false
 			if kept {
 				return "copy without the start page kept for a seq taken"
 			}
@@ -4549,7 +4551,7 @@ func (m *sim) takeInto(h *simHeld, p *simPhone, sealed []byte, fetch bool) (why 
 			for i, e := range man.Entries {
 				h.bodies[i] = e.Body
 			}
-			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
+			h.old, h.took, h.removed, h.off = m.preLost[sha256.Sum256(sealed)], true, false, false
 			// The first copy that came names the person before any whoami does (CopyStore.commit).
 			if h.whoami == "" {
 				h.whoami = person
@@ -4600,10 +4602,11 @@ func (m *sim) lostLedger() {
 // checkHeld has each phone read its slot half the time after a round the relay answered,
 // and judges what it then holds, whatever its slot's history: P1, a phone that reaches the
 // app holds no other person's copy; P2, none while the app keeps its person none; P3, a
-// phone that lost the app holds none, and applied removed if it took one. A copy from
-// before a restart without the ledger is left to its 30 days, and a revocation the relay
-// answered busy, or never answered (see noAnswer), within mailboxRetry of the round's
-// start goes again in the first round to begin after that wait (see answered).
+// phone that lost the app holds none, and applied removed if it took one, or for a person a
+// restore brought back, an off as the last record it took. A copy from before a restart
+// without the ledger is left to its 30 days, and a revocation the relay answered busy, or
+// never answered (see noAnswer), within mailboxRetry of the round's start goes again in the
+// first round to begin after that wait (see answered).
 func (m *sim) checkHeld(from int) {
 	began := m.began(from)
 	for _, p := range m.phones {
@@ -4620,7 +4623,7 @@ func (m *sim) checkHeld(from int) {
 		switch {
 		case p.gone >= 0 && h.person != "" && !m.offLate(p, from):
 			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
-		case p.gone >= 0 && h.took && !h.removed && !p.cut:
+		case p.gone >= 0 && h.took && !h.removed && !p.cut && !(m.revived[p.person] && h.off):
 			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
 		case p.gone >= 0 || h.person == "":
 		case h.person != m.personOf(p):
@@ -9345,6 +9348,52 @@ func TestMailboxSimulatorConvergesPastItsOwnStop(t *testing.T) {
 // (item 54, see removedBack).
 func TestMailboxSimulatorOwnersLiftingOffInAGapWaitsForItsCall(t *testing.T) {
 	newSim(t, 9760105).run()
+}
+
+// Seed 9790683's guest is removed while the relay loses every answer and read, a restore of
+// the sharing state brings them back on a device the tailnet deleted, and their phone takes
+// the off sent over the unheard removed, which P3 takes as their removed (item 56).
+func TestMailboxSimulatorRevivedGuestsOffStandsForTheirRemoved(t *testing.T) {
+	newSim(t, 9790683).run()
+}
+
+// P3 takes an off as a phone's removed only for a person a restore brought back: a guest's
+// phone that lost the app with an off as the last record it took, and no removed, reds
+// "took no removed" unless m.revived names its person (item 56).
+func TestMailboxSimulatorP3TakesAnOffOnlyForARevivedPerson(t *testing.T) {
+	for _, revived := range []bool{false, true} {
+		t.Run(map[bool]string{false: "not revived", true: "revived"}[revived], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g := m.guest()
+			m.write("coach")
+			m.live(2 * time.Minute)
+			m.read(g)
+			m.setKeepWarm(keepWarmOff)
+			m.live(mailboxRetry)
+			m.read(g)
+			if h := m.heldOf(g); !h.took || h.removed || h.person != "" || !h.off {
+				t.Fatalf("setup: the phone holds %+v, want an off as the last record it took: %v", *h, m.did)
+			}
+			m.tmu.Lock()
+			g.gone = m.requests()
+			m.tmu.Unlock()
+			m.revived[g.person] = revived
+			if !revived {
+				m.expected = fmt.Sprintf("after a round the relay answered, %s lost the app but took no removed (P3)", g.dev.DeviceID)
+			}
+			// checkHeld reads each phone half the time.
+			for i := 0; i < 40 && (revived || m.expected != ""); i++ {
+				m.checkHeld(m.requests())
+			}
+			if m.expected != "" {
+				t.Errorf("P3 never red: %s: %v", m.expected, m.did)
+			}
+		})
+	}
 }
 
 // carries takes a wake's record as the one the relay holds only when it is that very
