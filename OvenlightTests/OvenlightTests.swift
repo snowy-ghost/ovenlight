@@ -2550,7 +2550,7 @@ final class AppRegistryTests: XCTestCase {
         defaults.removeObject(forKey: NodeManager.signOutPendingKey)
         defaults.set("http://127.0.0.1:9", forKey: "controlURL")
         defaults.set("old-device-name", forKey: NodeManager.hostNameKey)
-        nodes.pretend(ownerEnabled: false)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
 
         await nodes.finishSignOut()
         nodes.enableOwner()
@@ -2668,10 +2668,10 @@ final class AppRegistryTests: XCTestCase {
 
         // A force quit then, and the launch after it.
         nodes.onOwnerForgotten = {}
-        nodes.pretend(ownerEnabled: false)
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         defaults.set(true, forKey: NodeManager.enableAfterSignOutKey)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
         await nodes.finishSignOut()
         XCTAssertTrue(nodes.ownerEnabled)
         XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the tap is kept")
@@ -2751,7 +2751,8 @@ final class AppRegistryTests: XCTestCase {
         defaults.set(true, forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
-        nodes.pretend(ownerEnabled: true)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
+        XCTAssertTrue(nodes.ownerEnabled)
         await nodes.finishSignOut()
         XCTAssertEqual(forgotten, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
@@ -2798,7 +2799,7 @@ final class AppRegistryTests: XCTestCase {
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
-        nodes.pretend(ownerEnabled: false)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
         XCTAssertFalse(nodes.owner.isRunning)
         await nodes.finishSignOut()
         XCTAssertEqual(startedBeforeRemovals, true, "the removals began with the node down")
@@ -2849,9 +2850,9 @@ final class AppRegistryTests: XCTestCase {
 
         // A tap at a launch before it finishes the Sign Out a force quit cut short.
         nodes.owner.launcherApps = { [] }
-        nodes.pretend(ownerEnabled: false)
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
         nodes.enableOwner()
         forgotten = 0
         await nodes.finishSignOut()
@@ -2863,9 +2864,10 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
-    /// Use My Own Computers tapped during a Sign Out survives a force quit between the end's
-    /// writes: the launch after it keeps owner mode on.
-    func testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() async throws {
+    /// Use My Own Computers tapped during a Sign Out, then a force quit between the end's
+    /// writes: the mark is gone with no sign-in saved, so the launch after it shows the welcome
+    /// (`savedOwnerMode`).
+    func testATapDuringASignOutThenAForceQuitAtItsEndLeavesTheWelcome() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let defaults = UserDefaults.standard
@@ -2902,14 +2904,14 @@ final class AppRegistryTests: XCTestCase {
         // The launch after that force quit.
         nodes.onOwnerForgotten = {}
         ending = false
+        await nodes.owner.stop()
         for (key, value) in zip(keys, left) { defaults.set(value, forKey: key) }
-        nodes.pretend(ownerEnabled: defaults.bool(forKey: "ownTailnetEnabled"))
-        await nodes.finishSignOut()
-        XCTAssertTrue(nodes.ownerEnabled, "the tap is lost")
-        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
         XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
-        await nodes.disableOwner()
-        XCTAssertFalse(nodes.ownerEnabled)
+        nodes.pretend(ownerEnabled: NodeManager.savedOwnerMode())
+        await nodes.finishSignOut()
+        XCTAssertFalse(nodes.ownerEnabled, "the launch didn't show the welcome")
+        XCTAssertFalse(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(nodes.owner.isRunning)
     }
 
     /// Use My Own Computers tapped during a Sign Out ends with the owner's node started: one
