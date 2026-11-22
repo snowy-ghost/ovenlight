@@ -29,8 +29,8 @@ object AppLinks {
     /** What Tailscale's plans include, tagged devices among them. */
     val tailscalePricing = URI("https://tailscale.com/pricing")
 
-    /** How to publish apps from your own computers. */
-    const val ownComputersHelp = "https://ovenlight.app/support#own-computer"
+    /** Where setting up a computer starts, which Set up my computer hands across. */
+    const val setUp = "https://ovenlight.app/start"
 }
 
 /** A message to the team, opened in the person's mail app for them to finish and send. */

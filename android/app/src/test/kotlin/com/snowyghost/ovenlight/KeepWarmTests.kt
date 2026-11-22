@@ -1142,7 +1142,7 @@ class KeepWarmTests {
         assertEquals("unavailable", socket.header("Ovenlight-Error"))
         // A script reads why. A plain form gets no page, so the person stays on theirs.
         val fetched = r.reply(request("/api/recipes", mapOf("accept" to "application/json"), method = "POST"))
-        assertTrue(fetched.text.contains("Recipe Box, so changes are off until it’s live again"))
+        assertTrue(fetched.text.contains("Recipe Box, so changes won’t save until it’s live again"))
         val form = r.reply(request("/recipes", mapOf("accept" to "text/html"), method = "POST", mainFrame = true))
         assertEquals(204, form.status)
         assertEquals("read_only", form.header("Ovenlight-Error"))
@@ -1179,7 +1179,7 @@ class KeepWarmTests {
         assertEquals(404, page.status)
         assertEquals("text/html; charset=utf-8", page.header("Content-Type"))
         assertTrue(page.text.contains("Not in the copy"))
-        assertTrue(page.text.contains("in the copy on this phone. It opens once Recipe Box is live again."))
+        assertTrue(page.text.contains("This page of Recipe Box wasn’t saved on this phone. It opens once Recipe Box is live again."))
         assertTrue(page.text.contains("""<a href="/">Go to the start page</a>"""))
         val api = r.reply(request("/api/recipes?sort=old", mapOf("accept" to "application/json")))
         assertEquals(404, api.status)
@@ -1255,23 +1255,35 @@ class KeepWarmTests {
         assertFalse(KeepWarm.isAvailable(WebApp(name = "Elsewhere", startURL = URI("https://recipes.example.com/"), discovered = true)))
     }
 
+    /** A time never wraps with AM or PM alone on the next line: every sentence, tag, menu line and dialog takes it from clockTime. */
+    @Test
+    fun testATimeNeverBreaksBeforeAmOrPm() {
+        for (hour in 0..23) {
+            val time = clockTime(java.time.LocalTime.of(hour, 12), hours24 = false)
+            assertFalse(time, time.contains(' '))
+            assertTrue(time, Regex("""\d{1,2}:12\u00A0[AP]M""").matches(time))
+        }
+        assertEquals("2:12\u00A0PM", clockTime(java.time.LocalTime.of(14, 12), hours24 = false))
+    }
+
     @Test
     fun testTheLabelSaysWhen() {
         val now = Instant.ofEpochSecond(1_791_727_327)
         // The time as the phone's clock is set, 12 or 24 hours.
         val afternoon = now.atZone(ZoneId.systemDefault()).withHour(15).withMinute(15).toInstant()
         val evening = afternoon.plusSeconds(3_600)
-        assertEquals("Copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
-        assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        assertEquals("Saved copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
+        assertEquals("Saved copy from 3:15\u00A0PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        assertEquals("the tile's menu says what a tap does", "Opens a saved copy from 3:15\u00A0PM", ConnectionCopy.opensCopy(afternoon, evening, hours24 = false))
         // The time sits in English words, so a phone set to Arabic keeps English's PM and Western digits.
         val before = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
-            assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+            assertEquals("Saved copy from 3:15\u00A0PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
         } finally {
             java.util.Locale.setDefault(before)
         }
-        assertEquals("Copy 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
+        assertEquals("Saved 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
         assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now, hours24 = false).contains(":"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false).startsWith("Riley’s computer can’t be reached"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false).startsWith("Your computer"))
@@ -1284,12 +1296,39 @@ class KeepWarmTests {
         // The chrome says it in full, and its handle in short.
         val copy = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now, hours24 = false)
         assertEquals(ConnectionCopy.copyFrom(now, now, hours24 = false), copy.text)
-        assertTrue(copy.tag.startsWith("Copy "))
+        assertTrue(copy.tag.startsWith("Saved "))
         assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false).text)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now, hours24 = false).tag)
         val lastYear = now.minusSeconds(400L * 86_400)
         assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
         assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
+    }
+
+    /** As the app goes live again, Live again takes the label's spot, and only while no copy's label or Can't reach is there. */
+    @Test
+    fun testLiveAgainShowsInTheLabelsSpot() {
+        val copy = CopyLabel("Saved 9\u00A0AM", "9\u00A0AM")
+        val cantReach = CopyLabel.cantReach(null, looking = false)
+        assertEquals(CopyLabel.liveAgain, CopyLabel.shown(null, null, liveAgain = true))
+        assertEquals("Live again", CopyLabel.liveAgain.text)
+        assertEquals("Live again", CopyLabel.liveAgain.tag)
+        assertNull(CopyLabel.shown(null, null, liveAgain = false))
+        assertEquals(copy, CopyLabel.shown(copy, null, liveAgain = true))
+        assertEquals(cantReach, CopyLabel.shown(null, cantReach, liveAgain = true))
+        assertEquals(copy, CopyLabel.shown(copy, cantReach, liveAgain = true))
+    }
+
+    /** A copy from the day before says "yesterday" with its time, and one from before that its day. */
+    @Test
+    fun testACopyFromYesterdayNamesTheDay() {
+        val now = Instant.ofEpochSecond(1_791_727_327).atZone(ZoneId.systemDefault()).withHour(8).withMinute(5).toInstant()
+        val lastNight = now.atZone(ZoneId.systemDefault()).minusDays(1).withHour(21).withMinute(47).toInstant()
+        assertEquals("Saved copy from yesterday, 9:47\u00A0PM", ConnectionCopy.copyFrom(lastNight, now, hours24 = false))
+        assertEquals("Showing a saved copy from yesterday, 21:47", ConnectionCopy.showingCopy(lastNight, now, hours24 = true))
+        assertTrue(ConnectionCopy.copyDetail("Echo Board", "Sam", lastNight, now, hours24 = false).contains("a saved copy of Echo Board from yesterday, 9:47\u00A0PM."))
+        val twoDaysAgo = now.atZone(ZoneId.systemDefault()).minusDays(2).toInstant()
+        assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains("yesterday"))
+        assertFalse(ConnectionCopy.copyFrom(twoDaysAgo, now, hours24 = false).contains(":"))
     }
 
     // One app's session
@@ -1356,6 +1395,31 @@ class KeepWarmTests {
         val session = KeepWarmSession(app, { null }, this)
         assertNull("taken for no copy", session.miss(at))
         assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID, at))
+    }
+
+    /** An opening where the copy would step in counts for the owner: none to show, or one older than a day. A fresh copy counts nothing. */
+    @Test
+    fun testAnOpeningCountsNoCopyOrAnOldOne() = runTest {
+        val app = sessionApp
+        val session = KeepWarmSession(app, { null }, this)
+        val made = Instant.parse("2026-10-11T14:02:07Z")
+        assertEquals("no copy counted nothing", CopyMisses.Kind.None, session.miss(made))
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = made)
+        assertNull(session.miss(made + 60.seconds.toJavaDuration()))
+        assertEquals(CopyMisses.Kind.Old, session.miss(made + (CopyMisses.oldAfter + 60.seconds).toJavaDuration()))
+    }
+
+    /** An opening while the phone itself has no network counts nothing, so the page's next opening with one still counts (the page marks only a counted miss). */
+    @Test
+    fun testAnOpeningOnAnOfflinePhoneCountsNoMiss() = runTest {
+        val app = sessionApp
+        val session = KeepWarmSession(app, { null }, this)
+        val made = Instant.parse("2026-10-11T14:02:07Z")
+        assertNull("no copy", session.miss(made, online = false))
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = made)
+        val dayOn = made + (CopyMisses.oldAfter + 60.seconds).toJavaDuration()
+        assertNull("an old one", session.miss(dayOn, online = false))
+        assertEquals(CopyMisses.Kind.Old, session.miss(dayOn, online = true))
     }
 
     /** From the moment the copy starts to open, no new copy is fetched under it. */
@@ -2219,7 +2283,7 @@ class KeepWarmTests {
         shadowOf(Looper.getMainLooper()).idle()
         val keyboard = activity.getSystemService(InputMethodManager::class.java)
         val covers = listOf(
-            Cover.Placeholder, Cover.CantReach("x"), Cover.Offline, Cover.Error("x"), Cover.Node(NodeActionOverlay.Action.SignIn),
+            Cover.Placeholder, Cover.CantReach("x"), Cover.CouldNotConnect, Cover.Offline, Cover.Error("x"), Cover.Node(NodeActionOverlay.Action.SignIn),
         )
         for (cover in covers) {
             assertTrue("the page didn't take focus before $cover", page.requestFocus())

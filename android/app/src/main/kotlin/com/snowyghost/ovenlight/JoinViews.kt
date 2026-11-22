@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.camera.compose.CameraXViewfinder
@@ -402,9 +401,11 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
         TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
     }
     val typed = InviteLink.guestName(name.text.toString())
+    // The taken name, while the field still holds it, as the connector compares names.
+    val taken = phase?.taken(typed)
     val join = {
         when {
-            invite.isGroup && typed == null -> Unit
+            invite.isGroup && (typed == null || taken != null) -> Unit
             phase is JoinPhase.NameTaken && typed != null -> state.rename(invite, typed)
             else -> state.accept(invite, if (invite.isGroup) typed else null)
         }
@@ -473,7 +474,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     }
                 }
                 phase is JoinPhase.NameTaken -> {
-                    primary(stringResource(R.string.join_join), enabled = typed != null, joins = true, action = join)
+                    primary(stringResource(R.string.join_join), enabled = typed != null && taken == null, joins = true, action = join)
                     TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
@@ -583,7 +584,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         }
                     }
                     if (asksName) {
-                        val problem = ConnectionCopy.nameProblem(name.text.toString())
+                        val problem = taken?.let(ConnectionCopy::nameTakenField) ?: ConnectionCopy.nameProblem(name.text.toString())
                         OutlinedTextField(
                             name,
                             label = { Text(ConnectionCopy.yourName) },
@@ -733,16 +734,13 @@ object InviteScanner {
 /** The launcher's first screen, before any app: anyone may see it, so it names no network. */
 object LauncherWelcome {
     const val title = "Welcome to Ovenlight"
-    const val message = "Open the invite a friend sent you, or connect the computers where your own apps run."
-    const val noInvite = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
-    const val share = "Share ovenlight.app"
-    const val setUp = "https://ovenlight.app"
-
-    /** The setup page through the Android Sharesheet, so it can be sent to that computer. */
-    fun shareSetUp(context: Context) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, setUp)
-        context.startOrFalse(Intent.createChooser(send, null).leavingOutShare(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    /** Over Join with invite: whose button it is. */
+    const val inviteLeadIn = "Got an invite?"
+    /** Over Use my own computers, as above. */
+    const val ownAppsLeadIn = "Made your own apps?"
+    /** Over Set up my computer, as above. */
+    const val makerLeadIn = "Want to make your own apps?"
+    const val setUp = "Set up my computer"
 }
 
 /**
@@ -751,7 +749,7 @@ object LauncherWelcome {
  * when the largest font sizes don't fit.
  */
 @Composable
-fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
+fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, setUp: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
     val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
@@ -759,28 +757,25 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
         // The join screen's column: at most 640 dp, less 28 dp a side.
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(10.dp))
-            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center)
+            // Each audience's line over its own button, so each sees at once which is theirs.
+            val leadIn = MaterialTheme.typography.bodyMedium
             Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.inviteLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
             // The column's width, as the join screen's primary button.
             Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.ownAppsLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             val link = LocalOvenColors.current.overLightLink
             TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
                 Text(stringResource(R.string.use_my_own_computers))
             }
             Spacer(Modifier.height(24.dp))
-            val context = LocalContext.current
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center,
-                )
-                IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = link)
-                }
+            Text(LauncherWelcome.makerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                Text(LauncherWelcome.setUp)
             }
         }
     }

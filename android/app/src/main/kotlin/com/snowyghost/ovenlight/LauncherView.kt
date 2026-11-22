@@ -132,6 +132,10 @@ data class LauncherState(
     /** Try again, after the owner's node failed. */
     val retry: () -> Unit = {},
     val enableOwner: () -> Unit = {},
+    /** Undoes [enableOwner] before a sign-in, as Settings' Stop using my own computers does. */
+    val stopOwner: () -> Unit = {},
+    /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
+    val useDifferentAccount: () -> Unit = {},
     val move: (UUID, Int) -> Unit = { _, _ -> },
     val rename: (UUID, String) -> Unit = { _, _ -> },
     val refreshIcon: (UUID) -> Unit = {},
@@ -142,7 +146,6 @@ data class LauncherState(
     /** Leaves a guest membership: its apps, their data and its node. */
     val leave: (String) -> Unit = {},
     val problemReport: (WebApp) -> MailDraft? = { null },
-    val openLink: (String) -> Unit = {},
     /** The connector's view of one of the owner's apps (see [OwnerSharing.info]), for its menu's Share and People. */
     val sharing: (WebApp) -> Pair<OwnerSharing.Machine, AdminApp>? = { null },
     /** A menu opened: its People count and Share come up to date. */
@@ -155,6 +158,12 @@ data class LauncherState(
 ) {
     /** Nothing saved yet: the welcome, in place of the grid. */
     val showsWelcome: Boolean get() = apps.isEmpty() && !ownerEnabled && memberships.isEmpty()
+
+    /** Apps found on the owner's computers, which [stopOwner] removes. */
+    val hasFoundApps: Boolean get() = apps.any { !it.isShared && it.discovered }
+
+    /** [stopOwner] would leave nothing saved, so the welcome comes back. */
+    val stoppingOwnerShowsWelcome: Boolean get() = memberships.isEmpty() && apps.all { !it.isShared && it.discovered }
 
     /** People & Sharing, for an owner who is connected and whose connectors Ovenlight found. */
     val showsSharing: Boolean get() = ownerEnabled && ownerState == NodeState.Ready && apps.any { !it.isShared && it.discovered }
@@ -204,8 +213,8 @@ fun LauncherView(model: AppModel) {
     val pilotLightCard = if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) null else {
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
-    val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
-        apps.filter(nodes::isOffline).map { it.id }.toSet()
+    val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates, online) {
+        apps.filter { nodes.isOffline(it, phoneOnline = online) }.map { it.id }.toSet()
     }
     val copiesStamped by nodes.copiesStamped.collectAsState()
     // Read only for offline tiles, and again once the copies' dates are read at launch.
@@ -236,6 +245,8 @@ fun LauncherView(model: AppModel) {
             open = model.router::open,
             retry = { scope.launch { nodes.restart() } },
             enableOwner = nodes::enableOwner,
+            stopOwner = { scope.launch { nodes.disableOwner() } },
+            useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
             move = registry::move,
             rename = registry::rename,
             refreshIcon = { scope.launch { registry.refreshMetadata(it, refetchIcon = true) } },
@@ -244,7 +255,6 @@ fun LauncherView(model: AppModel) {
             remove = { id -> scope.launch { registry.apps.firstOrNull { it.id == id }?.let { model.guests.remove(it) } } },
             leave = { scope.launch { model.guests.leave(it) } },
             problemReport = { app -> MailDraft.problemReport(context, nodes, model.pool, app) },
-            openLink = { CustomTabs.open(context, URI(it), model.lifecycle) },
             sharing = remember(machines) { { app: WebApp -> model.sharing.info(app) } },
             refreshSharing = { scope.launch { model.refreshSharing() } },
             share = { machine, app -> model.composer.value = InviteComposer(machine, app) },
@@ -298,14 +308,14 @@ fun LauncherView(state: LauncherState) {
                 if (state.showsWelcome) {
                     LauncherWelcome(
                         join = { state.present(RootSheet.Join(JoinRequest())) }, useOwnComputers = state.enableOwner,
-                        modifier = Modifier.weight(1f),
+                        setUp = { state.present(RootSheet.SetUpComputer) }, modifier = Modifier.weight(1f),
                     )
                 } else {
                     HomeScreenGrid(
                         apps = state.apps, ownerEnabled = state.ownerEnabled, lockedOut = state.ownerLockedOut, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
-                        addApp = { state.present(RootSheet.AddApp) }, openLink = state.openLink,
-                        modifier = Modifier.weight(1f), covered = state.covered,
+                        addApp = { state.present(RootSheet.AddApp) }, setUp = { state.present(RootSheet.SetUpComputer) },
+                        modifier = Modifier.weight(1f), covered = state.covered, phoneOffline = state.phoneOffline,
                         header = {
                             TailnetBanner(state, connect = { state.present(RootSheet.Login(it)) }, approve = { state.present(RootSheet.Approve) })
                             PendingInvitesBanner(
@@ -416,9 +426,10 @@ private sealed interface Pill {
 }
 
 /**
- * Connecting, or You're offline while the phone has no network, or a failure with a retry, in a
- * small pill between the corner controls, fading from one to the next. Nothing when connected or
- * off; signing in and approval have a card instead. Ready and [lockedOut] isn't connected.
+ * Connecting, a failure with a retry, or You're offline while the phone has no network (over
+ * anything but a stuck node), in a small pill between the corner controls, fading from one to the
+ * next. Nothing when connected or off; signing in and approval have a card instead. Ready and
+ * [lockedOut] isn't connected.
  */
 @Composable
 private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline: Boolean, retry: () -> Unit) {
@@ -432,8 +443,11 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
             busyAWhile = true
         }
     }
+    // With no network the phone is what can't reach anything, whatever the node last said: a node
+    // that still reads ready, a failure Try again can't fix, or a guest's apps.
     val shown = when {
-        state.isBusy -> if (!busyAWhile) null else if (phoneOffline) Pill.Offline else Pill.Connecting
+        phoneOffline && !state.isStuck -> Pill.Offline
+        state.isBusy -> if (busyAWhile) Pill.Connecting else null
         state.isStuck -> Pill.Notice(ConnectionCopy.stuck)
         state is NodeState.Failed -> Pill.Failed(state.message)
         state == NodeState.Ready && lockedOut -> Pill.Notice(ConnectionCopy.lockedOut)
@@ -446,7 +460,7 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
     // A failure is said as it shows, as a sharing error is. Connecting, offline and locked out stay
     // quiet, as on the iPhone.
     AnimatedContent(
-        shown, Modifier.semantics { if (state is NodeState.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
+        shown, Modifier.semantics { if (shown is Pill.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
     ) { current ->
         when (current) {
             null -> Unit
@@ -496,16 +510,53 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
         // Once connected before, without a sign-out since, it says the sign-in ended.
         is NodeState.NeedsLogin -> {
             val again = state.signedInBefore
+            // Before the first sign-in, the way back from Use my own computers, as Settings' Stop using
+            // my own computers, with its confirmation when found apps would go. Back on the welcome
+            // screen, it opens Join with invite, as its label says.
+            var confirming by remember { mutableStateOf<(() -> Unit)?>(null) }
+            LaunchedEffect(state.covered) { if (state.covered) confirming = null }
+            val wayBack: @Composable ColumnScope.() -> Unit = {
+                if (!again) {
+                    val toWelcome = state.stoppingOwnerShowsWelcome
+                    val undo = {
+                        state.stopOwner()
+                        if (toWelcome) state.present(RootSheet.Join(JoinRequest()))
+                    }
+                    TextButton(onClick = { if (state.hasFoundApps) confirming = undo else undo() }, Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(stringResource(if (toWelcome) R.string.launcher_have_invite else R.string.not_now))
+                    }
+                }
+            }
             LauncherCard(
                 R.drawable.ic_lan, stringResource(if (again) R.string.launcher_sign_in_again_title else R.string.launcher_connect_title),
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
-                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, action = { connect(node.url) },
+                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, below = wayBack, action = { connect(node.url) },
             )
+            confirming?.let { undo ->
+                val stop = stringResource(R.string.settings_stop_using_my_own_computers)
+                Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
+            }
         }
-        NodeState.AwaitingApproval -> LauncherCard(
-            R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
-            card, action = approve, spoken = approveSpoken(state.deviceName),
-        )
+        NodeState.AwaitingApproval -> {
+            // The way out for someone signed in with the wrong account, which Sign out in Settings confirms in the same words.
+            var confirming by remember { mutableStateOf(false) }
+            LaunchedEffect(state.covered) { if (state.covered) confirming = false }
+            LauncherCard(
+                R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
+                card, action = approve, spoken = approveSpoken(state.deviceName),
+                below = {
+                    TextButton(onClick = { if (state.hasFoundApps) confirming = true else state.useDifferentAccount() }, Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(stringResource(R.string.launcher_use_different_account))
+                    }
+                },
+            )
+            if (confirming) {
+                Confirmation(
+                    stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+                    onDismiss = { confirming = false }, action = state.useDifferentAccount,
+                )
+            }
+        }
         else -> Unit
     }
 }
@@ -583,8 +634,8 @@ internal fun LauncherCard(
 }
 
 /**
- * An app's touch-and-hold menu: a header naming it and where it comes from (iOS's preview
- * card), then what the person can do with it, the destructive actions last.
+ * An app's touch-and-hold menu: a header naming it, where it comes from and what its tile's
+ * badge means (iOS's preview card), then what the person can do with it, the destructive actions last.
  */
 @Composable
 private fun ColumnScope.AppMenu(
@@ -607,6 +658,11 @@ private fun ColumnScope.AppMenu(
         Text(app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
         // Whole at any text size: the address or owner is what tells two apps of one name apart.
         Text(app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        // What the tile's badge means, which the badge alone doesn't say.
+        val offline = app.id in state.offline
+        ConnectionCopy.badge(offline, state.copies[app.id]?.takeIf { offline }, state.phoneOffline, stringResource(R.string.launcher_offline), hours24())?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
     }
     state.addToHomeScreen?.let { pin ->
         AppMenuItem(close, stringResource(R.string.launcher_add_to_home_screen), R.drawable.ic_add_to_home_screen) { pin(app) }
@@ -617,20 +673,23 @@ private fun ColumnScope.AppMenu(
         HorizontalDivider()
         when (plan.share) {
             AppMenuPlan.Share.Available -> info?.let { (machine, admin) ->
-                AppMenuItem(close, stringResource(R.string.share_ellipsis), R.drawable.ic_share) { state.share(machine, admin) }
+                AppMenuItem(close, stringResource(R.string.share), R.drawable.ic_share) { state.share(machine, admin) }
             }
-            AppMenuPlan.Share.NotShareable -> DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(stringResource(R.string.share_ellipsis))
-                        // An instruction, not a control: drawn at full contrast, past the item's disabled color.
-                        info?.let { Text(AppMenuPlan.notShareableDetail(it.second.slug), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
-                onClick = {},
-                enabled = false,
-            )
+            AppMenuPlan.Share.NotShareable -> info?.let { (_, admin) ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(R.string.share))
+                            Text(AppMenuPlan.notShareableDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
+                    onClick = {
+                        close()
+                        state.present(RootSheet.ShareSetUp(app.name, admin.slug))
+                    },
+                )
+            }
             AppMenuPlan.Share.Hidden -> Unit
         }
         val people = plan.people

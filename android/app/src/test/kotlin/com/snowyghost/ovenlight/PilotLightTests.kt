@@ -1898,9 +1898,47 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
+    }
+
+    /** The monthly plan's free month, from Play's free-month offer, reads as free first, then the monthly price. */
+    @Test
+    fun testAMonthlyPlanWithTheFreeMonthOfferSaysSo() {
+        val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
+        val monthlyTrial = PilotLightPlans.Offer("monthly", "free-month", "month-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
+        val plan = PilotLightPlans.from(listOf(monthly, monthlyTrial)).single()
+        assertEquals(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), plan)
+        assertEquals("Free for 1 month, then $4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plan))
+    }
+
+    /** The pitch's words, as the iPhone's. */
+    /** The phone line's warning names the computer mid-sentence, as the small print counts phones. */
+    @Test
+    fun testTheLimitWarningNamesTheComputerMidSentence() {
+        val full = PilotLightStatus.decode("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 1}]}""".toByteArray())
+        assertEquals(
+            "Notifications from the computer with Budget, Chores, and Recipes reach up to 15 different phones in any 30 days. " +
+                "It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+                "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps.",
+            PilotLightCopy.warning(full, listOf("Budget", "Chores", "Recipes"), Instant.EPOCH, 0, false),
+        )
+    }
+
+    @Test
+    fun testThePitchSaysWhatPilotLightDoes() {
+        assertEquals("Our servers send your apps’ notifications and keep copies for when it sleeps.", PilotLightCopy.SUBHEAD)
+        assertEquals(
+            listOf(
+                "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
+                "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
+                "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
+                "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
+            ),
+            PilotLightCopy.pitch,
+        )
+        assertEquals("Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
     }
 
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
@@ -1922,7 +1960,7 @@ class PilotLightTests {
         try {
             for (tag in listOf("ar-EG-u-nu-arab", "hi-IN-u-nu-deva", "fa-IR")) {
                 java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
-                assertEquals(tag, "6:30 AM", PilotLightCopy.time(java.time.LocalTime.of(6, 30), is24Hour = false))
+                assertEquals(tag, "6:30\u00A0AM", PilotLightCopy.time(java.time.LocalTime.of(6, 30), is24Hour = false))
                 assertEquals(tag, "23:05", PilotLightCopy.time(java.time.LocalTime.of(23, 5), is24Hour = true))
                 assertEquals(tag, "In the computer’s own time (UTC+5:30)", PilotLightCopy.computersTime(330))
             }
@@ -2078,14 +2116,14 @@ class PilotLightTests {
             PilotLightCopy.cardMissed("Chores", 3),
             PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld, "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
         )
-        assertEquals("Sam waited 10 minutes to join.", PilotLightCopy.counts(status("[$waited]").status.apps[0]))
+        assertEquals(listOf("Sam waited 10 minutes to join."), PilotLightCopy.counts(status("[$waited]").status.apps[0]))
     }
 
     /** A wait under a minute reads as such, not as "0 minutes". */
     @Test
     fun testAShortWaitIsLessThanAMinute() {
         val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":25,"at":"2026-10-23T18:30:00Z"}]}]""")
-        assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
+        assertEquals(listOf("Sam waited less than a minute to join."), PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
     /** A wait counts from 0 up to the connector's longest, 8 days, as the connector counts one, so no computer can send one the line can't say. */
@@ -2093,7 +2131,7 @@ class PilotLightTests {
     fun testAWaitPastTheLongestCountedReadsAsTheLongest() {
         for ((seconds, line) in listOf("9223372036854775807" to "Sam waited 8 days to join.", "-9223372036854775808" to "Sam waited less than a minute to join.")) {
             val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":$seconds,"at":"2026-10-23T18:30:00Z"}]}]""")
-            assertEquals(seconds, line, PilotLightCopy.counts(decoded.status.apps[0]))
+            assertEquals(seconds, listOf(line), PilotLightCopy.counts(decoded.status.apps[0]))
         }
     }
 
@@ -2103,9 +2141,31 @@ class PilotLightTests {
         fun held(count: Int) = PilotLightStatus.decode(
             """{"active":true,"apps":[{"slug":"chores","refused":0,"phoneLimit":$count,"waits":[],"missing":0,"old":0,"copiesOff":0}]}""".toByteArray(),
         ).apps[0]
-        assertEquals("3 notifications not delivered.", PilotLightCopy.counts(held(3)))
+        assertEquals(listOf("3 notifications weren’t delivered."), PilotLightCopy.counts(held(3)))
         assertFalse("the card is the offer, and buying doesn't lift the line", held(3).missed)
-        assertEquals("1 notification not delivered.", PilotLightCopy.counts(held(1)))
+        assertEquals(listOf("1 notification wasn’t delivered."), PilotLightCopy.counts(held(1)))
+    }
+
+    /** Each count of what an app missed is its own sentence, once or a number of times, and an app that missed nothing has none. */
+    @Test
+    fun testEachMissedCountIsItsOwnSentence() {
+        val waits = listOf(PilotLightStatus.AppCounts.Wait("Sam", 7200))
+        assertEquals(
+            listOf(
+                "Opened once with no saved copy.",
+                "Opened once with an old copy.",
+                "1 notification had no server to deliver it.",
+                "Sam waited 2 hours to join.",
+                "Opened once by people it keeps no copy for.",
+                "Its copies are too large to send through Pilot Light.",
+            ),
+            PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
+        )
+        assertEquals(
+            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
+            PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 4, missing = 3, old = 3, copiesOff = 2)),
+        )
+        assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))
     }
 
     /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */

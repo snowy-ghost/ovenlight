@@ -220,7 +220,7 @@ class SharingViewTests {
         show(state())
         text("Book Club").assertIsDisplayed()
         text("Online · 2 people").assertIsDisplayed()
-        text("Offline · Only you").assertIsDisplayed()
+        text("Can’t be reached · Only you").assertIsDisplayed()
         text("People").assertIsDisplayed()
         text(SharingList.taggedDevices(listOf(machine))!! + " Learn more").assertIsDisplayed()
         composeRule.onNodeWithText("Feedback").performClick()
@@ -277,7 +277,7 @@ class SharingViewTests {
         composeRule.onNodeWithContentDescription("For App Review options").performScrollTo().performClick()
         composeRule.onNodeWithText("Cancel invite").performClick()
         inDialog("Cancel the review invite?").assertIsDisplayed()
-        inDialog("Store reviewers use this invite to try Book Club. Canceling it can stall a review in progress.").assertIsDisplayed()
+        inDialog("A review under way needs this invite. Once it’s canceled, the reviewer can’t join.").assertIsDisplayed()
         inDialog("Keep").performClick()
         composeRule.waitForIdle()
         assertEquals(emptyList<String>(), requests.map { it.line() })
@@ -307,7 +307,7 @@ class SharingViewTests {
         assertTrue(SharingCopy.keepsCopies(listOf(onCoach, onNotes), listOf(coach, notes)))
         assertFalse(SharingCopy.keepsCopies(listOf(onNotes), listOf(coach, notes)))
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        val kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         val devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         assertEquals("Sam can’t open Coach anymore. $kept $devices", context.getString(SharingCopy.removalFromApp(copies = true), "Sam", "Coach"))
         assertEquals("Sam can’t open Notes anymore, on any device. $devices", context.getString(SharingCopy.removalFromApp(copies = false), "Sam", "Notes"))
@@ -320,7 +320,7 @@ class SharingViewTests {
             context.getString(SharingCopy.removal(copies = false), "Sam"),
         )
         assertEquals(
-            "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.",
+            "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most.",
             context.getString(SharingCopy.removalOfDevice(copies = true), "Sam"),
         )
     }
@@ -440,9 +440,9 @@ class SharingViewTests {
     fun testAnAppThatIsntShareableSaysHowToShareIt() {
         show(state(), SharingPage.App(machine.id, "budget"))
         text("Budget is only for you.").assertIsDisplayed()
-        text("To share it, run this on its computer: ovenlight publish --slug budget --shareable").assertIsDisplayed()
+        text("To share it, run this on its computer: ovenlight share budget").assertIsDisplayed()
         // Which the footer finds in it, to set in code type.
-        assertTrue(ApplicationProvider.getApplicationContext<Context>().getString(R.string.sharing_not_shareable_footer, "budget").contains(SharingList.shareableCommand("budget")))
+        assertTrue(ApplicationProvider.getApplicationContext<Context>().getString(R.string.sharing_not_shareable_footer, "budget").contains(SharingList.shareCommand("budget")))
         composeRule.onNodeWithText("People").assertDoesNotExist()
     }
 
@@ -470,16 +470,19 @@ class SharingViewTests {
             machines.value = listOf(machine.copy(apps = listOf(club.copy(keepWarm = who), budget)))
             composeRule.waitForIdle()
         }
-        val nudge = "With Pilot Light, a guest you invite by name can open a starter copy of Book Club on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val nudge = "Only you keep a saved copy of Book Club for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val starter = "With Pilot Light, someone you invite by name sees a copy of Book Club while your computer sleeps, until they can join."
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()
+        text(starter).assertIsDisplayed()
         for (who in listOf("off", null)) {
             keepWarm(who)
             composeRule.onNodeWithText(nudge).assertDoesNotExist()
+            composeRule.onNodeWithText(starter).assertDoesNotExist()
         }
         keepWarm("everyone")
-        text("Guests’ phones keep a read-only copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()
+        text("Guests’ phones keep a saved copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()
     }
 
     @Test
@@ -534,7 +537,7 @@ class SharingViewTests {
         val morning = ago(3).atZone(ZoneId.systemDefault()).withHour(9).withMinute(5).toInstant()
         val evening = morning.plusSeconds(10 * 3600)
         val day = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
-        val time = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)
+        val time = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm\u00A0a", Locale.US)
         val twice = machine.copy(
             guests = machine.guests.copy(
                 guests = machine.guests.guests + listOf(
@@ -721,7 +724,7 @@ class SharingViewTests {
         inDialog("Create").performClick()
         composeRule.waitForIdle()
         val line = textHolding("Works once. Expires")
-        assertTrue(line, Regex(""".*, at [0-9]{1,2}:[0-9]{2}( [AP]M)?\.""").matches(line))
+        assertTrue(line, Regex(""".*, at [0-9]{1,2}:[0-9]{2}(\u00A0[AP]M)?\.""").matches(line))
     }
 
     /** As with an invite's expiry, the time feedback was sent keeps Western digits. */
@@ -730,7 +733,7 @@ class SharingViewTests {
     fun testFeedbackTimesKeepWesternDigits() = inArabicDigits {
         show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
         val line = textHolding(" at ")
-        assertTrue(line, Regex("""[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2}( [AP]M)?""").matches(line))
+        assertTrue(line, Regex("""[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2}(\u00A0[AP]M)?""").matches(line))
     }
 
     /** Android only: an older connector, which lists no `can`, isn't offered a group invite. */
@@ -1117,6 +1120,21 @@ class SharingViewTests {
         assertEquals("Garden's later one stays new as the mark moves", machine.feedback[0].at, seen)
     }
 
+    /** The owner's Can't reach names ovenlight doctor in monospace, as it's typed. */
+    @Test
+    fun testCantReachSetsTheCommandInAMonospacedFace() {
+        val own = WebApp(name = "Book Club", startURL = URI("https://book-club.tail1.ts.net/"), discovered = true)
+        val detail = ConnectionCopy.cantReachDetail(own)
+        assertEquals("Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.", detail)
+        composeRule.setContent { OvenlightTheme { LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(own.name), detail, retry = {}, close = {}) } }
+        val shown = composeRule.onNodeWithText(detail).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val start = detail.indexOf("ovenlight doctor")
+        assertEquals(
+            listOf(androidx.compose.ui.text.AnnotatedString.Range(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), start, start + "ovenlight doctor".length)),
+            shown.spanStyles,
+        )
+    }
+
     /**
      * Share says the phone's own connection is down before it asks for the screen lock, as Can't
      * reach does. A node that's retrying is up, and only its computers didn't answer: that's
@@ -1440,7 +1458,7 @@ class SharingViewTests {
     fun testSameDayDevicesShowTheTimeOnThePhonesClock() {
         val at = java.time.ZonedDateTime.of(2026, 10, 14, 15, 42, 0, 0, java.time.ZoneId.of("UTC"))
         assertEquals("Oct 14, 2026", joinedWhen(at, withTime = false, hours24 = true))
-        assertEquals("Oct 14, 2026, 3:42 PM", joinedWhen(at, withTime = true, hours24 = false))
+        assertEquals("Oct 14, 2026, 3:42\u00A0PM", joinedWhen(at, withTime = true, hours24 = false))
         assertEquals("Oct 14, 2026, 15:42", joinedWhen(at, withTime = true, hours24 = true))
     }
 }

@@ -170,7 +170,7 @@ object SharingCopy {
 
     /**
      * What removing someone from one app says (their name, then the app's), which with guests'
-     * copies on includes the copy their phone keeps until Ovenlight on it next goes online.
+     * copies on includes the copy their phone keeps until Ovenlight next connects on it.
      */
     fun removalFromApp(copies: Boolean) = if (copies) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message
 
@@ -249,8 +249,8 @@ internal fun RemoveConfirmation(title: String, message: String, onDismiss: () ->
 
 /** The owner's People & sharing. */
 object SharingList {
-    /** The command, in the not-shareable footer, that makes an app shareable on its computer. */
-    fun shareableCommand(slug: String) = "ovenlight publish --slug $slug --shareable"
+    /** The command, in the not-shareable footer and Share's screen, that starts sharing an app on its computer. */
+    fun shareCommand(slug: String) = "ovenlight share $slug"
 
     /** The command, in the share footer, that lets guests' phones keep a copy of an app. */
     fun keepWarmCommand(slug: String) = "ovenlight publish --slug $slug --keep-warm everyone"
@@ -521,21 +521,22 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
 
 /** How to make an app shareable, with the command in code type, selectable to copy. */
 @Composable
-private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.string.sharing_not_shareable_footer, slug), SharingList.shareableCommand(slug))
+private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.string.sharing_not_shareable_footer, slug), SharingList.shareCommand(slug))
 
 /** A footer that ends in a command to run on the app's computer, set in monospace and selectable. */
 @Composable
 private fun CommandFooter(text: String, command: String) {
-    val annotated = remember(text, command) {
-        buildAnnotatedString {
-            append(text)
-            val start = text.indexOf(command)
-            if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
-        }
-    }
+    val annotated = remember(text, command) { withCommand(text, command) }
     SelectionContainer {
         Text(annotated, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
     }
+}
+
+/** [text] with its first [command] in monospace, as it's typed. */
+internal fun withCommand(text: String, command: String) = buildAnnotatedString {
+    append(text)
+    val start = text.indexOf(command)
+    if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
 }
 
 /** "Online · 2 people", or who it's for when it isn't shareable. */
@@ -683,6 +684,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                             } else if (app.keepWarm == "owner") {
                                 // Never for off, the owner's own choice, which the command would undo.
                                 CommandFooter(stringResource(R.string.sharing_owner_keeps_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
+                                Footer(stringResource(R.string.sharing_owner_starter_copy_footer, app.name))
                             }
                         }
                     }
@@ -768,7 +770,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     }
     cancelingReview?.let { invite ->
         Confirmation(
-            stringResource(R.string.sharing_cancel_review_title), stringResource(R.string.sharing_cancel_review_message, app?.name ?: page.slug),
+            stringResource(R.string.sharing_cancel_review_title), SharingCopy.cancelReview,
             stringResource(R.string.sharing_cancel_invite), onDismiss = { cancelingReview = null }, cancel = stringResource(R.string.sharing_keep),
         ) { cancel(invite) }
     }

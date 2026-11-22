@@ -9,7 +9,7 @@
     <string name="sharing_no_computers_detail">Your computers may be asleep or offline. Wake one, or run ovenlight doctor on it.</string>
     <string name="sharing_apps">Apps</string>
     <string name="sharing_online">Online</string>
-    <string name="sharing_offline">Offline</string>
+    <string name="sharing_offline">Can’t be reached</string>
     <string name="sharing_only_you">%1$s · Only you</string>
     <string name="sharing_not_shared_yet">%1$s · Not shared yet</string>
     <plurals name="sharing_people_count">
@@ -27,19 +27,19 @@
     <string name="sharing_share_footer">Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.</string>
     <!-- Where the connector makes group links (can lists group). -->
     <string name="sharing_share_footer_groups">A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app.</string>
-    <string name="sharing_guests_keep_copies_footer">Guests’ phones keep a read-only copy of %1$s, with what each of them opened, for when your computer is asleep.</string>
+    <string name="sharing_guests_keep_copies_footer">Guests’ phones keep a saved copy of %1$s, with what each of them opened, for when your computer is asleep.</string>
+    <string name="sharing_owner_keeps_copies_footer" tools:ignore="TypographyDashes">Only you keep a saved copy of %1$s for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
     <!-- A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go). -->
-    <string name="sharing_owner_keeps_copies_footer" tools:ignore="TypographyDashes">With Pilot Light, a guest you invite by name can open a starter copy of %1$s on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
-    <string name="sharing_not_shareable_footer" tools:ignore="TypographyDashes">To share it, run this on its computer: ovenlight publish --slug %1$s --shareable</string>
+    <string name="sharing_owner_starter_copy_footer">With Pilot Light, someone you invite by name sees a copy of %1$s while your computer sleeps, until they can join.</string>
+    <string name="sharing_not_shareable_footer">To share it, run this on its computer: ovenlight share %1$s</string>
     <string name="sharing_no_one_yet">No one yet</string>
     <string name="sharing_add_device_for">Add a device for %1$s</string>
     <string name="sharing_remove_person">Remove %1$s</string>
-    <string name="sharing_open_invites">Open invites</string>
+    <string name="sharing_open_invites">Active invites</string>
     <string name="sharing_cancel_invite">Cancel invite</string>
     <string name="sharing_cancel_review_title">Cancel the review invite?</string>
-    <string name="sharing_cancel_review_message">Store reviewers use this invite to try %1$s. Canceling it can stall a review in progress.</string>
     <string name="sharing_remove_from_app_message">%1$s can’t open %2$s anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
-    <string name="sharing_remove_from_app_copies_message">%1$s can’t open %2$s anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
+    <string name="sharing_remove_from_app_copies_message">%1$s can’t open %2$s anymore. Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
 
     <string name="sharing_share_title">Share %1$s</string>
     <string name="sharing_create">Create</string>
@@ -85,7 +85,7 @@
     <string name="people_they">They</string>
     <string name="people_them">Them</string>
     <string name="people_remove_message">%1$s can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.</string>
-    <string name="people_remove_copies_message">%1$s can’t open your apps anymore, and their devices are removed from your Tailscale network. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.</string>
+    <string name="people_remove_copies_message">%1$s can’t open your apps anymore, and their devices are removed from your Tailscale network. Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most.</string>
     <plurals name="people_reason_several">
         <item quantity="one">Remove %1$d person</item>
         <item quantity="other">Remove %1$d people</item>
@@ -102,7 +102,7 @@
     <string name="person_remove_from_title">Remove %1$s from %2$s?</string>
     <string name="person_remove_device_title">Remove this device?</string>
     <string name="person_remove_device_message">%1$s can’t open your apps on this device anymore, and it’s removed from your Tailscale network.</string>
-    <string name="person_remove_device_copies_message">%1$s can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.</string>
+    <string name="person_remove_device_copies_message">%1$s can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most.</string>
     <string name="person_reason_from">Remove %1$s from %2$s</string>
     <string name="person_reason_device">Remove %1$s’s device</string>
 

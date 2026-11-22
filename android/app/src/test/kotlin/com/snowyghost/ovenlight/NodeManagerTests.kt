@@ -451,6 +451,38 @@ class NodeManagerTests {
     }
 
     /**
+     * Use a different account, from the approval wait: a Sign Out with owner mode kept on through
+     * it, so the Connect card comes back, not the welcome screen, and the owner's node starts
+     * afresh for the new sign-in.
+     */
+    @Test
+    fun testUsingADifferentAccountSignsOutAndKeepsYourComputersOn() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        var during: Triple<Boolean, Boolean, Boolean>? = null
+        nodes.onOwnerForgotten = {
+            during = Triple(nodes.ownerEnabled.value, preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY), nodes.ownerSignOutPending)
+        }
+        nodes.useDifferentAccount()
+        advanceTimeBy(2_500)
+        assertEquals("the welcome screen showed during the Sign Out", true, during?.first)
+        assertEquals("a force quit now would bring back the old login", false, during?.second)
+        assertEquals(true, during?.third)
+        assertTrue(nodes.ownerEnabled.value)
+        assertTrue("the end of the Sign Out saves owner mode", preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(nodes.ownerSignOutPending)
+        assertEquals("the node that logged out, and a new one", 2, clients.nodes.size)
+        assertTrue(clients.nodes.first().loggedOut)
+        assertFalse(clients.nodes.last().closed)
+    }
+
+    /**
      * As on the iPhone: a Sign Out marks itself pending until its end, and the next launch
      * finishes one the process died during, logging out the saved login first so the device
      * doesn't stay listed on the owner's tailnet. Without the mark or a saved login, a launch leaves everything.

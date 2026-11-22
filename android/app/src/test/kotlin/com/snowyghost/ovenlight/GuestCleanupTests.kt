@@ -49,6 +49,20 @@ class GuestCleanupTests {
         }
     }
 
+    /** While the name field still holds a taken name, in any case, it says so under the field and Join waits; another name clears it. */
+    @Test
+    fun testATakenNameMarksTheFieldUntilItChanges() {
+        val phase = JoinPhase.NameTaken("Annie")
+        assertEquals("Annie", phase.taken(InviteLink.guestName("  Annie ")))
+        assertEquals("the connector matches names regardless of case", "Annie", phase.taken("annie"))
+        assertEquals("and by its own rule, as the connector will refuse it", "Straße", JoinPhase.NameTaken("Straße").taken("STRAẞE"))
+        assertNull("ı is no i to the connector", JoinPhase.NameTaken("Annie").taken("Annıe"))
+        assertNull(phase.taken("Annie B"))
+        assertNull(phase.taken(null))
+        assertNull(JoinPhase.Joining.taken("Annie"))
+        assertEquals("Someone already joined as Annie", ConnectionCopy.nameTakenField("Annie"))
+    }
+
     /**
      * An invite borrows a name when its owner has the name of someone whose apps the phone has,
      * compared without case, while those apps come from another network.
@@ -566,6 +580,22 @@ class GuestCleanupTests {
         assertTrue("a load error", covers(NodeState.Ready, error = "x"))
         assertTrue("the placeholder", covers(NodeState.Ready, loaded = false))
         assertFalse(covers(NodeState.Ready))
+    }
+
+    /**
+     * Can't reach, when the phone's own connection never came up, is Couldn't connect, which
+     * asks to check the phone, owner's app or guest's: no computer was asked.
+     */
+    @Test
+    fun testAPhoneThatNeverConnectedSeesCouldntConnect() {
+        val own = app("coach.tailabc123.ts.net", null)
+        fun cover(neverConnected: Boolean) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, NodeState.Connecting, own, ownerEnabled = true, neverConnected = neverConnected) { "asleep" }
+        assertEquals(Cover.CouldNotConnect, cover(neverConnected = true))
+        assertEquals(Cover.CantReach("asleep"), cover(neverConnected = false))
+        assertTrue(cover(neverConnected = true).covers)
+        assertEquals("Couldn’t connect", ConnectionCopy.couldNotConnect)
+        assertEquals("Check that your phone is online, then try again.", ConnectionCopy.couldNotConnectDetail)
+        CopyRules.assertNeutral(ConnectionCopy.couldNotConnectDetail)
     }
 
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */

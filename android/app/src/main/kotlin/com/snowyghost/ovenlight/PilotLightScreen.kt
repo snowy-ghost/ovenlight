@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TimeInput
@@ -36,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -203,53 +205,85 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
-                Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
-            }
-            if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
-            when {
-                state.pending -> Footer(PilotLightCopy.PENDING)
-                state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Footer(PilotLightCopy.ON)
+            // A subscriber's status and computers come first, then what Pilot Light does. A purchase still pending says so in its place.
+            val subscribed = state.active && !state.pending
+            val canManage = state.boughtHere || state.boughtOnPlay || state.onHold
+            // Set not to renew: the one way to hear why, with no accounts.
+            val asksWhyLeaving = state.boughtHere && !state.willAutoRenew
+            if (subscribed) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Play's purchase never says which base plan it's on, so no plan line follows.
+                    Text(PilotLightCopy.ON, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
                     if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    if (canManage) FilledTonalButton(onClick = state.manage, modifier = Modifier.padding(start = 16.dp, top = 4.dp)) { Text(PilotLightCopy.MANAGE) }
+                    if (asksWhyLeaving) TextButton(onClick = { noEmailApp = state.tellUs() }, modifier = Modifier.padding(horizontal = 4.dp)) { Text(PilotLightCopy.TELL_US) }
                     // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
                     NotificationsBlocked(state, alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true })
                 }
-                // Off only once the computers have answered: another purchase may still cover.
-                state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
-                state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
-                state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
-                state.plansProblem != null -> Column {
-                    val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
-                    // Said once: a restore that found the same says it below, as TalkBack hears it.
-                    if (restored != problem) Footer(problem)
-                    TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
+                Computers(state, alertHost)
+            }
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
+                Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                Text(PilotLightCopy.SUBHEAD, style = MaterialTheme.typography.bodyLarge)
+            }
+            Column {
+                PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
+                    ListItem(
+                        headlineContent = { Text(title) },
+                        supportingContent = { Text(detail) },
+                        leadingContent = { Icon(painterResource(icon), contentDescription = null, tint = primary) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
                 }
-                state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
+            }
+            if (!subscribed) {
+                // The computers and what they missed this week come before the plans that would have caught it.
+                Computers(state, alertHost)
+                if (state.looking && !state.pending) Footer(ConnectionCopy.lookingFor(owner = null))
+                when {
+                    state.pending -> Footer(PilotLightCopy.PENDING)
+                    // Off only once the computers have answered: another purchase may still cover.
+                    state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
+                    state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
+                    state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
+                    state.plansProblem != null -> Column {
+                        val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
+                        // Said once: a restore that found the same says it below, as TalkBack hears it.
+                        if (restored != problem) Footer(problem)
+                        TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
+                    }
+                    else -> Unit
+                }
+            }
+            // By what Pilot Light does, above the plans.
+            Footer(PilotLightCopy.FOOTNOTE)
+            // Not beside a computer's warning that it reached the line, which says the same.
+            if (state.computers.values.none { it is PilotLightComputer.Status && PilotLightCopy.warnsOfPhoneLimit(it.status, Instant.now()) }) Footer(PilotLightCopy.PHONES)
+            if (!state.active && !state.pending && !state.onHold && state.plansProblem == null) {
+                if (state.plans == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) else Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
-                if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
-                // Set not to renew: the one way to hear why, with no accounts.
-                if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
-                TextButton(onClick = {
-                    restored = null
-                    state.restore { restored = it }
-                }) { Text(PilotLightCopy.RESTORE) }
-                restored?.let {
-                    Text(
-                        it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+                // A subscriber has these by the status at the top, and nothing to restore.
+                if (!subscribed) {
+                    if (canManage) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
+                    if (asksWhyLeaving) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
+                    TextButton(onClick = {
+                        restored = null
+                        state.restore { restored = it }
+                    }) { Text(PilotLightCopy.RESTORE) }
+                    restored?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
-            Computers(state, alertHost)
         }
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
@@ -262,6 +296,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
         )
     }
 }
+
+/** Beside [PilotLightCopy.pitch]'s rows, in order. */
+private val pitchIcons = listOf(R.drawable.ic_history, R.drawable.ic_person_add, R.drawable.ic_notifications, R.drawable.ic_computer)
 
 /** Play's plans, the first chosen, with what each costs and Subscribe. */
 @Composable
@@ -291,7 +328,7 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
 /**
  * Each of the owner's computers: one too old for Pilot Light, or with what the relay holds
  * back from it (see [PilotLightCopy.warning]), by its apps, its Sleep alert row while Pilot
- * Light is on, and each app's counts of what it missed, with the line to give the owner's agent.
+ * Light is on, and each app's counts of what it missed, then one line to give the owner's agent.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -320,36 +357,50 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                             }
                         }
                     }
-                    for (counts in computer.status.apps) {
-                        val name = state.name(counts.slug, host)
-                        var copied by remember(host, counts.slug) { mutableStateOf(false) }
-                        // Back to Copy a line, so a second copy is announced again.
-                        LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
-                        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                }
+                null -> {}
+            }
+        }
+        val apps = hosts.flatMap { host -> (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty().map { host to it } }
+        // What each computer's apps missed, under one heading: an app that missed nothing has no row.
+        val rows = apps.map { (host, counts) -> state.name(counts.slug, host) to PilotLightCopy.counts(counts) }.filter { it.second.isNotEmpty() }
+        // The apps to ask the owner's agent about, while Pilot Light is off, leaving out any whose
+        // notifications were refused this week, which already sends them.
+        val sendNone = apps.filter { (_, counts) -> !state.active && counts.refused == 0 }.map { (host, counts) -> state.name(counts.slug, host) }
+        if (hosts.any { state.computers[it] is PilotLightComputer.Status }) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(PilotLightCopy.MISSED, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                    if (rows.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for ((name, lines) in rows) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, style = MaterialTheme.typography.titleSmall)
-                            Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // What to ask the owner's agent for, while Pilot Light is off, unless
-                            // notifications from the app were refused this week, so it already sends them.
-                            if (!state.active && counts.refused == 0) {
-                                OutlinedButton(
-                                    onClick = {
-                                        context.getSystemService(ClipboardManager::class.java)
-                                            .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
-                                        copied = true
-                                    },
-                                    // Each app's button names its app; once copied, it reads Copied.
-                                    modifier = Modifier.semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(name) },
-                                ) {
-                                    Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
-                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
-                                }
-                            }
+                            for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                null -> {}
+                if (sendNone.isNotEmpty()) {
+                    var copied by remember(sendNone) { mutableStateOf(false) }
+                    // Back to Copy a line, so a second copy is announced again.
+                    LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
+                    Spacer(Modifier.height(24.dp))
+                    Text(PilotLightCopy.agentOffer(sendNone), style = MaterialTheme.typography.bodyMedium)
+                    // Tonal, since an outline in the dark scheme stays under 3:1 against the page.
+                    FilledTonalButton(
+                        onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText(PilotLightCopy.COPY_LINE, PilotLightCopy.agentLine(sendNone)))
+                            copied = true
+                        },
+                        // Names its apps; once copied, it reads Copied.
+                        modifier = Modifier.padding(top = 12.dp).semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(sendNone) },
+                    ) {
+                        Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
+                        Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
+                    }
+                }
             }
         }
     }

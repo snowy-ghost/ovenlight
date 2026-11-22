@@ -185,8 +185,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
-        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected, lockedOut = lockedOut)
+    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected) {
+        ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
@@ -222,7 +222,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                         Cover.Placeholder -> LaunchPlaceholder(app, icon)
                         // A refused app has no way in that Try again could find.
                         is Cover.CantReach -> LoadErrorView(
-                            R.drawable.ic_wifi_off, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                            R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                        )
+                        Cover.CouldNotConnect -> LoadErrorView(
+                            R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
                         )
                         Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
                         is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
@@ -293,6 +296,8 @@ internal sealed interface Cover {
     data object None : Cover
     data object Placeholder : Cover
     data class CantReach(val detail: String) : Cover
+    /** Can't reach, when the phone's own connection never came up, so no computer was asked. */
+    data object CouldNotConnect : Cover
     data object Offline : Cover
     data class Error(val message: String) : Cover
     data class Node(val action: NodeActionOverlay.Action) : Cover
@@ -305,7 +310,7 @@ internal sealed interface Cover {
 
     /**
      * Whether the page is out of reach, for TalkBack too: under the node's screen, a load error,
-     * or before it loads, the placeholder, You're offline or Can't reach.
+     * or before it loads, the placeholder, You're offline, Can't reach or Couldn't connect.
      */
     val covers: Boolean get() = this != None
 
@@ -318,7 +323,7 @@ internal sealed interface Cover {
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
-            ownerEnabled: Boolean, cantReachDetail: () -> String,
+            ownerEnabled: Boolean, neverConnected: Boolean = false, cantReachDetail: () -> String,
         ): Cover {
             val overPage = loaded || copyShown
             val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage) }
@@ -328,7 +333,7 @@ internal sealed interface Cover {
                 loaded -> Cover.None
                 gate == AppLoadGate.Offline -> Cover.Offline
                 action != null -> Cover.Node(action)
-                gate == AppLoadGate.Unreachable -> Cover.CantReach(cantReachDetail())
+                gate == AppLoadGate.Unreachable -> if (neverConnected) Cover.CouldNotConnect else Cover.CantReach(cantReachDetail())
                 else -> Cover.Placeholder
             }
         }
@@ -402,12 +407,12 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
  * it: Try again, and the way back to the apps. Its title is the join screen's display title.
  */
 @Composable
-private fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
+internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
     // A pane, so TalkBack says it as it replaces the placeholder.
     CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 32.dp) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
-        Text(message, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(withCommand(message, ConnectionCopy.doctor), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         retry?.let {
             Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
@@ -444,7 +449,7 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
                 card, container, back, connect, spoken = approveSpoken(deviceName),
             )
             is NodeActionOverlay.Action.Failed -> LauncherCard(
-                R.drawable.ic_wifi_off, action.message, null,
+                R.drawable.ic_warning, action.message, null,
                 stringResource(R.string.try_again).takeUnless { NodeState.Failed(action.message).isStuck }, card, container, back, retry,
             )
         }

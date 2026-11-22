@@ -16,12 +16,12 @@ data class AppMenuPlan(
         Hidden,
         Available,
 
-        /** Published, but not shareable yet; that takes a typed confirmation on its computer. */
+        /** Published, but not shareable yet: Share opens the command that sets it up on its computer. */
         NotShareable,
     }
 
     companion object {
-        fun notShareableDetail(slug: String) = "Make it shareable first: on your computer, run ${SharingList.shareableCommand(slug)}"
+        const val notShareableDetail = "Not shared yet. Set it up on your computer."
 
         /** [admin] is the connector's view of the app and its computer's guests, when there is one; [apps], every app on this phone. */
         fun plan(app: WebApp, admin: Pair<AdminApp, AdminGuestList>?, apps: List<WebApp>): AppMenuPlan {

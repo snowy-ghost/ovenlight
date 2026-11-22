@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,12 +33,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.Instant
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /**
  * What the chrome says while a page shows its app's Keep Warm copy: when the copy was made,
@@ -46,7 +54,7 @@ import kotlinx.coroutines.delay
  * full, and the handle in short, so it shows as one whether the pill is out or tucked away,
  * and nothing covers the app's own controls.
  */
-data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String = ConnectionCopy.aboutCopy) {
+data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String? = ConnectionCopy.aboutCopy) {
     companion object {
         /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
         fun of(
@@ -63,6 +71,12 @@ data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon
             if (looking) CopyLabel(ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
             else CopyLabel(ConnectionCopy.cantReachComputer(owner), ConnectionCopy.cantReachTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
 
+        /** For a few seconds after a page comes back live from its copy. Nothing to tap: there's nothing to say past it. */
+        val liveAgain = CopyLabel(ConnectionCopy.liveAgainTag, ConnectionCopy.liveAgainTag, R.drawable.ic_check_circle, clickLabel = null)
+
+        /** The chrome's label: the copy's, else calls that can't reach the computer, else Live again while [liveAgain] ([liveAgainShown]). */
+        fun shown(copy: CopyLabel?, cantReach: CopyLabel?, liveAgain: Boolean) = copy ?: cantReach ?: this.liveAgain.takeIf { liveAgain }
+
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
         val copyIcon = R.drawable.ic_history
     }
@@ -75,7 +89,7 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
     Row(
         modifier
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label.clickLabel, onClick = onClick)
+            .then(label.clickLabel?.let { Modifier.clickable(role = Role.Button, onClickLabel = it, onClick = onClick) } ?: Modifier)
             .semantics { contentDescription = label.text }
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 14.dp),
@@ -83,12 +97,27 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(label.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-        Text(
-            label.text, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clearAndSetSemantics {},
-        )
+        // In full when the pill has room, else as the handle says it. The button's description keeps the full text.
+        val style = MaterialTheme.typography.labelLarge
+        Layout(
+            content = {
+                Text(label.text, style = style, color = colors.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = LABEL_FULL })
+                Text(
+                    label.tag, style = style, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clearAndSetSemantics { testTag = LABEL_TAG },
+                )
+            },
+        ) { (full, tag), constraints ->
+            val shown = if (full.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth) full else tag
+            val placed = shown.measure(constraints.copy(minWidth = 0))
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        }
     }
 }
+
+/** Test tags for the label's two spellings, so a test can see which one the pill shows. */
+internal const val LABEL_FULL = "label in full"
+internal const val LABEL_TAG = "label as its tag"
 
 /**
  * What TalkBack hears as the page goes to its copy and back, of a change the copy turned down,
@@ -107,6 +136,25 @@ class CopyAnnouncer {
         delay(5_000)
         if (text == words) text = ""
     }
+}
+
+/** Says each return to live after [backLive]'s first value, unless Ovenlight's lock is up ([locked]) and hides the app. */
+suspend fun CopyAnnouncer.sayLiveAgain(backLive: StateFlow<Int>, locked: StateFlow<Boolean>, app: String) = coroutineScope {
+    backLive.drop(1).collect { if (!locked.value) launch { say(ConnectionCopy.liveAgain(app)) } }
+}
+
+/** For 3 seconds after each return to live past [backLive]'s first value, so the reader sees Live again where the copy's label was. */
+@Composable
+fun liveAgainShown(backLive: StateFlow<Int>): Boolean {
+    var shown by remember(backLive) { mutableStateOf(false) }
+    LaunchedEffect(backLive) {
+        backLive.drop(1).collectLatest {
+            shown = true
+            delay(3_000)
+            shown = false
+        }
+    }
+    return shown
 }
 
 @Composable

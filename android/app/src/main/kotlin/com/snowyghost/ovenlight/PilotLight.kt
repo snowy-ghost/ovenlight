@@ -1285,13 +1285,17 @@ object PilotLightCopy {
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
+    const val SUBHEAD = "Our servers send your apps’ notifications and keep copies for when it sleeps."
+    /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
-        "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
-        "Hear when your computer can’t be reached.",
-        "Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.",
-        "Sealed on your computer, so nobody in between can read them.",
-        "Keeps Ovenlight open source.",
+        "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
+        "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
+        "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
+        "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
     )
+    const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
+    /** Small print under [FOOTNOTE]. */
+    const val PHONES = "Each computer’s notifications reach up to 15 different phones in any 30 days."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
@@ -1302,7 +1306,7 @@ object PilotLightCopy {
     const val RESTORE_FAILED = "Google Play couldn’t check your purchases. Try again in a moment."
     /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
     const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
-    const val ON = "Pilot Light is on."
+    const val ON = "Pilot Light is on"
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 
@@ -1321,8 +1325,8 @@ object PilotLightCopy {
     const val COPIED = "Copied"
     const val CHANNEL = "Pilot Light"
 
-    /** What TalkBack reads for each app's Copy a line button, so the buttons differ. */
-    fun copyLineAbout(app: String) = "$COPY_LINE about $app"
+    /** What TalkBack reads for Copy a line, naming the apps the line is about. */
+    fun copyLineAbout(apps: List<String>) = "$COPY_LINE about ${listed(apps)}"
 
     fun plan(basePlan: String) = when (basePlan) {
         "yearly" -> "Yearly"
@@ -1376,12 +1380,12 @@ object PilotLightCopy {
      * UTC in minutes, which a pause's end is told in.
      */
     fun warning(status: PilotLightStatus, apps: List<String>, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
-        val until = status.mailboxHeldUntil?.takeIf { status.mailboxHeldFor == "rate_limited" && it > now.plus(Duration.ofMinutes(5)) }
+        val until = heldUntil(status, now)
         return when {
             status.refused -> refused(apps)
-            until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. Pilot Light asked it to pause."
-            status.apps.any { it.phoneLimit > 0 } ->
-                "${which(apps)} can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+            until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
+            warnsOfPhoneLimit(status, now) ->
+                "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
                     "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
             status.sleepPhoneLimit > 0 ->
                 "The sleep alert for ${computer(status.computer, apps)} can’t reach ${status.sleepPhoneLimit} of your phones. " +
@@ -1390,8 +1394,14 @@ object PilotLightCopy {
         }
     }
 
+    /** Whether the computer's [warning] is its phone line's, which already says what [PHONES] does. */
+    fun warnsOfPhoneLimit(status: PilotLightStatus, now: Instant) = !status.refused && heldUntil(status, now) == null && status.apps.any { it.phoneLimit > 0 }
+
+    private fun heldUntil(status: PilotLightStatus, now: Instant) =
+        status.mailboxHeldUntil?.takeIf { status.mailboxHeldFor == "rate_limited" && it > now.plus(Duration.ofMinutes(5)) }
+
     fun cardWaited(guest: String, app: String) =
-        "$guest tapped your invite to $app while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
+        "$guest tapped your invite to $app while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
 
     fun cardRefused(app: String, count: Int) = if (count == 1) {
         "$app tried to send 1 notification this week. With Pilot Light, it would have arrived."
@@ -1400,22 +1410,28 @@ object PilotLightCopy {
     }
 
     fun cardMissed(app: String, count: Int) =
-        "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer was asleep, " +
-            "with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+        "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
+            "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
 
-    /** A factual line of what the app missed over the week. */
-    fun counts(counts: PilotLightStatus.AppCounts): String {
-        fun times(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
-        val parts = mutableListOf<String>()
-        if (counts.refused > 0) parts += times(counts.refused, "notification not sent", "notifications not sent")
-        if (counts.phoneLimit > 0) parts += times(counts.phoneLimit, "notification not delivered", "notifications not delivered")
-        for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
-        if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
-        if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
-        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")
-        if (counts.tooLarge) parts += "too large to keep a copy of"
-        if (parts.isEmpty()) return "Nothing missed this week."
-        return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
+    /** Above each app's [counts]. */
+    const val MISSED = "Missed this week"
+
+    /** Under [MISSED] when no app has any [counts]. */
+    const val NOTHING_MISSED = "Nothing missed."
+
+    /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
+    fun counts(counts: PilotLightStatus.AppCounts): List<String> {
+        fun opened(n: Int, how: String) = if (n == 1) "Opened once $how." else "Opened $n times $how."
+        fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
+        return buildList {
+            if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
+            if (counts.old > 0) add(opened(counts.old, "with an old copy"))
+            if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
+            if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
+            for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")
+            if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for"))
+            if (counts.tooLarge) add("Its copies are too large to send through Pilot Light.")
+        }
     }
 
     /** How long a guest waited, in its largest whole unit, as iOS formats one unit. */
@@ -1487,6 +1503,13 @@ object PilotLightCopy {
         return "In the computer’s own time ($offset)"
     }
 
-    /** For an app that doesn't notify yet, the line the owner gives their agent. */
-    fun agentLine(app: String) = "Add Ovenlight notifications to $app for the moments someone should hear about, like a chore assigned to them."
+    /** Above [COPY_LINE], for the apps that sent no notifications this week, in the list's order. */
+    fun agentOffer(apps: List<String>) =
+        "${listed(apps)} sent no notifications this week. Your agent can add notifications to ${if (apps.size == 1) "it" else "them"}."
+
+    /** For the apps that don't notify yet, the line the owner gives their agent. */
+    fun agentLine(apps: List<String>) = "Add Ovenlight notifications to ${listed(apps)} for the moments someone should hear about, like a chore assigned to them."
+
+    /** "Budget, Recipes, and Notes", in English like the rest of the copy. */
+    private fun listed(apps: List<String>): String = android.icu.text.ListFormatter.getInstance(Locale.US).format(apps)
 }

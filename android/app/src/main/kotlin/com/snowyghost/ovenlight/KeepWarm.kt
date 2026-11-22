@@ -235,8 +235,11 @@ class KeepWarmSession(
     /**
      * What the owner hears of an opening where the copy would step in (see [CopyMisses]): none to show, or one older than a day.
      * A copy [CopyStore.warm] hasn't read yet is read now, off the main thread, so it never counts as none.
+     * Nothing while the phone itself has no network ([online]): the owner reads the count as openings while
+     * their computer couldn't be reached, which an offline phone can't know, and a later opening still counts.
      */
-    suspend fun miss(now: Instant = Instant.now()): CopyMisses.Kind? {
+    suspend fun miss(now: Instant = Instant.now(), online: Boolean = TailnetCore.online.value): CopyMisses.Kind? {
+        if (!online) return null
         val stamp = withContext(Dispatchers.IO) { CopyStore.shared.readStamp(app.dataStoreID, now) } ?: return CopyMisses.Kind.None
         return CopyMisses.Kind.Old.takeIf { java.time.Duration.between(stamp.made, now).toMillis() > CopyMisses.oldAfter.inWholeMilliseconds }
     }
@@ -528,10 +531,24 @@ class KeepWarmSession(
 // The copy's words. Shared copy says "phone"; Android's own words are sentence case.
 
 /** The label over a page that shows a copy, in the chrome's pill. */
-fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy from ${copyTime(made, now, hours24)}"
+fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Saved copy from ${copyTime(made, now, hours24)}"
+
+/** What a tile whose app opens its copy does, in [badge]. */
+fun ConnectionCopy.opensCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Opens a saved copy from ${copyTime(made, now, hours24)}"
+
+/**
+ * What an app tile's badge, or its dimming, means, in words: TalkBack's state for the tile, and
+ * the last line of its menu's header for a person who sees only the tile. Null for a tile with neither.
+ */
+fun ConnectionCopy.badge(appOffline: Boolean, copyMade: Instant?, phoneOffline: Boolean, cantBeReached: String, hours24: Boolean, now: Instant = Instant.now()): String? = when {
+    !appOffline -> null
+    copyMade != null -> opensCopy(copyMade, now, hours24)
+    phoneOffline -> offline
+    else -> cantBeReached
+}
 
 /** The same, short enough for the chrome's handle: the time, or the day without its year. */
-fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
+fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Saved ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
 
 /** Whose computer a copy waits for, as the person reading it says it: [owner]'s, or for their own app, theirs. */
 fun ConnectionCopy.computer(owner: String?) = owner?.let { "$it’s computer" } ?: "your computer"
@@ -544,31 +561,37 @@ val ConnectionCopy.lookingTag get() = "Looking…"
 val ConnectionCopy.notSaved get() = "Not saved: this is a copy"
 val ConnectionCopy.notSavedTag get() = "Not saved"
 
-fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Showing a copy from ${copyTime(made, now, hours24)}"
+fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Showing a saved copy from ${copyTime(made, now, hours24)}"
 
 fun ConnectionCopy.liveAgain(app: String) = "$app is live again"
 
+val ConnectionCopy.liveAgainTag get() = "Live again"
+
 fun ConnectionCopy.feedbackWhenBack(owner: String?) = "When ${computer(owner)} is back"
 
-val ConnectionCopy.copyTitle get() = "This is a copy"
+val ConnectionCopy.copyTitle get() = "This is a saved copy"
 
 /** What tapping the pill's copy label does, for TalkBack. */
 val ConnectionCopy.aboutCopy get() = "Show what this copy is"
 
-/** The time a copy was made today, on the phone's 12 or 24-hour clock ([hours24]), the day this year, or the day and year before that. */
+/**
+ * The time a copy was made today, on the phone's 12 or 24-hour clock ([hours24]), "yesterday" with the time,
+ * the day this year, or the day and year before that.
+ */
 fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24: Boolean): String = when {
     sameDay(made, now) -> time(made, hours24)
+    sameDay(made.atZone(ZoneId.systemDefault()).plusDays(1).toInstant(), now) -> "yesterday, ${time(made, hours24)}"
     made.atZone(ZoneId.systemDefault()).year == now.atZone(ZoneId.systemDefault()).year -> day(made, "MMMd")
     else -> day(made, "yMMMd")
 }
 
 /** [appDown] when the computer answers and the app on it is what doesn't. */
 fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false): String {
-    val copy = "this is $app as it was ${if (sameDay(made, now)) "at" else "on"} ${copyTime(made, now, hours24)}"
+    val copy = "you’re seeing a saved copy of $app from ${copyTime(made, now, hours24)}. You can look around, but changes won’t save until"
     return when {
-        offline -> "This phone is offline, so $copy. Changes are off until you’re back online."
-        appDown -> "$app isn’t responding on ${computer(owner)}, so $copy. Changes are off until it’s back."
-        else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy. Changes are off until the computer is back."
+        offline -> "This phone is offline, so $copy you’re back online."
+        appDown -> "$app isn’t responding on ${computer(owner)}, so $copy it’s back."
+        else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy it’s back."
     }
 }
 
@@ -578,11 +601,12 @@ private fun time(at: Instant, hours24: Boolean): String = clockTime(at.atZone(Zo
 
 /**
  * "4:30 PM", or on a phone set to 24-hour time, "16:30": how every English line shows a time.
- * ROOT keeps the digits Western on a phone set to another script's, as the words around them are English.
+ * ROOT keeps the digits Western on a phone set to another script's, as the words around them are
+ * English. A no-break space holds AM or PM to its time at the end of a line.
  */
 fun clockTime(time: LocalTime, hours24: Boolean): String =
     if (hours24) "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
-    else "%d:%02d %s".format(Locale.ROOT, (time.hour + 11) % 12 + 1, time.minute, if (time.hour < 12) "AM" else "PM")
+    else "%d:%02d\u00A0%s".format(Locale.ROOT, (time.hour + 11) % 12 + 1, time.minute, if (time.hour < 12) "AM" else "PM")
 
 /** Whether the phone's clock is set to 24 hours, which copy times follow, as the status bar does. */
 @Composable

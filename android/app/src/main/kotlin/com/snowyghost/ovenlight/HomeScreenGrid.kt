@@ -16,17 +16,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,9 +40,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -97,17 +101,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -241,10 +240,13 @@ fun HomeScreenGrid(
     /** Moves an app to an index in the list, and saves the order. */
     move: (UUID, Int) -> Unit,
     addApp: () -> Unit,
-    openLink: (String) -> Unit,
+    /** Set up my computer, under the grid until the owner has an app of their own. */
+    setUp: () -> Unit,
     modifier: Modifier = Modifier,
     /** A screen or an open app covers the grid: an open menu goes, or it would stay on top. */
     covered: Boolean = false,
+    /** The phone has no network: an offline tile says so, not that its computer can't be reached. */
+    phoneOffline: Boolean = false,
     header: @Composable ColumnScope.() -> Unit = {},
     menu: @Composable ColumnScope.(app: WebApp, close: () -> Unit) -> Unit,
 ) {
@@ -419,7 +421,7 @@ fun HomeScreenGrid(
                     val openLabel = stringResource(R.string.open)
                     val menuLabel = stringResource(R.string.launcher_show_menu)
                     val newLabel = stringResource(R.string.launcher_new)
-                    val offlineLabel = stringResource(R.string.launcher_offline)
+                    val cantBeReached = stringResource(R.string.launcher_offline)
                     val hours24 = hours24()
                     order.forEachIndexed { index, app ->
                         key(app.id) {
@@ -464,7 +466,7 @@ fun HomeScreenGrid(
                                     .focusable()
                                     .clearAndSetSemantics {
                                         contentDescription = app.sharedBy?.let { "${app.name}, ${ConnectionCopy.sharedBy(it)}" } ?: app.name
-                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) copyMade?.let { ConnectionCopy.copyFrom(it, hours24 = hours24) } ?: offlineLabel else null)
+                                        val states = listOfNotNull(if (app.isNew) newLabel else null, ConnectionCopy.badge(isOffline, copyMade, phoneOffline, cantBeReached, hours24))
                                         if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                                         onClick(label = openLabel) { open(app); true }
                                         onLongClick(label = menuLabel) { menuFor = app.id; true }
@@ -490,9 +492,9 @@ fun HomeScreenGrid(
                 }
                 // Until the owner has an app of their own, beside apps someone shared too.
                 // Its text starts where the slot's icon does.
-                if (ownerEnabled && apps.none { !it.isShared }) {
+                if (HomeGridFooter.offersSetUp(ownerEnabled, apps)) {
                     val inset = layout.sideMargin + (layout.columnWidth - layout.iconSize) / 2
-                    EmptyGridFooter(lockedOut, openLink, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
+                    EmptyGridFooter(lockedOut, setUp, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
                 }
             }
         }
@@ -568,7 +570,8 @@ private fun AppTile(
                     alpha = if (offline && !opensCopy) 0.5f else 1f
                 },
             )
-            if (offline) OfflineBadge(opensCopy, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
+            // One with no copy is only dimmed: TalkBack hears its state.
+            if (offline && opensCopy) CopyBadge(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
         }
         Spacer(Modifier.height(HomeGridLayout.labelGap.dp))
         Column(Modifier.alpha(if (labelShown) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -617,12 +620,21 @@ fun AppIconView(app: WebApp, image: Bitmap?, size: Dp, modifier: Modifier = Modi
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(base, Color.White, 0.18f), base))), contentAlignment = Alignment.Center) {
                 // Half the icon's size, which doesn't grow with the font size, so neither does this.
                 Text(
-                    app.name.graphemePrefix(1).uppercase(), color = Color.White, fontSize = monogram, fontWeight = FontWeight.SemiBold,
+                    app.name.graphemePrefix(1).uppercase(), color = monogramColor(base), fontSize = monogram, fontWeight = FontWeight.SemiBold,
                     fontFamily = if (size * 0.5f >= 18.dp) SerifDisplay else SerifText,
                 )
             }
         }
     }
+}
+
+/**
+ * A monogram's letter on [base]'s gradient: white, unless the gradient's top, its palest, is too
+ * pale for white to reach 3:1 there, the bar for text this large. Then the light scheme's dark text.
+ */
+fun monogramColor(base: Color): Color {
+    val top = lerp(base, Color.White, 0.18f)
+    return if (1.05f / (top.luminance() + 0.05f) >= 3f) Color.White else Color(0xFF1F1A16)
 }
 
 /** A web manifest's theme color (`#RGB` or `#RRGGBB`), or null for anything else, as iOS reads it. */
@@ -636,21 +648,18 @@ fun themeColor(hex: String?): Color? {
     return Color(0xFF000000.toInt() or value.toInt())
 }
 
-/**
- * The dot an offline app's icon gets on its top end corner, ringed so it reads on any icon, or
- * the copy's mark on a larger one when the app opens as its copy.
- */
+/** The copy's mark an offline app's icon gets on its top end corner when it opens as its copy, ringed so it reads on any icon. */
 @Composable
-private fun OfflineBadge(opensCopy: Boolean, modifier: Modifier = Modifier) {
+private fun CopyBadge(modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(if (opensCopy) 22.dp else 18.dp)
+            .size(22.dp)
             .background(MaterialTheme.colorScheme.surface, CircleShape)
             .padding(2.5.dp)
             .background(MaterialTheme.colorScheme.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (opensCopy) Icon(painterResource(CopyLabel.copyIcon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
+        Icon(painterResource(CopyLabel.copyIcon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
     }
 }
 
@@ -685,27 +694,28 @@ private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** Under the empty slot, or apps someone shared: where the owner's apps come from, with the connector linked, or what keeps them out. */
+/** The grid's foot until the owner has an app of their own (HomeScreenGrid.emptyFooter and offersSetUp on iPhone). */
+object HomeGridFooter {
+    /**
+     * For an owner none of whose apps are their own: one someone shared doesn't count, so a
+     * guest who turns owner sees it too.
+     */
+    fun offersSetUp(ownerEnabled: Boolean, apps: List<WebApp>): Boolean = ownerEnabled && apps.none { !it.isShared }
+
+    /** What keeps the owner's apps out, or where they come from. */
+    fun text(lockedOut: Boolean): String = if (lockedOut) ConnectionCopy.lockedOutDetail else "Your apps show up here once your computer is set up."
+}
+
+/** Under the empty slot, or apps someone shared: its words, and Set up my computer unless Tailnet Lock keeps the owner out. */
 @Composable
-private fun EmptyGridFooter(lockedOut: Boolean, openLink: (String) -> Unit, modifier: Modifier = Modifier) {
-    if (lockedOut) {
-        Text(ConnectionCopy.lockedOutDetail, style = MaterialTheme.typography.bodySmall, color = labelColor, modifier = modifier.fillMaxWidth())
-        return
-    }
-    val link = stringResource(R.string.launcher_connector)
-    val text = stringResource(R.string.launcher_empty_footer, link)
-    // Underlined, in the text's own color: on the light the ember measures 4.3:1 at worst, and 1.5:1 in the dark.
-    val annotated = remember(text, link) {
-        buildAnnotatedString {
-            append(text)
-            val start = text.indexOf(link)
-            if (start >= 0) {
-                addLink(
-                    LinkAnnotation.Url(AppLinks.ownComputersHelp, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { openLink(AppLinks.ownComputersHelp) },
-                    start, start + link.length,
-                )
+private fun EmptyGridFooter(lockedOut: Boolean, setUp: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(HomeGridFooter.text(lockedOut), style = MaterialTheme.typography.bodySmall, color = labelColor)
+        if (!lockedOut) {
+            // Its text starts with the words over it, past the button's own padding.
+            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = LocalOvenColors.current.overLightLink), contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(LauncherWelcome.setUp)
             }
         }
     }
-    Text(annotated, style = MaterialTheme.typography.bodySmall, color = labelColor, modifier = modifier.fillMaxWidth())
 }

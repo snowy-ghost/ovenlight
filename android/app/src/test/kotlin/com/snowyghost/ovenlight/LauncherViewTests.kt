@@ -4,10 +4,13 @@ import android.app.Application
 import android.app.UiModeManager
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,20 +30,24 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -137,7 +144,14 @@ class LauncherViewTests {
         var enabled = false
         show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
-        composeRule.onNodeWithText(LauncherWelcome.message).assertIsDisplayed()
+        // Each button's own line sits over it.
+        val invite = composeRule.onNodeWithText("Got an invite?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val join = composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).getUnclippedBoundsInRoot()
+        val ownApps = composeRule.onNodeWithText("Made your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val own = composeRule.onNodeWithText("Use my own computers").getUnclippedBoundsInRoot()
+        val maker = composeRule.onNodeWithText("Want to make your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val setUp = composeRule.onNodeWithText("Set up my computer").getUnclippedBoundsInRoot()
+        assertTrue(invite.bottom <= join.top && join.bottom <= ownApps.top && ownApps.bottom <= own.top && own.bottom <= maker.top && maker.bottom <= setUp.top)
         composeRule.onNodeWithContentDescription("Lock Ovenlight").assertDoesNotExist()
         composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).performClick()
         assertTrue(presented.single() is RootSheet.Join)
@@ -147,18 +161,16 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Add app").assertDoesNotExist()
     }
 
-    /** Someone with no invite learns where apps come from, and can send the setup page to that computer. */
+    /** Someone with no invite has a third line over its own button, which opens Set up my computer and turns nothing on. */
     @Test
     fun testTheWelcomeScreenPointsToTheSetup() {
-        show(LauncherState())
-        composeRule.onNodeWithText("No invite? Your apps run on a computer. Set it up at ovenlight.app").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Share ovenlight.app").performClick()
-        val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
-        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
-        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
-        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
-        assertEquals(Intent.ACTION_SEND, send.action)
-        assertEquals("https://ovenlight.app", send.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals("Want to make your own apps?", LauncherWelcome.makerLeadIn)
+        val presented = mutableListOf<RootSheet>()
+        var enabled = false
+        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
+        assertFalse(enabled)
     }
 
     @Test
@@ -212,13 +224,12 @@ class LauncherViewTests {
     @Test
     fun testOwnersEmptyGrid() {
         val presented = mutableListOf<RootSheet>()
-        val links = mutableListOf<String>()
-        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }, openLink = { links += it }))
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
         composeRule.onNodeWithText("Add app").performClick()
-        assertEquals(listOf<RootSheet>(RootSheet.AddApp), presented)
-        composeRule.onNodeWithText("Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.").assertIsDisplayed().performFirstLinkClick()
-        assertEquals(listOf(AppLinks.ownComputersHelp), links)
+        composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
     }
 
     /**
@@ -233,15 +244,17 @@ class LauncherViewTests {
         var status by mutableStateOf(lockedOut)
         composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status)) } }
         composeRule.checkAccessibility()
-        val doctor = "Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer."
+        val doctor = "Your apps show up here once your computer is set up."
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
         composeRule.onNodeWithText(
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
         ).assertIsDisplayed()
         composeRule.onNodeWithText(doctor).assertDoesNotExist()
+        composeRule.onNodeWithText("Set up my computer").assertDoesNotExist()
         status = TailnetStatus.decode("""{"BackendState":"Running"}""")
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
         composeRule.onNodeWithText(doctor).assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").assertIsDisplayed()
     }
 
     @Test
@@ -251,11 +264,58 @@ class LauncherViewTests {
         assertEquals(4, columns())
         assertEquals(null, stateOf("Recipe Box"))
         assertEquals("New", stateOf(sharedTile))
-        assertEquals("Offline", stateOf("Garden Log"))
+        assertEquals("Can’t be reached", stateOf("Garden Log"))
         composeRule.onNodeWithText(ConnectionCopy.sharedBy("Riley"), useUnmergedTree = true).assertExists()
         tile(sharedTile).assert(SemanticsMatcher("click label Open") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open" })
         tile("Recipe Box").performClick()
         assertEquals(listOf(recipes), opened)
+    }
+
+    /** With the phone offline, an offline tile tells TalkBack the phone is offline, not that its computer can't be reached. A copy's tile still names its copy. */
+    @Test
+    fun testAnOfflinePhonesTilesSayThePhoneIsOffline() {
+        val made = Instant.now().minusSeconds(60)
+        show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
+        assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
+        assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Opens a saved copy from "))
+    }
+
+    /**
+     * An offline tile with no copy is only dimmed, with no grey dot on its corner; one that opens
+     * its copy keeps the copy's mark. Counted in the outline color the dot was drawn in, against
+     * the same tile online.
+     */
+    @Test
+    fun testATileThatCantBeReachedDimsWithNoDot() {
+        var offline by mutableStateOf(emptySet<UUID>())
+        var copies by mutableStateOf(emptyMap<UUID, Instant>())
+        var outline = 0
+        composeRule.setContent {
+            OvenlightTheme {
+                outline = androidx.compose.material3.MaterialTheme.colorScheme.outline.toArgb()
+                LauncherView(LauncherState(apps = listOf(garden), ownerEnabled = true, ownerState = NodeState.Ready, offline = offline, copies = copies))
+            }
+        }
+        fun outlined(): Int {
+            val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            var count = 0
+            fun near(a: Int, b: Int) = kotlin.math.abs(a - b) <= 4
+            for (x in 0 until pixels.width) for (y in 0 until pixels.height) {
+                val p = pixels.getPixel(x, y)
+                if (near(p shr 16 and 0xFF, outline shr 16 and 0xFF) && near(p shr 8 and 0xFF, outline shr 8 and 0xFF) && near(p and 0xFF, outline and 0xFF)) count++
+            }
+            return count
+        }
+        val online = outlined()
+        offline = setOf(garden.id)
+        composeRule.waitForIdle()
+        assertEquals("Can’t be reached", stateOf("Garden Log"))
+        val unreachable = outlined()
+        copies = mapOf(garden.id to Instant.now().minusSeconds(60))
+        composeRule.waitForIdle()
+        val copy = outlined()
+        assertTrue("no dot on the unreachable tile: $online, $unreachable", unreachable - online < 20)
+        assertTrue("the copy’s mark stays: $online, $copy", copy - online > 50)
     }
 
     /** A confirmation's message, the warning about what the step does, scrolls when the largest text leaves it too little room. */
@@ -336,6 +396,41 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.Login(login)), presented)
     }
 
+    /** Before a sign-in, the Connect card undoes Use my own computers, and back on the welcome screen opens Join with invite. */
+    @Test
+    fun testTheConnectCardHasAWayBack() {
+        val presented = mutableListOf<RootSheet>()
+        var stopped = 0
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc123")), stopOwner = { stopped++ }, present = { presented += it }))
+        composeRule.onNodeWithText("Not now").assertDoesNotExist()
+        composeRule.onNodeWithText("I have an invite instead").performClick()
+        assertEquals(1, stopped)
+        assertTrue(presented.single() is RootSheet.Join)
+    }
+
+    /** Someone with shared apps who turned it on only undoes it, and found apps going are confirmed first, as in Settings. */
+    @Test
+    fun testTheConnectCardsWayBackWithAppsAlreadyHere() {
+        val presented = mutableListOf<RootSheet>()
+        var stopped = 0
+        val login = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/abc123"))
+        var state by mutableStateOf(LauncherState(apps = listOf(guide), memberships = listOf(membership()), ownerEnabled = true, ownerState = login, stopOwner = { stopped++ }, present = { presented += it }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("I have an invite instead").assertDoesNotExist()
+        composeRule.onNodeWithText("Not now").performClick()
+        assertEquals(1, stopped)
+        assertTrue(presented.isEmpty())
+        state = state.copy(apps = listOf(guide, recipes))
+        composeRule.onNodeWithText("Not now").performClick()
+        assertEquals("only after the confirmation", 1, stopped)
+        composeRule.onNodeWithText("Stop using your own computers?").assertIsDisplayed()
+        composeRule.onNodeWithText("Stop using my own computers").performClick()
+        assertEquals(2, stopped)
+        assertTrue(presented.isEmpty())
+        state = state.copy(signedInBefore = true)
+        composeRule.onNodeWithText("Not now").assertDoesNotExist()
+    }
+
     /** A phone that was connected, and didn't sign out, says its sign-in ended rather than greeting the owner again. */
     @Test
     fun testAnEndedSignInSaysSo() {
@@ -358,6 +453,38 @@ class LauncherViewTests {
         composeRule.onNodeWithText("find ovenlight-k2x9,", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Open Machines page").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.Approve), presented)
+    }
+
+    /**
+     * Waiting for approval under the wrong account, the card signs out back to the Connect card,
+     * asking first when it would take the apps found on the owner's computers, as Sign out does.
+     * Apps added by hand and shared apps stay.
+     */
+    @Test
+    fun testADifferentAccountAsksFirstWhenFoundAppsWouldGo() {
+        var switched = 0
+        val byHand = WebApp(name = "Notes", startURL = URI("https://notes.tail1.ts.net/"))
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.AwaitingApproval, deviceName = "ovenlight-k2x9", useDifferentAccount = { switched++ }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals(1, switched)
+        state = state.copy(apps = listOf(guide, byHand), memberships = listOf(membership()))
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals(2, switched)
+        state = state.copy(apps = listOf(guide, byHand, recipes))
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals("only after the confirmation", 2, switched)
+        composeRule.onNodeWithText("Sign out of your computers?").assertIsDisplayed()
+        composeRule.onNode(hasText("Sign out") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(3, switched)
+    }
+
+    /** Over an open app, the approval card offers only Back to apps, on both phones. */
+    @Test
+    fun testTheApprovalOverAnAppOffersNoDifferentAccount() {
+        composeRule.setContent { OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.OwnerApproval, "pixel-9", {}, {}, {}) } }
+        composeRule.onNodeWithText("Back to apps").assertIsDisplayed()
+        composeRule.onNodeWithText("Use a different account").assertDoesNotExist()
     }
 
     @Test
@@ -391,13 +518,22 @@ class LauncherViewTests {
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
-    /** With no network, the owner's node can't come up: the pill says the phone is offline, without a spinner. */
+    /** With no network the pill says the phone is offline, without a spinner, though the node still reads ready, a guest's launcher passes it idle, or a failure's Try again couldn't help. A stuck node still says so. */
     @Test
-    fun testThePillSaysOfflineWhenThePhoneIs() {
-        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting, phoneOffline = true))
-        composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
-        composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
-        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    fun testThePillSaysOfflineWhateverTheNodeLastSaid() {
+        var node by mutableStateOf<NodeState>(NodeState.Connecting)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = node, phoneOffline = true)) } }
+        for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Idle, NodeState.Failed(ConnectionCopy.couldNotStart))) {
+            node = state
+            composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
+            // Nor does TalkBack hear the failure it hides, or its Try again.
+            composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
+            composeRule.onNodeWithText("Try again").assertDoesNotExist()
+            composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+        }
+        node = NodeState.Failed(ConnectionCopy.stuck)
+        composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
     }
 
     @Test
@@ -566,6 +702,30 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
+    /** A tile's touch-and-hold menu says what its badge means, and only when it has one, in the words TalkBack reads for the tile. */
+    @Test
+    fun testAPreviewSaysWhatItsTilesBadgeMeans() {
+        val now = Instant.now()
+        val made = now.minusSeconds(60)
+        val cant = "Can’t be reached"
+        assertEquals(ConnectionCopy.opensCopy(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
+        assertEquals(cant, ConnectionCopy.badge(true, null, phoneOffline = false, cant, hours24 = false, now = now))
+        assertEquals("the phone is what’s offline", "You’re offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
+        assertNull("no badge on the tile", ConnectionCopy.badge(false, made, phoneOffline = false, cant, hours24 = false, now = now))
+        var state by mutableStateOf(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(garden.id)))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        tile("Recipe Box").performTouchInput { longClick() }
+        composeRule.onNodeWithText(recipes.host).assertIsDisplayed()
+        composeRule.onNodeWithText(cant).assertDoesNotExist()
+        state = state.copy(covered = true)
+        composeRule.waitForIdle()
+        state = state.copy(covered = false)
+        tile("Garden Log").performTouchInput { longClick() }
+        composeRule.onNodeWithText(cant).assertIsDisplayed()
+        state = state.copy(phoneOffline = true)
+        composeRule.onNode(hasText("You’re offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+    }
+
     @Test
     fun testMenuForAnOwnApp() {
         show(LauncherState(apps = apps))
@@ -594,13 +754,13 @@ class LauncherViewTests {
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals("the menu brings its Share and People up to date", 1, refreshed)
-        composeRule.onNodeWithText("Share…").performClick()
+        composeRule.onNodeWithText("Share").performClick()
         assertEquals(shareable, shared)
         tile("Recipe Box").performTouchInput { longClick() }
         composeRule.onNodeWithText("People (1)").performClick()
         assertEquals(RootSheet.People(machine.id, "recipe-box"), presented.single())
         tile(sharedTile).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Share…").assertDoesNotExist()
+        composeRule.onNodeWithText("Share").assertDoesNotExist()
     }
 
     @Test
@@ -609,9 +769,33 @@ class LauncherViewTests {
         val machine = OwnerSharing.Machine(recipes.host, listOf(unshared))
         show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to unshared else null }))
         tile("Recipe Box").performTouchInput { longClick() }
-        composeRule.onNodeWithText("Make it shareable first: on your computer, run ovenlight publish --slug recipe-box --shareable", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNode(hasText("Share…", substring = true) and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNodeWithText("Not shared yet. Set it up on your computer.", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("People", substring = true).assertDoesNotExist()
+    }
+
+    /**
+     * Share stays in the menu of an app that isn't shareable, enabled, and opens the screen with
+     * the one command that starts sharing on its computer; Close goes back to the launcher.
+     */
+    @Test
+    fun testShareOnAnAppThatIsntShareableOpensTheCommand() {
+        val unshared = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = false)
+        val machine = OwnerSharing.Machine(recipes.host, listOf(unshared))
+        var sheet by mutableStateOf<RootSheet?>(null)
+        composeRule.setContent {
+            OvenlightTheme {
+                LauncherView(LauncherState(apps = apps, present = { sheet = it }, sharing = { if (it.id == recipes.id) machine to unshared else null }))
+                // As the screen layer shows it.
+                (sheet as? RootSheet.ShareSetUp)?.let { ShareSetUpScreen(it.appName, it.slug, onClose = { sheet = null }) }
+            }
+        }
+        tile("Recipe Box").performTouchInput { longClick() }
+        composeRule.onNode(hasText("Share") and hasClickAction()).assertIsEnabled().performClick()
+        assertEquals(RootSheet.ShareSetUp("Recipe Box", "recipe-box"), sheet)
+        composeRule.onNodeWithText("Share Recipe Box").assertIsDisplayed()
+        composeRule.onNodeWithText("ovenlight share recipe-box").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.onNodeWithText("Share Recipe Box").assertDoesNotExist()
     }
 
     @Test

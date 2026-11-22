@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -35,8 +36,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -69,16 +70,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -99,7 +96,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -164,30 +160,28 @@ data class AppChromeActions(
 
 /**
  * Whether the chrome shows, kept outside the view so tests can drive it. An app opens with the
- * pill tucked away, except while its one-time tip is due: then it shows with the tip until the
- * tip is closed, and tucks away as the page appears, or at once if it already has. Main thread
- * only.
+ * pill tucked away; the handle or a pull brings it back, and scrolling or touching the page tucks
+ * it away again. Main thread only.
  */
 @Stable
 class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean = true) {
     var isShown by mutableStateOf(false)
         private set
 
-    /** A trial app ([teachesHandle] false) never shows the tip, and leaves it due for the next app: nothing closes it then. */
-    var tipShowing by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
+    /** Whether the one-time tip about the handle is due. A trial app ([teachesHandle] false) never shows it, and leaves it due for the next app: nothing closes it then. */
+    var tipDue by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
         private set
 
-    /** Hides on its own once the app loads, until the person takes charge of the chrome. */
-    var autoHides by mutableStateOf(true)
+    /** A touch on the page or Back put the tip away for this open: it stays due for the next. */
+    var tipAway by mutableStateOf(false)
         private set
+
+    fun putTipAway() {
+        tipAway = true
+    }
 
     /** Off for the frame a feedback snapshot takes, so the page is all it shows. */
     var hiddenForSnapshot by mutableStateOf(false)
-
-    init {
-        // While the tip is due, the chrome shows, so the tip can point at it.
-        if (tipShowing) isShown = true
-    }
 
     /**
      * The handle, or the page pulled down at its top. No haptic either way: design.md keeps them
@@ -196,24 +190,17 @@ class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean 
     fun reveal(fromHandle: Boolean = true) {
         isShown = true
         if (fromHandle) closeTip()
-        autoHides = false
     }
 
     fun hide() {
-        if (!isShown || tipShowing) return
+        if (!isShown) return
         isShown = false
-        autoHides = false
-    }
-
-    /** The person used the pill: it stays until they scroll or touch the page. */
-    fun used() {
-        autoHides = false
     }
 
     /** The tip was closed, or the handle it teaches was used: it never shows again. */
     fun closeTip() {
-        if (!tipShowing) return
-        tipShowing = false
+        if (!tipDue) return
+        tipDue = false
         store.putBoolean(TIP_CLOSED_KEY, true)
     }
 
@@ -620,14 +607,14 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
-    /** A screen under the pill says why the page can't show: the tip, which would cover its heading, waits. */
+    /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
 ) {
-    // Tucked away the moment the page appears, so it never sits over the page on its own.
-    LaunchedEffect(isLoaded, controller.autoHides, controller.tipShowing) {
-        if (isLoaded && controller.autoHides && !controller.tipShowing) controller.hide()
-    }
+    // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
+    // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
+    // show. The pill brought back another way takes it away, and it stays due.
+    val tipShows = controller.tipDue && !controller.tipAway && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
     if (controller.hiddenForSnapshot) return
@@ -643,7 +630,9 @@ fun AppChrome(
                 scaleIn(initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
             exit = slideOutVertically { -it } + fadeOut() + scaleOut(targetScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
         ) {
-            ChromePill(app, icon, actions, controller, touchExploration || tipWaits, label)
+            // The menu keeps the reader's text size; the pill caps it.
+            val reader = LocalDensity.current
+            CappedFontScale { Pill(app, icon, actions, reader, label) }
         }
         AnimatedVisibility(
             visible = !controller.isShown && !touchExploration,
@@ -651,45 +640,74 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            ChromeHandle(header, label) { controller.reveal() }
+            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label) { controller.reveal() } }
         }
     }
 }
 
 /**
- * The pill, with the tip pointing at it while the tip is due. The tip teaches the handle, which
- * TalkBack never needs, so with TalkBack on it waits, as it does over a screen that says why the page can't show. The tip and the menu keep the reader's text
- * size; the pill caps it.
+ * The one-time tip, pointing up at the tucked handle while it [shows]. Tapping the handle or Got
+ * it ([close]) closes it for good; Back, or a touch on the page, puts it away for this open
+ * ([putAway]), still due. It sits in the chrome's own window rather than a popup, so a keyboard
+ * reaches Got it after the handle, and the tip takes no focus as it appears.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, tipWaits: Boolean, label: CopyLabel?) {
-    val tip = rememberTooltipState(isPersistent = true)
-    val reader = LocalDensity.current
-    LaunchedEffect(controller.tipShowing, tipWaits) { if (controller.tipShowing && !tipWaits) tip.show() else tip.dismiss() }
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-        tooltip = {
-            // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's other surfaces.
+private fun HandleTip(shows: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        handle()
+        AnimatedVisibility(shows, Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+            // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
+            // other surfaces, and Back puts it away before anything else, as the latest to ask.
             CoversPage()
-            RichTooltip(
-                title = { Text(stringResource(R.string.chrome_tip_title)) },
-                action = { TextButton(onClick = controller::closeTip) { Text(stringResource(R.string.chrome_tip_action)) } },
-            ) { Text(stringResource(R.string.chrome_tip_body)) }
-        },
-        state = tip,
-        onDismissRequest = controller::closeTip,
-        // Holds focus, as iOS's popover does: a keyboard reaches the tip, and Back closes it.
-        focusable = true,
-        enableUserInput = false,
-        hasAction = true,
-    ) {
-        CappedFontScale { Pill(app, icon, actions, controller, reader, label) }
+            BackHandler(shows, putAway)
+            RichTip(close)
+        }
     }
 }
 
+/**
+ * Material's rich tooltip, in its shape, colors, type roles and spacing (Tooltip.kt in material3
+ * 1.4.0), with its caret pointing up. RichTooltip itself draws only inside a TooltipBox's popup.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, reader: Density, label: CopyLabel?) {
+private fun RichTip(close: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = TooltipDefaults.richTooltipColors(titleContentColor = scheme.onSurface, contentColor = scheme.onSurfaceVariant)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(TooltipDefaults.caretSize).background(colors.containerColor, CaretUp))
+        Surface(
+            shape = TooltipDefaults.richTooltipContainerShape,
+            color = colors.containerColor,
+            shadowElevation = 3.dp,
+            modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(
+                    stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
+                    color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp).padding(bottom = 16.dp),
+                    color = colors.contentColor, style = MaterialTheme.typography.bodyMedium,
+                )
+                Box(Modifier.heightIn(min = 36.dp).padding(bottom = 8.dp)) {
+                    TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) }
+                }
+            }
+        }
+    }
+}
+
+private val CaretUp = GenericShape { size, _ ->
+    moveTo(size.width / 2, 0f)
+    lineTo(size.width, size.height)
+    lineTo(0f, size.height)
+    close()
+}
+
+@Composable
+private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, reader: Density, label: CopyLabel?) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Surface(
@@ -700,16 +718,15 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
         border = if (isSystemInDarkTheme()) BorderStroke(1.dp, colors.outlineVariant) else null,
         modifier = Modifier
             .widthIn(max = 320.dp)
-            .height(48.dp)
-            // Any touch on the pill means the person has it: it no longer hides on its own.
-            .pointerInput(controller) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).also { controller.used() } } },
+            .height(48.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = actions.home) {
                 Icon(painterResource(R.drawable.ic_apps), contentDescription = stringResource(R.string.chrome_all_apps))
             }
             VerticalDivider(Modifier.height(18.dp), color = colors.outlineVariant)
-            Box(Modifier.weight(1f, fill = false)) {
+            // Beside a label, the icon and chevron take only their own width, and the label the rest.
+            Box(if (label == null) Modifier.weight(1f, fill = false) else Modifier) {
                 val options = stringResource(R.string.options, app.name)
                 Row(
                     Modifier
@@ -722,10 +739,13 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AppIconView(app, icon, 22.dp)
-                    Text(
-                        app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
-                    )
+                    // Beside a label, the icon alone, as on the iPhone: the pill has no room for both.
+                    if (label == null) {
+                        Text(
+                            app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+                        )
+                    }
                     Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = colors.onSurfaceVariant)
                 }
                 CompositionLocalProvider(LocalDensity provides reader) {
@@ -747,7 +767,7 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
 private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Unit) {
     AppMenuItem(close, stringResource(R.string.chrome_reload), R.drawable.ic_refresh, action = actions.reload)
     HorizontalDivider()
-    actions.share?.let { AppMenuItem(close, stringResource(R.string.share_ellipsis), R.drawable.ic_share, action = it) }
+    actions.share?.let { AppMenuItem(close, stringResource(R.string.share), R.drawable.ic_share, action = it) }
     // A guest's feedback goes to the owner; Report a problem goes to Ovenlight.
     val feedback = app.sharedBy?.let { owner -> stringResource(R.string.chrome_send_feedback_to, owner) } ?: stringResource(R.string.send_feedback)
     actions.sendFeedback?.let { AppMenuItem(close, feedback, R.drawable.ic_feedback, action = it) }
@@ -787,6 +807,18 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
     actions.leave?.let { AppMenuItem(close, ConnectionCopy.leaveApps(it.owner), R.drawable.ic_logout, destructive = true, action = it.action) }
     HorizontalDivider()
     AppMenuItem(close, stringResource(R.string.lock_ovenlight), R.drawable.ic_lock, action = actions.lock)
+}
+
+/** What tapping a copy's label shows. Try again is what it offers to do, so it takes the confirming place, and OK dismisses. */
+@Composable
+internal fun AboutCopyDialog(detail: String, tryAgain: () -> Unit, close: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(ConnectionCopy.copyTitle) },
+        text = { DialogText(detail) },
+        confirmButton = { TextButton(onClick = tryAgain) { Text(stringResource(R.string.try_again)) } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.ok)) } },
+    )
 }
 
 /** The handle's height, which the band at the top of an open app holds below [chromeTop] (AppHostView). */
@@ -853,6 +885,7 @@ private fun WatchPage(view: PageWebView, controller: ChromeController) {
         )
         view.setOnScrollChangeListener { _, _, y, _, oldY -> gestures.scrolled(oldY, y, SystemClock.uptimeMillis()) }
         view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) controller.putTipAway()
             gestures.touched(event.actionMasked, event.x, event.y, event.eventTime)
             false
         }
@@ -955,7 +988,9 @@ fun AppChromeHost(
             was = made
         }
     }
-    LaunchedEffect(page) { page.backLive.drop(1).collect { launch { announcer.say(ConnectionCopy.liveAgain(app.name)) } } }
+    LaunchedEffect(page) { announcer.sayLiveAgain(page.backLive, model.lock.isLocked, app.name) }
+    // And the reader sees it: "Live again" where the copy's label was, for a few seconds.
+    val liveAgain = liveAgainShown(page.backLive)
     // And as calls stop reaching the computer, and again after each Try again that still can't,
     // unless the Can't Reach alert over the page just said so.
     LaunchedEffect(page) {
@@ -1020,26 +1055,26 @@ fun AppChromeHost(
         ),
         controller,
         header,
-        label = copyMade?.takeIf { loaded }?.let { made ->
-            // An offline phone's Try again looks at nothing: the label stays as it was.
-            CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
-        } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
+        label = CopyLabel.shown(
+            copyMade?.takeIf { loaded }?.let { made ->
+                // An offline phone's Try again looks at nothing: the label stays as it was.
+                CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
+            },
+            CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
+            liveAgain,
+        ),
         tipWaits = explained,
     )
     val made = copyMade
     if (aboutCopy && made != null) {
         CoversPage()
-        AlertDialog(
-            onDismissRequest = { aboutCopy = false },
-            title = { Text(ConnectionCopy.copyTitle) },
-            text = { DialogText(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
-            confirmButton = { TextButton(onClick = { aboutCopy = false }) { Text(stringResource(R.string.ok)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    aboutCopy = false
-                    page.reload()
-                }) { Text(stringResource(R.string.try_again)) }
+        AboutCopyDialog(
+            ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive),
+            tryAgain = {
+                aboutCopy = false
+                page.reload()
             },
+            close = { aboutCopy = false },
         )
     }
     if (aboutCalls) {

@@ -1054,6 +1054,16 @@ class NodeManager(
     }
 
     /**
+     * Use a different account, from the wait for this phone's approval: a Sign Out with owner mode
+     * on again from its start, so its end starts the owner's node afresh for a new sign-in
+     * ([enableOwner] during a Sign Out). The Sign Out runs up to its mark before the tap.
+     */
+    suspend fun useDifferentAccount() = coroutineScope {
+        launch(start = CoroutineStart.UNDISPATCHED) { disableOwner() }
+        enableOwner()
+    }
+
+    /**
      * The rest of a Sign Out: the computers are told, the owner's node logs out and goes, then
      * what it found. A call while one runs waits for it, and goes again if it marked a Sign Out
      * after that one cleared its mark. A pass that fails throws in each call waiting on it.
@@ -1198,10 +1208,10 @@ class NodeManager(
     /** A fetch for the app's pages and icon, through its node; null until the node is up, and for a refused app. */
     fun fetch(app: WebApp): Fetch? = node(app)?.fetch()
 
-    /** Whether an app's tile shows its computer offline. */
-    fun isOffline(app: WebApp): Boolean {
+    /** Whether an app's tile shows its computer offline, as every one does while the phone itself has no network ([phoneOnline]). */
+    fun isOffline(app: WebApp, phoneOnline: Boolean = true): Boolean {
         val node = node(app) ?: return false
-        return isOffline(app.host, node.state.value, node.answers.value)
+        return isOffline(app.host, node.state.value, node.answers.value, phoneOnline)
     }
 
     // Keep Warm
@@ -1304,11 +1314,12 @@ class NodeManager(
 
         /**
          * Tiles only speak up when something is wrong: a computer that didn't answer the last
-         * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-         * shows that) or before the first probe.
+         * probe, or wasn't online to be probed, or a phone with no network, which reaches none of
+         * them whatever the node last heard. Otherwise nothing before the node is ready (the
+         * launcher shows that) or before the first probe.
          */
-        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?): Boolean =
-            nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
+        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean = true): Boolean =
+            !phoneOnline || nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
 
         /**
          * The name the tailnet gave this node, which is the one it asked for ([hostName]) unless

@@ -307,7 +307,7 @@ class ShareTests {
             app("Only Titles", shareTarget = target(params = ShareTarget.Params(title = "t"))),
         )
         assertTrue(ShareRows(apps, ShareItem(text = "Soup"), emptySet()).isEmpty)
-        assertEquals("None of your apps takes this yet.", ShareCopy.empty)
+        assertEquals("None of your apps accepts this yet.", ShareCopy.empty)
     }
 
     @Test

@@ -48,7 +48,19 @@ class AppMenuPlanTests {
         val app = WebApp(name = "Coach", startURL = URI("https://coach.tail1.ts.net/"))
         val plan = AppMenuPlan.plan(app, admin(shareable = false) to AdminGuestList(guests = listOf(guest("Sam"))), listOf(app))
         assertEquals(AppMenuPlan(share = AppMenuPlan.Share.NotShareable), plan)
-        CopyRules.assertNeutral(AppMenuPlan.notShareableDetail("coach"))
+    }
+
+    /**
+     * Share stays in the menu, enabled, and opens the one command that starts sharing on its
+     * computer, which asks there who the app is for.
+     */
+    @Test
+    fun testAnAppThatIsntShareableNamesTheShareCommand() {
+        val app = WebApp(name = "Budget", startURL = URI("https://budget.tail1.ts.net/"))
+        assertEquals(AppMenuPlan.Share.NotShareable, AppMenuPlan.plan(app, admin(shareable = false) to AdminGuestList(), listOf(app)).share)
+        assertEquals("Not shared yet. Set it up on your computer.", AppMenuPlan.notShareableDetail)
+        assertEquals("ovenlight share budget", SharingList.shareCommand("budget"))
+        CopyRules.assertNeutral(AppMenuPlan.notShareableDetail)
     }
 
     @Test

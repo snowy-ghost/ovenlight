@@ -299,10 +299,12 @@ class JoinViewsTests {
 
         state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.NameTaken("Annie")))
         composeRule.waitForIdle()
+        // Join waits for a name other than the taken one.
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Annie B")
         composeRule.tap(root, "Join", obscured = true)
         assertEquals("nor does it rename", emptyList<String>(), renamed)
         composeRule.tap(root, "Join", obscured = false)
-        assertEquals(listOf("Annie"), renamed)
+        assertEquals(listOf("Annie B"), renamed)
 
         // An app already added asks to join again.
         accepted.clear()
@@ -570,7 +572,13 @@ class JoinViewsTests {
 
         state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.NameTaken("Annie")))
         inEveryLook(ConnectionCopy.nameTakenTitle, ConnectionCopy.nameTaken("Annie"), "Join", "Stop joining")
+        // The field still holds the taken name: it says so, and Join waits for another.
+        composeRule.onNodeWithText(ConnectionCopy.nameTakenField("Annie")).assertIsDisplayed()
+        node("Join").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("annie")
+        node("Join").assertIsNotEnabled()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Annie B")
+        composeRule.onNodeWithText(ConnectionCopy.nameTakenField("Annie")).assertDoesNotExist()
         tap("Join")
         assertEquals(listOf("Annie B"), renamed)
 

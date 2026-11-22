@@ -86,7 +86,7 @@ class CopyResponder(
     }
 
     /** A script's write: a 503 that says why, as the connector words its errors. */
-    fun readOnly(): CopyReply = json(503, "read_only", "This is a copy of $appName, so changes are off until it’s live again.")
+    fun readOnly(): CopyReply = json(503, "read_only", "This is a saved copy of $appName, so changes won’t save until it’s live again.")
 
     private fun notInCopy(navigation: Boolean) = if (navigation) notInCopyPage() else json(404, "not_in_copy", "This isn’t in the copy of $appName.")
 
@@ -106,7 +106,7 @@ class CopyResponder(
 
     /** A short page in the copy's own words, for a navigation to a page it doesn't hold. */
     private fun notInCopyPage(): CopyReply {
-        val text = escaped("This page of $appName isn’t in the copy on this phone. It opens once $appName is live again.")
+        val text = escaped("This page of $appName wasn’t saved on this phone. It opens once $appName is live again.")
         val page = """
             <!doctype html>
             <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

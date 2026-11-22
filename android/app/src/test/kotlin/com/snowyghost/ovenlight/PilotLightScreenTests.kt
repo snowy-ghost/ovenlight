@@ -14,7 +14,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -68,7 +70,7 @@ class PilotLightScreenTests {
      */
     @Test
     fun testTheAgentLineIsOfferedOnlyWithoutPilotLight() {
-        val apps = listOf(PilotLightStatus.AppCounts("book-club"), PilotLightStatus.AppCounts("recipes", refused = 2))
+        val apps = listOf(PilotLightStatus.AppCounts("book-club", missing = 1), PilotLightStatus.AppCounts("recipes", refused = 2))
         val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps)))
         var active by mutableStateOf(false)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
@@ -95,6 +97,155 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.COPY_LINE)
     }
 
+    /**
+     * The offer lists what Pilot Light does, then the computers and what they missed this week,
+     * then the footnote and the plans.
+     */
+    @Test
+    fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
+        val counts = mutableStateOf(PilotLightStatus.AppCounts("recipes", missing = 2))
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(counts.value))))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue("the phones line right under the footnote", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.PHONES) && top(PilotLightCopy.PHONES) < top(PilotLightCopy.TRY_FREE))
+        assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
+        assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
+        counts.value = PilotLightStatus.AppCounts("recipes")
+        composeRule.waitForIdle()
+        assertTrue("nothing missed stays above them", top(PilotLightCopy.NOTHING_MISSED) < top(PilotLightCopy.TRY_FREE))
+    }
+
+    /**
+     * What was missed sits under one "Missed this week" heading, each count on its own line, with
+     * no row for an app that missed nothing, with Pilot Light off or on, and no button in any row.
+     * "Nothing missed." stands in for the rows when no app missed anything.
+     */
+    @Test
+    fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
+        val apps = mutableStateOf(listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club")))
+        val active = mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
+                PilotLightScreen(PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
+        for (on in listOf(false, true)) {
+            active.value = on
+            apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club"))
+            inEveryLook {
+                assertShows(PilotLightCopy.MISSED, "recipes", "Opened 3 times with no saved copy.", "Opened once with an old copy.")
+                assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
+            }
+            composeRule.onNodeWithText(PilotLightCopy.MISSED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            assertTrue(top(hasText(PilotLightCopy.MISSED)) < top(hasText("recipes")))
+            assertTrue("each count on its own line", top(hasText("Opened 3 times with no saved copy.")) < top(hasText("Opened once with an old copy.")))
+            // No button from the heading to what follows the list: the agent's block, or the pitch while Pilot Light is on.
+            val listEnd = top(hasText(if (on) PilotLightCopy.HEADLINE else "recipes and book-club sent no notifications this week. Your agent can add notifications to them."))
+            val buttons = composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
+            for (i in buttons.fetchSemanticsNodes().indices) {
+                val buttonTop = buttons[i].getUnclippedBoundsInRoot().top
+                assertTrue("no button in the list", buttonTop < top(hasText(PilotLightCopy.MISSED)) || buttonTop > listEnd)
+            }
+            apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
+            inEveryLook { assertShows(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED) }
+            composeRule.onAllNodesWithText(PilotLightCopy.NOTHING_MISSED).assertCountEquals(1)
+            assertLacks("recipes", "book-club")
+        }
+    }
+
+    /**
+     * The apps that sent no notifications this week share one block after the list: a paragraph
+     * naming them in the list's order, joined as English lists are, then one Copy a line button,
+     * whose copied line names the same apps. An app with misses that qualifies keeps its row and
+     * is named too; a covered app, or one whose notifications were refused, is not.
+     */
+    @Test
+    fun testAppsThatSentNoNotificationsShareOneAgentLine() {
+        val names = mapOf("budget" to "Budget", "recipes" to "Recipes", "notes" to "Notes", "chores" to "Chores")
+        val apps = mutableStateOf(listOf<PilotLightStatus.AppCounts>())
+        val active = mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("budget.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps.value)))
+                PilotLightScreen(
+                    PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(yearly), computers = computers, name = { slug, _ -> names.getValue(slug) }),
+                    onBack = {},
+                )
+            }
+        }
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(android.content.ClipboardManager::class.java)
+        fun copied(): String {
+            composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+            return clipboard.primaryClip?.getItemAt(0)?.text.toString()
+        }
+        fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
+        val add = " for the moments someone should hear about, like a chore assigned to them."
+        val cases = listOf(
+            listOf("budget", "recipes", "notes") to ("Budget, Recipes, and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget, Recipes, and Notes$add"),
+            listOf("budget", "notes") to ("Budget and Notes sent no notifications this week. Your agent can add notifications to them." to "Add Ovenlight notifications to Budget and Notes$add"),
+            listOf("notes") to ("Notes sent no notifications this week. Your agent can add notifications to it." to "Add Ovenlight notifications to Notes$add"),
+        )
+        for ((slugs, expected) in cases) {
+            apps.value = slugs.map { PilotLightStatus.AppCounts(it) }
+            val (paragraph, line) = expected
+            inEveryLook { assertShows(PilotLightCopy.NOTHING_MISSED, paragraph, PilotLightCopy.COPY_LINE) }
+            composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+            composeRule.onNodeWithContentDescription("Copy a line for your agent about ${line.removePrefix("Add Ovenlight notifications to ").removeSuffix(add)}").assertExists()
+            assertTrue("after the list", top(hasText(PilotLightCopy.NOTHING_MISSED)) < top(hasText(paragraph)))
+            assertTrue("the button under the paragraph", top(hasText(paragraph)) < top(hasText(PilotLightCopy.COPY_LINE)))
+            assertTrue("before the footnote", top(hasText(PilotLightCopy.COPY_LINE)) < top(hasText(PilotLightCopy.FOOTNOTE)))
+            assertEquals(line, copied())
+            composeRule.mainClock.advanceTimeBy(2_100)
+            for (slug in slugs) assertLacks(names.getValue(slug))
+        }
+        // Recipes missed something and qualifies: its row stays, with no button, and it's named.
+        // Chores was refused, and so already sends notifications.
+        apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 2), PilotLightStatus.AppCounts("chores", refused = 1), PilotLightStatus.AppCounts("notes"))
+        val both = "Recipes and Notes sent no notifications this week. Your agent can add notifications to them."
+        inEveryLook { assertShows("Recipes", "Opened 2 times with no saved copy.", "Chores", both) }
+        assertLacks(PilotLightCopy.NOTHING_MISSED)
+        composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+        assertTrue("the row, then the block", top(hasText("Opened 2 times with no saved copy.")) < top(hasText(both)))
+        assertEquals("Add Ovenlight notifications to Recipes and Notes$add", copied())
+        composeRule.mainClock.advanceTimeBy(2_100)
+        // No app qualifies: every one was refused, then Pilot Light covers them.
+        apps.value = listOf(PilotLightStatus.AppCounts("chores", refused = 1))
+        assertLacks(PilotLightCopy.COPY_LINE)
+        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
+        apps.value = listOf(PilotLightStatus.AppCounts("notes"), PilotLightStatus.AppCounts("budget"))
+        assertShows(PilotLightCopy.COPY_LINE)
+        active.value = true
+        assertLacks(PilotLightCopy.COPY_LINE)
+        composeRule.onNodeWithText("sent no notifications this week", substring = true).assertDoesNotExist()
+    }
+
+    /** A subscriber sees that Pilot Light is on and their computers before what it does; anyone else sees what it does first. */
+    @Test
+    fun testASubscriberSeesStatusBeforeThePitch() {
+        val active = mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("recipes", missing = 2)))))
+                PilotLightScreen(PilotLightScreenState(active = active.value, plans = listOf(yearly), computers = computers), onBack = {})
+            }
+        }
+        // Where each sits in the scrolling page, past the screen's edge too.
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.HEADLINE) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.TRY_FREE))
+        active.value = true
+        composeRule.waitForIdle()
+        assertTrue(top(PilotLightCopy.ON) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
+    }
+
     /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
     @Test
     fun testComingBackToTheScreenAsksPlayAgain() {
@@ -116,14 +267,27 @@ class PilotLightScreenTests {
         composeRule.runOnIdle { assertEquals(1, restored) }
     }
 
+    /**
+     * A subscriber's screen opens on its status: "Pilot Light is on" as a heading, then Manage
+     * subscription as a button, then the sleep alert and what was missed, then what it does.
+     * Nothing to buy or restore.
+     */
     @Test
     fun testAPlayPurchaseHereCanBeManaged() {
         var managed = 0
-        show(PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly), manage = { managed++ }))
+        val computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true), checkedIn = java.time.Instant.EPOCH, apps = listOf(PilotLightStatus.AppCounts("recipes", missing = 2)))))
+        show(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = false, plans = listOf(yearly, monthly), computers = computers, manage = { managed++ }))
         inEveryLook {
-            assertShows("Pilot Light is on.", PilotLightCopy.MANAGE)
-            assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")
+            assertShows("Pilot Light is on", PilotLightCopy.MANAGE, PilotLightCopy.TELL_US)
+            assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.RESTORE, "Yearly", "Monthly")
         }
+        composeRule.onNodeWithText(PilotLightCopy.ON).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNode(hasText(PilotLightCopy.MANAGE) and SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).assertExists()
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.ON) < top(PilotLightCopy.MANAGE))
+        assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.SLEEP_ALERT))
+        assertTrue(top(PilotLightCopy.SLEEP_ALERT) < top("recipes"))
+        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
         composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
         assertEquals(1, managed)
     }
@@ -185,6 +349,22 @@ class PilotLightScreenTests {
             assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
             assertLacks(PilotLightCopy.MANAGE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")
         }
+    }
+
+    /** A subscriber who bought on this phone sees no store: no plans, no Subscribe, no Restore purchases, just as one a computer covers. */
+    @Test
+    fun testASubscriberWhoBoughtHereSeesNoStore() {
+        val boughtHere = PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly))
+        var state by mutableStateOf(boughtHere)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val store = arrayOf("Yearly", "Monthly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.RESTORE)
+        for (subscriber in listOf(boughtHere, boughtHere.copy(twoSubscriptions = true), boughtHere.copy(boughtHere = false))) {
+            state = subscriber
+            assertShows(PilotLightCopy.ON)
+            assertLacks(*store)
+        }
+        state = PilotLightScreenState(plans = listOf(yearly, monthly))
+        assertShows("Yearly", "Monthly", PilotLightCopy.TRY_FREE, PilotLightCopy.RESTORE)
     }
 
     /** While this opening's reads of the computers are out, the plans show under the line that says so. */
@@ -299,7 +479,7 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
         assertEquals(
             "lined up with the screen's other text buttons",
-            composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().getBoundsInRoot().left,
+            composeRule.onNodeWithText("Privacy policy").performScrollTo().getBoundsInRoot().left,
             composeRule.onNodeWithText("Open settings").performScrollTo().getBoundsInRoot().left,
         )
         composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
@@ -359,7 +539,7 @@ class PilotLightScreenTests {
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11 PM to 7 AM") }
+        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11\u00A0PM to 7\u00A0AM") }
         assertLacks("riley-mini")
         val pantry = "pantry-pc.tail1.ts.net"
         state = state.copy(
@@ -373,7 +553,7 @@ class PilotLightScreenTests {
         state = state.copy(computers = alerting(SleepAlert(on = false, quiet = QuietHours.NIGHT)))
         assertShows(PilotLightCopy.ALERT_OFF)
         state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours(java.time.LocalTime.of(22, 30), java.time.LocalTime.of(6, 0)))))
-        assertShows("Quiet 10:30 PM to 6 AM")
+        assertShows("Quiet 10:30\u00A0PM to 6\u00A0AM")
         state = state.copy(computers = alerting(null))
         assertLacks(PilotLightCopy.SLEEP_ALERT)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
@@ -481,8 +661,30 @@ class PilotLightScreenTests {
     private fun decoded(json: String, apps: List<String> = listOf("Chores")) =
         PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus.decode(json.toByteArray()))), appsOn = { apps }, phoneOffset = -300)
 
-    private val fullLine = "The computer with Chores can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+    private val fullLine = "Notifications from the computer with Chores reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
         "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+
+    /**
+     * A subscriber at the phone limit reads the line once: the footnote about it leaves while a
+     * computer's warning says it, and is back in every other state, the warnings ahead of it too.
+     */
+    @Test
+    fun testTheLimitFootnoteHidesWhileTheLimitWarningShows() {
+        val now = java.time.Instant.now()
+        var state by mutableStateOf(decoded("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}"""))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(fullLine, PilotLightCopy.FOOTNOTE) }
+        assertLacks(PilotLightCopy.PHONES)
+        state = decoded("""{"active": true, "apps": [{"slug": "chores"}]}""")
+        assertShows(PilotLightCopy.PHONES)
+        // A pause or a refused purchase is the warning on screen instead.
+        state = decoded("""{"active": true, "mailboxHeldUntil": "${now.plus(java.time.Duration.ofHours(3))}", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
+        assertLacks(fullLine)
+        assertShows(PilotLightCopy.PHONES)
+        state = decoded("""{"active": false, "refused": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}""").copy(active = false, plans = listOf(yearly))
+        assertLacks(fullLine)
+        assertShows(PilotLightCopy.PHONES)
+    }
 
     /** The relay's phone line held an app's notifications back: the computer's warning says why and how to make room, ahead of the sleep alert's. */
     @Test
@@ -512,7 +714,7 @@ class PilotLightScreenTests {
         val now = java.time.Instant.now()
         fun held(until: java.time.Instant) =
             decoded("""{"active": true, "mailboxHeldUntil": "$until", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
-        val paused = "The computer with Chores won’t send new copies until 7 PM. Pilot Light asked it to pause."
+        val paused = "The computer with Chores won’t send new copies until 7\u00A0PM. It has sent as many as Pilot Light takes for now."
         var state by mutableStateOf(held(now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(java.time.Duration.ofDays(2))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         inEveryLook { assertShows(paused) }
@@ -566,7 +768,7 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         assertEquals(listOf("""{"quiet":{"from":"23:00","to":"07:00"}}"""), changes.map { (_, change) -> change.body.toString() })
-        inEveryLook { assertShows(PilotLightCopy.FROM, "11 PM", PilotLightCopy.TO, "7 AM") }
+        inEveryLook { assertShows(PilotLightCopy.FROM, "11\u00A0PM", PilotLightCopy.TO, "7\u00A0AM") }
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().performClick()
         assertEquals(
@@ -638,7 +840,7 @@ class PilotLightScreenTests {
             ),
         )
         openSheet()
-        inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11 PM") }
+        inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11\u00A0PM") }
         composeRule.onNodeWithText(PilotLightCopy.changeWhileOnline(computer)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
             composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()

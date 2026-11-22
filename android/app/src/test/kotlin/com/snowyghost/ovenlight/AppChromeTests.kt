@@ -1,10 +1,36 @@
 package com.snowyghost.ovenlight
 
 import android.content.Context
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import kotlin.math.pow
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -14,14 +40,21 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,6 +68,7 @@ import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,13 +109,24 @@ class AppChromeTests {
 
     private var tipWaits by mutableStateOf(false)
 
-    private fun show(app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false) {
+    /** The chrome's controller, which a test can swap for a fresh one after [show]. */
+    private var shownController by mutableStateOf<ChromeController?>(null)
+
+    /** [before]: composed in the same look ahead of the chrome. */
+    private fun show(
+        app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false,
+        before: @Composable () -> Unit = {},
+    ) {
+        shownController = controller
         composeRule.setContent {
             Looked(look.value) {
-                AppChrome(
-                    app, icon = null, isLoaded = loaded, actions = actions, controller = controller, header = MaterialTheme.colorScheme.background,
-                    tipWaits = tipWaits, touchExploration = touchExploration,
-                )
+                before()
+                key(shownController) {
+                    AppChrome(
+                        app, icon = null, isLoaded = loaded, actions = actions, controller = shownController!!, header = MaterialTheme.colorScheme.background,
+                        tipWaits = tipWaits, touchExploration = touchExploration,
+                    )
+                }
             }
         }
     }
@@ -128,71 +173,237 @@ class AppChromeTests {
         assertShown(recipes)
     }
 
-    /** A trial app shows no tip, and the chrome tucks away once loaded. The tip stays due for the next app. */
+    /** A trial app shows no tip, even once its page has loaded. The tip stays due for the next app. */
     @Test
     fun testATrialAppShowsNoTipAndLeavesItDue() {
         val store = MemoryStore()
         val trial = ChromeController(store, teachesHandle = false)
-        assertFalse(trial.tipShowing)
+        assertFalse(trial.tipDue)
         show(guide, trial)
-        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         loaded = true
         composeRule.waitForIdle()
         assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         // Using the handle it would teach writes nothing either.
         node("Show app menu").performClick()
         composeRule.waitForIdle()
         assertShown(guide)
         assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
-        assertTrue("the next app's tip is still due", ChromeController(store).tipShowing)
+        assertTrue("the next app's tip is still due", ChromeController(store).tipDue)
+    }
+
+    /** The tip leaves the pill tucked and shows only once the page has loaded, pointing at the handle. */
+    @Test
+    fun testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
+        show(recipes, ChromeController(MemoryStore()))
+        assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        loaded = true
+        inEveryLook {
+            assertTucked()
+            composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+            composeRule.onNodeWithText("Tap here to switch apps or open this app’s menu.").assertIsDisplayed()
+        }
+    }
+
+    /** The tip, its caret's point included, starts below the handle's full 48 dp target, so a tap meant for the handle never lands on it. */
+    @Test
+    fun testTheTipSitsBelowTheHandlesReach() {
+        var container = Color.Unspecified
+        loaded = true
+        show(recipes, ChromeController(MemoryStore())) { container = MaterialTheme.colorScheme.surfaceContainer }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        val handle = with(composeRule.density) { node("Show app menu").getUnclippedBoundsInRoot().let { it.top.toPx() to ((it.left + it.right) / 2).toPx() } }
+        val reach = handle.first + with(composeRule.density) { 48.dp.toPx() }
+        // The first pixel down the handle's middle in the tip's color: the caret's point.
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val want = container.toArgb()
+        fun near(a: Int, b: Int) = (0..2).all { kotlin.math.abs((a shr (it * 8) and 0xFF) - (b shr (it * 8) and 0xFF)) <= 6 }
+        val tip = (handle.first.toInt() until pixels.height).firstOrNull { near(pixels.getPixel(handle.second.toInt(), it), want) }
+        assertTrue("the tip's top at $tip px, the handle's reach ending at $reach px", tip != null && tip >= reach)
+    }
+
+    /**
+     * The handle's mark contrasts with what is behind it over a cover as over the page. On Android
+     * no cover reaches the band: Can't reach, Couldn't connect, Can't open, the node's screens and
+     * the placeholder all sit below it, as in AppHostView, so the band keeps the header's color
+     * and the mark, chosen against that color, keeps 3:1 or more. A dark-header app in the light
+     * scheme shows the light mark over both; a light-header app in the dark scheme, the dark mark.
+     * (No JVM harness runs AppHostView, so this lays out its band, cover and chrome the same way.)
+     */
+    @Test
+    fun testTheHandlesMarkContrastsWithACover() {
+        var covered by mutableStateOf(true)
+        var header by mutableStateOf(Color(0xFF1B3A2B))
+        val controller = controller()
+        composeRule.setContent {
+            Looked(look.value) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(ChromeHandleHeight))
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = ChromeHandleHeight)) {
+                        if (covered) {
+                            LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
+                        } else {
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.White))
+                        }
+                    }
+                    AppChrome(recipes, icon = null, isLoaded = !covered, actions = actions(), controller = controller, header = header, tipWaits = covered, touchExploration = false)
+                }
+            }
+        }
+        fun luminance(argb: Int): Double {
+            fun linear(c: Int) = (c / 255.0).let { if (it <= 0.03928) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
+            return 0.2126 * linear(argb shr 16 and 0xFF) + 0.7152 * linear(argb shr 8 and 0xFF) + 0.0722 * linear(argb and 0xFF)
+        }
+        // The mark's middle and the band beside it, as drawn.
+        fun markAndBehind(): Pair<Double, Double> {
+            composeRule.waitForIdle()
+            val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            val (y, off) = with(composeRule.density) { (ChromeHandleHeight / 2).toPx().toInt() to 40.dp.toPx().toInt() }
+            return luminance(pixels.getPixel(pixels.width / 2, y)) to luminance(pixels.getPixel(pixels.width / 2 + off, y))
+        }
+        fun contrast(a: Double, b: Double) = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+        for ((scheme, color, lightMark) in listOf(Triple(Look.Light, Color(0xFF1B3A2B), true), Triple(Look.Dark, Color(0xFFF2E6C8), false))) {
+            look.value = scheme
+            header = color
+            for (cover in listOf(true, false)) {
+                covered = cover
+                val (mark, behind) = markAndBehind()
+                val where = "$scheme, ${if (cover) "over a cover" else "over the page"}"
+                assertTrue("$where: the ${if (lightMark) "light" else "dark"} mark", if (lightMark) mark > behind else mark < behind)
+                assertTrue("$where: ${contrast(mark, behind)}:1", contrast(mark, behind) >= 3.0)
+            }
+        }
+    }
+
+    /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */
+    @Test
+    fun testTheHandlesTapOrItsCloseButtonClosesTheTipForGood() {
+        val closed = MemoryStore()
+        loaded = true
+        show(recipes, ChromeController(closed))
+        composeRule.onNodeWithText("Got it").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertTrue("closed for good", closed.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertFalse(ChromeController(closed).tipDue)
+        assertTucked()
+
+        val tapped = MemoryStore()
+        shownController = ChromeController(tapped)
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        node("Show app menu").performClick()
+        composeRule.waitForIdle()
+        assertShown(recipes)
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertTrue("closed for good", tapped.getBoolean(ChromeController.TIP_CLOSED_KEY))
     }
 
     @Test
-    fun testTheTipShowsThePillUntilItIsClosed() {
+    fun testTheTipSaysWhatTheHandleDoes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Your apps are up here", context.getString(R.string.chrome_tip_title))
+        assertEquals("Tap here to switch apps or open this app’s menu.", context.getString(R.string.chrome_tip_body))
+    }
+
+    /**
+     * The pill pulled back while the tip shows takes the tip away and leaves it due. This drives
+     * the controller's pull alone, which takes nothing more: tucked again, it's back. On a phone a
+     * pull starts with a page touch, which also puts the tip away for this open (as Back does,
+     * testBackPutsTheTipAwayForThisOpen), so it waits for the next open.
+     */
+    @Test
+    fun testAPullTakesTheTipAwayAndLeavesItDue() {
         val store = MemoryStore()
         val controller = ChromeController(store)
         loaded = true
         show(recipes, controller)
-        inEveryLook {
-            assertShown(recipes)
-            composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
-            composeRule.onNodeWithText("This bar tucks away while you use an app. Tap the handle at the top of the screen, or pull down at the top of the page, to bring it back.").assertIsDisplayed()
-        }
-        // Loaded, the tip keeps it out.
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        controller.reveal(fromHandle = false)
         composeRule.waitForIdle()
         assertShown(recipes)
-        // The page's touches can't hide it either while the tip is due.
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertTrue(controller.tipDue)
         controller.hide()
         composeRule.waitForIdle()
-        assertShown(recipes)
+        assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+    }
 
-        composeRule.onNodeWithText("Got it").performClick()
+    /** The tip's type takes Material's rich tooltip roles: the title leads, on the stronger color. */
+    @Test
+    fun testTheTipsTitleLeadsItsText() {
+        lateinit var colors: ColorScheme
+        lateinit var type: Typography
+        loaded = true
+        show(recipes, ChromeController(MemoryStore())) {
+            colors = MaterialTheme.colorScheme
+            type = MaterialTheme.typography
+        }
+        fun style(text: String): TextStyle {
+            val results = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+            return results.single().layoutInput.style
+        }
+        val title = style("Your apps are up here")
+        val body = style("Tap here to switch apps or open this app’s menu.")
+        assertEquals(type.titleSmall.fontSize, title.fontSize)
+        assertEquals(type.titleSmall.fontWeight, title.fontWeight)
+        assertEquals(colors.onSurface, title.color)
+        assertEquals(type.bodyMedium.fontSize, body.fontSize)
+        assertEquals(colors.onSurfaceVariant, body.color)
+    }
+
+    /** A keyboard reaches Got it after the handle, and the tip takes no focus as it appears. */
+    @Test
+    fun testAKeyboardReachesGotIt() {
+        val store = MemoryStore()
+        lateinit var modes: InputModeManager
+        loaded = true
+        show(recipes, ChromeController(store)) { modes = LocalInputModeManager.current }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        composeRule.onNode(isFocused()).assertDoesNotExist()
+        // As a keyboard leaves it: in touch mode Compose offers no focus.
+        composeRule.runOnIdle { modes.requestInputMode(InputMode.Keyboard) }
+        composeRule.onNodeWithText("Got it").assertIsNotFocused()
+        node("Show app menu").performSemanticsAction(SemanticsActions.RequestFocus)
+        node("Show app menu").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Tab) }
+        composeRule.onNodeWithText("Got it").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Enter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         assertTrue("closed for good", store.getBoolean(ChromeController.TIP_CLOSED_KEY))
-        assertFalse(ChromeController(store).tipShowing)
-        // Then, the page already there, it tucks itself away at once.
-        composeRule.waitForIdle()
-        assertTucked()
     }
 
-    /** The tip, closed before the page appears, leaves the pill until the page does, and not a moment longer. */
+    /** Back puts the tip away for this open before Back does anything else; it stays due. */
     @Test
-    fun testThePillTucksAwayAsThePageAppears() {
-        val controller = ChromeController(MemoryStore())
-        show(recipes, controller)
-        composeRule.onNodeWithText("Got it").performClick()
-        composeRule.mainClock.advanceTimeBy(5_000)
-        assertShown(recipes)
-        composeRule.mainClock.autoAdvance = false
+    fun testBackPutsTheTipAwayForThisOpen() {
+        val store = MemoryStore()
+        val controller = ChromeController(store)
+        lateinit var back: OnBackPressedDispatcher
+        var appBack = 0
         loaded = true
-        Snapshot.sendApplyNotifications()
-        // Within a few frames, not seconds.
-        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
-        assertFalse(controller.isShown)
-        composeRule.mainClock.autoAdvance = true
+        show(recipes, controller) {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            BackHandler { appBack++ }
+        }
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertEquals("the app's own Back waits", 0, appBack)
+        assertTrue(controller.tipDue)
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        // Away for this open: the bar coming and going doesn't bring it back.
+        controller.reveal(fromHandle = false)
+        controller.hide()
         composeRule.waitForIdle()
         assertTucked()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        composeRule.runOnIdle { back.onBackPressed() }
+        assertEquals(1, appBack)
     }
 
     @Test
@@ -244,10 +455,11 @@ class AppChromeTests {
     @Test
     fun testTalkBackGetsNoTip() {
         val controller = ChromeController(MemoryStore())
+        loaded = true
         show(recipes, controller, touchExploration = true)
         inEveryLook { assertShown(recipes) }
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
-        assertTrue("still due once TalkBack is off", controller.tipShowing)
+        assertTrue("still due once TalkBack is off", controller.tipDue)
     }
 
     /** Android only: over a screen that says why the page can't show, the tip waits, and shows once that's gone. */
@@ -255,8 +467,9 @@ class AppChromeTests {
     fun testTheTipWaitsOverAScreenThatSaysWhy() {
         val controller = ChromeController(MemoryStore())
         tipWaits = true
+        loaded = true
         show(recipes, controller)
-        assertShown(recipes)
+        assertTucked()
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         tipWaits = false
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
@@ -282,6 +495,42 @@ class AppChromeTests {
         composeRule.mainClock.autoAdvance = true
     }
 
+    /** A page that comes back live while Ovenlight's lock is up says nothing: TalkBack would read an app the lock hides. */
+    @Test
+    fun testLiveAgainSaysNothingWhileTheLockIsUp() {
+        val announcer = CopyAnnouncer()
+        val backLive = MutableStateFlow(0)
+        val locked = MutableStateFlow(true)
+        composeRule.setContent { LaunchedEffect(Unit) { announcer.sayLiveAgain(backLive, locked, "Recipe Box") } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        backLive.value = 1
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("", announcer.text)
+        locked.value = false
+        backLive.value = 2
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("Recipe Box is live again", announcer.text)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    /** A page back live shows Live again for 3 seconds, where the label was ([CopyLabel.shown]). */
+    @Test
+    fun testLiveAgainShowsForThreeSeconds() {
+        val backLive = MutableStateFlow(0)
+        var shown = false
+        composeRule.setContent { shown = liveAgainShown(backLive) }
+        composeRule.waitForIdle()
+        assertFalse("not for the page's first value", shown)
+        composeRule.mainClock.autoAdvance = false
+        backLive.value = 1
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertTrue(shown)
+        composeRule.mainClock.advanceTimeBy(3_100)
+        assertFalse(shown)
+        composeRule.mainClock.autoAdvance = true
+    }
+
     private fun openMenu(app: WebApp) {
         node("${app.name} options").performClick()
         composeRule.waitForIdle()
@@ -302,7 +551,7 @@ class AppChromeTests {
         show(recipes, controller, actions(share = true))
         inEveryLook {
             openMenu(recipes)
-            assertMenu("Reload", "Share…", "Send feedback", "Report a problem", "Lock Ovenlight")
+            assertMenu("Reload", "Share", "Send feedback", "Report a problem", "Lock Ovenlight")
             // The pill's own button goes to all apps.
             assertNotInMenu("Leave Riley’s apps", "All apps")
             composeRule.onNodeWithText("Reload").performClick()
@@ -310,7 +559,7 @@ class AppChromeTests {
         }
         assertEquals(listOf("reload", "reload", "reload"), done)
         done.clear()
-        for (item in listOf("Share…", "Send feedback", "Report a problem", "Lock Ovenlight")) {
+        for (item in listOf("Share", "Send feedback", "Report a problem", "Lock Ovenlight")) {
             openMenu(recipes)
             composeRule.onNodeWithText(item).performClick()
             composeRule.waitForIdle()
@@ -325,7 +574,7 @@ class AppChromeTests {
         show(recipes, controller, actions(feedback = false))
         openMenu(recipes)
         assertMenu("Reload", "Report a problem", "Lock Ovenlight")
-        assertNotInMenu("Share…", "Send feedback")
+        assertNotInMenu("Share", "Send feedback")
         composeRule.checkAccessibility()
     }
 
@@ -337,7 +586,7 @@ class AppChromeTests {
         inEveryLook {
             openMenu(guide)
             assertMenu("Reload", "Send feedback to Riley", "Report a problem", "Leave Riley’s apps", "Lock Ovenlight")
-            assertNotInMenu("Share…", "Send feedback")
+            assertNotInMenu("Share", "Send feedback")
             composeRule.onNodeWithText("Leave Riley’s apps").performClick()
             composeRule.waitForIdle()
         }
@@ -370,7 +619,7 @@ class AppChromeTests {
     /** The handle's tag keeps to the band the handle has, at any font size. */
     @Test
     fun testTheTagKeepsToTheHandlesStrip() {
-        val tags = listOf("Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
+        val tags = listOf("Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
         val cantReach = CopyLabel.cantReach("Riley", looking = false)
         assertEquals(ConnectionCopy.cantReachTag, cantReach.tag)
         composeRule.setContent {
@@ -384,6 +633,66 @@ class AppChromeTests {
             assertTrue(tag, bounds.width <= 120.dp)
             assertTrue(tag, bounds.height <= ChromeHandleHeight)
         }
+    }
+
+    /** Beside a label the pill shows the app's icon alone, and the label in full where it fits, else as its tag. */
+    @Test
+    fun testBesideALabelThePillShowsTheIconAloneAndTheLabelInFullOrAsItsTag() {
+        var label by mutableStateOf<CopyLabel?>(null)
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = label, touchExploration = true,
+                )
+            }
+        }
+        fun placed(tag: String) = composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().any { it.layoutInfo.isPlaced }
+        assertTrue("the name shows without a label", node("Recipe Box options").getUnclippedBoundsInRoot().width > 120.dp)
+        label = CopyLabel("Saved 9 AM", "9 AM")
+        composeRule.waitForIdle()
+        assertTrue("the icon and chevron alone", node("Recipe Box options").getUnclippedBoundsInRoot().width < 120.dp)
+        assertTrue(placed(LABEL_FULL))
+        assertFalse(placed(LABEL_TAG))
+        val long = CopyLabel("Saved copy from yesterday, 9:47 PM, while Riley’s computer was asleep", "Saved Nov 20")
+        label = long
+        composeRule.waitForIdle()
+        assertTrue(placed(LABEL_TAG))
+        assertFalse(placed(LABEL_FULL))
+        node(long.text).assertIsDisplayed()
+        composeRule.checkAccessibility()
+    }
+
+    /** Back live from its copy, the handle's tag says so, and the pill's label offers nothing to tap. */
+    @Test
+    fun testComingBackLiveShowsLiveAgainInTheTag() {
+        var touch by mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = CopyLabel.liveAgain, touchExploration = touch,
+                )
+            }
+        }
+        node("Live again. Show app menu").assertIsDisplayed()
+        touch = true
+        composeRule.waitForIdle()
+        node("Live again").assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        composeRule.checkAccessibility()
+    }
+
+    /** The copy's dialog: Try again is its confirming button, on the end side, and OK dismisses. */
+    @Test
+    fun testTheCopysDialogConfirmsWithTryAgain() {
+        composeRule.setContent { Looked(look.value) { AboutCopyDialog("Detail", tryAgain = { done += "try again" }, close = { done += "close" }) } }
+        val tryAgain = composeRule.onNodeWithText("Try again").getUnclippedBoundsInRoot()
+        val ok = composeRule.onNodeWithText("OK").getUnclippedBoundsInRoot()
+        assertTrue("Try again sits after OK", tryAgain.left > ok.left)
+        composeRule.onNodeWithText("Try again").performClick()
+        assertEquals(listOf("try again"), done)
+        composeRule.onNodeWithText("OK").performClick()
+        assertEquals(listOf("try again", "close"), done)
     }
 
     /** Nothing a guest sees in the chrome or Send feedback names the network. */

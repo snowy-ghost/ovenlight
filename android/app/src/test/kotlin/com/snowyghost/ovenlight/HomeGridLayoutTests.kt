@@ -60,4 +60,16 @@ class HomeGridLayoutTests {
         assertEquals(3, proMax.slot(HomeGridLayout.Point(470.0, 2.0)))
         assertEquals(23, proMax.slot(HomeGridLayout.Point(470.0, proMax.tileCenter(20).y)))
     }
+
+    /** An app icon's monogram is dark on a light theme color and white on a dark one, the ember included. */
+    @Test
+    fun testAMonogramIsDarkOnALightThemeColor() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#FFD60A")!!))
+        assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#1C3D5A")!!))
+        assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(lightOven.ember))
+        assertEquals(androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#336699")!!))
+        assertEquals("white reads at 3:1 on its top", androidx.compose.ui.graphics.Color.White, monogramColor(themeColor("#E91E63")!!))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#FFF59D")!!))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1F1A16), monogramColor(themeColor("#ffffff")!!))
+    }
 }

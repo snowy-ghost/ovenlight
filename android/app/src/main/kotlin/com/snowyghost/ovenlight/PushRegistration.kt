@@ -115,7 +115,7 @@ class PushRegistration(
     val sleepAlertShows: StateFlow<Boolean> = sleepShows
 
     /** The channels made, by ID, with their names, so a look makes none again. */
-    private var channels: Map<String, String>? = null
+    private var channels: Map<String, PushChannel>? = null
 
     /** The hosts whose notifications this phone turned off, in the app's menu. */
     private var off: Set<String>
@@ -694,7 +694,7 @@ class PushRegistration(
     private fun makeChannels(apps: List<WebApp>) {
         val wantedChannels = PushChannels.of(apps)
         if (wantedChannels == channels) return
-        for ((id, name) in wantedChannels) notices.makeChannel(id, name)
+        for ((id, channel) in wantedChannels) notices.makeChannel(id, channel)
         // A list that didn't load would take every channel, and the notifications on it, with it.
         if (!appsReadInFull()) return
         channels = wantedChannels

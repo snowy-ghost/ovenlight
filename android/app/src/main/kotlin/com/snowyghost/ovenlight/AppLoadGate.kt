@@ -244,8 +244,11 @@ object ConnectionCopy {
         app.isShared -> app.sharedBy?.takeIf { lockedOut }?.let(::signThis) ?: cantReachDetail(app.sharedBy)
         refused -> "${app.name} isn’t on the account you’re signed in to. Sign in with the account it’s on, or remove it."
         lockedOut -> lockedOutDetail
-        else -> "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+        else -> "Your computer may be asleep or offline. Wake it, or run $doctor on it, then try again."
     }
+
+    /** The command that says what's wrong on a computer, in monospace where the app's cover names it. */
+    const val doctor = "ovenlight doctor"
 
     /** The owner's node is locked out ([TailnetStatus.isLockedOut]): [NodeState.summary] and the fix for it. */
     const val lockedOut = "Locked out by Tailnet Lock"
@@ -270,6 +273,9 @@ object ConnectionCopy {
 
     /** The phone's own connection never came up, so no computer was asked. */
     const val notConnected = "$couldNotStart Check that you’re online, then try again."
+    /** The app's cover for [notConnected]. */
+    const val couldNotConnect = "Couldn’t connect"
+    const val couldNotConnectDetail = "Check that your phone is online, then try again."
     const val offline = "You’re offline"
     const val offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     /** For an app someone shared, [owner] is who to tell. */
@@ -279,7 +285,7 @@ object ConnectionCopy {
 
     /** [notResponding], or for the owner's own app what to run on its computer. */
     fun notResponding(app: WebApp) =
-        if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run ovenlight doctor there, then try again."
+        if (app.isShared) notResponding(app.name, app.sharedBy) else "${app.name} isn’t running on your computer. Run $doctor there, then try again."
     const val pageFailed = "This page couldn’t load. Try again in a moment."
     fun signIn(toOpen: String) = "Sign in to open $toOpen"
 
@@ -312,6 +318,8 @@ object ConnectionCopy {
     const val nameDash = "Try a name that doesn’t start with “-”."
     const val nameTakenTitle = "Choose another name"
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
+    /** Under the name field while it still holds the taken name. */
+    fun nameTakenField(name: String) = "Someone already joined as $name"
     const val chooseName = "Choose a name"
     fun appAddress(host: String) = "Address: $host"
     /** On the join sheet, when the invite's owner has the name of one whose apps this phone has from another network. */
