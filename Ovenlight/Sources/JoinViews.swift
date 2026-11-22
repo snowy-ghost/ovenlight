@@ -124,7 +124,6 @@ private struct InviteEntryView: View {
                         Button { scanning = true } label: {
                             Label("Scan Invite Code", systemImage: "qrcode.viewfinder")
                                 .font(.body.weight(.semibold))
-                                .frame(maxWidth: 440)
                         }
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)
