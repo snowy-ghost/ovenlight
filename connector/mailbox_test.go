@@ -10307,7 +10307,8 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 }
 
 // Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
-// each slot's again under the new one. A revocation carries none.
+// each slot's again under the new one in the next round. A revocation carries none, and nor
+// does an empty starter holding a name, since a phone keeps nothing of either.
 func TestMailboxCopiesCarryTheAppsLimit(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	alex := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -10328,11 +10329,8 @@ func TestMailboxCopiesCarryTheAppsLimit(t *testing.T) {
 	}
 	check("at first", 30*24*60*60)
 	week := int64(7 * 24 * 60 * 60)
-	// Sam's invite's name is held by an empty starter, which goes first, as a revocation
-	// does, and the builds go in the round after.
 	s.keepWarmDays("coach", 7)
 	s.round(mailboxPace)
-	s.live(time.Minute)
 	check("for a week", week)
 
 	s.keepWarm("coach", keepWarmOff)
@@ -10343,7 +10341,7 @@ func TestMailboxCopiesCarryTheAppsLimit(t *testing.T) {
 			t.Errorf("off, %s's slot: %s for %d seconds", p.name, man.Kind, man.MaxAge)
 		}
 	}
-	if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 || man.MaxAge != week {
+	if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 || man.MaxAge != 0 {
 		t.Errorf("off, Lee's starter: %+v", man)
 	}
 	for _, kind := range []string{mailbox.KindOff, mailbox.KindRemoved} {
