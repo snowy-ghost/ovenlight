@@ -141,10 +141,33 @@ func (m *sim) drawDays() int {
 }
 
 // setDays sets the app's Keep Warm limit as the config's reload does, poking the mailbox.
+// A round under way may seal the new limit as well as the one it began with.
 func (m *sim) setDays(days int) {
 	m.note("Keep Warm limit %d days", cmp.Or(days, keepWarmMaxDays))
 	m.days = days
+	m.relay.mu.Lock()
+	m.plan.limits = append(m.plan.limits, m.maxAge())
+	m.relay.mu.Unlock()
 	m.keepWarmDays("coach", days)
+}
+
+// maxAge is the app's Keep Warm limit in seconds, as a copy's manifest carries it.
+func (m *sim) maxAge() int64 { return int64(cmp.Or(m.days, keepWarmMaxDays)) * 24 * 60 * 60 }
+
+// sealsLimit checks the Keep Warm limit of man, which goes up to the relay at name: a copy,
+// or a starter with entries, carries a limit in force since the round began, and a
+// revocation or an empty starter carries none, since a phone keeps nothing of it.
+func (m *sim) sealsLimit(name string, man mailbox.Manifest) {
+	m.relay.mu.Lock()
+	limits := slices.Clone(m.plan.limits)
+	m.relay.mu.Unlock()
+	keeps := man.Kind == mailbox.KindCopy || man.Kind == mailbox.KindStarter && len(man.Entries) > 0
+	switch {
+	case keeps && !slices.Contains(limits, man.MaxAge):
+		m.fail("%s: a %s with %d entries went up for %d seconds, though the app's limit since its round began is %v (limit)", name, man.Kind, len(man.Entries), man.MaxAge, limits)
+	case !keeps && man.MaxAge != 0:
+		m.fail("%s: a %s with %d entries went up for %d seconds, though a phone keeps nothing of it (limit)", name, man.Kind, len(man.Entries), man.MaxAge)
+	}
 }
 
 // homePage is the start page a phone that starts elsewhere opens the app at (see register).
@@ -561,6 +584,10 @@ type simPlan struct {
 	reading    simTurn
 	turns      []simTurn
 	last       bool
+	// limits are the app's Keep Warm limits in seconds, the one in force as the round began
+	// and each set since, any of which its copies and starters may carry (see sealsLimit),
+	// under relay.mu.
+	limits []int64
 }
 
 // simTurn is a reading of the relay's clock as the connector takes it (relayReading): at is
@@ -656,6 +683,7 @@ type simPut struct {
 	// would read lacked send's mark for its slot as it went (see noteGap).
 	sum     string
 	unsaved bool
+	maxAge  int64 // the Keep Warm limit its manifest or starter carries, in seconds
 	// end is the computer's clock as its answer came, after a body's upload. A body's
 	// namers are the slots the ledger named it at as it went, and resent is whether the same
 	// body, by its sum, had landed before under any name, by the connector's word (see
@@ -1546,7 +1574,7 @@ func (m *sim) fail(format string, args ...any) {
 		return
 	}
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(L1, invariant 1)", "(L2, invariant 2)", "(L5, invariant 5)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(stale-seq bound)", "(P1)", "(P2)", "(P3)", "(cost property)", "(convergence)", "(kept room)", "(kept room outcome)", "(limit)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -3928,7 +3956,8 @@ func (m *sim) put(name, proof string, object []byte) {
 			}
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
-				w.kind, w.stale = man.Kind, stale(man.Seq)
+				w.kind, w.stale, w.maxAge = man.Kind, stale(man.Seq), man.MaxAge
+				m.sealsLimit(name, man)
 				if revoking(man.Kind) {
 					w.sum, w.unsaved = manifestSum(man), !m.markSaved(name, man.Seq)
 				}
@@ -3946,7 +3975,8 @@ func (m *sim) put(name, proof string, object []byte) {
 		if dv := m.denied[name]; dv != nil && w.who == name {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
-				w.kind, w.stale = man.Kind, stale(man.Seq)
+				w.kind, w.stale, w.maxAge = man.Kind, stale(man.Seq), man.MaxAge
+				m.sealsLimit(name, man)
 				job = job || man.Kind == mailbox.KindCopy
 				w.unheld = man.Kind == mailbox.KindRemoved && (!holdsKey(m.d.pilot.reg.All(), dv.key) ||
 					slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Owner && r.Key == dv.key }) &&
@@ -3961,11 +3991,16 @@ func (m *sim) put(name, proof string, object []byte) {
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
 		if st := m.starterAt(name); st != nil && len(st.signer) > 0 {
 			var man mailbox.Manifest
-			if plain, err := seal.OpenStarter(st.key, st.signer, object); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
+			plain, err := seal.OpenStarter(st.key, st.signer, object)
+			if err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
 				w.kind, w.stale = simEmpty, stale(man.Seq)
 			} else if err == nil {
 				w.stale = stale(man.Seq)
 				job = job || len(man.Entries) > 0
+			}
+			if err == nil {
+				w.maxAge = man.MaxAge
+				m.sealsLimit(name, man)
 			}
 		} else if st == nil && kind == push.BoxStarter && m.inviting {
 			w.kind = simEmpty
@@ -5039,6 +5074,34 @@ func (m *sim) settle() {
 			return e.Path == p.start && bodyOf(m.t, m.relay, e) == m.greeting("coach", p.name)
 		}):
 			m.fail("%s's copy isn't %s's as the app answers now", p.dev.DeviceID, p.name)
+		case man.MaxAge != m.maxAge():
+			m.fail("%s's copy goes for %d seconds once the loop converged, not for the app's limit, %d (limit)", p.dev.DeviceID, man.MaxAge, m.maxAge())
+		}
+	}
+	m.startersLimited()
+}
+
+// startersLimited checks, once the loop has converged, that each open invite's starter
+// with entries that the relay holds at the node's name carries the app's limit now. The
+// connector holds a closed invite's name with an empty starter, which carries none.
+func (m *sim) startersLimited() {
+	host := m.d.node("coach").DNSName()
+	var keys []string
+	m.d.sh.mu.Lock()
+	for _, inv := range m.d.sh.st.Invites {
+		if key := starterKey(inv, host); inv.Signed && inv.openAt(m.clock.now()) && (inv.Host == "" || inv.Host == host) && key != "" {
+			keys = append(keys, key)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	for _, key := range keys {
+		st, sealed := m.starterAt(key), m.relay.object(key)
+		if st == nil || len(st.signer) == 0 || sealed == nil {
+			continue
+		}
+		var man mailbox.Manifest
+		if plain, err := seal.OpenStarter(st.key, st.signer, sealed); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) > 0 && man.MaxAge != m.maxAge() {
+			m.fail("%s: the starter goes for %d seconds once the loop converged, not for the app's limit, %d (limit)", key, man.MaxAge, m.maxAge())
 		}
 	}
 }
@@ -5587,7 +5650,7 @@ func (m *sim) notePlan() {
 		}
 	}
 	m.relay.mu.Lock()
-	m.plan = simPlan{seqs: seqs, paceAt: paceAt, paced: maps.Clone(box.paced), undone: box.undone, rebuilding: rec.Rebuilding != nil, waits: waits}
+	m.plan = simPlan{seqs: seqs, paceAt: paceAt, paced: maps.Clone(box.paced), undone: box.undone, rebuilding: rec.Rebuilding != nil, waits: waits, limits: []int64{m.maxAge()}}
 	m.relay.mu.Unlock()
 }
 
@@ -5761,7 +5824,7 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = fmt.Sprintf("its copy again, whose body for %s an index dropped after a whole-folder restore", path)
 			} else if !m.currentIn(p, man, ok, m.relay.object(slot)) {
 				copies = append(copies, p)
-				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
+				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes, for %d seconds)", m.personOf(p), m.apps["coach"].writes.Load(), m.maxAge())
 			}
 		case wrong[p]:
 			owes[p] = "off, or " + m.personOf(p) + "'s copy"
@@ -5915,9 +5978,9 @@ func (m *sim) restoredFrom(i int) int {
 	return -1
 }
 
-// current is whether the phone's slot holds its person's copy as the app answers now, or,
-// once the copies store dropped the start page the phone opens the app at, what takes
-// the copy back there (see lacks).
+// current is whether the phone's slot holds its person's copy as the app answers now, under
+// the app's Keep Warm limit, or, once the copies store dropped the start page the phone
+// opens the app at, what takes the copy back there (see lacks).
 func (m *sim) current(p *simPhone) bool {
 	sealed := m.relay.object(slotOf(m.t, p.device))
 	man, ok := m.openAs(p, sealed)
@@ -5938,7 +6001,7 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool, sealed []byt
 	}
 	sum := sha256.Sum256([]byte(m.greeting("coach", p.name)))
 	i := slices.IndexFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == p.start })
-	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && i >= 0 && man.Entries[i].Body == hex.EncodeToString(sum[:])
+	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && i >= 0 && man.Entries[i].Body == hex.EncodeToString(sum[:]) && man.MaxAge == m.maxAge()
 }
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
@@ -10743,5 +10806,112 @@ func TestMailboxSimulatorCopyUnderAnotherLimitAgesByItsOwn(t *testing.T) {
 	m.setDays(10)
 	if h := m.takeUnder(g, 10*day); !shows(h, 3*day) || !shows(h, 10*day-time.Second) || shows(h, 10*day) {
 		t.Errorf("the copy for 10 days that replaced one for 3 shows at 3 days %v, a second before 10 days %v and at 10 days %v, want true, true, false", shows(h, 3*day), shows(h, 10*day-time.Second), shows(h, 10*day))
+	}
+}
+
+// openInvite opens an invite no one claims, as invite does, and returns its starter's name.
+func (m *sim) openInvite(name string) string {
+	m.t.Helper()
+	res, err := m.createInvite(name)
+	if err != nil || !res.Invite.Signed {
+		m.t.Fatalf("setup: the invite for %s: signed %v, %v", name, res.Invite.Signed, err)
+	}
+	link := m.follow(res)
+	object, _ := seal.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
+	return push.BoxStarter + "/" + object
+}
+
+// starterIn opens the starter the relay holds at key, nil for none.
+func (m *sim) starterIn(key string) *mailbox.Manifest {
+	m.t.Helper()
+	st, sealed := m.starterAt(key), m.relay.object(key)
+	if st == nil || sealed == nil {
+		return nil
+	}
+	plain, err := seal.OpenStarter(st.key, st.signer, sealed)
+	var man mailbox.Manifest
+	if err != nil || json.Unmarshal(plain, &man) != nil {
+		m.t.Fatalf("the starter at %s: %v", key, err)
+	}
+	return &man
+}
+
+// The app's limit goes from 30 days to 5 under Keep Warm for everyone: the round the change
+// pokes sends the owner's phone and the guest's their copies again for 5 days, and the open
+// invite its starter, and once each phone takes its copy it ages by the 5 days.
+func TestMailboxSimulatorLoweredLimitGoesToEverySlot(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(0)
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g := m.guest()
+	lee := m.openInvite("Lee")
+	m.write("coach")
+	month, days5 := int64(copyMaxAge/time.Second), int64(5*24*60*60)
+	for _, p := range []*simPhone{o, g} {
+		m.takeUnder(p, copyMaxAge)
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) == 0 || st.MaxAge != month {
+		t.Fatalf("setup: Lee's starter is %+v, want one with entries for 30 days: %v", st, m.did)
+	}
+	rounds := len(m.timed)
+	m.setDays(5)
+	for len(m.timed) == rounds {
+		m.live(simTick)
+	}
+	for _, p := range []*simPhone{o, g} {
+		if man, ok := m.peek(p); !ok || man.Kind != mailbox.KindCopy || man.MaxAge != days5 {
+			t.Errorf("after the round the change poked, %s's slot holds a %q for %d seconds, want a copy for %d: %v", p.dev.DeviceID, man.Kind, man.MaxAge, days5, m.did)
+		}
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) == 0 || st.MaxAge != days5 {
+		t.Errorf("after the round the change poked, Lee's starter is %+v, want one with entries for %d seconds: %v", st, days5, m.did)
+	}
+	for _, p := range []*simPhone{o, g} {
+		m.read(p)
+		if h := m.heldOf(p); h.limit != 5*24*time.Hour || heldView(*h, h.fetched.Add(5*24*time.Hour-time.Second)).Person == "" || heldView(*h, h.fetched.Add(5*24*time.Hour)).Person != "" {
+			t.Errorf("%s holds %q's copy for %v, want it shown for 5 days and gone at them", p.dev.DeviceID, h.person, h.limit)
+		}
+	}
+}
+
+// Under a 7-day limit, the empty starter an invite takes its name with, a guest's removal,
+// the owner's off and the empty starter that holds the invite's name once Keep Warm is off
+// carry no limit, since a phone keeps nothing of them.
+func TestMailboxSimulatorEmptyStartersAndRevocationsCarryNoLimit(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.startAt = "/"
+	m.setDays(7)
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g := m.guest()
+	lee := m.openInvite("Lee")
+	if st := m.starterIn(lee); st == nil || len(st.Entries) != 0 || st.MaxAge != 0 {
+		t.Errorf("the starter Lee's invite took its name with is %+v, want an empty one with no limit", st)
+	}
+	m.write("coach")
+	for _, p := range []*simPhone{o, g} {
+		m.takeUnder(p, 7*24*time.Hour)
+	}
+	m.drop(g)
+	m.live(mailboxRetry)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	for p, kind := range map[*simPhone]string{g: mailbox.KindRemoved, o: mailbox.KindOff} {
+		if man, ok := m.peek(p); !ok || man.Kind != kind || man.MaxAge != 0 {
+			t.Errorf("%s's slot holds a %q for %d seconds, want a %q with no limit: %v", p.dev.DeviceID, man.Kind, man.MaxAge, kind, m.did)
+		}
+	}
+	if st := m.starterIn(lee); st == nil || len(st.Entries) != 0 || st.MaxAge != 0 {
+		t.Errorf("with Keep Warm off, Lee's starter is %+v, want an empty one with no limit: %v", st, m.did)
 	}
 }
