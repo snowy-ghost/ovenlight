@@ -98,6 +98,7 @@ object NodeActionOverlay {
      * over it. A stuck node, which no Try again restarts, still shows its words and Back to Apps.
      * A sign-in control took before its netmap ([NodeState.landed]) is the sign-in, busy, while
      * its wait runs ([signInPending]), and Couldn't connect after, whose Try again waits again.
+     * With owner mode off no wait ran, so it is the sign-in.
      */
     fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false, signInPending: Boolean = false): Action? {
         if (overPage && state is NodeState.Failed && !state.isStuck) return null
@@ -106,7 +107,7 @@ object NodeActionOverlay {
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
         }
         return when {
-            state.landed && !signInPending -> Action.Failed(ConnectionCopy.couldNotConnect)
+            state.landed && ownerEnabled && !signInPending -> Action.Failed(ConnectionCopy.couldNotConnect)
             state is NodeState.NeedsLogin -> Action.SignIn
             state == NodeState.Idle && !ownerEnabled -> Action.SignIn
             state == NodeState.AwaitingApproval -> Action.OwnerApproval

@@ -278,6 +278,32 @@ class SetUpComputerTests {
         node("Stop using my own computers").assertIsDisplayed()
     }
 
+    /**
+     * Android only: a sign-in control took, with no netmap yet, waits on step 2's busy button with
+     * Cancel and no Try again, and past the wait's mark says Couldn't connect with Reconnect.
+     */
+    @Test
+    fun testALandedSignInWaitsBusyThenOffersReconnect() {
+        var cancels = 0
+        var retried = 0
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting))
+        composeRule.setContent {
+            Looked(Look.Light) { SetUpComputerScreen(state.copy(cancelSignIn = { cancels++ }, retry = { retried++ }), hasNoAccount = true, onClose = {}) }
+        }
+        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).performScrollTo().assertIsNotEnabled()
+        for (absent in listOf("Try again", "Reconnect", ConnectionCopy.couldNotConnect, "Stop using my own computers")) {
+            composeRule.onNodeWithText(absent).assertDoesNotExist()
+        }
+        node("Cancel").performClick()
+        assertEquals(1, cancels)
+
+        state = state.copy(signInStage = NodeManager.SignInStage.None)
+        node(ConnectionCopy.couldNotConnect).assertIsDisplayed()
+        composeRule.onNodeWithText("Opening Tailscale…").assertDoesNotExist()
+        node("Reconnect").performClick()
+        assertEquals(1, retried)
+    }
+
     /** An app that arrives while Ovenlight's lock is up isn't said: after the unlock its row is no live region. */
     @Test
     fun testTheArrivalIsntSaidWhileLocked() {

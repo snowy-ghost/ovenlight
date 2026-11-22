@@ -49,6 +49,7 @@ class SupportMailTests {
     fun testProblemReportSaysWhereTheConnectionAndOpeningAre() {
         val login = NodeState.NeedsLogin(URI("https://login.tailscale.com/a/secret"))
         assertEquals("never the sign-in link", "Not signed in (needsLogin)", MailDraft.connection(login, lockedOut = false, listedOffline = false))
+        assertEquals("the landed wait", "Connecting (needsLogin)", MailDraft.connection(NodeState.NeedsLogin(null), lockedOut = false, listedOffline = false, signInPending = true))
         val connection = MailDraft.connection(NodeState.Retrying(attempt = 2), lockedOut = false, listedOffline = true)
         assertEquals("Connecting (retrying(attempt: 2), computer listed offline)", connection)
         val draft = report(appName = "Echo", host = "echo.taildef456.ts.net", sharedBy = "Riley", connection = connection,

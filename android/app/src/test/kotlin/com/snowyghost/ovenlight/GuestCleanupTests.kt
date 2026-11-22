@@ -518,7 +518,7 @@ class GuestCleanupTests {
     /**
      * Android only: a sign-in control took before its netmap covers an owner's app as the sign-in
      * while its wait runs, busy there, and as Couldn't connect with Try again past it, over a page
-     * or not. A guest's app never shows it.
+     * or not. With owner mode off no wait ran, so it is the sign-in. A guest's app never shows it.
      */
     @Test
     fun testALandedSignInCoversAnAppAsTheSignInThenCouldntConnect() {
@@ -530,6 +530,7 @@ class GuestCleanupTests {
             assertEquals(
                 "over a page: $overPage", NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage),
             )
+            assertEquals("over a page: $overPage, owner mode off", NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(landed, own, ownerEnabled = false, overPage))
             assertNull(NodeActionOverlay.action(landed, shared, ownerEnabled = true, overPage, signInPending = true))
             assertNull(NodeActionOverlay.action(landed, shared, ownerEnabled = true, overPage))
         }

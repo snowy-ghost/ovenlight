@@ -2264,8 +2264,9 @@ class NodeManagerTests {
 
     /**
      * A status read before the node's close and answered after it turns nothing on: a backed-out
-     * run's owner mode stays off. The node is off its sign-in, as a core starting over says, or
-     * the time-away close would leave it.
+     * run's owner mode stays off. The back-out comes before the page arrives, at NeedsLogin with no
+     * URL yet, which reads as Starting: the one keyless state the time-away close takes. The close
+     * cancelling the poll and the poll's generation check each drop the read alone.
      */
     @Test
     fun testAClosingNodesLastStatusTurnsNothingOn() = runTest {
@@ -2273,15 +2274,12 @@ class NodeManagerTests {
         val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
         val nodes = manager(clients, io = io)
         nodes.onSignInPage = { true }
-        clients.status[Membership.ownerID] = status("NeedsLogin", authURL = signInPage)
+        clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","AuthURL":"","HaveNodeKey":false}"""
         nodes.signIn()
         advanceTimeBy(1_500)
+        assertEquals(NodeState.Starting, nodes.owner.state.value)
         nodes.cancelSignIn()
         runCurrent()
-        assertFalse(nodes.ownerEnabled.value)
-        clients.status[Membership.ownerID] = """{"BackendState":"NoState"}"""
-        advanceTimeBy(1_500)
-        assertTrue("${nodes.owner.state.value}", nodes.owner.state.value !is NodeState.NeedsLogin)
         assertFalse(nodes.ownerEnabled.value)
         io.holding = true
         // The next poll's read goes to the core and is held there.
@@ -2387,7 +2385,11 @@ class NodeManagerTests {
                 }
             }
             nodes.pollingPaused = true
+            // Control says yes while away, and no poll reads it: the close sees the state from before.
+            val before = nodes.owner.state.value
+            if (case != "signed in") clients.status[Membership.ownerID] = loginAccepted
             advanceTimeBy(5_000)
+            assertEquals("$case: stale", before, nodes.owner.state.value)
             nodes.closeAll()
             assertEquals(case, case == "signed in", clients.nodes.single().closed)
             if (case != "signed in") assertNodeKept(clients, case)
