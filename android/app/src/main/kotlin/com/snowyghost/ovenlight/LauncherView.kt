@@ -975,7 +975,8 @@ fun AddAppView(model: AppModel, onClose: () -> Unit) {
                 model.scope.launch { registry.mergeDiscovered(nodes.owner.discovered.value) }
             }
         },
-        useOwnComputers = nodes::enableOwner, present = model.router::present, onClose = onClose,
+        // As Connect my computer: owner mode and its sign-in in one tap.
+        useOwnComputers = nodes::signIn, present = model.router::present, onClose = onClose,
     )
 }
 
