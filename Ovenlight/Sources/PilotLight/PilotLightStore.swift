@@ -981,6 +981,7 @@ struct PilotLightView: View {
                     }
                     .padding(.vertical, 24)
                 }
+                .background(Color.groupedBackground)
                 .announcing(restored)
             }
         }
@@ -1166,9 +1167,11 @@ struct PilotLightView: View {
         }
         .subscriptionStoreControlStyle(.compactPicker, placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
         .tint(Self.storeTint)
+        // Warm paper, as every other sheet.
+        .containerBackground(Color.groupedBackground, for: .subscriptionStore)
         // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
-        // never shows through them, in light or dark.
-        .subscriptionStoreControlBackground(Color(.systemBackground))
+        // never shows through them, in light or dark: the same paper, so the bar has no seam.
+        .subscriptionStoreControlBackground(Color.groupedBackground)
         .opaqueBottomEdge()
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
