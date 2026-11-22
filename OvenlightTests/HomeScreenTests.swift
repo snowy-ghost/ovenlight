@@ -569,9 +569,11 @@ final class FitTests: XCTestCase {
         return []
     }
 
+    /// `words` show between the window's status bar and home indicator insets (`show`).
     private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let clear = window.frame.inset(by: UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0))
         for frame in try await frames(words, in: window, file: file, line: line) {
-            XCTAssertTrue(window.frame.contains(frame), "\(words) at \(frame), outside \(window.frame)", file: file, line: line)
+            XCTAssertTrue(clear.contains(frame), "\(words) at \(frame), outside \(clear)", file: file, line: line)
         }
     }
 
