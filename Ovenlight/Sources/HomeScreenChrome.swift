@@ -167,7 +167,7 @@ struct TailnetStatusPill: View {
             Button(action: retry) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                    Text("\(message) \(Text("Try Again").bold())").fixedSize(horizontal: false, vertical: true)
+                    Text("\(message) \(Text("Try Again").bold().foregroundStyle(Color.overLightLink))").fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 14)
