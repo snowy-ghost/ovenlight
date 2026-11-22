@@ -1011,7 +1011,8 @@ class NodeManagerTests {
     fun testAnOwnerWithNoPageAsksForOneEveryTenPolls() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
-        clients.status[Membership.ownerID] = status("NeedsLogin")
+        // A saved key that expired, and no page ever comes, as when an ask fails.
+        clients.onStatus = { clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","AuthURL":"","HaveNodeKey":true}""" }
         nodes.enableOwner()
         // Polls come every second, from the first at 0: the tenth is at 9 s, the twentieth at 19 s.
         advanceTimeBy(8_500)
@@ -2170,15 +2171,17 @@ class NodeManagerTests {
 
     /**
      * Back from the page while control has taken the login but no netmap has come: the polls
-     * count for nothing, and Join with invite then logs nothing out. The netmap ends the wait.
+     * count for nothing, nothing asks for another page, which would drop the login, and Join with
+     * invite then logs nothing out. The netmap ends the wait.
      */
     @Test
     fun testALoginControlTookBeforeItsNetmapIsKept() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         closedPage(clients, nodes, after = loginAccepted)
-        advanceTimeBy(10_000)
+        advanceTimeBy(12_000)
         assertTrue("still waiting", nodes.signInPending)
+        assertEquals("past the tenth poll, no ask", 0, clients.loginRequests)
         assertSignedInStill(clients, nodes, "polls")
         nodes.cancelSignIn()
         advanceTimeBy(1_500)
@@ -2193,6 +2196,35 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         assertFalse("the netmap ends it", waiting.signInPending)
         assertSignedInStill(again, waiting, "netmap")
+    }
+
+    /** The person signed in: the welcome's button is busy, says it's slow at 8 seconds, and at 30 the wait ends with owner mode on. */
+    @Test
+    fun testALandedLoginWaitsBusyAndEndsSignedIn() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        closedPage(clients, nodes, after = loginAccepted)
+        advanceTimeBy(1_500)
+        assertEquals(NodeManager.SignInStage.Starting, nodes.signInStage.value)
+        advanceTimeBy(SIGN_IN_SLOW_MILLIS)
+        assertEquals(NodeManager.SignInStage.Slow, nodes.signInStage.value)
+        advanceTimeBy(SIGN_IN_LIMIT_MILLIS - SIGN_IN_SLOW_MILLIS)
+        assertFalse("it ends at the 30 second mark", nodes.signInPending)
+        assertSignedInStill(clients, nodes, "the mark")
+        assertEquals(0, clients.loginRequests)
+    }
+
+    /** A page an expired key's node showed went with the state still NeedsLogin: control took the login, so nothing asks for another. */
+    @Test
+    fun testAPageThatWentIsNotAskedForAgain() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","AuthURL":"$signInPage","HaveNodeKey":true}"""
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        clients.status[Membership.ownerID] = """{"BackendState":"NeedsLogin","AuthURL":"","HaveNodeKey":true}"""
+        advanceTimeBy(12_000)
+        assertEquals(0, clients.loginRequests)
     }
 
     /**
