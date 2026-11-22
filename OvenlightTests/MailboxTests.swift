@@ -3656,7 +3656,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     /// Only what changed goes, so a change on another of the owner's phones meanwhile stays.
     @MainActor
-    func testTheSleepAlertPageSavesAPartialChange() async throws {
+    func testTheSleepAlertSavesAPartialChange() async throws {
         func body(_ old: SleepAlert, _ new: SleepAlert) -> String? { SleepAlert.change(from: old, to: new).map { String(decoding: $0, as: UTF8.self) } }
         let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
         XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
@@ -3737,7 +3737,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// With notifications off, the sheet says so with a way to Settings, as the Pilot Light
     /// screen does, though the computer is away and its own settings can't change.
     @MainActor
-    func testTheSleepAlertPageOpensSettingsWhileNotificationsAreOff() async throws {
+    func testTheSleepAlertOpensSettingsWhileNotificationsAreOff() async throws {
         let host = "sheet.tailabc123.ts.net", pilot = PilotLightStore.shared, push = PushRegistration.shared
         pilot.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": true]))], proof: "apple:jws", asked: pilot.alertAnswers)
         push.authorizationRead(.denied)
@@ -3769,7 +3769,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// The page opens pushed, not as a sheet, goes back as Pilot Light lapses, since its row
     /// goes, and stays closed when it comes back.
     @MainActor
-    func testTheSleepAlertPageClosesAsPilotLightLapses() async throws {
+    func testTheSleepAlertClosesAsPilotLightLapses() async throws {
         final class Cover: ObservableObject { @Published var covered = true }
         struct Host: View {
             @ObservedObject var cover: Cover
