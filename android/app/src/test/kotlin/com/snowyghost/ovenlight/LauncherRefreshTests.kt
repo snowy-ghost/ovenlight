@@ -14,43 +14,57 @@ import org.junit.Test
 /** Pull down on the launcher: one look at a time. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LauncherRefreshTests {
+    /**
+     * One look at a time. A pull, or coming to the front, during a pull's look starts none. A pull
+     * while Ovenlight looks on coming to the front waits for that look, then does a pull's own,
+     * which coming to the front again meanwhile joins.
+     */
     @Test
     fun testAPullStartsOneLookAndAPullDuringItStartsNone() = runTest {
-        var looks = 0
+        val looks = mutableListOf<Boolean>()
         var gate = CompletableDeferred<Unit>()
-        val refresh = LauncherRefresh(backgroundScope) {
-            looks++
+        val refresh = LauncherRefresh(backgroundScope) { pulled ->
+            looks += pulled
             gate.await()
         }
         refresh.pull()
         runCurrent()
-        assertEquals(1, refresh.started)
+        assertEquals(listOf(true), looks)
         assertTrue(refresh.refreshing.value)
         refresh.pull()
         val front = backgroundScope.launch { refresh.cameToFront() }
         runCurrent()
-        assertEquals("a pull and a return to the front during the look start none", 1, refresh.started)
+        assertEquals("a pull and a return to the front during the look start none", listOf(true), looks)
         gate.complete(Unit)
         runCurrent()
         assertFalse(refresh.refreshing.value)
         assertTrue("coming to the front waited for the look", front.isCompleted)
-        assertEquals(1, looks)
 
+        looks.clear()
         gate = CompletableDeferred()
         backgroundScope.launch { refresh.cameToFront() }
         runCurrent()
         refresh.pull()
+        val again = backgroundScope.launch { refresh.cameToFront() }
         runCurrent()
-        assertEquals("a pull while Ovenlight looks on coming to the front waits for that look", 2, refresh.started)
+        assertEquals("the pull waits for the look under way", listOf(false), looks)
         assertTrue(refresh.refreshing.value)
+        val first = gate
+        gate = CompletableDeferred()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("then does a pull's", listOf(false, true), looks)
+        assertTrue(refresh.refreshing.value)
+        assertFalse("coming to the front meanwhile waits for the pull's", again.isCompleted)
         gate.complete(Unit)
         runCurrent()
         assertFalse(refresh.refreshing.value)
+        assertTrue(again.isCompleted)
+        assertEquals(listOf(false, true), looks)
 
         refresh.pull()
         runCurrent()
-        assertEquals("the next pull after it ends looks again", 3, refresh.started)
-        assertEquals(3, looks)
+        assertEquals("the next pull after it ends looks again", listOf(false, true, true), looks)
     }
 
     @Test

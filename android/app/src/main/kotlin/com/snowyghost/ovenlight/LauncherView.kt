@@ -225,24 +225,24 @@ data class LauncherState(
 }
 
 /**
- * The launcher's looks for apps and their status, one at a time: a pull, or Ovenlight coming to
- * the front, during a look starts none and waits for it instead. [work] is told whether a pull
- * started it. A pull's indicator goes when the look ends or at [LIMIT_MILLIS], whichever comes
- * first, and the look goes on.
+ * The launcher's looks for apps and their status, one at a time. [work] is told whether a pull
+ * started it, which does more than coming to the front does. Coming to the front during a look
+ * starts none and waits for it, and so does a pull during a pull's. A pull during any other look
+ * waits for it, then does its own. A pull's indicator goes when its look ends or at
+ * [LIMIT_MILLIS], whichever comes first, and the look goes on.
  */
 class LauncherRefresh(private val scope: CoroutineScope, private val work: suspend (pulled: Boolean) -> Unit) {
     private val mutableRefreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = mutableRefreshing
-    private var running: Job? = null
 
-    /** Looks started, for tests. */
-    var started = 0
-        private set
+    /** The latest look, run or waiting its turn, and whether a pull asked for it. */
+    private var running: Job? = null
+    private var runningPulled = false
 
     fun pull() {
         if (mutableRefreshing.value) return
         mutableRefreshing.value = true
-        val look = running ?: start(pulled = true)
+        val look = running?.takeIf { runningPulled } ?: start(pulled = true)
         scope.launch {
             withTimeoutOrNull(LIMIT_MILLIS) { look.join() }
             mutableRefreshing.value = false
@@ -252,15 +252,18 @@ class LauncherRefresh(private val scope: CoroutineScope, private val work: suspe
     suspend fun cameToFront() = (running ?: start(pulled = false)).join()
 
     private fun start(pulled: Boolean): Job {
-        started++
-        val look = scope.launch(start = CoroutineStart.LAZY) {
+        val before = running
+        lateinit var look: Job
+        look = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                before?.join()
                 work(pulled)
             } finally {
-                running = null
+                if (running === look) running = null
             }
         }
         running = look
+        runningPulled = pulled
         look.start()
         return look
     }
