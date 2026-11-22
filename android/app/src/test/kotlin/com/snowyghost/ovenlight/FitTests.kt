@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
@@ -95,6 +96,30 @@ class FitTests {
             paid = true
             assertEndsTheScroll(PilotLightCopy.TRY_FREE)
         }
+    }
+
+    /** In a window really 800 x 360, too short to pin the bar, a scroll reaches each button and leaves it clear of the top bar. */
+    @Test
+    @Config(qualifiers = "w800dp-h360dp")
+    fun testALandscapeWindowReachesEachButtonBelowTheBar() {
+        var paid by mutableStateOf(false)
+        composeRule.setContent {
+            Looked(Look.Light) {
+                if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(signedIn.copy(apps = listOf(found)), onClose = {})
+            }
+        }
+        assertBelowTheBar(SetUpComputer.open(found.name), "Close")
+        paid = true
+        composeRule.waitForIdle()
+        assertBelowTheBar(PilotLightCopy.TRY_FREE, "Back")
+    }
+
+    private fun assertBelowTheBar(text: String, barButton: String) {
+        assertEndsTheScroll(text)
+        val bar = composeRule.onNodeWithContentDescription(barButton).getUnclippedBoundsInRoot()
+        val button = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot()
+        assertTrue("$text starts at ${button.top}, under the bar's $barButton to ${bar.bottom}", button.top >= bar.bottom)
+        assertInside(composeRule.onNodeWithText(text), text)
     }
 
     private fun assertEndsTheScroll(text: String) {
