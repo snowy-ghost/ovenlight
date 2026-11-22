@@ -300,13 +300,13 @@ and `--run=` or `unpublish` stops running it.
 it again needs no new login. A shareable app's node is deleted instead
 ([Share an app](#share-an-app)). Once your phone next hears from the computer through
 another of its apps, Ovenlight removes the app from the phone, with everything the app
-stored there and its copy, and says so. Publishing it again brings the app back. If it was the computer's only app,
-nothing is left to tell the phone, so the app stays until you remove it (touch and hold
-it, then choose Remove App). Its copy still goes as [Keep Warm](#keep-warm) says, and
-with Pilot Light the removal reaches the phone through our servers and deletes the copy.
-An app you added by its address also stays until you remove it, and one you removed
-doesn't come back on its own, even when you publish it again: add it with Add App, under
-the More button.
+stored there and its copy, and says so. Publishing it again brings the app back. If it
+was the computer's only app, nothing is left to tell the phone, so the app stays until
+you remove it (touch and hold it, then choose Remove App). Its copy still goes as
+[Keep Warm](#keep-warm) says, and with Pilot Light the removal reaches the phone through
+our servers and deletes the copy. An app you added by its address also stays until you
+remove it, and one you removed doesn't come back on its own, even when you publish it
+again: add it with Add App, under the More button.
 
 ## Connect a coding agent
 
