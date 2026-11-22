@@ -101,13 +101,17 @@ final class PullHomeTests: XCTestCase {
         XCTAssertTrue(next.exists && !next.isEnabled, "Continue isn't the bar's verb, waiting for a link")
         XCTAssertTrue(app.navigationBars.buttons["Cancel"].exists, "no Cancel at the bar's start")
         field.tap()
-        field.typeText("https://ovenlight.app/support\n")
+        field.typeText("https://ovenlight.app/support")
+        XCTAssertTrue(next.isEnabled, "Continue stayed off with a link typed")
+        next.tap()
         let warning = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This isn'")).firstMatch
         XCTAssert(warning.waitForExistence(timeout: 5), "no warning for a link that isn't an invite")
-        // Return submitted the field and ended its editing.
         field.tap()
         field.typeText("/more")
         XCTAssert(warning.waitForNonExistence(timeout: 5), "the warning stayed under a changed link")
+        // Return submits too.
+        field.typeText("\n")
+        XCTAssert(warning.waitForExistence(timeout: 5), "Return didn't submit the link")
     }
 
     private func waitUntil(_ seconds: TimeInterval, _ done: () -> Bool) -> Bool {
@@ -355,6 +359,28 @@ final class SetUpComputerUITests: XCTestCase {
         XCTAssertFalse(sheet.exists, "the sheet stayed over the app")
     }
 
+    /// A tile's menu keeps its order: Open, Rename, Refresh Icon, then sharing, then Edit
+    /// Apps, then Clear App Data and Remove App.
+    @MainActor
+    func testATilesMenuKeepsItsOrder() throws {
+        func found(_ name: String, _ host: String) -> [String: Any] {
+            ["id": UUID().uuidString, "name": name, "startURL": "https://\(host).tail0000.ts.net/",
+             "dataStoreID": UUID().uuidString, "discovered": true, "isNew": false]
+        }
+        // The sharing fixture's computer: Book Club shareable, with people.
+        let book = app.buttons["Book Club"]
+        try launch(ownerOn + ["-sharingFixture", "YES"], apps: [found("Book Club", "book-club"), found("Budget", "budget")], until: book)
+        book.press(forDuration: 1.2)
+        XCTAssert(app.buttons["Remove App"].waitForExistence(timeout: 5), "no menu")
+        let order = ["Open", "Rename", "Refresh Icon", "Share…", "People", "Edit Apps", "Clear App Data", "Remove App"]
+        let items = order.map { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", $0)).firstMatch }
+        for (label, item) in zip(order, items) { XCTAssertTrue(item.waitForExistence(timeout: 5), "no \(label)") }
+        let tops = zip(order, items).filter { $0.1.exists }.map { ($0.0, $0.1.frame.minY) }
+        for (above, below) in zip(tops, tops.dropFirst()) {
+            XCTAssertLessThan(above.1, below.1, "\(above.0) isn't above \(below.0)")
+        }
+    }
+
     /// Budget, which the sharing fixture's computer reports as not shareable: its Share is
     /// enabled and opens the one command, and Copy Command says it copied.
     @MainActor
@@ -373,6 +399,7 @@ final class SetUpComputerUITests: XCTestCase {
         XCTAssert(app.descendants(matching: .any)["Share Budget"].waitForExistence(timeout: 5), "the share sheet didn't open")
         XCTAssert(app.staticTexts["ovenlight share budget"].exists, "the sheet doesn't name the command")
         app.buttons["Copy Command"].tap()
-        XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy Command didn't say so")
+        // At once: the label turns back two seconds after the tap, and a wait checks once a second.
+        XCTAssert(app.buttons["Copied"].exists, "Copy Command didn't say so")
     }
 }
