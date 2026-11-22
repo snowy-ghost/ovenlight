@@ -3340,20 +3340,20 @@ final class PilotLightActivationTests: XCTestCase {
     /// list, named in the list's order: an app with misses keeps its row and is named too, and a
     /// covered app or one whose notifications were refused is not.
     @MainActor
-    func testAppsThatSentNoNotificationsShareOneAgentLine() throws {
+    func testAppsOfferedTheAgentLineShareOneBlock() throws {
         let three = ["a": try missedStatus([["slug": "Budget"], ["slug": "Recipes", "missing": 2]]), "b": try missedStatus([["slug": "Notes"]])]
         let names = try XCTUnwrap(PilotLightComputers.agentApps(three, covered: false, apps: []))
         XCTAssertEqual(names, ["Budget", "Recipes", "Notes"])
         XCTAssertEqual(PilotLightComputers.missed(three)?.map(\.id), ["a/Recipes"], "its row, with no button")
         XCTAssertEqual(PilotLightCopy.sentNone(names),
-                       "Budget, Recipes, and Notes sent no notifications this week. Your agent can add notifications to them.")
+                       "Want notifications from Budget, Recipes, and Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: names),
                        "Add Ovenlight notifications to Budget, Recipes, and Notes for the moments someone should hear about, like a chore assigned to them.")
         XCTAssertEqual(PilotLightCopy.sentNone(["Budget", "Notes"]),
-                       "Budget and Notes sent no notifications this week. Your agent can add notifications to them.")
+                       "Want notifications from Budget and Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: ["Budget", "Notes"]),
                        "Add Ovenlight notifications to Budget and Notes for the moments someone should hear about, like a chore assigned to them.")
-        XCTAssertEqual(PilotLightCopy.sentNone(["Notes"]), "Notes sent no notifications this week. Your agent can add notifications to it.")
+        XCTAssertEqual(PilotLightCopy.sentNone(["Notes"]), "Want notifications from Notes? Your agent can add them.")
         XCTAssertEqual(PilotLightCopy.agentLine(apps: ["Notes"]),
                        "Add Ovenlight notifications to Notes for the moments someone should hear about, like a chore assigned to them.")
         XCTAssertEqual(PilotLightComputers.agentApps(["a": try missedStatus([["slug": "Budget", "refused": 1], ["slug": "Notes"]])], covered: false, apps: []),
