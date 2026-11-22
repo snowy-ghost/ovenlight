@@ -88,7 +88,7 @@ text with the header only.
 | `bad_request` | a malformed body, the wrong method, the wrong `Host`, a missing `X-Ovenlight-Request`, a cross-site request, a web page's post to feedback, an upgrade other than WebSocket, a group invite claimed without a name, a refused move, or a refused invite, a failed Tailscale API call included |
 | `rate_limited` | feedback over its rate limit |
 | `too_large` | a feedback note or upload over its size limit |
-| `not_subscribed` | an app asked to notify while Pilot Light's servers aren't delivering for this computer (a 402) |
+| `not_subscribed` | an app asked to notify while Pilot Light's servers aren't delivering for this computer (a 402, until the owner subscribes in Ovenlight on their phone) |
 | `unavailable` | the app isn't answering on its computer (a 502), or the connector can't serve the request now |
 | `internal` | the connector failed |
 
@@ -286,23 +286,23 @@ app while its computer couldn't be reached and found no copy (`none`) or an old 
 its `copiesOff` when Keep Warm keeps no copy for that person, at most 100 a device a day.
 
 A registration answers `{"push": bool, "notifies": bool}`. `notifies` is `true` when this
-computer has Pilot Light, so its servers deliver this computer's notifications, and the
-phone may ask for permission to show them. It stays `true` for a day and 15 minutes after
-the relay first turns the purchase down (`refused`), and neither a failure nor a restart
-starts that count over, so through a refusal that clears within that day a phone keeps
-its address and keeps reading the copies the relay already holds. The connector sends
-neither notifications nor new copies under a refusal. `push` is `true` when `notifies`
-is, and the registration as sent gets alerts (`alerts`, or `sleep` from the owner while
-the computer's sleep alert is on) or wakes (`wakes`, for an app that keeps this person's
-copies in the mailbox), so its address would be used now. An Android phone starts
-Firebase only once an answer says `push`, which the iPhone ignores. Each phone remembers,
-across launches, which apps' computers last answered `notifies: true`, and asks the
-relay's mailbox only for those apps' copies, with `User-Agent: Ovenlight` exactly: the
-relay answers any other User-Agent, or none, with a missing object's 404 `not_found`. A
-change after the answer (Pilot Light starting or lapsing, the sleep alert, the app's Keep
-Warm) reaches the phone at its next registration, which comes each time Ovenlight comes
-to the front, and for every app once the phone hands a computer the purchase that turns
-its Pilot Light on.
+computer has Pilot Light, so Pilot Light's servers deliver this computer's notifications,
+and the phone may ask for permission to show them. It stays `true` for a day and 15
+minutes after the relay first turns the purchase down (`refused`), and neither a failure
+nor a restart starts that count over, so through a refusal that clears within that day a
+phone keeps its address and keeps reading the copies the relay already holds. The
+connector sends neither notifications nor new copies under a refusal. `push` is `true`
+when `notifies` is, and the registration as sent gets alerts (`alerts`, or `sleep` from
+the owner while the computer's sleep alert is on) or wakes (`wakes`, for an app that
+keeps this person's copies in the mailbox), so its address would be used now. An Android
+phone starts Firebase only once an answer says `push`, which the iPhone ignores. Each
+phone remembers, across launches, which apps' computers last answered `notifies: true`,
+and asks the relay's mailbox only for those apps' copies, with `User-Agent: Ovenlight`
+exactly: the relay answers any other User-Agent, or none, with a missing object's 404
+`not_found`. A change after the answer (Pilot Light starting or lapsing, the sleep alert,
+the app's Keep Warm) reaches the phone at its next registration, which comes each time
+Ovenlight comes to the front, and for every app once the phone hands a computer the
+purchase that turns its Pilot Light on.
 
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
