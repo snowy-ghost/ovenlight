@@ -1173,6 +1173,9 @@ struct PilotLightView: View {
                 footnote(inset: 0)
                 if covered { terms(inset: 0) }
             }
+            // Every line at its full height: the store offers its content less than the words
+            // need once they span its margins, and the lines it cuts move with the words.
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 8)
             .padding(.bottom, 24)
             // The page's own controls keep the app's ember, which their labels are made for.
