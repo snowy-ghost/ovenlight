@@ -1049,6 +1049,7 @@ struct SettingsView: View {
     @State private var confirming = false
     @State private var mail: MailDraft?
     @State private var showingPrivacyPolicy = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -1139,7 +1140,8 @@ struct SettingsView: View {
                             SettingsSymbol(systemName: "envelope.fill", color: .blue)
                         }
                     }
-                    Link(destination: AppLinks.writeReview) {
+                    // A Button, as its neighbours are: a Link row draws its own full-width separator.
+                    Button { openURL(AppLinks.writeReview) } label: {
                         Label { Text("Rate Ovenlight") } icon: {
                             SettingsSymbol(systemName: "star.fill", color: .yellow)
                         }

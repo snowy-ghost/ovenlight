@@ -1178,6 +1178,9 @@ struct PilotLightView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 8)
             .padding(.bottom, 24)
+            // At the top, where the store would centre a page shorter than its room: the wait
+            // for approval's one line.
+            .frame(maxHeight: .infinity, alignment: .top)
             // The page's own controls keep the app's ember, which their labels are made for.
             .tint(Color.ember)
             // Warm paper behind the page, as every other sheet: the store reads it from its
@@ -1838,6 +1841,18 @@ struct SleepAlertPage: View {
         .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
     }
 
+    /// A quiet hours time. A disabled picker keeps its time black: read-only greys it, as the
+    /// switches dim, and VoiceOver reads the picker's own name.
+    private func quietTime(_ title: String, _ selection: Binding<Date>, readOnly: Bool) -> some View {
+        LabeledContent {
+            DatePicker(title, selection: selection, displayedComponents: .hourAndMinute)
+                .labelsHidden()
+                .opacity(readOnly ? 0.4 : 1)
+        } label: {
+            Text(title).accessibilityHidden(true)
+        }
+    }
+
     private func form(_ status: PilotLightStatus) -> some View {
         let alert = changed ?? SleepAlert(status)
         // Away (listed offline): read-only. A save it didn't answer shows why and leaves the settings as editable as before.
@@ -1872,10 +1887,8 @@ struct SleepAlertPage: View {
                         change { $0.quiet = on ? .overnight : nil }
                     })
                     if let quiet = alert.quiet {
-                        DatePicker(PilotLightCopy.quietFrom, selection: time(quiet.from) { minutes in change { $0.quiet?.from = minutes } },
-                                   displayedComponents: .hourAndMinute)
-                        DatePicker(PilotLightCopy.quietTo, selection: time(quiet.to) { minutes in change { $0.quiet?.to = minutes } },
-                                   displayedComponents: .hourAndMinute)
+                        quietTime(PilotLightCopy.quietFrom, time(quiet.from) { minutes in change { $0.quiet?.from = minutes } }, readOnly: readOnly)
+                        quietTime(PilotLightCopy.quietTo, time(quiet.to) { minutes in change { $0.quiet?.to = minutes } }, readOnly: readOnly)
                     }
                 } footer: {
                     FormFooter {

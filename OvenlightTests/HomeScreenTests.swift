@@ -647,6 +647,27 @@ final class FitTests: XCTestCase {
         sheet.isHidden = true
         nodes.pretend(ownerEnabled: enabled)
 
+        // Join with Invite on a phone that can scan: Paste and Scan Invite Code on one row,
+        // inside the margins.
+        let scan = JoinFlowView.canScan
+        addTeardownBlock { @MainActor in JoinFlowView.canScan = scan }
+        JoinFlowView.canScan = true
+        let join = try show(JoinFlowView(request: JoinRequest()).environmentObject(LockManager()), size: phone)
+        let scanner = try await frames("Scan Invite Code", in: join).first ?? .null
+        // The button, not the prompt above it that starts with the same word.
+        let paste = try XCTUnwrap(elements(in: join).first { $0.label == "Paste" }?.frame, "no Paste")
+        XCTAssertEqual(paste.midY, scanner.midY, accuracy: 1, "Paste and Scan Invite Code aren't on one row")
+        XCTAssertLessThan(paste.maxX, scanner.minX, "Paste isn't first")
+        XCTAssertGreaterThanOrEqual(paste.minX, 16, "Paste is past the margin")
+        XCTAssertLessThanOrEqual(scanner.maxX, phone.width - 16, "Scan Invite Code is past the margin")
+        let image = XCTAttachment(image: UIGraphicsImageRenderer(bounds: join.bounds).image { _ in
+            join.drawHierarchy(in: join.bounds, afterScreenUpdates: true)
+        })
+        image.name = "join-entry-390x844"
+        image.lifetime = .keepAlways
+        add(image)
+        join.isHidden = true
+
         // The welcome, on the smallest screen Ovenlight runs on.
         let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
         try await assertInside(SignInCopy.connect, welcome)

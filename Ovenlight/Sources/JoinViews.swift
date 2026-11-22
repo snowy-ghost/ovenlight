@@ -25,6 +25,8 @@ struct JoinRequest: Identifiable {
 /// joining and the claim. Nothing in it names the network underneath.
 struct JoinFlowView: View {
     @State var request: JoinRequest
+    /// Whether this phone can scan a code. A test sets it, as the simulator has no camera.
+    static var canScan = DataScannerViewController.isSupported
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var guests = GuestManager.shared
 
@@ -99,36 +101,42 @@ private struct InviteEntryView: View {
     @State private var pasteboard = InvitePasteboard()
 
     /// Even with the camera refused: the scanner then says where to allow it.
-    private var canScan: Bool { DataScannerViewController.isSupported }
+    private var canScan: Bool { JoinFlowView.canScan }
 
     private var typed: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    @ViewBuilder
+    private var quickPaths: some View {
+        PasteButton(payloadType: String.self) { strings in
+            guard let pasted = strings.first else { return }
+            Task { @MainActor in
+                pasteboard.pasted(pasted)
+                use(pasted)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        // The system draws its label white, as on the store's controls: the ember dark enough
+        // for that (`PilotLightView.storeTint`).
+        .tint(PilotLightView.storeTint)
+        if canScan {
+            Button { scanning = true } label: {
+                Label("Scan Invite Code", systemImage: "qrcode.viewfinder")
+                    .font(.body.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            // Paste's size: the system's Paste has no large one, and keeps its own height.
+        }
+    }
+
     var body: some View {
         Form {
-            // The quick paths first, typing last. Paste is the one prominent control.
+            // The quick paths first, typing last. Paste is the one prominent control. Side by
+            // side, stacked only once the text is too large for one row.
             Section {
-                VStack(spacing: 12) {
-                    PasteButton(payloadType: String.self) { strings in
-                        guard let pasted = strings.first else { return }
-                        Task { @MainActor in
-                            pasteboard.pasted(pasted)
-                            use(pasted)
-                        }
-                    }
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    // The system draws its label white, as on the store's controls: the ember
-                    // dark enough for that (`PilotLightView.storeTint`).
-                    .tint(PilotLightView.storeTint)
-                    if canScan {
-                        Button { scanning = true } label: {
-                            Label("Scan Invite Code", systemImage: "qrcode.viewfinder")
-                                .font(.body.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.large)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { quickPaths }
+                    VStack(spacing: 12) { quickPaths }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)

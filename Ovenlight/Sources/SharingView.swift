@@ -278,7 +278,7 @@ struct SharingList: View {
             .buttonStyle(.ovenlightProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .padding([.horizontal, .bottom], 20)
+            .padding([.horizontal, .bottom], 16)
     }
 
     var body: some View {
@@ -301,7 +301,7 @@ struct SharingList: View {
                     case .connecting:
                         ProgressView()
                             .controlSize(.large)
-                            .padding(.bottom, 20)
+                            .padding(.bottom, 16)
                             .accessibilityLabel(ConnectionCopy.connecting)
                     case .tryAgain:
                         notConnectedButton("Try Again") { Task { await node.owner.restart() } }
@@ -311,7 +311,7 @@ struct SharingList: View {
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
                             .multilineTextAlignment(.center)
-                            .padding([.horizontal, .bottom], 20)
+                            .padding([.horizontal, .bottom], 16)
                     case nil:
                         EmptyView()
                     }
