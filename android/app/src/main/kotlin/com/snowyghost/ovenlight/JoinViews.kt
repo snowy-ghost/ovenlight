@@ -65,7 +65,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -297,6 +296,22 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.join_paste), style = MaterialTheme.typography.titleMedium)
         }
+        // The two quick paths, as equals, before typing.
+        if (canScan) {
+            FilledTonalButton(
+                onClick = {
+                    // Turned off for good, the scanner says so, with the way to Settings.
+                    RuntimePermissions.request(context, listOf(Manifest.permission.CAMERA), refusedForGood = { scanning = true }) { granted ->
+                        if (granted) scanning = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.join_scan), style = MaterialTheme.typography.titleMedium)
+            }
+        }
         Text(
             stringResource(R.string.join_type_it), style = MaterialTheme.typography.titleSmall, color = colors.primary,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).semantics { heading() },
@@ -327,21 +342,6 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
             )
             TextButton(onClick = { use(text.text.toString(), pastedIn) }, enabled = text.text.isNotBlank(), modifier = Modifier.align(Alignment.End)) {
                 Text(stringResource(R.string.join_continue))
-            }
-        }
-        if (canScan) {
-            OutlinedButton(
-                onClick = {
-                    // Turned off for good, the scanner says so, with the way to Settings.
-                    RuntimePermissions.request(context, listOf(Manifest.permission.CAMERA), refusedForGood = { scanning = true }) { granted ->
-                        if (granted) scanning = true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.join_scan), style = MaterialTheme.typography.titleMedium)
             }
         }
     }
