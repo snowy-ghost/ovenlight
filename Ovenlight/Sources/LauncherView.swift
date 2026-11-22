@@ -15,6 +15,8 @@ struct LauncherView: View {
     @State private var isEditing = false
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
+    /// The Connect card's way back asks first, with apps found on the computers to remove.
+    @State private var undoingOwner = false
     @ObservedObject private var sharing = OwnerSharing.shared
     @ObservedObject private var network = NetworkPath.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -43,7 +45,7 @@ struct LauncherView: View {
             // Stops growing where the system's bars do.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if welcome {
-                LauncherWelcome { router.present(.join(JoinRequest())) }
+                LauncherWelcome(join: { router.present(.join(JoinRequest())) }, setUp: { router.present(.setUpComputer) })
             } else {
             HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
@@ -51,16 +53,19 @@ struct LauncherView: View {
                            open: { router.open($0) },
                            move: { registry.move($0, to: $1) },
                            remove: { removing = $0 },
-                           addApp: { router.present(.addApp) }) { app in
+                           addApp: { router.present(.addApp) },
+                           setUp: { router.present(.setUpComputer) }) { app in
                 menu(for: app)
             } preview: { app in
-                AppPreviewCard(app: app, icon: registry.icon(for: app))
+                AppPreviewCard(app: app, icon: registry.icon(for: app),
+                               badge: AppPreviewCard.badge(offline: node.isOffline(app), copyMade: node.copyMade(of: app),
+                                                          phoneOffline: !network.isSatisfied))
                     // The menu is open: bring its People count and Share up to date.
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
                 VStack(spacing: 0) {
                     TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
-                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) })
+                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) }, wayBack: connectWayBack)
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -93,6 +98,8 @@ struct LauncherView: View {
         }
         .mailComposer($mail)
         .leaveConfirmation($leaving)
+        // As Settings asks before its Stop Using My Own Computers.
+        .ownerRemovalConfirmation($undoingOwner, signedIn: false) { undoOwner() }
         .alert("Rename App", isPresented: isPresent($renaming)) {
             TextField("Name", text: $renameText)
                 .submitLabel(.done)
@@ -146,11 +153,10 @@ struct LauncherView: View {
                 case .available:
                     Button { if let info { router.present(.invite(info.machine, info.app)) } } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                 case .notShareable:
-                    Button {} label: {
+                    Button { if let info { router.present(.shareSetUp(appName: app.name, slug: info.app.slug)) } } label: {
                         Label("Share…", systemImage: "square.and.arrow.up")
-                        if let info { Text(AppMenuPlan.notShareableDetail(slug: info.app.slug)) }
+                        Text(AppMenuPlan.notShareableDetail)
                     }
-                    .disabled(true)
                 case .hidden:
                     EmptyView()
                 }
@@ -197,6 +203,30 @@ struct LauncherView: View {
         await PilotLightStore.shared.loadComputers(apps: registry.apps)
     }
 
+    /// The Connect card's way back while no account is signed in: undoes Use My Own Computers as
+    /// Settings' Stop Using My Own Computers does.
+    private var connectWayBack: (label: String, action: () -> Void)? {
+        guard node.ownerHasNoAccount,
+              let label = TailnetBanner.wayBack(signedInBefore: node.owner.magicDNSSuffixSeen != nil, toWelcome: undoLandsOnWelcome)
+        else { return nil }
+        return (label, {
+            if OwnerApprovalPrompt.asksFirst(registry.apps) { undoingOwner = true } else { undoOwner() }
+        })
+    }
+
+    /// Nothing stays once the apps found on the computers go: the welcome screen comes back.
+    private var undoLandsOnWelcome: Bool {
+        registry.apps.allSatisfy { !$0.isShared && $0.discovered } && GuestManager.shared.shownMemberships.isEmpty
+    }
+
+    /// Back to the welcome screen, with Join with Invite open over it, as its label says; or back
+    /// to the shared apps.
+    private func undoOwner() {
+        let invite = undoLandsOnWelcome
+        Task { await node.disableOwner() }
+        if invite { router.present(.join(JoinRequest())) }
+    }
+
     private func isPresent(_ item: Binding<WebApp?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
@@ -212,10 +242,19 @@ struct TailnetBanner: View {
     let signedInBefore: Bool
     let connect: (URL) -> Void
     let approve: () -> Void
+    /// Under Connect, the way back from Use My Own Computers (`wayBack`).
+    var wayBack: (label: String, action: () -> Void)?
 
     static func signIn(before: Bool) -> (title: String, message: String, button: String) {
         before ? ("Sign In Again", "This \(ConnectionCopy.device)’s Tailscale sign-in ended. Sign in again to reach your computers.", "Sign In")
-            : ("Connect Your Computers", "Ovenlight connects privately to your own computers with your Tailscale account, without a VPN.", "Connect")
+            : ("Connect Your Computers", "Sign in with the Tailscale account your computers use, and the apps on them show up here. Ovenlight connects to them privately, without a VPN.", "Connect")
+    }
+
+    /// The first Connect card's way back, which undoes Use My Own Computers: to the welcome
+    /// screen and an invite when that is where it lands, else Not Now for someone with shared
+    /// apps. None on Sign In Again.
+    static func wayBack(signedInBefore: Bool, toWelcome: Bool) -> String? {
+        signedInBefore ? nil : toWelcome ? "I Have an Invite Instead" : "Not Now"
     }
 
     var body: some View {
@@ -241,6 +280,10 @@ struct TailnetBanner: View {
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
+                    if let wayBack {
+                        Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
+                            .buttonStyle(.borderless)
+                    }
                 }
             }
         case .awaitingApproval:
@@ -268,7 +311,12 @@ struct OwnerApprovalPrompt: View {
     static let machinesPage = URL(string: "https://console.tailscale.com/admin/machines")!
 
     let approve: () -> Void
+    /// The launcher's card offers Use a Different Account. Over an open app, Back to Apps is
+    /// the way out instead.
+    var offersDifferentAccount = true
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @State private var confirming = false
 
     var body: some View {
         let name = Text(node.deviceName).bold()
@@ -291,8 +339,26 @@ struct OwnerApprovalPrompt: View {
             .buttonStyle(.ovenlightProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
+            // Signed in with the wrong account, the way out: back to the Connect card.
+            if offersDifferentAccount { differentAccountButton }
         }
+        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
+
+    private var differentAccountButton: some View {
+        Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+            Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
+
+    static let differentAccount = "Use a Different Account"
+
+    /// Whether undoing the owner's sign-in asks first: the apps found on the owner's computers
+    /// would go with their data.
+    static func asksFirst(_ apps: [WebApp]) -> Bool { apps.contains { !$0.isShared && $0.discovered } }
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
@@ -561,11 +627,12 @@ final class SafariController: SFSafariViewController {
 
 struct AppTile: View {
     @EnvironmentObject private var registry: AppRegistry
+    @ObservedObject private var network = NetworkPath.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let app: WebApp
     var namespace: Namespace.ID?
-    /// Set when the app's machine isn't answering: the icon dims and gets a badge, or only
-    /// gets one when the app opens as its copy, made then.
+    /// Set when the app's machine isn't answering: the icon dims, or gets the copy's badge
+    /// when the app opens as its copy, made then.
     var isOffline = false
     var copyMade: Date?
     /// Editing the Home Screen: a tap doesn't open the app.
@@ -577,9 +644,9 @@ struct AppTile: View {
         VStack(spacing: HomeGridLayout.labelGap) {
             AppIconView(app: app, image: registry.icon(for: app), size: iconSize)
                 .launchSource(for: app, in: namespace, iconSize: iconSize)
-                .opacity(isOffline && copyMade == nil ? 0.5 : 1)
+                .opacity(Self.dims(offline: isOffline, copyMade: copyMade) ? 0.5 : 1)
                 .overlay(alignment: .topTrailing) {
-                    if isOffline { OfflineBadge(opensCopy: copyMade != nil).offset(x: 4, y: -4) }
+                    if Self.badged(offline: isOffline, copyMade: copyMade) { OfflineBadge().offset(x: 4, y: -4) }
                 }
                 .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
             label
@@ -600,9 +667,14 @@ struct AppTile: View {
         .accessibilityHint(isEditing ? "" : "Opens the app")
     }
 
+    /// A tile that can't be reached and has no copy dims, with no badge; one with a copy keeps
+    /// its color and gets the copy's clock. Either says which in words, to VoiceOver.
+    static func dims(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade == nil }
+    static func badged(offline: Bool, copyMade: Date?) -> Bool { offline && copyMade != nil }
+
+    /// The same words as the long-press preview's (`AppPreviewCard.badge`).
     private var offlineValue: String? {
-        guard isOffline else { return nil }
-        return copyMade.map { ConnectionCopy.copyFrom($0) } ?? "Offline"
+        AppPreviewCard.badge(offline: isOffline, copyMade: copyMade, phoneOffline: !network.isSatisfied)
     }
 
     /// The name, after a blue dot while the app is new, as the Home Screen marks newly
@@ -614,10 +686,22 @@ struct AppTile: View {
     }
 }
 
-/// The lifted card a long press shows: the app, bigger, with where it lives.
+/// The lifted card a long press shows: the app, bigger, with where it lives, and what its
+/// tile's badge means when it carries one.
 struct AppPreviewCard: View {
     let app: WebApp
     let icon: UIImage?
+    var badge: String?
+
+    /// What the tile's look means, in words: it opens as its copy, made then, or its computer
+    /// can't be reached, or the phone is offline. Nil for a tile that shows nothing.
+    static func badge(offline: Bool, copyMade: Date?, phoneOffline: Bool, now: Date = .now) -> String? {
+        guard offline else { return nil }
+        return copyMade.map { ConnectionCopy.opensCopy($0, now: now) } ?? noCopy(phoneOffline: phoneOffline)
+    }
+
+    /// An offline tile with no copy: the phone is offline, or else its computer can't be reached.
+    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offline : ConnectionCopy.cantBeReached }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -628,6 +712,11 @@ struct AppPreviewCard: View {
                 Text(app.sharedBy.map(ConnectionCopy.sharedBy) ?? app.host)
                     .font(.footnote)
                     .foregroundStyle(Color.secondaryText)
+                if let badge {
+                    Text(badge)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondaryText)
+                }
             }
             .multilineTextAlignment(.center)
         }
@@ -799,12 +888,7 @@ struct SettingsView: View {
                         }
                     }
                     .ovenlightRows()
-                    .confirmationDialog(signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?",
-                                        isPresented: $confirming, titleVisibility: .visible) {
-                        Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive) { stopUsingMyOwnComputers() }
-                    } message: {
-                        Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
-                    }
+                    .ownerRemovalConfirmation($confirming, signedIn: signedIn) { stopUsingMyOwnComputers() }
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {

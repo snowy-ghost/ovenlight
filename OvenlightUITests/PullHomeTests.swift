@@ -45,11 +45,14 @@ final class PullHomeTests: XCTestCase {
         let page = app.webViews.firstMatch
 
         open(icon)
-        // The first open's tip about the handle, on a new install. Tapped away, it closes for good.
+        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't stay tucked away")
+        // The first open's tip points at the handle, on a new install, with the chrome tucked.
+        // Its close button closes it for good.
         if app.staticTexts["Your Apps Are Up Here"].waitForExistence(timeout: 5) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+            XCTAssertTrue(handle.exists, "the tip brought the chrome out")
+            app.buttons["Close"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Your Apps Are Up Here"].waitForNonExistence(timeout: 5), "the tip's close button didn't close it")
         }
-        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
         pullDown(page)
         XCTAssert(allApps.waitForExistence(timeout: 5), "a pull at the top of the page didn't bring the chrome out")
         XCTAssertFalse(icon.isHittable, "a pull on the page went home")
@@ -211,25 +214,136 @@ final class PullHomeTests: XCTestCase {
     /// saved apps, so this launches it once first if need be.
     @MainActor
     private func seed(port: UInt16) throws {
-        let files = FileManager.default
-        func container() throws -> URL? {
-            let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
-            return try files.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
-                let metadata = NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
-                return metadata?["MCMMetadataIdentifier"] as? String == "com.snowyghost.ovenlight"
-            }
-        }
-        if try container() == nil {
-            app.launch()
-            app.terminate()
-        }
-        let saved = try XCTUnwrap(try container(), "Ovenlight isn't installed")
-            .appendingPathComponent("Library/Application Support/Ovenlight")
-        try files.createDirectory(at: saved, withIntermediateDirectories: true)
-        let apps: [[String: Any]] = [[
+        try saveApps([[
             "id": UUID().uuidString, "name": appName, "startURL": "http://localhost:\(port)/",
             "dataStoreID": UUID().uuidString, "discovered": false, "isNew": false,
-        ]]
-        try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+        ]], for: app)
+    }
+}
+
+/// Writes the launcher's apps into Ovenlight's container, beside this runner's own in the
+/// simulator, with no guest memberships. xcodebuild installs Ovenlight at its first launch,
+/// which then finds no saved apps, so this launches it once first if need be.
+@MainActor
+private func saveApps(_ apps: [[String: Any]], for app: XCUIApplication) throws {
+    let files = FileManager.default
+    func container() throws -> URL? {
+        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        return try files.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
+            let metadata = NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
+            return metadata?["MCMMetadataIdentifier"] as? String == "com.snowyghost.ovenlight"
+        }
+    }
+    if try container() == nil {
+        app.launch()
+        app.terminate()
+    }
+    let saved = try XCTUnwrap(try container(), "Ovenlight isn't installed")
+        .appendingPathComponent("Library/Application Support/Ovenlight")
+    try files.createDirectory(at: saved, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+    try Data("[]".utf8).write(to: saved.appendingPathComponent("memberships.json"))
+}
+
+/// Set Up My Computer, end to end: from the welcome screen, below Join with Invite, the sheet
+/// opens, Copy says it copied (what it puts there is a unit test's), and Close comes back to the
+/// welcome screen as it was. With owner mode on, an app found while the sheet is open turns row 3 into Open.
+final class SetUpComputerUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private let ownerOn = ["-ownTailnetEnabled", "YES", "-controlURL", "http://127.0.0.1:9"]
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        await MainActor.run { app = XCUIApplication() }
+        // Face ID, enrolled, so the lock a launch over saved apps brings takes a match.
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, 1)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+        notify_cancel(token)
+    }
+
+    override func tearDown() async throws {
+        await MainActor.run { app?.terminate() }
+    }
+
+    /// Launches Ovenlight over `apps`, past a new install's ask to send notifications and the
+    /// lock, until `shown` shows.
+    @MainActor
+    private func launch(_ arguments: [String], apps: [[String: Any]] = [], until shown: XCUIElement) throws {
+        try saveApps(apps, for: app)
+        app.launchArguments = arguments
+        app.launch()
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        let locked = app.otherElements["Ovenlight is locked"]
+        for _ in 0..<40 where !shown.exists {
+            if asks.firstMatch.exists {
+                asks.firstMatch.buttons["Allow"].tap()
+            } else if locked.exists {
+                notify_post("com.apple.BiometricKit_Sim.pearl.match")
+                // An ask answered meanwhile took the launch's Face ID away: the button asks again.
+                if !locked.waitForNonExistence(timeout: 2), app.buttons["Unlock with Face ID"].exists {
+                    app.buttons["Unlock with Face ID"].tap()
+                }
+            }
+            _ = shown.waitForExistence(timeout: 0.5)
+        }
+        XCTAssert(shown.exists, "\(shown) didn't show")
+    }
+
+    @MainActor
+    func testSetUpMyComputerOpensFromTheWelcomeAndCloses() throws {
+        let title = app.staticTexts["Welcome to Ovenlight"]
+        try launch(["-ownTailnetEnabled", "NO"], until: title)
+        let join = app.buttons["Join with Invite"], setUp = app.buttons["Set Up My Computer"]
+        XCTAssertLessThan(join.frame.minY, app.buttons["Use My Own Computers"].frame.minY)
+        XCTAssertLessThan(join.frame.minY, setUp.frame.minY, "Join with Invite isn't first")
+
+        setUp.tap()
+        XCTAssert(app.staticTexts["Set Up Your Computer"].waitForExistence(timeout: 5), "the sheet didn't open")
+        app.buttons["Copy Address"].tap()
+        XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy didn't say so")
+        app.buttons["Close"].tap()
+        XCTAssert(title.waitForExistence(timeout: 5), "Close didn't come back to the welcome screen")
+        XCTAssertLessThan(join.frame.minY, setUp.frame.minY)
+    }
+
+    /// The moment row 3 turns: the sheet is open when discovery finds Chores (DEBUG's `-arriveApp`,
+    /// two seconds in, through the same merge), and all three steps read as done. The node isn't
+    /// signed in, and can't be asked to: a sign-in or approval comes only as an answer from the
+    /// control server, and `ownerOn`'s address refuses every connection. So the node gets no
+    /// further than starting or failing, both of which an arrival ranks ahead of (`SetUpStatus.of`).
+    @MainActor
+    func testSetUpMyComputerShowsTheAppThatArrived() throws {
+        let sheet = app.staticTexts["Set Up Your Computer"]
+        try launch(ownerOn + ["-setUpComputer", "YES", "-arriveApp", "Chores"], until: sheet)
+        let row = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Chores is on your phone")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step 1, done")).firstMatch.exists,
+                  "row 1 doesn't read as done")
+        app.buttons["Open Chores"].tap()
+        XCTAssert(app.descendants(matching: .any)["Connecting to Chores…"].waitForExistence(timeout: 5), "Open Chores didn't open it")
+        XCTAssertFalse(sheet.exists, "the sheet stayed over the app")
+    }
+
+    /// Budget, which the sharing fixture's computer reports as not shareable: its Share is
+    /// enabled and opens the one command, and Copy Command says it copied.
+    @MainActor
+    func testShareOnAnAppThatIsntShareableOpensTheCommand() throws {
+        func found(_ name: String, _ host: String) -> [String: Any] {
+            ["id": UUID().uuidString, "name": name, "startURL": "https://\(host).tail0000.ts.net/",
+             "dataStoreID": UUID().uuidString, "discovered": true, "isNew": false]
+        }
+        let budget = app.buttons["Budget"]
+        try launch(ownerOn + ["-sharingFixture", "YES"], apps: [found("Book Club", "book-club"), found("Budget", "budget")], until: budget)
+        budget.press(forDuration: 1.2)
+        let share = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Share…")).firstMatch
+        XCTAssert(share.waitForExistence(timeout: 5), "no Share in Budget's menu")
+        XCTAssert(share.isEnabled, "Share is disabled")
+        share.tap()
+        XCTAssert(app.descendants(matching: .any)["Share Budget"].waitForExistence(timeout: 5), "the share sheet didn't open")
+        XCTAssert(app.staticTexts["ovenlight share budget"].exists, "the sheet doesn't name the command")
+        app.buttons["Copy Command"].tap()
+        XCTAssert(app.buttons["Copied"].waitForExistence(timeout: 2), "Copy Command didn't say so")
     }
 }

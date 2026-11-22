@@ -94,13 +94,13 @@ struct GlassIconLabel: View {
     }
 }
 
-/// Connecting, or a failure with a retry, in a small capsule between the corner controls.
-/// Nothing when connected or off; signing in and approval have a card instead.
+/// Connecting, a failure with a retry, or that the phone is offline, in a small capsule between
+/// the corner controls. Nothing when connected or off; signing in and approval have a card instead.
 struct TailnetStatusPill: View {
     let state: NodeState
     /// Ready, and Tailnet Lock keeps the node out (`TailnetStatus.isLockedOut`): not connected.
     var lockedOut = false
-    /// The phone has no network, so a node coming up can't.
+    /// The phone has no network: the pill says so, over anything but a stuck node.
     var offline = false
     /// False while something covers the launcher (`announcing`).
     var shown = true
@@ -119,29 +119,46 @@ struct TailnetStatusPill: View {
                 if !Task.isCancelled { withAnimation(.smooth) { busyAWhile = true } }
             }
             // A failure is said as it shows. Connecting stays quiet.
-            .announcing(failure, shown: shown)
+            .announcing(Self.failure(state, offline: offline), shown: shown)
     }
 
-    private var failure: String? {
-        if case .failed(let message) = state { message } else { nil }
+    /// The failure the pill shows, said as it shows: none while it says Offline in its place.
+    static func failure(_ state: NodeState, offline: Bool) -> String? {
+        guard !offline || state.isStuck, case .failed(let message) = state else { return nil }
+        return message
     }
 
     @ViewBuilder private var pill: some View {
-        switch state {
-        case .starting, .connecting, .retrying:
-            if offline || busyAWhile {
-                HStack(spacing: 7) {
-                    if !offline { ProgressView().controlSize(.small) }
-                    Text(offline ? ConnectionCopy.offline : ConnectionCopy.connecting)
-                        .font(.footnote.weight(.medium))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 34)
-                .ovenlightGlass(in: Capsule())
-                .accessibilityElement(children: .combine)
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        // With no network the phone is what can't reach anything, whatever the node last said:
+        // a node that still reads ready, a failure Try Again can't fix, or a guest's apps.
+        if offline && !state.isStuck {
+            status(ConnectionCopy.offline, busy: false)
+        } else {
+            switch state {
+            case .starting, .connecting, .retrying:
+                if busyAWhile { status(ConnectionCopy.connecting, busy: true) }
+            default:
+                settled
             }
+        }
+    }
+
+    private func status(_ text: String, busy: Bool) -> some View {
+        HStack(spacing: 7) {
+            if busy { ProgressView().controlSize(.small) }
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 34)
+        .ovenlightGlass(in: Capsule())
+        .accessibilityElement(children: .combine)
+        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+    }
+
+    @ViewBuilder private var settled: some View {
+        switch state {
         case .failed(let message) where state.isStuck:
             notice(message)
         case .ready where lockedOut:
@@ -163,7 +180,7 @@ struct TailnetStatusPill: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(message) Try Again")
             .accessibilityHint("Tries to connect again")
-        case .idle, .ready, .needsLogin, .awaitingApproval:
+        case .idle, .ready, .needsLogin, .awaitingApproval, .starting, .connecting, .retrying:
             EmptyView()
         }
     }

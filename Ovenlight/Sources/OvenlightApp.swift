@@ -427,8 +427,12 @@ enum RootSheet: Identifiable {
     case pilotLight
     case invite(OwnerSharing.Machine, AdminApp)
     case people(machineID: String, slug: String)
+    /// Share for an app that isn't shareable yet: the command that sets it up.
+    case shareSetUp(appName: String, slug: String)
     /// Where a share goes (`Router.shareItem`).
     case share
+    /// Where the setup starts on a computer, and what the phone sees of it.
+    case setUpComputer
 
     var id: String {
         switch self {
@@ -441,7 +445,9 @@ enum RootSheet: Identifiable {
         case .pilotLight: "pilot light"
         case .invite(let machine, let app): "invite \(machine.id) \(app.slug)"
         case .people(let machineID, let slug): "people \(machineID) \(slug)"
+        case .shareSetUp(_, let slug): "share set up \(slug)"
         case .share: "share"
+        case .setUpComputer: "set up computer"
         }
     }
 }
@@ -510,6 +516,18 @@ struct RootView: View {
                let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let url = URL(string: "ovenlight://open?app=\(encoded)") {
                 router.handle(url)
+            }
+            // Simulator testing: `-setUpComputer YES` opens Set Up My Computer, and
+            // `-arriveApp Chores` then finds that app on the owner's computer two seconds in, through
+            // the merge discovery uses, so the sheet sees it arrive.
+            if UserDefaults.standard.bool(forKey: "setUpComputer") { router.present(.setUpComputer) }
+            if let name = UserDefaults.standard.string(forKey: "arriveApp") {
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    let found = DiscoveredApp(host: "\(name.lowercased().filter(\.isLetter)).tail0000.ts.net",
+                                              manifest: OvenlightManifest(name: name, version: 1))
+                    await registry.mergeDiscovered([found])
+                }
             }
             #endif
         }
@@ -697,8 +715,12 @@ struct RootView: View {
             InviteComposer(machine: machine, app: app)
         case .people(let machineID, let slug):
             AppPeopleSheet(machineID: machineID, slug: slug)
+        case .shareSetUp(let appName, let slug):
+            ShareSetUpSheet(appName: appName, slug: slug)
         case .share:
             if let item = router.shareItem { SharePicker(item: item) }
+        case .setUpComputer:
+            SetUpComputerSheet()
         }
     }
 }

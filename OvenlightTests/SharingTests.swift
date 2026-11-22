@@ -1069,6 +1069,19 @@ final class MembershipTests: XCTestCase {
         XCTAssertNotNil(claim("Echo Board", "echo-board.taildef456.ts.net"), "the starter it ended in memory is saved")
         XCTAssertEqual(saved().map(\.isStarter), [false])
     }
+
+    /// A guest's node goes once nothing else holds it, as when its membership is removed:
+    /// what it's wired to call holds no reference to it.
+    func testAGuestNodeGoesOnceNothingHoldsIt() {
+        _ = GuestManager.shared
+        weak var gone: MembershipNode?
+        do {
+            let node = MembershipNode(id: "wired-node-test-\(UUID().uuidString)") { nil }
+            NodeManager.shared.configureGuest(node)
+            gone = node
+        }
+        XCTAssertNil(gone, "its wiring keeps it")
+    }
 }
 
 final class GuestCleanupTests: XCTestCase {
@@ -1349,6 +1362,18 @@ final class GuestCleanupTests: XCTestCase {
         for phase in [JoinPhase.joining, .claiming, .joined(UUID())] {
             XCTAssertNil(phase.stopReason(owner: "Riley", app: "Chores"), "\(phase)")
         }
+    }
+
+    /// While the name field still holds a taken name, in any case, it says so under the field
+    /// and Join waits; another name clears it.
+    func testATakenNameMarksTheFieldUntilItChanges() {
+        let phase = JoinPhase.nameTaken("Annie")
+        XCTAssertEqual(phase.taken(by: InviteLink.guestName("  Annie ")), "Annie")
+        XCTAssertEqual(phase.taken(by: "annie"), "Annie", "the connector matches names regardless of case")
+        XCTAssertNil(phase.taken(by: "Annie B"))
+        XCTAssertNil(phase.taken(by: nil))
+        XCTAssertNil(JoinPhase.joining.taken(by: "Annie"))
+        XCTAssertEqual(ConnectionCopy.nameTakenField("Annie"), "Someone already joined as Annie")
     }
 
     /// A group claim behind one whose name was taken waits for that one's rename, which carries
@@ -3406,7 +3431,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.signIn(toOpen: "Echo"), ConnectionCopy.cantOpen("Echo"), ConnectionCopy.pageFailed,
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             NodeState.starting.summary(lockedOut: false), NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary(lockedOut: false),
-            LauncherWelcome.title, LauncherWelcome.message,
+            LauncherWelcome.title, LauncherWelcome.guestLead, LauncherWelcome.ownerLead, LauncherWelcome.makerLead,
             TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",
@@ -3458,7 +3483,7 @@ final class GuestCopyTests: XCTestCase {
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may
     /// change (`InviteLink.trial`).
     func testTheTrialWordsAreExact() {
-        XCTAssertEqual(TrialWords.joinTitle, "Join your trial server?")
+        XCTAssertEqual(TrialWords.joinTitle, "Join Your Trial Server?")
         XCTAssertEqual(TrialWords.joinDetail, "It\u{2019}s yours for 7 days.")
         XCTAssertEqual(TrialWords.friendDetail(owner: "Riley", app: "Notes"), "Riley shared Notes with you. It runs on a 7-day trial server.")
         XCTAssertEqual(TrialWords.friendDetail(owner: "Trial holder", app: "Notes"),
@@ -3960,12 +3985,12 @@ final class GuestActivityTests: XCTestCase {
                         + SharingCopy.groupLinksCanceled(list.openGroups(of: [phone, pad]).count)
                         + SharingCopy.invitesCanceled(list, person: "pAnnie"),
                        "Annie can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network. The group links they joined with are canceled, so no one else can join with them. Their unused invites are canceled too.")
-        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         XCTAssertEqual(SharingCopy.removal("Annie", from: "Recipes", copies: true) + SharingCopy.groupLinksCanceled(2)
                         + SharingCopy.invitesCanceled(review: true, to: "Recipes"),
                        "Annie can’t open Recipes anymore. \(kept) \(devices) The group links they joined with are canceled, so no one else can join with them. Their unused invites to Recipes are canceled too. \(SharingCopy.cancelReview)")
         XCTAssertEqual(SharingCopy.removal(deviceOf: "Annie", copies: true) + SharingCopy.groupLinksCanceled(list.openGroups(of: [pad]).count),
-                       "Annie can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. The group link they joined with is canceled, so no one else can join with it.")
+                       "Annie can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most. The group link they joined with is canceled, so no one else can join with it.")
     }
 
     /// Every removal confirmation says a phone keeps its copy when an app the removal takes
@@ -3977,7 +4002,7 @@ final class GuestActivityTests: XCTestCase {
         let onCoach = guest("nPhone", claimed: daysAgo(1)), onNotes = guest("nPhone", app: "notes", claimed: daysAgo(1))
         XCTAssertTrue(SharingCopy.keepsCopies([onCoach, onNotes], apps: [coach, notes]))
         XCTAssertFalse(SharingCopy.keepsCopies([onNotes], apps: [coach, notes]))
-        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let kept = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         XCTAssertEqual(SharingCopy.removal("Sam", from: "Coach", copies: true), "Sam can’t open Coach anymore. \(kept) \(devices)")
         XCTAssertEqual(SharingCopy.removal("Sam", from: "Notes", copies: false), "Sam can’t open Notes anymore, on any device. \(devices)")
@@ -3986,7 +4011,7 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.removal("Sam", copies: false),
                        "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.")
         XCTAssertEqual(SharingCopy.removal(deviceOf: "Sam", copies: true),
-                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
+                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its saved copy until Ovenlight next connects on it, 30 days at most.")
     }
 
     /// Removing someone from one app names the app, on its page as on theirs: "Remove Sam"
@@ -4143,8 +4168,15 @@ final class AppMenuPlanTests: XCTestCase {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tail1.ts.net/")!)
         let plan = AppMenuPlan.plan(for: app, admin: (admin(shareable: false), AdminGuestList(guests: [guest("Sam")])))
         XCTAssertEqual(plan, AppMenuPlan(share: .notShareable))
-        XCTAssertEqual(AppMenuPlan.notShareableDetail(slug: "coach"),
-                       "Make it shareable first: on your computer, run ovenlight publish --slug coach --shareable")
+    }
+
+    /// Share stays in the menu, enabled, and opens the one command that starts sharing on its
+    /// computer, which asks there who the app is for.
+    func testAnAppThatIsntShareableNamesTheShareCommand() {
+        let app = WebApp(name: "Budget", startURL: URL(string: "https://budget.tail1.ts.net/")!)
+        XCTAssertEqual(AppMenuPlan.plan(for: app, admin: (admin(shareable: false), AdminGuestList())).share, .notShareable)
+        XCTAssertEqual(AppMenuPlan.notShareableDetail, "Not shared yet. Set it up on your computer.")
+        XCTAssertEqual(SharingCopy.shareCommand("budget"), "ovenlight share budget")
     }
 
     func testAppWithoutConnectorOffersNothing() {

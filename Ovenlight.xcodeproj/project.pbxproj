@@ -11,6 +11,7 @@
 		031B254CC415B7A81A0F14F3 /* TailscaleKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = CCD003021F3B905D5E0E8FA2 /* TailscaleKit.xcframework */; };
 		03D38C5BECD88E8C42146F30 /* HomeScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD7C9DAEC2D3E694FC41EF6 /* HomeScreenTests.swift */; };
 		04BC52890E7251DC583680AB /* JSONDepth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1D01BCF3AEECE0CE6083A4 /* JSONDepth.swift */; };
+		0C2DDE233CE2A6F66C853AC7 /* SetUpComputer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91BCEE0C5FE4C063CF5873C9 /* SetUpComputer.swift */; };
 		1488D83D33AE3F0F6A540207 /* AdminAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13DB469F540832BB8687E61 /* AdminAPI.swift */; };
 		154AB463A3516C2B582C63AE /* KeepWarmNet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72D2290E3538636CF9A36FB6 /* KeepWarmNet.swift */; };
 		16D235E864D735E9049F0A06 /* PushMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEE8BF26A45B6AA3B7D45D3F /* PushMessage.swift */; };
@@ -175,6 +176,7 @@
 		8CA9019BF548271982DDBC23 /* PushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushRegistration.swift; sourceTree = "<group>"; };
 		8FBA03625ECDD3E89335DDB9 /* CopyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyStore.swift; sourceTree = "<group>"; };
 		90DFE2F0AD8470152DE248ED /* LaunchTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchTransition.swift; sourceTree = "<group>"; };
+		91BCEE0C5FE4C063CF5873C9 /* SetUpComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetUpComputer.swift; sourceTree = "<group>"; };
 		963067FAE28F9BF6529BFC25 /* AppLoadGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLoadGate.swift; sourceTree = "<group>"; };
 		9A5507FF0291B1C42F740AC9 /* OvenlightShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = OvenlightShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9ADA1757A23B00C0E9AFAE93 /* NodeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeManager.swift; sourceTree = "<group>"; };
@@ -288,6 +290,7 @@
 				9ADA1757A23B00C0E9AFAE93 /* NodeManager.swift */,
 				E5A517BD84018B2828BC72D4 /* OvenlightApp.swift */,
 				EFAA4D2FDF0E75A7809713B7 /* People.swift */,
+				91BCEE0C5FE4C063CF5873C9 /* SetUpComputer.swift */,
 				89451C0B311D28E953083293 /* SharedSettings.swift */,
 				C9D9B92F98F696FF2AFC664F /* SharingView.swift */,
 				F6E06B8F26C9FD9FCCB51519 /* Support.swift */,
@@ -663,6 +666,7 @@
 				C30CC969B1719E35D2229AB4 /* PushKeys.swift in Sources */,
 				16D235E864D735E9049F0A06 /* PushMessage.swift in Sources */,
 				5D402442123FF7251B742523 /* PushRegistration.swift in Sources */,
+				0C2DDE233CE2A6F66C853AC7 /* SetUpComputer.swift in Sources */,
 				404C412235333C0D3D8567D7 /* ShareHandoff.swift in Sources */,
 				662688E2DA4B0B24E73CC5E3 /* SharePicker.swift in Sources */,
 				9E426B8DF64903E084EEB6C7 /* ShareTarget.swift in Sources */,

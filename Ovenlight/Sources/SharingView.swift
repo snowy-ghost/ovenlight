@@ -96,11 +96,14 @@ struct NameProblemLabel<Otherwise: View>: View {
 }
 
 extension NameProblemLabel where Otherwise == EmptyView {
-    init(name: String) { self.init(name: name) { EmptyView() } }
+    init(name: String, error: String? = nil) { self.init(name: name, error: error) { EmptyView() } }
 }
 
 /// The words for group invites and moving a device, on the owner's sharing screens.
 enum SharingCopy {
+    /// What makes an app shareable on its computer. It asks there who the app is for, which the
+    /// phone doesn't know, so it names no one.
+    static func shareCommand(_ slug: String) -> String { "ovenlight share \(slug)" }
     static let inviteGroup = "Invite a Group"
     static let groupName = "Group name"
     static let groupNamePrompt = "Family chat"
@@ -132,7 +135,7 @@ enum SharingCopy {
     }
 
     /// What removing someone from one app does, which with guests' copies on includes the
-    /// copy their phone keeps until Ovenlight on it next goes online.
+    /// copy their phone keeps until Ovenlight next connects on it.
     static func removal(_ who: String, from app: String, copies: Bool) -> String {
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         guard copies else { return "\(who) can’t open \(app) anymore, on any device. \(devices)" }
@@ -155,10 +158,10 @@ enum SharingCopy {
     /// Removing one of someone's devices.
     static func removal(deviceOf who: String, copies: Bool) -> String {
         "\(who) can’t open your apps on this device anymore, and it’s removed from your Tailscale network."
-            + (copies ? " It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most." : "")
+            + (copies ? " It keeps its saved copy until Ovenlight next connects on it, 30 days at most." : "")
     }
 
-    private static let keptCopies = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+    private static let keptCopies = "Each of their phones keeps its saved copy until Ovenlight next connects on it, 30 days at most."
 
     /// What a removal adds when the people removed joined through `links` group links still
     /// open, which the connector cancels with it. Nothing for none.
@@ -354,7 +357,7 @@ private struct SharingAppRow: View {
     }
 
     private var summary: String {
-        let state = app.online ? "Online" : "Offline"
+        let state = app.online ? "Online" : ConnectionCopy.cantBeReached
         guard app.shareable else { return "\(state) · Only you" }
         return "\(state) · " + (app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people")
     }
@@ -444,22 +447,23 @@ struct SharingAppView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(SharingCopy.shareFooter(groups: machine.guests.offersGroupInvites))
                                 if app.guestsKeepCopies {
-                                    Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
+                                    Text("Guests’ phones keep a saved copy of \(app.name), with what each of them opened, for when your computer is asleep.")
                                 } else if app.keepWarm == "owner" {
                                     // Not for off, which the owner chose: the command would turn their own copy back on.
                                     VStack(alignment: .leading, spacing: 4) {
                                         // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
-                                        Text("With Pilot Light, a guest you invite by name can open a starter copy of \(app.name) on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
+                                        Text("Only you keep a saved copy of \(app.name) for when your computer is asleep. To let guests keep one too, run this on its computer:")
                                         Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                             .font(.footnote.monospaced())
                                             .textSelection(.enabled)
+                                        Text("With Pilot Light, someone you invite by name sees a copy of \(app.name) while your computer sleeps, until they can join.")
                                     }
                                 }
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("To share it, run this on its computer:")
-                                Text(verbatim: "ovenlight publish --slug \(app.slug) --shareable")
+                                Text(verbatim: SharingCopy.shareCommand(app.slug))
                                     .font(.footnote.monospaced())
                                     .textSelection(.enabled)
                             }
@@ -512,7 +516,7 @@ struct SharingAppView: View {
                                     }
                             }
                         } header: {
-                            FormHeader { Text("Open Invites") }
+                            FormHeader { Text("Active Invites") }
                         } footer: {
                             FormFooter {
                                 Text("Swipe to cancel an invite no one has used.")

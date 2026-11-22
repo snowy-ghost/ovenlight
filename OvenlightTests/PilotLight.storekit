@@ -86,7 +86,7 @@
           },
           "localizations" : [
             {
-              "description" : "Notifications and apps that open while computers sleep.",
+              "description" : "Our servers keep copies and deliver your notifications.",
               "displayName" : "Pilot Light Yearly",
               "locale" : "en_US"
             }
@@ -113,7 +113,7 @@
           },
           "localizations" : [
             {
-              "description" : "Notifications and apps that open while computers sleep.",
+              "description" : "Our servers keep copies and deliver your notifications.",
               "displayName" : "Pilot Light Monthly",
               "locale" : "en_US"
             }

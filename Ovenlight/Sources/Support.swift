@@ -7,6 +7,8 @@ enum AppLinks {
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let tailscalePricing = URL(string: "https://tailscale.com/pricing")!
     static let writeReview = URL(string: "https://apps.apple.com/app/id6817561066?action=write-review")!
+    /// The page a computer opens to set Ovenlight up, which Set Up My Computer hands across.
+    static let setUp = URL(string: "https://ovenlight.app/start")!
 }
 
 /// When to ask for a rating: back at the launcher from an app whose live page opened, once
@@ -172,6 +174,17 @@ private struct MailComposeView: UIViewControllerRepresentable {
 }
 
 extension View {
+    /// Asks before Sign Out, or Stop Using My Own Computers before a sign-in, takes the apps
+    /// found on the owner's computers with their data.
+    func ownerRemovalConfirmation(_ isPresented: Binding<Bool>, signedIn: Bool, confirm: @escaping () -> Void) -> some View {
+        confirmationDialog(signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?",
+                           isPresented: isPresented, titleVisibility: .visible) {
+            Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
+        } message: {
+            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
+        }
+    }
+
     /// Asks before leaving someone's apps, then leaves: their apps and data go, and the
     /// iPhone leaves their network. `before` runs first, for closing an open app.
     func leaveConfirmation(_ leaving: Binding<Membership?>, before: @escaping () -> Void = {}) -> some View {

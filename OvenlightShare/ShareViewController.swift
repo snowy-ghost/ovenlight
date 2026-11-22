@@ -51,11 +51,11 @@ final class ShareViewController: UIViewController {
     func take(_ items: [NSExtensionItem], handoff: ShareHandoff = ShareHandoff(),
               notify: () async -> Void = ShareViewController.notify) async {
         let (item, unread) = await ShareItem.from(items)
-        let couldntTake = "Ovenlight couldn’t take this. Share it again."
+        let couldntTake = "Ovenlight couldn’t receive this. Try sharing it again."
         // A part that didn't load may be what the share was for, so none of it is kept.
         guard !unread, item.hasContent else {
             return say(unread ? couldntTake
-                       : ShareItem.holdsAFile(items) ? "Ovenlight takes links and text, not files." : "Ovenlight found no link or text in this share.")
+                       : ShareItem.holdsAFile(items) ? "Ovenlight accepts links and text, not files." : "Ovenlight found no link or text in this share.")
         }
         guard (try? handoff.write(item)) != nil else { return say(couldntTake) }
         // Before Done: once the extension ends, the system can end it before the way back is queued.

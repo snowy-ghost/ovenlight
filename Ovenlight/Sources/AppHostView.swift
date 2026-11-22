@@ -88,6 +88,8 @@ private struct AppPage: View {
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
+        let underBar = AppChrome.underBar(band: band, belowSafeArea: bandBelowSafeArea,
+                                          opaqueCover: coordinator.loadError != nil || (nodeAction == nil && !coordinator.pageShows))
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -132,7 +134,7 @@ private struct AppPage: View {
                         .zIndex(1)
                     } else if !coordinator.pageShows && coordinator.loadError == nil {
                         if let failure = gateFailure {
-                            LoadErrorView(title: failure.title, message: failure.message,
+                            LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
                                           close: onClose)
                                 .transition(.opacity)
@@ -157,7 +159,8 @@ private struct AppPage: View {
                 icon: icon,
                 webView: webView,
                 isLoaded: coordinator.pageShows,
-                header: band,
+                isCovered: coordinator.loadError != nil || nodeAction != nil,
+                header: underBar,
                 actions: AppChromeActions(
                     home: onClose,
                     reload: { coordinator.reload() },
@@ -169,7 +172,7 @@ private struct AppPage: View {
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
                     lock: { lock.lock() },
-                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else { aboutCalls = true } },
+                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else if callsLabel != nil { aboutCalls = true } },
                     notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 label: label,
@@ -222,13 +225,10 @@ private struct AppPage: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { notSaved = false }
         }
-        // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens,
-        // and back once a live page has loaded.
+        // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens. The
+        // way back is the coordinator's Live Again.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
-        }
-        .onChange(of: coordinator.backLive) {
-            AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
         }
         // And as a live page's calls stop reaching its computer, and after each Try Again that
         // still can't, where nothing else would tell them.
@@ -246,6 +246,7 @@ private struct AppPage: View {
             if !failing { aboutCalls = false }
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
+        .animation(.easeOut(duration: 0.25), value: coordinator.liveAgain)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
         .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
@@ -259,7 +260,7 @@ private struct AppPage: View {
             EdgeInsets(top: $0.safeAreaInsets.top, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing)
         } action: { safeArea = $0 }
         .statusBarHidden(false)
-        .background(StatusBarTone(over: band))
+        .background(StatusBarTone(over: underBar))
         // One already up as the page opens too, unless the reopen's own try takes it down
         // (`retriesOnReopen`): VoiceOver's first focus is the way home.
         .announcing(coverStatus, initially: !coordinator.retriesOnReopen)
@@ -301,16 +302,8 @@ private struct AppPage: View {
         return (appNode, action)
     }
 
-    /// Can't Reach or You're Offline, from the gate, before the page has loaded.
-    private var gateFailure: (title: String, message: String)? {
-        switch coordinator.gate {
-        case .unreachable:
-            (ConnectionCopy.cantReach(app.name),
-             isRefused ? ConnectionCopy.notOnThisAccount(app.name) : coordinator.cantReachDetail)
-        case .notConnected: (ConnectionCopy.cantReach(app.name), ConnectionCopy.notConnected)
-        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail)
-        default: nil
-        }
+    private var gateFailure: (title: String, message: String, symbol: String)? {
+        LoadErrorView.failure(for: coordinator.gate, app: app.name, refused: isRefused, cantReachDetail: coordinator.cantReachDetail)
     }
 
     /// One of the owner's apps on a tailnet the phone doesn't know: Try Again can't help.
@@ -318,7 +311,7 @@ private struct AppPage: View {
 
     private var coverStatus: String? {
         NodeActionOverlay.coverStatus(app: app.name, loadError: coordinator.loadError, nodeAction: nodeAction?.action,
-                                      gateFailure: gateFailure, pageShows: coordinator.pageShows)
+                                      gateFailure: gateFailure.map { ($0.title, $0.message) }, pageShows: coordinator.pageShows)
     }
 
     /// Whether the computer is what a note can't reach: from a copy, under failing calls or a failed
@@ -346,8 +339,7 @@ private struct AppPage: View {
         return CopyLabel(cantReach: app.sharedBy, looking: coordinator.calls.looking && network.isSatisfied)
     }
 
-    /// The chrome's label: the copy's, else the calls'.
-    private var label: CopyLabel? { copyLabel ?? callsLabel }
+    private var label: CopyLabel? { CopyLabel.shown(copy: copyLabel, calls: callsLabel, liveAgain: coordinator.liveAgain) }
 
     /// Share, for the owner's own apps the connector says are shareable.
     private var shareAction: (() -> Void)? {
@@ -526,9 +518,9 @@ struct NodeActionOverlay: View {
                     .accessibilityAddTraits(.isHeader)
                 primary("Sign In", action: connect)
             case .ownerApproval:
-                OwnerApprovalPrompt(approve: connect)
+                OwnerApprovalPrompt(approve: connect, offersDifferentAccount: false)
             case .failed(let message):
-                symbol("wifi.exclamationmark")
+                symbol("exclamationmark.triangle")
                 Text(message)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
@@ -559,12 +551,42 @@ struct NodeActionOverlay: View {
 }
 
 /// Why an app couldn't open, in the join sheet's voice: a glyph, a display title, the detail,
-/// and Try Again when it can help.
+/// and Try Again when it can help. The glyph is Wi-Fi when the phone is offline or its own
+/// connection didn't come up; anything else is the computer or its page, as the copy's label
+/// shows it.
 struct LoadErrorView: View {
+    static let cantReachSymbol = "desktopcomputer.trianglebadge.exclamationmark"
+    static let offlineSymbol = "wifi.exclamationmark"
+
     let title: String
     let message: String
+    var symbol = LoadErrorView.cantReachSymbol
     let retry: (() -> Void)?
     let close: () -> Void
+
+    /// Can't Reach, Couldn't Connect or You're Offline, from the gate, before the page has
+    /// loaded, with its picture: Wi-Fi when it's the phone's own connection, else the computer.
+    static func failure(for gate: AppLoadGate, app: String, refused: Bool,
+                        cantReachDetail: String) -> (title: String, message: String, symbol: String)? {
+        switch gate {
+        case .unreachable:
+            (ConnectionCopy.cantReach(app), refused ? ConnectionCopy.notOnThisAccount(app) : cantReachDetail, LoadErrorView.cantReachSymbol)
+        case .notConnected: (ConnectionCopy.couldntConnect, ConnectionCopy.couldntConnectDetail, LoadErrorView.offlineSymbol)
+        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail, LoadErrorView.offlineSymbol)
+        default: nil
+        }
+    }
+
+    /// The message with the command in it, `ovenlight doctor`, set as code, in a monospaced face.
+    static func styled(_ message: String) -> AttributedString {
+        var text = AttributedString(message)
+        var rest = text.startIndex..<text.endIndex
+        while let command = text[rest].range(of: "ovenlight doctor") {
+            text[command].inlinePresentationIntent = .code
+            rest = command.upperBound..<text.endIndex
+        }
+        return text
+    }
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
@@ -578,7 +600,7 @@ struct LoadErrorView: View {
 
     private var content: some View {
         VStack(spacing: 10) {
-            Image(systemName: "wifi.exclamationmark")
+            Image(systemName: symbol)
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 12)
@@ -586,7 +608,7 @@ struct LoadErrorView: View {
             Text(title)
                 .font(.display(.title2))
                 .accessibilityAddTraits(.isHeader)
-            Text(message)
+            Text(Self.styled(message))
                 .foregroundStyle(Color.secondaryText)
             VStack(spacing: 12) {
                 if let retry {

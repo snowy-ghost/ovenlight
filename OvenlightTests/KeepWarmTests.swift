@@ -783,7 +783,7 @@ final class CopyResponderTests: XCTestCase {
         // A script reads why, naming whose computer the copy waits for. A plain form gets no
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
-        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, so changes are off until it’s live again"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, so changes won’t save until it’s live again"))
         let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
@@ -1063,12 +1063,23 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertFalse(KeepWarm.isAvailable(for: app))
     }
 
+    /// A copy from yesterday says so with its time, as it reads in a sentence; an older one gives
+    /// its day, and the handle's short tag keeps to the day.
+    func testACopyFromYesterdayNamesTheDay() throws {
+        let now = Date(timeIntervalSince1970: 1_791_727_327)
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        XCTAssertEqual(ConnectionCopy.copyTime(yesterday, now: now), "yesterday, " + yesterday.formatted(date: .omitted, time: .shortened))
+        XCTAssertFalse(ConnectionCopy.copyTag(yesterday, now: now).contains("yesterday"))
+        XCTAssertFalse(ConnectionCopy.copyTime(now.addingTimeInterval(-2 * 86_400), now: now).contains("yesterday"))
+    }
+
     func testTheLabelSaysWhen() {
         let now = Date(timeIntervalSince1970: 1_791_727_327)
         XCTAssertEqual(ConnectionCopy.copyFrom(now.addingTimeInterval(-60), now: now),
-                       "Copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
+                       "Saved copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
         XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
-        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now).hasPrefix("Riley’s computer can’t be reached"))
+        XCTAssertEqual(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now),
+                       "Riley’s computer can’t be reached, so you’re seeing a saved copy of Recipe Box from \(now.formatted(date: .omitted, time: .shortened)). You can look around, but changes won’t save until it’s back.")
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
             .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
@@ -1079,20 +1090,36 @@ final class KeepWarmTrustTests: XCTestCase {
         // The chrome says it in full, and its handle in short.
         let copy = CopyLabel(made: now, owner: "Riley", looking: false, notSaved: false, now: now)
         XCTAssertEqual(copy.text, ConnectionCopy.copyFrom(now, now: now))
-        XCTAssertTrue(copy.tag.hasPrefix("Copy "))
+        XCTAssertTrue(copy.tag.hasPrefix("Saved "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
-        XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Copy " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
+        XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
                        "the handle gives an older copy's day without its year")
+    }
+
+    /// As the app goes live again, Live Again takes the label's spot, and only while no copy's
+    /// label or Can't reach is there. It's plain text, where they're buttons.
+    func testLiveAgainShowsInTheLabelsSpot() {
+        let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
+        let calls = CopyLabel(cantReach: nil, looking: false)
+        XCTAssertEqual(CopyLabel.shown(copy: nil, calls: nil, liveAgain: true), .liveAgain)
+        XCTAssertEqual(CopyLabel.liveAgain.text, "Live Again")
+        XCTAssertEqual(CopyLabel.liveAgain.tag, "Live Again")
+        XCTAssertNil(CopyLabel.shown(copy: nil, calls: nil, liveAgain: false))
+        XCTAssertEqual(CopyLabel.shown(copy: copy, calls: nil, liveAgain: true), copy)
+        XCTAssertEqual(CopyLabel.shown(copy: nil, calls: calls, liveAgain: true), calls)
+        XCTAssertFalse(CopyLabel.liveAgain.isButton)
+        XCTAssertTrue(copy.isButton)
+        XCTAssertTrue(calls.isButton)
     }
 
     /// The handle's tag keeps to the strip the docs leave it, at any text size.
     @MainActor
     func testTheTagKeepsToTheHandlesStrip() {
         let cantReach = CopyLabel(cantReach: nil, looking: false)
-        for (tag, symbol) in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
-                + [(cantReach.tag, cantReach.symbol)] {
+        for (tag, symbol) in ["Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
+                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol)] {
             let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
             XCTAssertLessThanOrEqual(size.width, 120, tag)
@@ -3930,7 +3957,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// live page loaded: the page, its coordinator, and the window.
     private func openScreen(body: String) async throws -> (WKWebView, WebCoordinator, UIWindow, MembershipNode) {
         try await waitOutTheLaunchSweep()
-        // The handle's tip, due on a new install, would keep the chrome out under its popover.
+        // The handle's tip, due on a new install, would sit over the page's top once it loads.
         // TipKit takes the close a moment later: a screen that opens first shows the tip.
         ChromeTip().invalidate(reason: .actionPerformed)
         func closed() -> Bool { if case .invalidated = ChromeTip().status { true } else { false } }
@@ -4111,6 +4138,12 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.failing)
         XCTAssertNil(coordinator.calls.missedSince)
         XCTAssertEqual(coordinator.backLive, back + 1)
+        XCTAssertTrue(coordinator.liveAgain, "back live, and nothing on screen said so")
+        XCTAssertNil(coordinator.notice, "said in the label's spot, with no notice at the bottom")
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertTrue(coordinator.liveAgain, "Live Again went before three seconds")
+        for _ in 0..<20 where coordinator.liveAgain { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.liveAgain, "Live Again stayed past three seconds")
 
         try await Task.sleep(for: .seconds(CallWatch.confirm))
         coordinator.called(reached: false)
@@ -5236,6 +5269,32 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(found, "taken for no copy")
     }
 
+    /// An opening where the copy would step in counts for the owner: none to show, or one
+    /// older than a day. A fresh copy counts nothing.
+    func testAnOpeningCountsNoCopyOrAnOldOne() throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-miss-test") { nil }))
+        let made = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-11T14:02:07Z"))
+        XCTAssertEqual(session.miss(now: made, online: true), CopyMisses.Kind.none, "no copy counted nothing")
+        try saveCopy(recipeBox, in: CopyStore.shared, id: app.dataStoreID, fetched: made)
+        XCTAssertNil(session.miss(now: made + 60, online: true))
+        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60, online: true), CopyMisses.Kind.old)
+    }
+
+    /// An opening while the phone itself is offline counts nothing, missing copy or old: the
+    /// owner would hear it as their computer out of reach.
+    func testAnOpeningOnAnOfflinePhoneCountsNoMiss() throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-offline-miss-test") { nil }))
+        let made = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-11T14:02:07Z"))
+        XCTAssertNil(session.miss(now: made, online: false), "no copy counted")
+        try saveCopy(recipeBox, in: CopyStore.shared, id: app.dataStoreID, fetched: made)
+        XCTAssertNil(session.miss(now: made + CopyMisses.oldAfter + 60, online: false), "an old copy counted")
+        XCTAssertEqual(session.miss(now: made + CopyMisses.oldAfter + 60, online: true), CopyMisses.Kind.old)
+    }
+
     /// An app renamed while its view waits in the pool: its copy names it as it's named now.
     func testACopyNamesItsAppAsItsNamedNow() async throws {
         try await waitOutTheLaunchSweep()
@@ -5252,7 +5311,7 @@ final class KeepWarmSessionTests: XCTestCase {
         // Without the copy, the fetch would wait on the computer, which never answers.
         guard coordinator.copyMade != nil else { return }
         let said = try await run("return (await (await fetch('/api/recipes', { method: 'POST', body: '{}' })).json()).error", in: webView)
-        XCTAssertEqual(said, "This is a copy of Family Recipes, so changes are off until it’s live again.")
+        XCTAssertEqual(said, "This is a saved copy of Family Recipes, so changes won’t save until it’s live again.")
     }
 
     /// An app showing its copy, its computer down, is no app that opened for the rating

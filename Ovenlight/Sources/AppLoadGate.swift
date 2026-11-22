@@ -194,6 +194,9 @@ enum ConnectionCopy {
     static let stuck = "Ovenlight is stuck. Swipe up on it in the App Switcher, then open it again."
     /// Ovenlight's own connection never came up: the phone's network, not the computer.
     static let notConnected = "Ovenlight couldn’t connect. Check that you’re online, then try again."
+    /// The same, over an app that didn't open (`AppLoadGate.notConnected`).
+    static let couldntConnect = "Couldn’t Connect"
+    static let couldntConnectDetail = "Check that your phone is online, then try again."
 
     static func connecting(to app: String) -> String { "Connecting to \(app)…" }
     static func cantReach(_ app: String) -> String { "Can’t Reach \(app)" }
@@ -203,6 +206,9 @@ enum ConnectionCopy {
     // `cantReach`.
     static func cantReachComputer(owner: String?) -> String { "Can’t reach \(computer(of: owner))" }
     static let cantReachTag = "Can’t reach"
+    /// An app whose computer didn't answer, on its tile and in lists: the phone's own lack of a
+    /// network is "offline".
+    static let cantBeReached = "Can’t be reached"
     static let aboutCantReach = "Says what that means, and offers Try Again."
     static func callsDetail(app: String, owner: String?, offline: Bool) -> String {
         if offline { return "This \(device) is offline, so \(app) can’t save or load anything until it’s back online. Ovenlight leaves the page as it is." }
@@ -274,6 +280,8 @@ enum ConnectionCopy {
     static func nameTaken(_ name: String) -> String {
         "Someone already joined as \(name). Try another name, like adding a last initial."
     }
+    /// Under the name field while it still holds the taken name.
+    static func nameTakenField(_ name: String) -> String { "Someone already joined as \(name)" }
     static let chooseName = "Choose a Name"
     static func appAddress(_ host: String) -> String { "Address: \(host)" }
     /// On the join sheet, when the invite's owner has the name of one whose apps this phone has
@@ -332,7 +340,7 @@ enum ConnectionCopy {
 /// thing, within what the mark may change (`InviteLink.trial`).
 enum TrialWords {
     /// The holder's own invite, with no `to`.
-    static let joinTitle = "Join your trial server?"
+    static let joinTitle = "Join Your Trial Server?"
     static let joinDetail = "It’s yours for 7 days."
     /// A friend's, under `ConnectionCopy.joinTitle`.
     static func friendDetail(owner: String, app: String) -> String {

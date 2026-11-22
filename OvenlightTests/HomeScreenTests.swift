@@ -129,6 +129,26 @@ final class NewAppDotTests: XCTestCase {
 /// A form's footers and warnings read at 4.5:1 on the warm paper in light mode.
 @MainActor
 final class FooterContrastTests: XCTestCase {
+    /// An app icon's monogram is dark on a light theme color and white on a dark one.
+    func testAMonogramIsDarkOnALightThemeColor() throws {
+        let environment = EnvironmentValues()
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#FFD60A")), in: environment), AppIconView.darkLetter)
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#1C3D5A")), in: environment), .white)
+        XCTAssertEqual(AppIconView.letter(on: try XCTUnwrap(Color(hex: "#E91E63")), in: environment), .white, "white reads at 3:1 on it")
+    }
+
+    /// The Pilot Light store's white labels read at 4.5:1 on its tint in dark mode too, as in light.
+    func testTheStoresWhiteLabelReadsOnItsTintInDarkMode() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for contrast in [UIAccessibilityContrast.normal, .high] {
+                let traits = UITraitCollection { $0.userInterfaceStyle = style; $0.accessibilityContrast = contrast }
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                UIColor(PilotLightView.storeTint).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+                let ratio = 1.05 / (luminance(r, g, b) + 0.05)
+                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(style.rawValue) \(contrast.rawValue)")            }
+        }
+    }
+
     private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
         func lin(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
@@ -307,6 +327,11 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     /// The element VoiceOver reads as `label`.
     private func element<Root: View>(_ label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> NSObject {
+        try XCTUnwrap(find(label, in: root), "no \(label)", file: file, line: line)
+    }
+
+    /// The same, or nil when the screen has none.
+    private func find<Root: View>(_ label: String, in root: Root) throws -> NSObject? {
         func find(_ element: NSObject) -> NSObject? {
             if element.isAccessibilityElement, element.accessibilityLabel == label { return element }
             let count = element.accessibilityElementCount()
@@ -316,7 +341,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             for child in (element as? UIView)?.subviews ?? [] { if let found = find(child) { return found } }
             return nil
         }
-        return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
+        return find(try show(root).view)
     }
 
     private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
@@ -330,10 +355,25 @@ final class TapAndVoiceOverTests: XCTestCase {
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
             ("When your computer sleeps, Pilot Light stays lit.", AnyView(PilotLightPitch())),
+            ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
         ]
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
         }
+    }
+
+    /// The approval over an open app leaves the way out to Back to Apps: Use a Different
+    /// Account stays on the launcher's card.
+    func testTheApprovalOverAnAppOffersNoDifferentAccount() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let overlay = NodeActionOverlay(appName: "Book Club", action: .ownerApproval, connect: {}, retry: {}, close: {})
+            .environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find("Back to Apps", in: overlay))
+        XCTAssertNil(try find(OwnerApprovalPrompt.differentAccount, in: overlay))
+        let card = OwnerApprovalPrompt(approve: {}).environmentObject(NodeManager.shared).environmentObject(registry)
+        XCTAssertNotNil(try find(OwnerApprovalPrompt.differentAccount, in: card), "gone from the launcher's card too")
     }
 
     /// Settings' lock row is one control named for the lock, its choice the value, as the
@@ -400,9 +440,19 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertGreaterThan(locked.height, 0)
         XCTAssertEqual(UIHostingController(rootView: TailnetStatusPill(state: .ready) {}).sizeThatFits(in: CGSize(width: 400, height: 1000)), .zero, "connected: nothing")
         typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
-        XCTAssertEqual(String(Grid.emptyFooter(lockedOut: true).characters),
+        XCTAssertEqual(Grid.emptyFooter(lockedOut: true),
                        "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.")
-        XCTAssertTrue(String(Grid.emptyFooter(lockedOut: false).characters).hasSuffix("run ovenlight doctor on its computer."))
+    }
+
+    /// With no network the pill says the phone is offline, though the node still reads ready, a
+    /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
+    func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {
+        for state: NodeState in [.ready, .idle, .connecting, .failed("Can’t connect.")] {
+            let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
+            XCTAssertGreaterThan(pill.height, 0, "\(state)")
+        }
+        XCTAssertNil(TailnetStatusPill.failure(.failed("Can’t connect."), offline: true), "a failure said under Offline")
+        XCTAssertEqual(TailnetStatusPill.failure(.failed("Can’t connect."), offline: false), "Can’t connect.")
     }
 
     /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.

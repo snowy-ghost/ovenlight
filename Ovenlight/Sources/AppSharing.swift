@@ -6,7 +6,7 @@ struct AppMenuPlan: Equatable {
     enum Share: Equatable {
         case hidden
         case available
-        /// Published, but not shareable yet; that takes a typed confirmation on its computer.
+        /// Published, but not shareable yet: Share opens the command that sets it up on its computer.
         case notShareable
     }
 
@@ -18,9 +18,7 @@ struct AppMenuPlan: Equatable {
     /// App does the same for one.
     var leaveOwner: String?
 
-    static func notShareableDetail(slug: String) -> String {
-        "Make it shareable first: on your computer, run ovenlight publish --slug \(slug) --shareable"
-    }
+    static let notShareableDetail = "Not shared yet. Set it up on your computer."
 
     /// `ownersApps`: how many apps on this phone the app's owner shared.
     static func plan(for app: WebApp, admin: (app: AdminApp, guests: AdminGuestList)?, ownersApps: Int = 1) -> AppMenuPlan {
@@ -34,6 +32,40 @@ struct AppMenuPlan: Equatable {
     }
 
     static func peopleTitle(_ count: Int) -> String { count > 0 ? "People (\(count))" : "People" }
+}
+
+/// Share, for an app that isn't shareable yet: the one command that starts sharing on its
+/// computer. Close changes nothing; once the app is shareable, the refresh on coming back to
+/// Ovenlight finds it so.
+struct ShareSetUpSheet: View {
+    let appName: String
+    let slug: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text("Sharing starts on your computer. Run this there. It asks who the app is for and gives you an invite link to send them. After that, you can share \(appName) from here too.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ComputerHandoff(text: SharingCopy.shareCommand(slug))
+                    Text("The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+            }
+            .ovenlightGroupedBackground()
+            .navigationTitle("Share \(appName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
 }
 
 /// One app's people, from its long-press menu.

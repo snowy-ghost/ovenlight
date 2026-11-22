@@ -1525,6 +1525,18 @@ final class NodeManager: ObservableObject {
         await forgetOwner()
     }
 
+    /// Use a Different Account, from the approval wait: a Sign Out with owner mode kept on, as
+    /// Use My Own Computers tapped during one keeps it (`enableOwner`), so the owner's node
+    /// starts afresh at the Connect card's sign-in rather than the welcome screen.
+    func useDifferentAccount() async {
+        // The marks in `disableOwner`'s order, the tap's between them: a force quit after the
+        // first ends off, as a Sign Out cut short there does.
+        UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
+        UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
+        UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
+        await forgetOwner()
+    }
+
     /// Logs the owner's node out and forgets it, then the apps found on the owner's computers,
     /// and lets it start again: now if Use My Own Computers is on by then, since one tapped
     /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise. A
@@ -1745,13 +1757,15 @@ final class NodeManager: ObservableObject {
     /// Whether an app's tile shows its machine offline.
     func isOffline(_ app: WebApp) -> Bool {
         guard let node = node(for: app) else { return false }
-        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers)
+        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers, online: NetworkPath.shared.isSatisfied)
     }
 
     /// Tiles only speak up when something is wrong: a machine that didn't answer the last
-    /// probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-    /// shows that) or before the first probe.
-    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?) -> Bool {
+    /// probe, or wasn't online to be probed, or a phone with no network, which reaches none of
+    /// them whatever the node last heard. Otherwise nothing before the node is ready (the
+    /// launcher shows that) or before the first probe.
+    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?, online: Bool) -> Bool {
+        guard online else { return true }
         guard nodeState == .ready, let answers else { return false }
         return answers[Discovery.normalizedHost(host)] != true
     }

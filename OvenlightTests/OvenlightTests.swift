@@ -1612,8 +1612,6 @@ final class SafariPathsTests: XCTestCase {
         "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
         "Support.swift: openURL(url)": "a mailto link, for Mail",
         "LauncherView.swift: Link(destination: AppLinks.writeReview) {": "the App Store app",
-        "HomeScreenGrid.swift: var text = try! AttributedString(markdown: \"Apps you publish with the [Ovenlight connector](https://ovenlight.app/support#own-computer) on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.\")":
-            "Ovenlight's public site, in the Safari app, which keeps its data apart from Ovenlight's Safari views",
         "SharingView.swift: Text(LocalizedStringKey(\"\\(tagged) [Learn More](\\(AppLinks.tailscalePricing.absoluteString))\"))": "the openURL below",
         "SharingView.swift: .environment(\\.openURL, OpenURLAction { _ in": "shows the page in a SafariView",
         "PilotLightStore.swift: static let policies = \"[Terms of Use](\\(terms.absoluteString)) and [Privacy Policy](\\(AppLinks.privacyPolicy.absoluteString))\"": "the openURL below",
@@ -2184,6 +2182,85 @@ final class StatusBarSideTests: XCTestCase {
     }
 }
 
+/// The handle's one-time tip.
+final class ChromeTipTests: XCTestCase {
+    /// It shows only over the app's loaded page itself, with the chrome tucked so the handle is
+    /// there, VoiceOver off, the tip due and the app one that teaches it.
+    @MainActor
+    func testTheTipShowsOnlyOverATuckedHandleOnALoadedPage() {
+        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false), "before the first load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: true, tucked: true, voiceOver: false),
+                       "Can't Open or the node's sign-in screen over a later load")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false), "the bar came back another way")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: true), "VoiceOver keeps the bar out")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: false, loaded: true, covered: false, tucked: true, voiceOver: false), "a trial server's app")
+        XCTAssertFalse(AppChrome.showsTip(due: false, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false), "closed for good")
+    }
+
+    /// A tap on the handle closes it for good, as its close button does; a pull brings the
+    /// chrome out and leaves it due.
+    @MainActor
+    func testTheHandlesTapOrItsCloseButtonClosesTheTipForGood() {
+        XCTAssertEqual(AppChrome.closesTip(handleTap: true), .actionPerformed)
+        XCTAssertNil(AppChrome.closesTip(handleTap: false), "a pull leaves it due")
+        XCTAssertTrue(AppChrome.isDue(.available))
+        XCTAssertFalse(AppChrome.isDue(.invalidated(.actionPerformed)), "the handle's tap")
+        XCTAssertFalse(AppChrome.isDue(.invalidated(.tipClosed)), "its close button")
+        XCTAssertFalse(AppChrome.isDue(.pending))
+    }
+
+    /// The pill pulled back while the tip shows takes the tip away and leaves it due: tucked
+    /// again, it's back. A touch on the page, which a pull starts with, puts it away for this
+    /// open, still due for the next.
+    @MainActor
+    func testAPullTakesTheTipAwayAndLeavesItDue() {
+        XCTAssertNil(AppChrome.closesTip(handleTap: false), "a pull leaves it due")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: false, voiceOver: false))
+        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false))
+        var touches = 0
+        let page = WebViewObserver.Coordinator(onPull: {}, onScrollDown: {}, onTouch: {}, onTouchDown: { touches += 1 })
+        XCTAssertTrue(page.gestureRecognizer(UITapGestureRecognizer(), shouldReceive: UITouch()), "the page keeps its touch")
+        XCTAssertEqual(touches, 1, "a touch on the page, as it starts")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: true, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false),
+                       "put away for this open")
+    }
+
+    /// The tip starts below the strip the handle reaches into the page, so the handle it points
+    /// at keeps its touches: under an island, beside a Home button's status bar, and on the Duo.
+    @MainActor
+    func testTheTipSitsBelowTheHandlesReach() {
+        for band: CGFloat in [0, 20, 40] {
+            XCTAssertGreaterThanOrEqual(AppChrome.tipTop(band: band), band + AppChrome.handleReach, "band \(band)")
+        }
+    }
+
+    /// Over Can't Reach, Can't Open or the connecting screen, whose background runs up under the
+    /// status bar, the handle's mark contrasts with that screen rather than the app's header, in
+    /// light and dark. Where the band has height of its own, the mark stays on the band.
+    @MainActor
+    func testTheHandlesMarkContrastsWithACover() throws {
+        var light = EnvironmentValues()
+        light.colorScheme = .light
+        var dark = EnvironmentValues()
+        dark.colorScheme = .dark
+        let darkHeader = try XCTUnwrap(Color(hex: "#1C3D5A")), lightHeader = try XCTUnwrap(Color(hex: "#FFD60A"))
+        func mark(_ header: Color, covered: Bool, band: CGFloat = 0, in environment: EnvironmentValues) -> Color {
+            AppChrome.mark(on: AppChrome.underBar(band: header, belowSafeArea: band, opaqueCover: covered), in: environment)
+        }
+        XCTAssertEqual(mark(darkHeader, covered: true, in: light), .black, "a dark header's app, over a cover in light mode")
+        XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
+        XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
+        XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
+        XCTAssertEqual(mark(darkHeader, covered: true, band: 40, in: light), .white, "the Duo's band holds the handle over a cover")
+    }
+
+    func testTheTipSaysWhatTheHandleDoes() {
+        XCTAssertEqual(ChromeTip().title, Text("Your Apps Are Up Here"))
+        XCTAssertEqual(ChromeTip().message, Text("Tap here to switch apps or open this app’s menu."))
+    }
+}
+
 final class StatusBarTintTests: XCTestCase {
     /// The band above a page with no theme color takes the page's background, in light and
     /// dark: WebKit reports a transparent view's under-page color as its own default.
@@ -2520,6 +2597,46 @@ final class AppRegistryTests: XCTestCase {
         nodes.onOwnerForgotten = {}
         await nodes.disableOwner()
         XCTAssertTrue(running)
+    }
+
+    /// Use a Different Account, from the approval wait, signs out as Sign Out does, with owner
+    /// mode kept on through it: the Connect card comes back, not the welcome screen, and the
+    /// owner's node starts afresh for the new sign-in.
+    func testUsingADifferentAccountSignsOutAndKeepsYourComputersOn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", "controlURL", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var during: (on: Bool, saved: Bool, pending: Bool)?
+        nodes.onOwnerForgotten = {
+            during = (nodes.ownerEnabled, defaults.bool(forKey: "ownTailnetEnabled"), defaults.bool(forKey: NodeManager.signOutPendingKey))
+        }
+        defaults.set("http://127.0.0.1:9", forKey: "controlURL")
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: true)
+
+        await nodes.useDifferentAccount()
+        XCTAssertEqual(during?.on, true, "the welcome screen showed during the Sign Out")
+        XCTAssertEqual(during?.saved, false, "a force quit now would bring back the old login")
+        XCTAssertEqual(during?.pending, true)
+        let running = nodes.owner.isRunning
+        XCTAssertTrue(nodes.ownerEnabled)
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the end of the Sign Out saves owner mode")
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+        nodes.onOwnerForgotten = {}
+        await nodes.disableOwner()
+        XCTAssertTrue(running, "the owner's node didn't start again for the new sign-in")
     }
 
     /// Use My Own Computers tapped during a Sign Out that a force quit cut short: the launch
@@ -3992,6 +4109,32 @@ final class AppHostViewTests: XCTestCase {
         XCTAssertNil(owner.stores[removed.id], "no view, no store, nothing attached to a node")
     }
 
+    /// When the phone's own connection never came up, the screen says Couldn't Connect over
+    /// Wi-Fi and points at the phone; the owner's and a guest's Can't Reach keep the computer.
+    func testAPhoneThatNeverConnectedSeesCouldntConnect() throws {
+        let failed = try XCTUnwrap(LoadErrorView.failure(for: .notConnected, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(failed.title, "Couldn’t Connect")
+        XCTAssertEqual(failed.message, "Check that your phone is online, then try again.")
+        XCTAssertEqual(failed.symbol, "wifi.exclamationmark")
+        CopyRules.assertNeutral(failed.message)
+        let unreachable = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(unreachable.title, ConnectionCopy.cantReach("Coach"))
+        XCTAssertEqual(unreachable.message, "asleep")
+        XCTAssertEqual(unreachable.symbol, LoadErrorView.cantReachSymbol)
+        XCTAssertEqual(LoadErrorView.failure(for: .offline, app: "Coach", refused: false, cantReachDetail: "asleep")?.symbol, "wifi.exclamationmark")
+        XCTAssertNil(LoadErrorView.failure(for: .ready, app: "Coach", refused: false, cantReachDetail: "asleep"))
+    }
+
+    /// The owner's Can't Reach sets the command to run, ovenlight doctor, in a monospaced face.
+    func testCantReachSetsTheCommandInAMonospacedFace() {
+        let styled = LoadErrorView.styled(ConnectionCopy.cantReachDetail(sharedBy: nil))
+        let code = styled.runs.filter { $0.inlinePresentationIntent == .code }.map { String(styled[$0.range].characters) }
+        XCTAssertEqual(code, ["ovenlight doctor"])
+        XCTAssertEqual(String(styled.characters), ConnectionCopy.cantReachDetail(sharedBy: nil), "the words stay")
+        XCTAssertTrue(LoadErrorView.styled(ConnectionCopy.cantReachDetail(sharedBy: "Sam")).runs.allSatisfy { $0.inlinePresentationIntent == nil },
+                      "a guest's names no command")
+    }
+
     /// VoiceOver hears the node's screen as it comes up, before a first load as over a page.
     func testTheNodesScreenIsAnnouncedBeforeTheFirstLoad() {
         XCTAssertEqual(NodeActionOverlay.coverStatus(app: "Coach", loadError: nil, nodeAction: .signIn,
@@ -4175,7 +4318,7 @@ final class ConnectionStateTests: XCTestCase {
     func testTilesFlagOnlyTailnetAppsThatDidNotAnswer() {
         let coach = "interview-coach.tailabc123.ts.net"
         func offline(_ host: String = coach, node: NodeState = .ready, answers: [String: Bool]? = [coach: true]) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node, answers: answers)
+            NodeManager.isOffline(host: host, nodeState: node, answers: answers, online: true)
         }
         XCTAssertFalse(offline())
         XCTAssertFalse(offline("Interview-Coach.tailabc123.ts.net"), "hosts compare normalized")
@@ -4186,6 +4329,40 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertFalse(offline(node: .connecting, answers: [coach: false]), "the launcher shows the connection itself")
     }
 
+    /// A phone with no network reaches none of its apps, though the node still reads ready and
+    /// every computer answered its last probe: each tile shows it before the tap.
+    func testTilesFlagEveryAppWhileThePhoneIsOffline() {
+        let coach = "interview-coach.tailabc123.ts.net"
+        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .ready, answers: [coach: true], online: false))
+        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
+    }
+
+    /// A tile that can't be reached dims with no dot, and one that opens as its copy keeps its
+    /// color with the clock badge.
+    @MainActor
+    func testATileThatCantBeReachedDimsWithNoDot() {
+        let made = Date()
+        XCTAssertTrue(AppTile.dims(offline: true, copyMade: nil))
+        XCTAssertFalse(AppTile.badged(offline: true, copyMade: nil), "no dot")
+        XCTAssertFalse(AppTile.dims(offline: true, copyMade: made))
+        XCTAssertTrue(AppTile.badged(offline: true, copyMade: made), "the copy's clock")
+        XCTAssertFalse(AppTile.dims(offline: false, copyMade: nil))
+        XCTAssertFalse(AppTile.badged(offline: false, copyMade: made))
+    }
+
+    /// A tile's long-press preview says what its badge means, and only when it has one. The
+    /// tile says the same to VoiceOver.
+    func testAPreviewSaysWhatItsTilesBadgeMeans() {
+        let now = Date()
+        let made = now.addingTimeInterval(-60)
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: made, phoneOffline: true, now: now),
+                       "Opens a saved copy from \(ConnectionCopy.copyTime(made, now: now))")
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: false, now: now), "Can’t be reached")
+        XCTAssertEqual(AppPreviewCard.badge(offline: true, copyMade: nil, phoneOffline: true, now: now), "You’re Offline",
+                       "the phone is what's offline")
+        XCTAssertNil(AppPreviewCard.badge(offline: false, copyMade: made, phoneOffline: false, now: now), "no badge on the tile")
+    }
+
     /// A sign-in that ended (it expired, or the phone left the account) says so, rather than
     /// showing the first-run card again.
     func testAnEndedSignInSaysSo() {
@@ -4194,6 +4371,25 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertEqual(ended.message, "This \(ConnectionCopy.device)’s Tailscale sign-in ended. Sign in again to reach your computers.")
         XCTAssertEqual(ended.button, "Sign In")
         XCTAssertEqual(TailnetBanner.signIn(before: false).title, "Connect Your Computers")
+    }
+
+    /// The first Connect card has a way back from Use My Own Computers: to an invite when the
+    /// welcome screen is where it lands, else Not Now. Sign In Again has none.
+    /// Use a Different Account asks first when it would take the apps found on the owner's
+    /// computers, as Sign Out does. Apps added by hand and shared apps stay.
+    func testADifferentAccountAsksFirstWhenFoundAppsWouldGo() {
+        let url = URL(string: "https://recipes.tailabc123.ts.net/")!
+        var shared = WebApp(name: "Recipe Box", startURL: url, discovered: true)
+        shared.membershipID = "m1"
+        XCTAssertFalse(OwnerApprovalPrompt.asksFirst([]))
+        XCTAssertFalse(OwnerApprovalPrompt.asksFirst([shared, WebApp(name: "Notes", startURL: url)]))
+        XCTAssertTrue(OwnerApprovalPrompt.asksFirst([shared, WebApp(name: "Pantry", startURL: url, discovered: true)]))
+    }
+
+    func testTheConnectCardHasAWayBack() {
+        XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: true), "I Have an Invite Instead")
+        XCTAssertEqual(TailnetBanner.wayBack(signedInBefore: false, toWelcome: false), "Not Now")
+        XCTAssertNil(TailnetBanner.wayBack(signedInBefore: true, toWelcome: true))
     }
 }
 
@@ -4553,11 +4749,105 @@ final class RatingPromptTests: XCTestCase {
     }
 }
 
+/// The Set Up My Computer sheet, from the welcome screen and the owner's empty launcher.
+final class SetUpComputerTests: XCTestCase {
+    private let found = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+
+    private var shared: WebApp {
+        var app = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        app.membershipID = "m1"
+        app.sharedBy = "Riley"
+        return app
+    }
+
+    func testSetUpStatusFollowsTheOwnerNodeAndItsApps() {
+        let login = URL(string: "https://login.tailscale.com/a/abc123")!
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: false, state: .idle, apps: []), .useOwnComputers)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .needsLogin(login), apps: []), .signIn(login))
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .awaitingApproval, apps: []), .approve)
+        for state: NodeState in [.idle, .starting, .connecting, .retrying(attempt: 2), .failed("Can’t connect.")] {
+            XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: state, apps: []), .connecting, "\(state)")
+        }
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: []), .waiting)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [found]), .arrived(found))
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .retrying(attempt: 1), apps: [found]), .arrived(found),
+                       "a computer that stops answering doesn't take the arrival back")
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .needsLogin(login), apps: [found]), .signIn(login),
+                       "a sign-in asked for again is the step to take")
+        let byHand = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail0000.ts.net/")!)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [byHand]), .waiting, "only an app found on the computer arrives")
+        XCTAssertEqual(SetUpComputerSheet.arrived("Chores"), "Chores is on your phone")
+    }
+
+    /// Signing in checks the second step. An app that arrives checks all three.
+    func testSetUpChecksTheStepsThePhoneSeesDone() {
+        let steps = { (status: SetUpStatus) in [1, 2, 3].map(status.done) }
+        XCTAssertEqual(steps(.connecting), [false, false, false])
+        XCTAssertEqual(steps(.waiting), [false, true, false])
+        XCTAssertEqual(steps(.arrived(found)), [true, true, true])
+    }
+
+    func testSharedAppsAloneKeepSetUpWaiting() {
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared]), .waiting)
+        XCTAssertEqual(SetUpStatus.of(ownerEnabled: true, state: .ready, apps: [shared, found]), .arrived(found))
+    }
+
+    /// The footer shows until the owner has an app of their own, beside apps someone shared.
+    func testTheEmptyOwnerLauncherOffersSetUp() {
+        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
+        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: []))
+        XCTAssertTrue(Grid.offersSetUp(ownerEnabled: true, apps: [shared]), "a guest who turns owner sees it")
+        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: true, apps: [shared, found]))
+        XCTAssertFalse(Grid.offersSetUp(ownerEnabled: false, apps: [shared]), "a guest's launcher")
+        XCTAssertEqual(Grid.emptyFooter(lockedOut: false), "Your apps show up here once your computer is set up.")
+    }
+
+    /// Stop takes back a mistaken Use My Own Computers. Signed in, it would sign out with one tap,
+    /// so it goes, as in Settings. Reconnect follows Settings' rule whole.
+    @MainActor
+    func testSetUpOffersStopBeforeASignInAndReconnectAsSettingsDoes() throws {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
+        let enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in
+            nodes.pretend(ownerEnabled: enabled)
+            node.pretend(status: nil)
+            node.pretend(.stop)
+        }
+        nodes.pretend(ownerEnabled: false)
+        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "nothing to take back")
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(status: nil)
+        XCTAssertTrue(SetUpComputerSheet.offersStop(nodes), "on, with no account yet")
+        XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "off, with no account yet")
+        node.pretend(.backend(state: "Running", authURL: nil))
+        XCTAssertFalse(SetUpComputerSheet.offersReconnect(nodes), "on the way in, a restart sets the sign-in back")
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8)))
+        XCTAssertFalse(SetUpComputerSheet.offersStop(nodes), "signed in, nothing published yet")
+        XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "signed in and connecting, as in Settings")
+        node.pretend(.stop)
+        XCTAssertTrue(SetUpComputerSheet.offersReconnect(nodes), "signed in and off")
+    }
+
+    /// Copy puts the start page there as a link, and the share command as text.
+    func testCopyPutsTheAddressOrTheCommandOnThePasteboard() {
+        let pasteboard = UIPasteboard(name: UIPasteboard.Name("SetUpComputerTests.\(UUID().uuidString)"), create: true)!
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        ComputerHandoff.copy(AppLinks.setUp.absoluteString, to: pasteboard)
+        XCTAssertEqual(pasteboard.url, URL(string: "https://ovenlight.app/start"))
+        ComputerHandoff.copy(SharingCopy.shareCommand("budget"), to: pasteboard)
+        XCTAssertEqual(pasteboard.string, "ovenlight share budget")
+        XCTAssertNil(pasteboard.url)
+    }
+
+    func testTheSetUpAddressIsTheStartPage() {
+        XCTAssertEqual(AppLinks.setUp, URL(string: "https://ovenlight.app/start"))
+    }
+}
+
 final class LauncherWelcomeTests: XCTestCase {
     func testTheWelcomeScreenPointsToTheSetup() {
-        XCTAssertEqual(LauncherWelcome.setup, "No invite? Your apps run on a computer. Set it up at ovenlight.app")
-        XCTAssertEqual(LauncherWelcome.site, URL(string: "https://ovenlight.app"))
-        XCTAssertEqual(LauncherWelcome.share, "Share ovenlight.app")
-        CopyRules.assertNeutral(LauncherWelcome.setup)
+        XCTAssertEqual(LauncherWelcome.makerLead, "Want to make your own apps?")
     }
 }

@@ -323,8 +323,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Changes the copy on screen has turned down, so its label can say so.
     @Published private(set) var refusedWrites = 0
     /// Times the live app came back, a live page loading after a copy or its calls reaching
-    /// its computer again after they couldn't, so VoiceOver can say the app is live again.
-    @Published private(set) var backLive = 0
+    /// its computer again after they couldn't (see `wentLive`).
+    private(set) var backLive = 0
     /// Whether the live page's own calls reach its computer, for its chrome to say when they
     /// don't (see `called`). Only what the chrome shows of it redraws the page.
     private(set) var calls = CallWatch() {
@@ -393,6 +393,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A brief message over the page, such as a download that failed; it goes by itself.
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
+    /// The live app just came back: for three seconds the chrome's label says Live Again
+    /// (`CopyLabel.liveAgain`).
+    @Published private(set) var liveAgain = false
+    private var liveAgainTask: Task<Void, Never>?
     /// The share sheet up, whichever page presented it, from presenting until it closes.
     private(set) static weak var sheet: ShareSheet?
     /// A sheet that never showed has had its one retry; the next trigger allows another,
@@ -1319,7 +1323,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let wasFailing = calls.failing
         callLook?.cancel()
         calls.reached(at: .now)
-        if wasFailing { backLive += 1 }
+        if wasFailing { wentLive() }
+    }
+
+    /// The live app came back: on screen, Live Again takes the label's place for three seconds,
+    /// as the copy's label or Can't reach goes, and VoiceOver hears the app is live again.
+    private func wentLive() {
+        backLive += 1
+        guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
+        liveAgain = true
+        UIAccessibility.post(notification: .announcement, argument: ConnectionCopy.liveAgain(app.name))
+        liveAgainTask?.cancel()
+        liveAgainTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            self?.liveAgain = false
+        }
     }
 
     /// The look stops as the page leaves the screen or Ovenlight goes away (see
@@ -1684,7 +1702,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads = 0
         if copyMade == nil {
             firstPage = nil
-            if returnTo != nil { backLive += 1 }
+            if returnTo != nil { wentLive() }
             returnTo = nil
             if let page = fragmentAfterLoad {
                 fragmentAfterLoad = nil

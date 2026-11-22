@@ -23,6 +23,9 @@ final class PilotLightStore: ObservableObject {
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
+    /// The plan this iPhone's purchase is on, as the store sells it: nil until the store says,
+    /// and with no purchase.
+    @Published private(set) var plan: Product?
     /// A renewal that failed and may still go through (billing grace or retry): the screen
     /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
     /// purchase in billing retry, so Settings doesn't say On.
@@ -379,6 +382,9 @@ final class PilotLightStore: ObservableObject {
         transaction = latest?.jws
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
+        // Asked of the store again only as the plan changes, or until it answers.
+        let planID = latest?.transaction.productID
+        if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
     }
@@ -916,7 +922,8 @@ struct SleepAlert: Equatable {
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
-/// what Pilot Light does.
+/// what Pilot Light does. Once Pilot Light is on, where it stands and what it does, with no
+/// store.
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var node: NodeManager
@@ -940,27 +947,32 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            if store.offer(purchasing: purchasing) == .status {
+            let offer = store.offer(purchasing: purchasing)
+            if Self.showsStore(offer, purchasing: purchasing) {
+                subscriptionStore
+            } else {
                 ScrollView {
                     VStack(spacing: 16) {
-                        PilotLightPitch()
-                        VStack(spacing: 4) {
-                            Text(PilotLightCopy.isOn).font(.headline)
-                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
-                        }
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        notificationsOff
-                        // A purchase on this iPhone's App Store account, one a remembered
-                        // computer covers meanwhile, still has a way back.
-                        Button { Task { restored = nil; restored = await store.restore() } } label: {
-                            HStack(spacing: 8) {
-                                if store.restoring { ProgressView() }
-                                Text(PilotLightCopy.restore)
+                        ForEach(Self.order(covered: true), id: \.self) { part in
+                            switch part {
+                            case .status: statusLines(offer)
+                            case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
+                            case .pitch: PilotLightPitch()
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(store.restoring)
+                        footnote
+                        // A purchase on this iPhone's App Store account, one a remembered
+                        // computer covers meanwhile, still has a way back.
+                        if offer == .status {
+                            Button { Task { restored = nil; restored = await store.restore() } } label: {
+                                HStack(spacing: 8) {
+                                    if store.restoring { ProgressView() }
+                                    Text(PilotLightCopy.restore)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(store.restoring)
+                        }
                         if let restored {
                             Text(restored)
                                 .font(.subheadline)
@@ -968,12 +980,9 @@ struct PilotLightView: View {
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 24)
                         }
-                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
                 .announcing(restored)
-            } else {
-                subscriptionStore
             }
         }
         .navigationTitle("Pilot Light")
@@ -989,6 +998,49 @@ struct PilotLightView: View {
         }
     }
 
+    /// The store, with its plans and purchase controls, shows only while nothing covers the
+    /// owner, and through a purchase it began, so the purchase's completion still runs.
+    /// Covered, the screen scrolls: by this iPhone's purchase, or by a computer's.
+    static func showsStore(_ offer: PilotLightStore.Offer, purchasing: Bool) -> Bool {
+        if case .plans = offer { return true }
+        return purchasing
+    }
+
+    /// Where the purchase stands, at the top of the covered screen: Pilot Light on, with the
+    /// plan and Manage Subscription for this iPhone's own purchase, or who manages it.
+    @ViewBuilder
+    private func statusLines(_ offer: PilotLightStore.Offer) -> some View {
+        VStack(spacing: 4) {
+            // Not in billing retry, where the relay takes no purchase.
+            if store.coverage != .none {
+                PilotLightOnTitle()
+            }
+            if offer == .status {
+                Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
+            } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
+                Text(line).font(.subheadline).foregroundStyle(Color.secondaryText)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        if case .own(anotherSubscription: true) = offer {
+            ProblemLabel(PilotLightCopy.anotherSubscription)
+                .font(.subheadline)
+                .padding(.horizontal, 24)
+        }
+        if case .own = offer {
+            // The store has no control of its own for changing or cancelling a subscription.
+            Button(PilotLightCopy.manage) { managing = true }
+                .buttonStyle(.bordered)
+            // Set not to renew: the one way to hear why, with no accounts.
+            if !store.willAutoRenew {
+                Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        notificationsOff
+    }
+
     /// Pilot Light on with notifications turned off for Ovenlight in iOS Settings: every
     /// computer is told not to alert this iPhone, the sleep alert included.
     @ViewBuilder
@@ -1000,38 +1052,55 @@ struct PilotLightView: View {
         }
     }
 
+    /// What Pilot Light keeps for the owner, by the terms.
+    private var footnote: some View {
+        // The phone line is small print of its own, under the encryption line.
+        VStack(spacing: 8) {
+            Text(PilotLightPitch.footnote)
+            if Self.showsPhoneLine(store.computers) { Text(PilotLightPitch.phoneLine) }
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.secondaryText)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+    }
+
+    /// The phone line's small print, left out while a computer's warning says its line is full,
+    /// which says it already.
+    static func showsPhoneLine(_ computers: [String: PilotLightStore.Computer], now: Date = .now) -> Bool {
+        !computers.values.contains { computer in
+            guard case .status(let status) = computer else { return false }
+            return PilotLightComputers.warning(status, apps: [], now: now) == PilotLightCopy.phoneLineFull(status.computer, apps: [])
+        }
+    }
+
+    /// The store's controls draw a white label on their tint whatever the appearance, so they
+    /// take the ember as light mode has it, dark enough for white at 4.5:1, and its
+    /// Increase Contrast variant with that setting on.
+    static let storeTint = Color(uiColor: UIColor { traits in
+        let ember = UIColor(named: "AccentColor") ?? .systemOrange
+        return ember.resolvedColor(with: traits.modifyingTraits { $0.userInterfaceStyle = .light })
+    })
+
+    enum Part { case status, computers, pitch }
+
+    /// The screen's parts above the footnote, in order: a subscriber's status and computers come
+    /// before what Pilot Light does, and after it for anyone else.
+    static func order(covered: Bool) -> [Part] { covered ? [.status, .computers, .pitch] : [.pitch, .computers, .status] }
+
+    /// Above the plans: the parts in `order`, the status being what the purchase says; then the terms.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
+            let covered = store.shownCoverage != .none
             VStack(spacing: 16) {
-                if store.purchaseAwaitingApproval, store.shownCoverage == .none {
-                    Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
+                ForEach(Self.order(covered: covered), id: \.self) { part in
+                    switch part {
+                    case .status: purchaseLines
+                    case .computers: PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered)
+                    case .pitch: PilotLightPitch()
+                    }
                 }
-                switch store.offer(purchasing: purchasing) {
-                case .own(anotherSubscription: true):
-                    ProblemLabel(PilotLightCopy.anotherSubscription)
-                        .font(.subheadline)
-                case .plans(looking: true):
-                    Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
-                default:
-                    EmptyView()
-                }
-                // The store has no control of its own for changing or cancelling a subscription.
-                if store.shownCoverage == .own {
-                    Button(PilotLightCopy.manage) { managing = true }
-                        .buttonStyle(.bordered)
-                    notificationsOff
-                }
-                // Set not to renew: the one way to hear why, with no accounts.
-                if !store.willAutoRenew {
-                    Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
-                        .buttonStyle(.bordered)
-                }
-                PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.shownCoverage != .none)
+                footnote
                 // Terms and Privacy, as App Review asks of a subscription, where the store would
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
@@ -1045,8 +1114,15 @@ struct PilotLightView: View {
                         return .handled
                     })
             }
+            // The page's own controls keep the app's ember, which their labels are made for.
+            .tint(Color.ember)
         }
         .subscriptionStoreControlStyle(.prominentPicker)
+        .tint(Self.storeTint)
+        // Opaque under the pinned price, Try It Free and Restore, so the page scrolling past
+        // never shows through them, in light or dark.
+        .subscriptionStoreControlBackground(Color(.systemBackground))
+        .opaqueBottomEdge()
         .storeButton(.visible, for: .restorePurchases)
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
@@ -1066,6 +1142,21 @@ struct PilotLightView: View {
             if let policy { SafariView(url: policy).ignoresSafeArea() }
         }
     }
+
+    /// Where a purchase not yet made stands: waiting for approval, or the read under way.
+    @ViewBuilder
+    private var purchaseLines: some View {
+        if store.purchaseAwaitingApproval, store.shownCoverage == .none {
+            Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+        }
+        if case .plans(looking: true) = store.offer(purchasing: purchasing) {
+            Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+        }
+    }
 }
 
 /// Notifications turned off for Ovenlight in iOS Settings, with the way to turn them on.
@@ -1082,9 +1173,9 @@ struct NotificationsOff: View {
 }
 
 /// Each of the owner's computers: one too old for Pilot Light, by its apps, the one thing
-/// wrong with its Pilot Light now (`warning`), and each app's counts of what it missed, with
-/// the line to give the owner's agent. While Pilot Light is on, each also has its sleep
-/// alert's row.
+/// wrong with its Pilot Light now (`warning`) and, while Pilot Light is on, its sleep alert's
+/// row. Then, under Missed This Week, each app that missed something, and after the list the
+/// line to give the owner's agent for the apps that send no notifications.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
@@ -1100,6 +1191,8 @@ struct PilotLightComputers: View {
     var body: some View {
         let hosts = computers.keys.sorted(), withAlert = Self.withSleepAlert(computers, covered: covered)
         if !hosts.isEmpty {
+            // The screen's space between sections (`PilotLightView`) before the agent's line.
+            VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(hosts, id: \.self) { host in
                     switch computers[host] {
@@ -1112,14 +1205,26 @@ struct PilotLightComputers: View {
                         if withAlert.contains(host) {
                             sleepAlertRow(status, host: host, named: withAlert.count > 1)
                         }
-                        ForEach(status.apps, id: \.slug) { counts in
-                            PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
-                                             offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
-                        }
                     case nil:
                         EmptyView()
                     }
                 }
+                if let missed = Self.missed(computers) {
+                    Text(PilotLightCopy.missedHeading)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 6)
+                    if missed.isEmpty {
+                        Text(PilotLightCopy.nothingMissed).foregroundStyle(Color.secondaryText)
+                    }
+                    ForEach(missed) { row in
+                        PilotLightAppRow(name: Self.name(of: row.counts.slug, on: row.host, apps: apps), lines: row.lines)
+                    }
+                }
+            }
+            if let names = Self.agentApps(computers, covered: covered, apps: apps) {
+                PilotLightAgentLine(apps: names)
+            }
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1130,6 +1235,43 @@ struct PilotLightComputers: View {
                 if let open = alertSheet, !hosts.contains(open.id) { alertSheet = nil }
             }
         }
+    }
+
+    /// An app that missed something this week, on the computer whose connector is `host`.
+    struct Missed: Identifiable {
+        let host: String
+        let counts: PilotLightStatus.AppCounts
+        let lines: [String]
+        var id: String { host + "/" + counts.slug }
+    }
+
+    /// The computers that said how their apps fared, by admin host, in the list's order.
+    private static func statuses(_ computers: [String: PilotLightStore.Computer]) -> [(String, PilotLightStatus)] {
+        computers.keys.sorted().compactMap { host in
+            if case .status(let status) = computers[host] { (host, status) } else { nil }
+        }
+    }
+
+    /// Under Missed This Week, by computer: each app that missed something, and none that
+    /// missed nothing. Nil until a computer has said, so the heading waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+        let statuses = statuses(computers)
+        guard !statuses.isEmpty else { return nil }
+        return statuses.flatMap { host, status in
+            status.apps.compactMap { counts in
+                let lines = PilotLightCopy.missedLines(counts)
+                return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
+            }
+        }
+    }
+
+    /// The apps the owner's agent is offered the line for (`PilotLightAgentLine.offered`), by
+    /// name in the list's order: nil when there are none, and no line shows.
+    static func agentApps(_ computers: [String: PilotLightStore.Computer], covered: Bool, apps: [WebApp]) -> [String]? {
+        let names = statuses(computers).flatMap { host, status in
+            status.apps.filter { PilotLightAgentLine.offered($0, covered: covered) }.map { name(of: $0.slug, on: host, apps: apps) }
+        }
+        return names.isEmpty ? nil : names
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
@@ -1143,7 +1285,7 @@ struct PilotLightComputers: View {
             let at = Calendar.current.dateComponents(in: timeZone, from: until)
             return PilotLightCopy.mailboxPaused(apps: apps, until: QuietHours.shown((at.hour ?? 0) * 60 + (at.minute ?? 0), locale: locale))
         }
-        if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(apps: apps) }
+        if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(status.computer, apps: apps) }
         if status.sleepPhoneLimit > 0 { return PilotLightCopy.sleepPastLine(status.computer, apps: apps, phones: status.sleepPhoneLimit) }
         return nil
     }
@@ -1206,43 +1348,63 @@ struct PilotLightComputers: View {
     }
 }
 
+/// The covered screen's title, a heading for VoiceOver's headings rotor.
+struct PilotLightOnTitle: View {
+    var body: some View {
+        Text(PilotLightCopy.isOn).font(.headline).accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct PilotLightAppRow: View {
     let name: String
-    let counts: PilotLightStatus.AppCounts
-    let offersAgentLine: Bool
-    @State private var copied = false
-
-    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
-    /// from the app weren't refused this week: either says nothing of whether it sends them.
-    static func offersAgentLine(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
-        !covered && counts.refused == 0
-    }
+    /// What the app missed, a sentence each (`PilotLightCopy.missedLines`).
+    let lines: [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
-            Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
-            if offersAgentLine {
-                Button {
-                    UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
-                    copied = true
-                    AccessibilityNotification.Announcement("Copied").post()
-                } label: {
-                    Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .minimumHitArea()
-                }
-                .font(.footnote)
-                .accessibilityLabel(copied ? "Copied" : "Copy a Line for Your Agent About \(name)")
-                .sensoryFeedback(.success, trigger: copied)
-                // Back to the button after two seconds, as the site's Copy does.
-                .task(id: copied) {
-                    guard copied else { return }
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line).foregroundStyle(Color.secondaryText)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// After Missed This Week, the apps that send no notifications, by name, and one button that
+/// copies the line asking the owner's agent to add them.
+struct PilotLightAgentLine: View {
+    let apps: [String]
+    @State private var copied = false
+
+    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
+    /// from the app weren't refused this week: either says nothing of whether it sends them.
+    static func offered(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
+        !covered && counts.refused == 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(PilotLightCopy.sentNone(apps)).font(.body)
+            Button {
+                UIPasteboard.general.string = PilotLightCopy.agentLine(apps: apps)
+                copied = true
+                AccessibilityNotification.Announcement("Copied").post()
+            } label: {
+                // The regular capsule pads its label 7 points above and below: this makes the
+                // capsule itself 44 points tall at the default text size, and it grows past that.
+                Label(copied ? "Copied" : PilotLightCopy.copyLine, systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .frame(minHeight: 30)
+            }
+            .buttonStyle(.bordered)
+            .sensoryFeedback(.success, trigger: copied)
+            // Back to the button after two seconds, as the site's Copy does.
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        }
     }
 }
 
@@ -1303,9 +1465,18 @@ enum PilotLightCopy {
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
+    /// This iPhone's plan and its price, in the store's own words for the price: nil for a
+    /// product that isn't one of the two.
+    static func plan(_ productID: String, price: String) -> String? {
+        switch productID {
+        case PilotLightStore.productIDs[0]: "Yearly plan, \(price) a year"
+        case PilotLightStore.productIDs[1]: "Monthly plan, \(price) a month"
+        default: nil
+        }
+    }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let openSettings = "Open Settings"
-    static let awaitingApproval = "Waiting for approval. Pilot Light turns on once it’s approved."
+    static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
@@ -1313,12 +1484,12 @@ enum PilotLightCopy {
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
-    static let sleepAlert = "Sleep alert"
+    static let sleepAlert = "Sleep Alert"
     static let sleepAlertTitle = "Sleep Alert"
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
-    static let quietHours = "Quiet hours"
+    static let quietHours = "Quiet Hours"
     static let quietFrom = "From"
     static let quietTo = "To"
     static let quietSameTime = "Quiet hours can’t start and end at the same time."
@@ -1360,9 +1531,10 @@ enum PilotLightCopy {
         "\(which(apps)) has a Pilot Light subscription that ended or couldn’t be confirmed."
     }
 
-    /// A computer whose apps' notifications the relay didn't deliver this week, to phones past its line.
-    static func phoneLineFull(apps: [String]) -> String {
-        "\(which(apps)) can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+    /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
+    /// its line, named mid-sentence as the sleep alert's warning names it.
+    static func phoneLineFull(_ computer: String?, apps: [String]) -> String {
+        "Notifications from \(Self.computer(computer, apps: apps)) reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
     }
 
     /// A computer whose sleep alert can't reach some of the owner's phones, past the relay's line.
@@ -1370,13 +1542,14 @@ enum PilotLightCopy {
         "The sleep alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
     }
 
-    /// A computer whose mailbox the relay paused until `until`, for its writes.
+    /// A computer whose mailbox the relay paused until `until`, for its writes: the relay asked
+    /// for a pause, or the day's room for copies is spent (`rate_limited` either way).
     static func mailboxPaused(apps: [String], until: String) -> String {
-        "\(which(apps)) won’t send new copies until \(until). Pilot Light asked it to pause."
+        "\(which(apps)) won’t send new copies until \(until). It has sent as many as Pilot Light takes for now."
     }
 
     static func cardWaited(guest: String, app: String) -> String {
-        "\(guest) tapped your invite to \(app) while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
+        "\(guest) tapped your invite to \(app) while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
     }
 
     static func cardRefused(app: String, count: Int) -> String {
@@ -1386,32 +1559,42 @@ enum PilotLightCopy {
     }
 
     static func cardMissed(app: String, count: Int) -> String {
-        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer was asleep, with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and saw an old copy or none. With Pilot Light, they’d have seen the latest."
     }
 
-    /// A factual line of what the app missed over the week.
-    static func counts(_ counts: PilotLightStatus.AppCounts) -> String {
-        func times(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
-        var parts: [String] = []
-        if counts.refused > 0 { parts.append(times(counts.refused, "notification not sent", "notifications not sent")) }
-        if counts.phoneLimit > 0 { parts.append(times(counts.phoneLimit, "notification not delivered", "notifications not delivered")) }
+    static let missedHeading = "Missed This Week"
+    static let nothingMissed = "Nothing missed."
+    static let copyLine = "Copy a Line for Your Agent"
+
+    /// Over the agent's line: the apps that sent no notifications, joined as a list.
+    static func sentNone(_ apps: [String]) -> String {
+        "\(apps.formatted(.list(type: .and))) sent no notifications this week. Your agent can add notifications to \(apps.count == 1 ? "it" : "them")."
+    }
+
+    /// What the app missed over the week, a sentence for each count: none when it missed nothing.
+    static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
+        func opened(_ n: Int) -> String { n == 1 ? "Opened once" : "Opened \(n) times" }
+        func notifications(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 notification \(one)" : "\(n) notifications \(many)" }
+        var lines: [String] = []
+        if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
+        if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
+        if counts.refused > 0 {
+            lines.append(notifications(counts.refused, "had no server to deliver it.", "had no server to deliver them."))
+        }
+        if counts.phoneLimit > 0 { lines.append(notifications(counts.phoneLimit, "wasn’t delivered.", "weren’t delivered.")) }
         for wait in counts.waits {
             let waited = wait.seconds < 60 ? "less than a minute"
                 : Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
-            parts.append("\(wait.name) waited \(waited) to join")
+            lines.append("\(wait.name) waited \(waited) to join.")
         }
-        if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
-        if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
-        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")) }
-        if counts.tooLarge { parts.append("too large to keep a copy of") }
-        guard !parts.isEmpty else { return "Nothing missed this week." }
-        let line = parts.joined(separator: ", ")
-        return line.prefix(1).uppercased() + line.dropFirst() + "."
+        if counts.copiesOff > 0 { lines.append("\(opened(counts.copiesOff)) by people it keeps no copy for.") }
+        if counts.tooLarge { lines.append("Its copies are too large to send through Pilot Light.") }
+        return lines
     }
 
-    /// For an app that doesn't notify yet, the line the owner gives their agent.
-    static func agentLine(app: String) -> String {
-        "Add Ovenlight notifications to \(app) for the moments someone should hear about, like a chore assigned to them."
+    /// For the apps that don't notify yet, the line the owner gives their agent.
+    static func agentLine(apps: [String]) -> String {
+        "Add Ovenlight notifications to \(apps.formatted(.list(type: .and))) for the moments someone should hear about, like a chore assigned to them."
     }
 
     static func guestPrompt(owner: String, app: String) -> String {
@@ -1419,24 +1602,58 @@ enum PilotLightCopy {
     }
 }
 
-/// What Pilot Light does, above the store's prices.
+/// What Pilot Light does, above the store's prices: a headline, a subhead and a row for each
+/// thing it does, a title and a quieter line. The footnote goes by the terms.
 struct PilotLightPitch: View {
+    struct Row {
+        let symbol: String
+        let title: String
+        let detail: String
+    }
+
+    static let headline = "When your computer sleeps, Pilot Light stays lit."
+    static let subhead = "Our servers send your apps’ notifications and keep copies for when it sleeps."
+    static let rows = [
+        Row(symbol: "moon.zzz", title: "Your apps open with the latest",
+            detail: "While your computer sleeps, your phone still shows what changed before it fell asleep."),
+        Row(symbol: "envelope.open", title: "Invites open right away",
+            detail: "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes."),
+        Row(symbol: "app.badge", title: "Our servers deliver your apps’ notifications",
+            detail: "When an app on your computer sends one, it reaches you and the people you share the app with."),
+        Row(symbol: "bell.badge", title: "Know when your computer can’t be reached",
+            detail: "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed."),
+    ]
+    static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
+    static let phoneLine = "Each computer’s notifications reach up to 15 different phones in any 30 days."
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "flame.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(Color.ember)
                 .accessibilityHidden(true)
-            Text("When your computer sleeps, Pilot Light stays lit.")
-                .font(.title3.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 12) {
-                Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
-                Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
-                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.", systemImage: "app.badge")
-                Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
-                Label("Keeps Ovenlight open source.", systemImage: "heart")
+            VStack(spacing: 6) {
+                Text(Self.headline)
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(Self.subhead)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondaryText)
+            }
+            .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Self.rows, id: \.title) { row in
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).fontWeight(.semibold)
+                            Text(row.detail).foregroundStyle(Color.secondaryText)
+                        }
+                    } icon: {
+                        Image(systemName: row.symbol)
+                    }
+                    // One stop for VoiceOver, the title then its line.
+                    .accessibilityElement(children: .combine)
+                }
             }
             .font(.subheadline)
         }
@@ -1595,6 +1812,19 @@ struct SleepAlertSheet: View {
                 failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
             changed = Self.settled(changed, after: wanted, answer: SleepAlert(self.status ?? status))
+        }
+    }
+}
+
+private extension View {
+    /// On iOS 26 the pinned controls' soft scroll edge lets the page show through under them,
+    /// whatever their background: a hard edge covers it.
+    @ViewBuilder
+    func opaqueBottomEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            self
         }
     }
 }

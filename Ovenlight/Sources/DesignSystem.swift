@@ -20,26 +20,16 @@ extension Font {
     }
 }
 
-/// A small badge on an offline app's icon corner, ringed so it reads on any icon: a dot for
-/// an app that won't open, the copy's clock for one that opens as its Keep Warm copy.
+/// A small badge on the icon corner of an app that can't be reached and opens as its Keep Warm
+/// copy: the copy's clock, ringed so it reads on any icon.
 struct OfflineBadge: View {
-    var opensCopy = false
-
     var body: some View {
-        Group {
-            if opensCopy {
-                Image(systemName: CopyLabel.copySymbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 17, height: 17)
-                    .background(Circle().fill(Color(.systemGray)))
-            } else {
-                Circle()
-                    .fill(Color(.systemGray))
-                    .frame(width: 11, height: 11)
-            }
-        }
-        .padding(2.5)
+        Image(systemName: CopyLabel.copySymbol)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 17, height: 17)
+            .background(Circle().fill(Color(.systemGray)))
+            .padding(2.5)
         .background(Circle().fill(Color(.systemBackground)))
         .accessibilityHidden(true)
     }
@@ -50,6 +40,19 @@ struct AppIconView: View {
     let app: WebApp
     let image: UIImage?
     var size: CGFloat = 64
+    @Environment(\.self) private var environment
+
+    /// The monogram's letter on a theme color: white, unless the gradient's top, its palest, is
+    /// too pale for white to reach 3:1 there, the bar for text this large. Then dark.
+    static let darkLetter = Color.black.opacity(0.7)
+    static func letter(on base: Color, in environment: EnvironmentValues) -> Color {
+        let top = topColor(base).resolve(in: environment)
+        let luminance = 0.2126 * top.linearRed + 0.7152 * top.linearGreen + 0.0722 * top.linearBlue
+        return 1.05 / (luminance + 0.05) >= 3 ? .white : darkLetter
+    }
+
+    /// The top of the monogram's gradient, which runs from this down to the theme color.
+    static func topColor(_ base: Color) -> Color { base.mix(with: .white, by: 0.18) }
 
     var body: some View {
         let shape = Design.iconShape(size: size)
@@ -59,11 +62,11 @@ struct AppIconView: View {
             } else {
                 let base = Color(hex: app.themeColorHex) ?? .ember
                 ZStack {
-                    LinearGradient(colors: [base.mix(with: .white, by: 0.18), base],
+                    LinearGradient(colors: [Self.topColor(base), base],
                                    startPoint: .top, endPoint: .bottom)
                     Text(String(app.name.prefix(1)).uppercased())
                         .font(.system(size: size * 0.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Self.letter(on: base, in: environment))
                 }
             }
         }

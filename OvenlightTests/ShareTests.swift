@@ -201,10 +201,10 @@ final class ShareTests: XCTestCase {
         captioned.attachments = [failing()]
         let handoff = handoff()
         defer { handoff.delete() }
-        let files = "Ovenlight takes links and text, not files."
+        let files = "Ovenlight accepts links and text, not files."
         for (items, words) in [([empty], "Ovenlight found no link or text in this share."), ([file], files), ([image], files),
-                               ([unreadable], "Ovenlight couldn’t take this. Share it again."),
-                               ([captioned], "Ovenlight couldn’t take this. Share it again.")] {
+                               ([unreadable], "Ovenlight couldn’t receive this. Try sharing it again."),
+                               ([captioned], "Ovenlight couldn’t receive this. Try sharing it again.")] {
             let controller = ShareViewController()
             await controller.take(items, handoff: handoff) {}
             XCTAssertEqual(controller.message.text, words)
@@ -386,7 +386,7 @@ final class ShareTests: XCTestCase {
                     app("Only Titles", shareTarget: target(params: .init(title: "t")))]
         XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []), ShareRows(apps: [], item: ShareItem(), unreachable: []))
         XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []).isEmpty)
-        XCTAssertEqual(ShareCopy.empty, "None of your apps takes this yet.")
+        XCTAssertEqual(ShareCopy.empty, "None of your apps accepts this yet.")
     }
 
     /// A title alone is no share: an app that takes only a title and a link isn't listed for

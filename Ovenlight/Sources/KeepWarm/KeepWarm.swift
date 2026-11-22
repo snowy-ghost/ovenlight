@@ -240,9 +240,12 @@ final class KeepWarmSession {
 
     /// What the owner hears of an opening where the copy would step in: none to show, or
     /// one older than a day (section 3 of the counts, `CopyMisses`). From the copy's stamp,
-    /// which `hasCopy` reads first: no copy is kept without the start page.
-    func miss(now: Date = .now) -> CopyMisses.Kind? {
-        guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return .none }
+    /// which `hasCopy` reads first: no copy is kept without the start page. None while the phone
+    /// itself is offline, since the owner hears it as their computer out of reach: a later
+    /// opening with a network counts instead.
+    func miss(now: Date = .now, online: Bool? = nil) -> CopyMisses.Kind? {
+        guard online ?? NetworkPath.shared.isSatisfied else { return nil }
+        guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return CopyMisses.Kind.none }
         return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
     }
 
@@ -440,12 +443,17 @@ extension WebApp {
 extension ConnectionCopy {
     /// The label over a page that shows a copy, in the chrome's capsule.
     static func copyFrom(_ made: Date, now: Date = .now) -> String {
-        "Copy from \(copyTime(made, now: now))"
+        "Saved copy from \(copyTime(made, now: now))"
     }
 
     /// The same, short enough for the chrome's handle: the time, or the day without its year.
     static func copyTag(_ made: Date, now: Date = .now) -> String {
-        "Copy \(copyTime(made, now: now, year: false))"
+        "Saved \(copyTime(made, now: now, year: false))"
+    }
+
+    /// Under a tile's preview, when the tile's badge says it opens as its copy.
+    static func opensCopy(_ made: Date, now: Date = .now) -> String {
+        "Opens a saved copy from \(copyTime(made, now: now))"
     }
 
     /// Whose computer a copy waits for, as the person reading it says it: nil for their own.
@@ -460,35 +468,41 @@ extension ConnectionCopy {
     static let notSavedTag = "Not saved"
 
     static func showingCopy(_ made: Date, now: Date = .now) -> String {
-        "Showing a copy from \(copyTime(made, now: now))"
+        "Showing a saved copy from \(copyTime(made, now: now))"
     }
 
     static func liveAgain(_ app: String) -> String { "\(app) is live again" }
+    /// The chrome's label and its handle's tag as the page goes live again, for a moment.
+    static let liveAgainTag = "Live Again"
 
     static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 
-    /// The time today, else the day, with its year only if `year` and it isn't this one.
+    /// The time today. Else, in full (`year`), yesterday by name with its time, as it reads mid-sentence
+    /// ("yesterday, 9:47 PM"). Else the day, with its year only if `year` and it isn't this one.
     static func copyTime(_ made: Date, now: Date = .now, year: Bool = true) -> String {
         let calendar = Calendar.current
-        if calendar.isDate(made, inSameDayAs: now) { return made.formatted(date: .omitted, time: .shortened) }
+        let time = made.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(made, inSameDayAs: now) { return time }
+        if year, let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(made, inSameDayAs: yesterday) {
+            return "yesterday, \(time)"
+        }
         if !year || calendar.isDate(made, equalTo: now, toGranularity: .year) { return made.formatted(.dateTime.month(.abbreviated).day()) }
         return made.formatted(date: .abbreviated, time: .omitted)
     }
 
-    static let copyTitle = "This Is a Copy"
+    static let copyTitle = "This Is a Saved Copy"
 
     /// `appDown` when the computer answers and the app on it is what doesn't.
     static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
-        let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
-        let copy = "this is \(app) as it was \(when) \(copyTime(made, now: now))"
+        let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes won’t save until"
         if offline {
-            return "This \(device) is offline, so \(copy). Changes are off until you’re back online."
+            return "This \(device) is offline, so \(seeing) you’re back online."
         }
         if appDown {
-            return "\(app) isn’t responding on \(computer(of: owner)), so \(copy). Changes are off until it’s back."
+            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing) it’s back."
         }
         let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) can’t be reached, so \(copy). Changes are off until the computer is back."
+        return "\(whose) can’t be reached, so \(seeing) it’s back."
     }
 }
 

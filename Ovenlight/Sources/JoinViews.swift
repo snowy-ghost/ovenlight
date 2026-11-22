@@ -361,8 +361,9 @@ private struct JoinInviteView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.groupedRow, in: Capsule())
-            // Why Join waits.
-            NameProblemLabel(name: name).font(.footnote)
+            // Why Join waits: the name taken, while the field still holds it, which the detail
+            // above has said.
+            NameProblemLabel(name: name, error: takenName.map(ConnectionCopy.nameTakenField)).font(.footnote)
         }
         .padding(.top, 10)
     }
@@ -405,7 +406,7 @@ private struct JoinInviteView: View {
                 }
             case (.nameTaken, _):
                 primary("Join", action: join)
-                    .disabled(InviteLink.guestName(name) == nil)
+                    .disabled(InviteLink.guestName(name) == nil || takenName != nil)
                 Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
@@ -424,9 +425,12 @@ private struct JoinInviteView: View {
         .controlSize(.large)
     }
 
+    /// The taken name, while the field still holds it.
+    private var takenName: String? { guests.phase(for: invite)?.taken(by: InviteLink.guestName(name)) }
+
     private func join() {
         let typed = InviteLink.guestName(name)
-        guard !invite.isGroup || typed != nil else { return }
+        guard !invite.isGroup || (typed != nil && takenName == nil) else { return }
         if case .nameTaken = guests.phase(for: invite), let typed {
             Task { await guests.rename(invite, to: typed) }
         } else {
@@ -632,12 +636,13 @@ struct PendingInvitesBanner: View {
 struct LauncherWelcome: View {
     @EnvironmentObject private var node: NodeManager
     let join: () -> Void
+    let setUp: () -> Void
 
     static let title = "Welcome to Ovenlight"
-    static let message = "Open the invite a friend sent you, or connect the computers where your own apps run."
-    static let setup = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
-    static let site = URL(string: "https://ovenlight.app")!
-    static let share = "Share ovenlight.app"
+    // Each path says whose it is, just above its button.
+    static let guestLead = "Got an invite?"
+    static let ownerLead = "Made your own apps?"
+    static let makerLead = "Want to make your own apps?"
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
@@ -653,27 +658,32 @@ struct LauncherWelcome: View {
             Text(Self.title)
                 .font(.display(.title2))
                 .accessibilityAddTraits(.isHeader)
-            Text(Self.message)
-                .font(.subheadline)
-                .foregroundStyle(Color.overLight)
-            VStack(spacing: 14) {
+            VStack(spacing: 8) {
+                lead(Self.guestLead)
                 Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
+                lead(Self.ownerLead)
+                    .padding(.top, 14)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
+                    .tint(Color.overLightLink)
+                // Turns nothing on: Close comes back to this screen as it was.
+                lead(Self.makerLead)
+                    .padding(.top, 14)
+                Button(action: setUp) { Text("Set Up My Computer").minimumHitArea() }
                     .tint(Color.overLightLink)
             }
             .padding(.top, 14)
-            Text(Self.setup)
-                .font(.subheadline)
-                .foregroundStyle(Color.overLight)
-                .padding(.top, 14)
-            ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
-                .tint(Color.overLightLink)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)
+    }
+
+    private func lead(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Color.overLight)
     }
 }

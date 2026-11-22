@@ -4,13 +4,16 @@ import SwiftUI
 /// made, or that Ovenlight is looking for the computer, or that a change wasn't saved. Or,
 /// over a live page, that its calls can't reach its computer. The capsule says it in full,
 /// and its handle in short, so it shows as one whether the capsule is out or tucked away,
-/// and nothing covers the app's own controls.
+/// and nothing covers the app's own controls. As either goes because the app is live again,
+/// Live Again shows in the same spot for a moment.
 struct CopyLabel: Equatable {
     var text: String
     var tag: String
     var symbol = CopyLabel.copySymbol
     /// What tapping it does, for VoiceOver.
     var hint = "Says what the copy is, and offers Try Again."
+    /// Whether tapping it does anything: a button in the capsule, or plain text.
+    var isButton = true
 
     static let copySymbol = "clock.arrow.circlepath"
 
@@ -23,6 +26,19 @@ struct CopyLabel: Equatable {
         }
     }
 
+    private init(text: String, tag: String, symbol: String) {
+        (self.text, self.tag, self.symbol, hint, isButton) = (text, tag, symbol, "", false)
+    }
+
+    /// The app is live again, for the moment `WebCoordinator.liveAgain` lasts: plain text, as
+    /// `wentLive` announces it.
+    static let liveAgain = CopyLabel(text: ConnectionCopy.liveAgainTag, tag: ConnectionCopy.liveAgainTag, symbol: "checkmark.circle")
+
+    /// The chrome's label: the copy's, else the calls', else Live Again while it lasts.
+    static func shown(copy: CopyLabel?, calls: CopyLabel?, liveAgain: Bool) -> CopyLabel? {
+        copy ?? calls ?? (liveAgain ? .liveAgain : nil)
+    }
+
     /// A live page whose calls can't reach its computer, or whose Try Again is looking for it.
     init(cantReach owner: String?, looking: Bool) {
         (text, tag) = looking ? (ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
@@ -32,29 +48,37 @@ struct CopyLabel: Equatable {
     }
 }
 
-/// The capsule's part for its label. Tapping it says what the label means and offers Try Again.
+/// The capsule's part for its label. Tapping it says what the label means and offers Try Again,
+/// where it's a button (`CopyLabel.isButton`).
 struct CopyLabelButton: View {
     let label: CopyLabel
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            // In full when the capsule has room, else as the handle says it.
-            ViewThatFits(in: .horizontal) {
-                Label(label.text, systemImage: label.symbol)
-                Label(label.tag, systemImage: label.symbol)
+        Group {
+            if label.isButton {
+                Button(action: action) { content.contentShape(Rectangle()) }
+            } else {
+                content.accessibilityElement(children: .ignore)
             }
-            .font(.footnote.weight(.semibold))
-            .lineLimit(1)
-            .padding(.leading, 10)
-            .padding(.trailing, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
         .layoutPriority(1)
         .accessibilityLabel(label.text)
         .accessibilityHint(label.hint)
         .accessibilityShowsLargeContentViewer { Label(label.text, systemImage: label.symbol) }
+    }
+
+    private var content: some View {
+        // In full when the capsule has room, else as the handle says it.
+        ViewThatFits(in: .horizontal) {
+            Label(label.text, systemImage: label.symbol)
+            Label(label.tag, systemImage: label.symbol)
+        }
+        .font(.footnote.weight(.semibold))
+        .lineLimit(1)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .frame(minHeight: 44)
     }
 }
 
@@ -67,11 +91,23 @@ struct CopyTag: View {
 
     var body: some View {
         Label(tag, systemImage: symbol)
+            .labelStyle(TagLabelStyle())
             .font(.caption2.weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .frame(height: 20)
             .ovenlightGlass(in: Capsule())
             .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+}
+
+/// The tag's symbol and words, 6 points apart rather than a label's usual 8, so the widest tag
+/// keeps to the strip.
+private struct TagLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+            configuration.title
+        }
     }
 }

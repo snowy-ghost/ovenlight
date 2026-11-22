@@ -84,7 +84,7 @@ struct CopyResponder {
             ?? (head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true)
         guard head.method == "GET" || head.method == "HEAD" else {
             return navigation ? notSaved()
-                : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until it’s live again.")
+                : json(503, code: "read_only", "This is a saved copy of \(appName), so changes won’t save until it’s live again.")
         }
         if head.headers["upgrade"] != nil {
             return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")
@@ -127,7 +127,7 @@ struct CopyResponder {
 
     /// A short page in the copy's own words, for a navigation to a page it doesn't hold.
     private func notInCopyPage() -> HTTPReply {
-        let text = Self.escaped("This page of \(appName) isn’t in the copy on this \(ConnectionCopy.device). It opens once \(appName) is live again.")
+        let text = Self.escaped("This page of \(appName) wasn’t saved on this \(ConnectionCopy.device). It opens once \(appName) is live again.")
         let page = """
         <!doctype html>
         <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
