@@ -40,7 +40,8 @@ struct LauncherView: View {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? node.state : .idle, lockedOut: node.owner.isLockedOut,
+                TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? OwnerEmptyState.pill(node.state, beside: card) : .idle,
+                                  lockedOut: node.owner.isLockedOut,
                                   offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }
@@ -286,10 +287,11 @@ enum OwnerEmptyState: Equatable {
     case approve
     /// Signed in, with the node on its way to ready or its first look not back yet.
     case finding
-    /// The node failed: nothing waits, so the card's button starts it again (`tryAgain`). Not
-    /// for a stuck node, which only reopening Ovenlight gets past (`NodeState.isStuck`): the
-    /// pill says so, and the card offers nothing.
-    case couldNotConnect(tryAgain: Bool)
+    /// The node failed: nothing waits, so the card's button starts it again.
+    case couldNotConnect
+    /// Only reopening Ovenlight gets past a stuck node (`NodeState.isStuck`): the card says how,
+    /// and offers no button.
+    case stuck
     /// Ready, with no app yet. The account once the node has read it.
     case signedIn(account: String?)
     case lockedOut
@@ -301,14 +303,20 @@ enum OwnerEmptyState: Equatable {
         guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
         if let card = banner(ownerEnabled: true, state: state) { return card }
         if lockedOut { return .lockedOut }
-        if state.isStuck { return .couldNotConnect(tryAgain: false) }
-        // No account: the step is to sign in, and the pill says what went wrong.
+        if state.isStuck { return .stuck }
+        // No account: the step is to sign in, which starts a failed node over.
         guard signedIn else { return .connect(nil) }
         switch state {
-        case .failed: return .couldNotConnect(tryAgain: true)
+        case .failed: return .couldNotConnect
         case .ready where looked: return .signedIn(account: account)
         default: return .finding
         }
+    }
+
+    /// The pill's state beside `card`: one card, one action, so the pill keeps quiet beside a
+    /// card, but for Offline.
+    static func pill(_ state: NodeState, beside card: OwnerEmptyState?) -> NodeState {
+        card == nil ? state : .idle
     }
 
     /// An owner with apps sees a card only for a step to take: sign in again, or approval.
@@ -323,7 +331,8 @@ enum OwnerEmptyState: Equatable {
 }
 
 /// The owner's card above the apps (`OwnerEmptyState`). The only place on the Home Screen that
-/// names Tailscale; connecting and failures show in `TailnetStatusPill`.
+/// names Tailscale. Beside a card the pill keeps quiet (`OwnerEmptyState.pill`); with apps up,
+/// connecting and failures show in `TailnetStatusPill`.
 struct TailnetBanner: View {
     let card: OwnerEmptyState?
     /// Connected before and not signed out since: the sign-in ended (it expired, or the phone
@@ -415,7 +424,7 @@ struct TailnetBanner: View {
                     DifferentAccountButton()
                 }
             }
-        case .couldNotConnect(let tryAgain):
+        case .couldNotConnect:
             panel {
                 VStack(alignment: .leading, spacing: 12) {
                     title(Self.couldNotConnect.title, symbol: "exclamationmark.triangle")
@@ -423,7 +432,16 @@ struct TailnetBanner: View {
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                     // Through the sign-in, so the Connect card takes over if one turns out to be needed.
-                    if tryAgain { prominent(Self.couldNotConnect.button) { connect(nil) } }
+                    prominent(Self.couldNotConnect.button) { connect(nil) }
+                }
+            }
+        case .stuck:
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(ConnectionCopy.stuckTitle, symbol: "exclamationmark.triangle")
+                    Text(ConnectionCopy.stuckBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         case .lockedOut:

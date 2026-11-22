@@ -5128,11 +5128,11 @@ final class OwnerEmptyStateTests: XCTestCase {
             (.idle, false, false, false, .connect(nil)),
             (.starting, false, false, false, .connect(nil)),
             (.failed("Can’t connect."), false, false, false, .connect(nil)),
-            (.failed(ConnectionCopy.stuck), false, false, false, .couldNotConnect(tryAgain: false)),
+            (.failed(ConnectionCopy.stuck), false, false, false, .stuck),
             (.idle, true, false, false, .finding),
             (.starting, true, true, false, .finding),
-            (.failed("Can’t connect."), true, false, false, .couldNotConnect(tryAgain: true)),
-            (.failed(ConnectionCopy.stuck), true, true, false, .couldNotConnect(tryAgain: false)),
+            (.failed("Can’t connect."), true, false, false, .couldNotConnect),
+            (.failed(ConnectionCopy.stuck), true, true, false, .stuck),
             (.connecting, false, false, false, .connect(nil)),
             (.connecting, true, false, false, .finding),
             (.retrying(attempt: 2), true, false, false, .finding),
@@ -5217,9 +5217,26 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertNil(OwnerEmptyState.banner(ownerEnabled: false, state: .needsLogin(login)))
     }
 
+    /// One card, one action: beside a card the pill says nothing, but for Offline, which the
+    /// pill shows over any state but a stuck node's.
+    func testThePillKeepsQuietBesideACard() {
+        let failed = NodeState.failed("Can’t connect.")
+        XCTAssertEqual(OwnerEmptyState.pill(failed, beside: .couldNotConnect), .idle)
+        XCTAssertEqual(OwnerEmptyState.pill(failed, beside: .connect(nil)), .idle)
+        XCTAssertEqual(OwnerEmptyState.pill(.connecting, beside: .finding), .idle)
+        XCTAssertEqual(OwnerEmptyState.pill(.ready, beside: .lockedOut), .idle)
+        XCTAssertEqual(OwnerEmptyState.pill(failed, beside: nil), failed, "an owner with apps: the pill says it")
+        let stuck = NodeState.failed(ConnectionCopy.stuck)
+        XCTAssertEqual(OwnerEmptyState.pill(stuck, beside: .stuck), .idle)
+        XCTAssertEqual(OwnerEmptyState.pill(stuck, beside: nil), stuck, "with no card, the pill says it whole")
+    }
+
     func testTheSignedInCardsWords() {
         XCTAssertEqual(TailnetBanner.finding, "Looking for your apps…")
         XCTAssertEqual(TailnetBanner.couldNotConnect.title, "Couldn’t Connect")
+        XCTAssertEqual(ConnectionCopy.stuckTitle, "Ovenlight Is Stuck")
+        XCTAssertEqual(ConnectionCopy.stuck, "Ovenlight is stuck. Swipe up on it in the App Switcher, then open it again.",
+                       "the one line is the card's title and body")
         XCTAssertEqual(TailnetBanner.couldNotConnectBody, "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale.")
         XCTAssertEqual(TailnetBanner.couldNotConnect.button, "Try Again")
         XCTAssertEqual(TailnetBanner.signedInTitle, "You’re Signed In")
