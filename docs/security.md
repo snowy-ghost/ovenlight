@@ -70,39 +70,41 @@ Every guest request passes two independent checks:
    the apps it was invited to, whatever the connector does.
 2. **The connector's WhoIs check.** For every request, the connector asks the tailnet who
    the calling device is. The owner is an untagged device of the owner's login: the one
-   recorded by `publish --shareable`, or else the user who owns the app's node. A guest
-   is a device tagged as a guest of this app, with an active claim on it. Anything else,
-   unknown included, fails closed.
+   recorded when an app first became shareable, or else the user who owns the app's node.
+   A guest is a device tagged as a guest of this app, with an active claim on it.
+   Anything else, unknown included, fails closed.
 
 The admin API on port 8443 is owner only by the same WhoIs check, and the policy closes
 it to guests as well.
 
 ## The policy change
 
-`ovenlight publish --shareable` edits your tailnet policy file. It first names the local
-port guests will reach. While no owner is recorded, it then asks one line:
+Making an app shareable edits your tailnet policy file. `ovenlight share` does it before
+an app's first invite, and `ovenlight publish --shareable` does it alone. It first names
+the local port guests will reach. While no owner is recorded, it then asks one line:
 
 ```
 Owner: you@example.com, guests see you as "You". Type yes to record:
 ```
 
 The owner is the login behind your app nodes, taken from the running connector. `--owner`
-and `--owner-label` set it instead, and `--owner` is needed when the connector isn't
+and `--owner-label` set it instead, on `share` or `publish --shareable`, and only while
+no owner is recorded. `publish --shareable` needs `--owner` when the connector isn't
 running. The label follows the [name rules](#invites) a guest's name does, whether you
 type it or it comes from your Tailscale display name or login. `doctor` warns about a
 label an earlier connector saved that breaks them, and says how to change it. The owner
 is recorded only once the policy change is applied.
 
 It then reads your policy file and devices, prints the exact diff and a safety report,
-and changes nothing until you type `yes`. It asks in a terminal only; there is no
-`--yes`. The safety report names every rule that lets one of your devices reach guest
-devices. After your `yes` it reads the device list again, and changes nothing if the
-plan would now be different.
+and changes nothing until you type `yes`. It asks in a terminal only, with no `--yes`,
+and drops anything typed or pasted before the question showed. The safety report names
+every rule that lets one of your devices reach guest devices. After your `yes` it reads
+the device list again, and changes nothing if the plan would now be different.
 
 Only one connector per tailnet can share apps. Each keeps its own guest records, while
 tags and a guest's phone reach across the tailnet, so two would mix up each other's
-guests. `publish --shareable` refuses while a device in the tailnet carries an app tag
-and isn't one of this connector's own app nodes, which it knows by the node ID in its
+guests. Making an app shareable is refused while a device in the tailnet carries an app
+tag and isn't one of this connector's own app nodes, which it knows by the node ID in its
 saved state. That includes another computer's node for an app with the same slug, and a
 node this computer left behind when its saved state was lost. The refusal names the
 device and says what to do: delete it in the admin console (Machines) if nothing runs it
@@ -197,8 +199,8 @@ leaves their edit alone.
   whether its guests are gone already or go later.
 - Until the connector has removed an unpublished app's guests and open invites,
   publishing the same slug again is refused, from the terminal and the MCP server alike,
-  and `publish --shareable` refuses before it asks anything: start the connector (or wait
-  for it) and run the command again.
+  and making it shareable is refused before any question about the owner or the policy:
+  start the connector (or wait for it) and run the command again.
 - Unpublishing a shareable app also deletes its node from the tailnet with the stored
   API credential, and its node state on the computer, even when the connector didn't
   confirm the unpublish. Without a working credential the node stays, offline, and
@@ -207,7 +209,7 @@ leaves their edit alone.
 
 ### Tagging the app's node
 
-After the policy change, `publish --shareable` turns the app's node into a
+After the policy change, the connector turns the app's node into a
 `tag:ovenlight-app-<slug>` node: it mints a short-lived tagged key, deletes the old node
 from the tailnet (freeing its name) and logs a new one in under the same name. A new app
 published with `--shareable` starts tagged. There is no command to undo it.
@@ -219,9 +221,10 @@ login link, which would sign the node in untagged.
 
 ## The API credential
 
-`ovenlight auth set` reads the secret from standard input, never the command line. It
-takes only a Tailscale API access token and refuses an OAuth client's secret, since a
-client can't share apps. Tailscale lets an OAuth client mint an auth key only for the
+`ovenlight auth set`, and the first `share` with none stored, read the secret from
+standard input with input hidden, never from the command line. Each takes only a
+Tailscale API access token and refuses an OAuth client's secret, since a client can't
+share apps. Tailscale lets an OAuth client mint an auth key only for the
 exact full set of tags the client holds, or for tags its own tags own
 ([Tailscale](https://tailscale.com/kb/1068/tags)). `autogroup:admin` alone owns each
 app's two tags ([What it adds](#what-it-adds)), and Ovenlight mints each of sharing's
@@ -738,7 +741,7 @@ them.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
   [sync](#revocation) finds the device deleted from the tailnet (within about 6 minutes).
-  A guest's device needs an API credential stored with `ovenlight auth set` for that.
+  A guest's device needs a stored API credential for that.
   Yours goes with or without one, once the network maps of this computer's running app
   nodes show it gone.
 
@@ -1003,15 +1006,15 @@ command makes for the app list or the API credential is checked as soon as it's 
 before anything is saved in it.
 
 Your API credential sits in that folder too, so nothing reads it from a refused folder,
-and `auth set` refuses before it asks for the secret. While the folder is refused,
-`status`, `auth status` and `doctor` name it, even with sharing not set up, and a revoke
-still stops serving the guest at once. Its tailnet changes (taking the app's tag off
-their device or deleting it, and deleting spent invite keys) wait for the first
-[sync](#revocation) after the folder is yours alone, within 3 minutes. A connector
-refused at start syncs only once it has loaded the list, after you publish again or
-restart it as above. Until then a canceled invite's key can still add a device to your
-tailnet (a review or group link's, several), though the connector refuses its claim.
-`revoke` and `share --cancel` warn that they couldn't change the tailnet, and why.
+and `auth set`, or a first `share`, refuses before it asks for the secret. While the
+folder is refused, `status`, `auth status` and `doctor` name it, even with sharing not
+set up, and a revoke still stops serving the guest at once. Its tailnet changes (taking
+the app's tag off their device or deleting it, and deleting spent invite keys) wait for
+the first [sync](#revocation) after the folder is yours alone, within 3 minutes. A
+connector refused at start syncs only once it has loaded the list, after you publish
+again or restart it as above. Until then a canceled invite's key can still add a device
+to your tailnet (a review or group link's, several), though the connector refuses its
+claim. `revoke` and `share --cancel` warn that they couldn't change the tailnet, and why.
 
 `ovenlight new` also checks an app's folder before it writes a starter app. It refuses a
 link at the app folder's name and an app folder another account owns or can write into.

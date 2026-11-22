@@ -77,9 +77,11 @@ func (s *setupRun) withTimeout(parent context.Context) (context.Context, context
 
 func (s *setupRun) printf(format string, args ...any) { fmt.Fprintf(s.out, format, args...) }
 
-// confirm asks for the word yes. Anything else, or end of input, is a no.
+// confirm asks for the word yes. Anything else, or end of input, is a no. A terminal hands
+// over a line per read, so s.in holds nothing typed after the last answer.
 func (s *setupRun) confirm(prompt string) bool {
 	s.printf("%s", prompt)
+	discardTypedAhead()
 	line, _ := s.in.ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
@@ -201,7 +203,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	defer cancel()
 	pol, err := s.api.GetPolicy(ctx)
 	if err != nil {
-		return false, err
+		return false, withAuthHint(err) // the first call with the stored credential, which may have expired
 	}
 	devices, err := s.api.Devices(ctx)
 	if err != nil {
@@ -639,7 +641,7 @@ func cmdSetupSharing(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nNext: make an app shareable, then invite someone:\n  ovenlight publish --slug <app> --shareable\n  ovenlight share <app> --to \"Name\"\n")
+	fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
 	return nil
 }
 

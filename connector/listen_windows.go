@@ -10,6 +10,11 @@ import (
 
 var procGetExtendedTcpTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
+// dialFirst is false: runOnce's port check reads the TCP table first, which is cheap and
+// almost never fails, and dials only when it does. A refused dial on Windows takes about two
+// seconds while it retries the SYN, so dialing first would add acceptTimeout to every start.
+const dialFirst = false
+
 // tcpTableOwnerPIDListener is TCP_TABLE_OWNER_PID_LISTENER: listening sockets only.
 const tcpTableOwnerPIDListener = 3
 

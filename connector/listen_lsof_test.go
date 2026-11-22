@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,4 +54,27 @@ func fakeLsofHoldingItsOutput(t *testing.T) {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
+}
+
+// A start on a free port runs no lsof: the port check asks lsof only when something answers
+// there, so an lsof that is slow to die doesn't hold up the start.
+func TestAStartOnAFreePortRunsNoLsof(t *testing.T) {
+	dir := t.TempDir()
+	ran := filepath.Join(dir, "ran")
+	if err := os.WriteFile(filepath.Join(dir, "lsof"), []byte("#!/bin/sh\n: > '"+ran+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	s, appDir := testSupervisors(t, quick)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: port, Run: "exec sleep 30", Dir: appDir}})
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Running }, "the app running")
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("a start on a free port ran lsof")
+	}
 }

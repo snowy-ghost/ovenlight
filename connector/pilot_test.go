@@ -1787,9 +1787,9 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 		t.Fatalf("POST /v1/notify: %d %s", rec.Code, rec.Body)
 	}
 	for sent, want := range map[notified]string{
-		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 15 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
-		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 15 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
-		{}:                          "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.",
+		{PhoneLimit: 1}:             "Sent to no phone: Pilot Light's limit of 15 phones for this computer is reached, and the phones it's for are past it. " + phoneLineHelp,
+		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. Pilot Light's limit of 15 phones for this computer is reached, so 1 more phone didn't get it. " + phoneLineHelp,
+		{}:                          "Sent to no phone: nobody it's for has allowed this app's notifications on a phone yet. Ovenlight registers a phone when it opens the app there.",
 		{Devices: 1}:                "Sent to 1 phone.",
 	} {
 		if got := notifiedLine(sent, false); got != want {
@@ -3579,18 +3579,18 @@ func TestPilotLine(t *testing.T) {
 	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.Local)
 	past := time.Date(2020, 1, 1, 10, 0, 0, 0, time.Local)
 	for v, want := range map[*pilotView]string{
-		nil: "predates it",
+		nil: "Pilot Light: restart the connector to use it.",
 		{}:  "Pilot Light: off.",
 		// Alert settings changed before a purchase show they took.
-		{Quiet: &quietHours{"23:00", "07:00"}}:                   "under Settings. With Pilot Light, the sleep alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
-		{Alerts: true, AlertsDefault: true}:                      "under Settings. With Pilot Light, the sleep alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
+		{Quiet: &quietHours{"23:00", "07:00"}}:                   "Settings > Pilot Light. With Pilot Light, the sleep alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
+		{Alerts: true, AlertsDefault: true}:                      "Settings > Pilot Light. With Pilot Light, the sleep alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
 		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
 		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
-		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
+		{Refused: true, Expires: &exp, Devices: 2}:               "no longer accepts the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 20 phones, 3 phones registered.",
-		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered.",
+		{Refused: true, Devices: 1}:                                  "no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
 		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
 		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
@@ -3629,9 +3629,9 @@ func TestPilotRelayLines(t *testing.T) {
 		{"guests' copies thinned", &pilotView{Copies: copiesThinned},
 			[]string{"Copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
-			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
+			[]string{"Saved copies stop updating until 00:00 UTC (" + dayEnd + "), when Pilot Light's daily limit resets. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
+			[]string{"Saved copies stop updating until 00:00 UTC (" + dayEnd + "), when Pilot Light's daily limit resets. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
@@ -3650,12 +3650,12 @@ func TestPilotRelayLines(t *testing.T) {
 		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM (502)."}},
 		{"a check-in", &pilotView{CheckedIn: at(14, 5)},
-			[]string{"Pilot Light's relay last took a sleep-alert check-in at 2:05 PM."}},
+			[]string{"Pilot Light's relay last accepted a sleep-alert check-in at 2:05 PM."}},
 		{"all three", &pilotView{CheckedIn: at(9, 30), LastRefusal: "502", LastRefusalAt: at(10, 0), MailboxHeldUntil: at(15, 40), MailboxHeldFor: "503"},
 			[]string{
 				"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (503).",
 				"Pilot Light's relay last refused this computer at 10:00 AM (502).",
-				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
+				"Pilot Light's relay last accepted a sleep-alert check-in at 9:30 AM.",
 			}},
 	} {
 		got := pilotRelayLines(c.v, now, dir)
@@ -4126,7 +4126,7 @@ func TestTheViewSaysNoPhoneTakesTheSleepAlert(t *testing.T) {
 	noPhone := func(why string, want bool) {
 		t.Helper()
 		v := d.pilotView()
-		line := strings.Contains(pilotLine(&v, d.pilot.now()), "none of the owner's phones takes it yet")
+		line := strings.Contains(pilotLine(&v, d.pilot.now()), "none of your phones has allowed it yet")
 		if v.SleepNoPhone != want || line != want {
 			t.Errorf("%s: sleepNoPhone %v, in the line %v, want %v", why, v.SleepNoPhone, line, want)
 		}

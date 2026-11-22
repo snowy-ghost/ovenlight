@@ -110,7 +110,7 @@ func (c *portCheckSpans) fire(id string, at time.Time) {
 	if !strings.Contains(stackOf(stacks.String(), id), ").runOnce(") {
 		return // a stop found it quitting, so it never got to the check
 	}
-	ps, err := exec.Command("ps", "-A", "-o", "pid,ppid,etime,comm").Output()
+	ps, err := exec.Command("ps", "-A", "-o", "pid,ppid,stat,etime,wchan,comm").Output()
 	var lsofs []string
 	for i, line := range strings.Split(string(ps), "\n") {
 		if i == 0 || strings.Contains(line, "lsof") {
@@ -539,7 +539,8 @@ func goroutineIn(fn string) bool {
 }
 
 // TestMain lets loginEnv's login shell run the test binary as it runs the connector, apps
-// run it as serveCommand, and the swap's tests run it as a release.
+// run it as serveCommand, the welcome app's command as itself (welcome --serve), and the
+// swap's tests run it as a release.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == env0Command {
 		printEnv0()
@@ -548,6 +549,10 @@ func TestMain(m *testing.M) {
 	runAsRelease()
 	if len(os.Args) > 1 && os.Args[1] == serveCommand {
 		serve()
+	}
+	if strings.Join(os.Args[1:], " ") == strings.TrimSpace(welcomeServe) {
+		fmt.Fprintln(os.Stderr, serveWelcome())
+		os.Exit(1)
 	}
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS

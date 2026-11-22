@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -163,6 +164,14 @@ exit 0
 		}
 		if start := map[string]string{"Darwin": "launchctl bootstrap ", "Linux": "systemctl --user enable "}[system]; script == "install.sh" && service == "none" && !strings.Contains(string(got), start) {
 			t.Errorf("install.sh didn't start the service with %q:\n%s", start, got)
+		}
+		if script == "install.sh" {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			last := lines[max(0, len(lines)-4):]
+			cmd := strings.TrimSuffix(strings.TrimPrefix(last[1], "  "), " welcome")
+			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) || strings.Contains(string(out), consoleDNS) {
+				t.Errorf("install.sh doesn't end with its next steps:\n%s", out)
+			}
 		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
@@ -494,6 +503,32 @@ func writeExec(t *testing.T, path, body string) {
 	}
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// installNext are the last lines install.sh prints, with cmd, its command for ovenlight:
+// the welcome app, then a starter of your own. The first publish turns HTTPS on, so no line
+// sends the person to the admin console for it.
+func installNext(cmd string) []string {
+	return []string{"next, try a welcome app on your phone (it adds one device to your Tailscale network):",
+		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
+}
+
+// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd.
+func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'`,
+		`Write-Output "  $cmd welcome"`,
+		`Write-Output 'or start your own app:'`,
+		"Write-Output \"  $cmd new `\"My App`\" --dir ~/src\"",
+	}
+	src := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) || strings.Contains(string(b), consoleDNS) {
+		t.Errorf("install.ps1 ends with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

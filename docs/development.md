@@ -611,7 +611,7 @@ xcrun simctl keychain booted add-root-cert ca.pem
 For sharing, add `--dev-headscale <bin> --dev-headscale-config <file>`: the connector
 then drives Headscale's CLI instead of the Tailscale API for keys, devices and tags.
 Ovenlight leaves a development server's policy alone, so `setup-sharing` works only
-against Tailscale. `publish --shareable` still records the owner, but you write the
+against Tailscale. Making an app shareable still records the owner, but you write the
 policy it would have written into Headscale's policy file by hand.
 
 To try guest mode in one simulator, run two Headscales with different `base_domain`s
@@ -788,9 +788,10 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 
 ### Owners
 
-- **Per app.** Long-press one of your apps for Share… (disabled, with a note, until
-  `publish --shareable` on its computer) and People (guests, open invites, that app's
-  feedback). A guest's long-press menu has Report a Problem and Leave instead.
+- **Per app.** Long-press one of your apps for Share… (until the app is shareable, a
+  sheet naming `ovenlight share <slug>` to run on its computer) and People (guests, open
+  invites, that app's feedback). A guest's long-press menu has Report a Problem and
+  Leave instead.
 - **People & Sharing** (More menu) talks to each connector's admin API on port 8443
   through the owner's own node, and asks the owner's online devices at once (after the
   first answer, one app node per computer). It lists each app with whether it's online

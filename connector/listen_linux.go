@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// dialFirst is false: runOnce's port check reads the socket tables first, which is cheap and
+// almost never fails, and dials only when it does (see listen_lsof.go).
+const dialFirst = false
+
 // listeners reads the kernel's socket tables, which list every user's sockets, and finds
 // each socket's process among the open files in /proc. Another user's process can't be
 // looked into, so its listener has pid 0.

@@ -28,11 +28,11 @@ serving with its lid closed once you change one setting
   connector runs as you from startup, with nobody signed in. On a work or school account
   (Microsoft Entra ID) or a domain account, it runs only while you're signed in.
 
-You also need a Tailscale account with MagicDNS and HTTPS certificates turned on in the
-admin console, under [DNS](https://console.tailscale.com/admin/dns); `ovenlight doctor`
-checks both. The computer doesn't need the Tailscale app. Tailscale's free Personal plan
-is for non-commercial use, so a business needs one of
-[Tailscale's paid plans](https://tailscale.com/pricing).
+You also need a Tailscale account, with HTTPS certificates on for your tailnet. The first
+app you publish gives you a link that turns them on, if they aren't on yet, and
+`ovenlight doctor` checks them. The computer doesn't need the Tailscale app. Tailscale's
+free Personal plan is for non-commercial use, so a business needs one of [Tailscale's
+paid plans](https://tailscale.com/pricing).
 
 ### A laptop with its lid closed
 
@@ -121,10 +121,9 @@ You have my OK to:
 - create and publish the starter app in ~/src
 
 Some steps only I can do, so ask me for each one when it comes up:
-signing in to Tailscale at the link you're given, turning on MagicDNS
-and HTTPS certificates in Tailscale's admin console, installing
-Ovenlight on my phone and signing in there, and any other step the page
-leaves to me.
+signing in to Tailscale and agreeing to turn on HTTPS at the links
+you're given, installing Ovenlight on my phone and signing in there,
+and any other step the page leaves to me.
 
 If you can't reach the internet, ask me to change your permissions so
 you can (in Codex, that's Ask for approval in /permissions), then
@@ -178,9 +177,22 @@ ovenlight publish --port 4317 --name "Recipe Box"
 
 Recipe Box becomes its own node, at `https://recipe-box.<your-tailnet>.ts.net/`. The
 hostname comes from the name, and `--slug` chooses another. For each new app, `publish`
-prints a login link: open it and sign in with your Tailscale account. The node then gets
-its HTTPS certificate, which can take up to a minute the first time (`publish` waits for
-it when the node is already signed in), and the connector renews it before it runs out.
+prints a login link: open it and sign in with your Tailscale account. If your tailnet
+doesn't have HTTPS certificates on yet, `publish` then gives a second link, to
+Tailscale's "Start using Serve" page, and opens it in your browser when it can. Agree
+there to HTTPS certificates, the part Ovenlight needs. The page also offers Tailscale
+Funnel, which starts on. Ovenlight never uses it, so you can turn it off, and your apps
+stay off the public internet either way. If no link comes and `doctor` reports no
+certificate, turn on MagicDNS and HTTPS certificates in the admin console, under
+[DNS](https://console.tailscale.com/admin/dns). The node then gets its HTTPS certificate,
+which can take up to a minute the first time (`publish` waits for it when the node is
+already signed in), and the connector renews it before it runs out.
+
+To see it work before you build anything, run `ovenlight welcome`. It publishes Welcome,
+a one-page app built into the connector, with the same login link, and on your phone it
+greets you by name. It adds one device to your tailnet.
+`ovenlight unpublish ovenlight-welcome` stops it and leaves that device in the tailnet,
+offline, until you remove it in the admin console (Machines).
 
 An app's sign-in expires on your tailnet's key expiry schedule (180 days by default), and
 `doctor` warns 30 days ahead. A stored API access token ([Share an app](#share-an-app))
@@ -220,8 +232,9 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `owner`: yours, the default. A person you invite by name while Pilot Light is on can
   still open a starter copy until they join (not through a group link), as
   [Starter copies](security.md#in-the-mailbox) describes.
-- `everyone`: your guests' too, each with their own view. Only a terminal can set it, and
-  `publish --shareable` asks when an app becomes shareable.
+- `everyone`: your guests' too, each with their own view. Only a terminal can set it.
+  `publish --shareable` asks when it makes an app shareable, and `share` names this
+  command when it does.
 - `off`: none.
 
 `status` shows any app that isn't on the default, and `share` says with each invite whose
@@ -399,37 +412,35 @@ deletes their device, so it stops counting. `ovenlight guests` says how many tag
 devices your tailnet has and how many are Ovenlight's, and when each guest last opened
 each app.
 
-First create an API access token in the Tailscale admin console, under
-[Settings, Keys](https://console.tailscale.com/admin/settings/keys), and store it once;
-`auth set` asks for it, with input hidden:
-
-```sh
-ovenlight auth set
-```
-
-Tokens expire after at most 90 days; run `auth set` again with a new one. An OAuth client
-can't take its place ([why](security.md#the-api-credential)).
-
-Then make each app shareable:
-
-```sh
-ovenlight publish --slug recipe-box --shareable
-```
-
-It asks you to confirm the owner, then shows the exact change it will make to your
-tailnet policy, and changes nothing until you type `yes`. Only one connector per tailnet
-can share apps, so it refuses while a node in the tailnet is tagged for an app and isn't
-one of this connector's own, and says what to do.
-[security.md](security.md#the-policy-change) explains what it changes and what it refuses
-to touch.
-
-Then, for each person:
+To invite someone, run this in your own terminal (it refuses to run without one, and no
+MCP tool invites):
 
 ```sh
 ovenlight share recipe-box --to "Sam"
 ```
 
-It prints a link, a QR code and a message to send. The other sharing commands:
+Without `--to`, it asks who the invite is for. It prints a link, a QR code and a message
+to send.
+
+The first share sets sharing up. With no API access token stored, it asks for one, and
+opens the Tailscale admin console's
+[Settings, Keys](https://console.tailscale.com/admin/settings/keys) page in your browser
+when it can: create one there and paste it, with input hidden. It stays stored for later
+shares. Tokens expire after at most 90 days, and `ovenlight auth set` stores a new one.
+An OAuth client can't take its place ([why](security.md#the-api-credential)).
+
+Then, for an app that isn't shareable yet, it asks you to confirm the owner (on a tailnet
+with several users, `--owner <login>` names you), shows the exact change it will make to
+your tailnet policy, and changes nothing until you type `yes`. Only one connector per
+tailnet can share apps, so it refuses while a node in the tailnet is tagged for an app
+and isn't one of this connector's own, and says what to do.
+[security.md](security.md#the-policy-change) explains what it changes and what it refuses
+to touch. Your guests' phones keep no copy of the app until you choose
+[Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
+`ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
+anyone, and asks about guests' copies as it does.
+
+The other sharing commands:
 
 - `ovenlight share garden-log --to "Sam" --existing`: the same Sam, for another app or
   another device.
@@ -527,9 +538,8 @@ reachable once Pilot Light is back.
 
 A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
 computer's notifications, alerts and copies within about 6 minutes while any of this
-computer's apps is connected to your tailnet. With an API credential stored
-(`ovenlight auth set`, see [Share an app](#share-an-app)), that can also happen when none
-is.
+computer's apps is connected to your tailnet. With an API access token stored
+([Share an app](#share-an-app)), that can also happen when none is.
 
 ```sh
 ovenlight pilot-light
@@ -875,6 +885,8 @@ into, and the connector refuses such a folder for the app list too
 
 ### Apps
 
+- `ovenlight welcome`: publishes Welcome, a ready-made first app built into the
+  connector ([Publish an app](#publish-an-app)).
 - `ovenlight new "<App Name>" [--dir <parent>] [--port <n>]`: writes a starter app in a
   new folder under `<parent>`, on a free port from 20000 to 29999 unless `--port` picks
   one, and prints how to run and publish it.
@@ -907,17 +919,20 @@ into, and the connector refuses such a folder for the app list too
 ### Sharing
 
 - `ovenlight auth set`: stores a Tailscale API access token, asking for it with input
-  hidden ([Share an app](#share-an-app)).
+  hidden, as the first `share` does. Run it to replace one that expired
+  ([Share an app](#share-an-app)).
 - `ovenlight auth status [--check]`: which credential is stored, and with `--check`,
   whether Tailscale's API still accepts it.
 - `ovenlight auth remove`: deletes the stored credential. Revoke it in the admin console
   too.
 - `ovenlight publish --slug <slug> --shareable [--owner <login>] [--owner-label <name>]`:
-  makes an app shareable once you've confirmed the owner and typed `yes` to the policy
-  change it shows ([Share an app](#share-an-app)).
-- `ovenlight share <slug> --to "<Name>"`: an invite link, a QR code and a message to
-  send. For someone you already share with, add `--existing`, or give `--person <ID>` in
-  place of `--to`. `--review` makes one for an app store's review.
+  makes an app shareable without inviting anyone, once you've confirmed the owner and
+  typed `yes` to the policy change it shows ([Share an app](#share-an-app)).
+- `ovenlight share <slug> [--to "<Name>"]`: an invite link, a QR code and a message to
+  send, setting sharing up first if it isn't. Without `--to`, it asks who it's for. For
+  someone you already share with, add `--existing`, or give `--person <ID>` in place of
+  `--to`. `--review` makes one for an app store's review. `--owner <login>` and
+  `--owner-label <name>` name the owner on a first share that can't tell who it is.
 - `ovenlight share <slug> --group "<Label>"`: one link for a group chat, where each
   person types their name as they join ([Share an app](#share-an-app)).
 - `ovenlight share --cancel <id>`: withdraws an open invite.

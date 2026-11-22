@@ -27,6 +27,20 @@ func TestShellCommandVars(t *testing.T) {
 	}
 }
 
+// cmd runs an app's command with delayed expansion off, whatever the registry says, so a
+// ! stays as typed.
+func TestShellCommandKeepsExclamationMarks(t *testing.T) {
+	cmd := shellCommand(`echo "!OVENLIGHT_X!" !OVENLIGHT_X!`)
+	if want := `/d /v:off /s /c "echo "!OVENLIGHT_X!" !OVENLIGHT_X!"`; cmd.SysProcAttr.CmdLine != want {
+		t.Errorf("command line %s, want %s", cmd.SysProcAttr.CmdLine, want)
+	}
+	cmd.Env = append(os.Environ(), "OVENLIGHT_X=expanded")
+	out, err := cmd.Output()
+	if got, want := strings.TrimSpace(string(out)), `"!OVENLIGHT_X!" !OVENLIGHT_X!`; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
+
 // The account's variables are read again over the connector's own, as they are now.
 func TestLoginEnvRereadsTheAccount(t *testing.T) {
 	env, err := loginEnv([]string{`PATH=C:\stale`, "TS_AUTHKEY=x", "ts_authkey=y", "OWN=1"})

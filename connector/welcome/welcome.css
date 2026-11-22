@@ -1,0 +1,107 @@
+/* The starter's look (starter/public/styles.css), for one screen of text. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f2f2f7; /* the light theme-color in index.html */
+  --surface: #ffffff;
+  --ink: #000000;
+  --muted: #6c6c70;
+  --accent: #b5471a; /* welcomeAccent, the icon's color, in cmd_welcome.go */
+  --radius: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; /* the dark theme-color in index.html */
+    --surface: #1c1c1e;
+    --ink: #ffffff;
+    --muted: #98989f;
+    --accent: #ff9f6e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  /* Dynamic Type: -apple-system-body follows the text size chosen in iOS Settings, and
+     everything else is in em and rem so it scales along. */
+  font: 17px/1.4 system-ui, sans-serif;
+  font: -apple-system-body;
+  -webkit-text-size-adjust: 100%;
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--ink);
+  /* Ovenlight keeps the top of the screen and runs the page to the bottom and side
+     edges, so the page pads itself by the safe-area insets. */
+  padding: calc(env(safe-area-inset-top) + 1.5rem) calc(env(safe-area-inset-right) + 1rem)
+    calc(env(safe-area-inset-bottom) + 2rem) calc(env(safe-area-inset-left) + 1rem);
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+.icon {
+  display: block;
+  width: 4.25rem;
+  height: 4.25rem;
+  border-radius: 22.5%;
+}
+
+h1 {
+  margin: 1rem 0 0;
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 0.5rem 0 0;
+}
+
+.lead {
+  margin-top: 0.75rem;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+section {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+
+section:first-of-type {
+  margin-top: 1.75rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+section p {
+  margin-top: 0.25rem;
+}
+
+code {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}

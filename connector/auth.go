@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,19 +79,30 @@ func cmdAuthSet(args []string) error {
 	if *apiURL != "" && os.Getenv("OVENLIGHT_DEV") != "1" {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
 	}
+	if err := storeToken(p, *apiURL, "Paste the API access token (create one at "+consoleKeys+"), which won't be shown: "); err != nil {
+		return err
+	}
+	fmt.Println(`Next: ovenlight share <app> --to "Name"`)
+	return nil
+}
+
+// storeToken reads an API access token from standard input with prompt, checks it with
+// the API at apiURL (empty for Tailscale's) and stores it: what auth set does, and the
+// first share without one. Nothing is stored unless the check passes.
+func storeToken(p *paths, apiURL, prompt string) error {
 	// Before the secret is asked for, since no reader would take what it saved there.
 	if err := makeConfigFolder(p.config); err != nil {
 		return err
 	}
 
-	secret, err := readSecret(os.Stdin, "Paste the API access token (create one at https://console.tailscale.com/admin/settings/keys), which won't be shown: ")
+	secret, err := readSecret(os.Stdin, prompt)
 	if err != nil {
 		return err
 	}
 	if err := checkSecretShape(secret); err != nil {
 		return err
 	}
-	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: secret, BaseURL: *apiURL}
+	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: secret, BaseURL: apiURL}
 	fmt.Fprintln(os.Stderr, "Checking the credential with the Tailscale API...")
 	if err := verifyCredentials(creds, p.state); err != nil {
 		return fmt.Errorf("not saved: %w", err)
@@ -101,7 +113,6 @@ func cmdAuthSet(args []string) error {
 	}
 	fmt.Printf("Saved the API access token (fingerprint %s) to %s, readable only by you.\n", creds.Fingerprint(), path)
 	fmt.Println("API access tokens expire (90 days at most); run `ovenlight auth set` again with a new one when it does.")
-	fmt.Println("Next: ovenlight publish --slug <app> --shareable")
 	return nil
 }
 
@@ -111,7 +122,9 @@ func readSecret(in *os.File, prompt string) (string, error) {
 	var err error
 	if term.IsTerminal(int(in.Fd())) {
 		fmt.Fprint(os.Stderr, prompt)
+		stop := restoreOnInterrupt(int(in.Fd()))
 		raw, err = term.ReadPassword(int(in.Fd()))
+		stop()
 		fmt.Fprintln(os.Stderr)
 	} else {
 		raw, err = io.ReadAll(io.LimitReader(in, 4096))
@@ -127,6 +140,28 @@ func readSecret(in *os.File, prompt string) (string, error) {
 		return "", errors.New("the secret has spaces or line breaks in it; paste just the key")
 	}
 	return secret, nil
+}
+
+// restoreOnInterrupt puts the terminal back as it is now if Ctrl-C comes before stop, so a
+// hidden prompt doesn't leave what the person types next hidden, then exits as an
+// interrupt does.
+func restoreOnInterrupt(fd int) (stop func()) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return func() {}
+	}
+	interrupt, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(interrupt, os.Interrupt)
+	go func() {
+		select {
+		case <-interrupt:
+			term.Restore(fd, state)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	return func() { signal.Stop(interrupt); close(done) }
 }
 
 // checkSecretShape catches the common mix-ups without printing the secret.

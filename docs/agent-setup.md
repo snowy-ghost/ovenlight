@@ -74,9 +74,12 @@ ovenlight new "Family List" --dir ~/src
 ```
 
 Run the `ovenlight publish` line it prints, and give the person the login link that
-`publish` prints (step 1 below). Then run `ovenlight doctor` and
+`publish` prints (step 1 below), and once they've signed in, the HTTPS link
+`ovenlight doctor` gives (step 2). Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
+The installer's last lines also offer `ovenlight welcome`. Skip it: the starter app
+shows the same, and it's what the person agreed to.
 
 ## Steps only the person can do
 
@@ -85,14 +88,20 @@ work around them.
 
 1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
    it again. The person opens it and signs in to Tailscale, or signs up there.
-2. **Turn on HTTPS certificates.** When doctor reports no HTTPS certificate, the person
-   turns on MagicDNS and HTTPS certificates at https://console.tailscale.com/admin/dns.
-   The certificate comes within a minute, so run doctor again then.
+2. **Agree to HTTPS.** If the tailnet has no HTTPS certificates yet, `ovenlight doctor`
+   and `ovenlight status` give a second link once the person has signed in, to
+   Tailscale's "Start using Serve" page. The person opens it and agrees to HTTPS
+   certificates, the part Ovenlight needs. Tell them the page also offers Tailscale
+   Funnel, which starts on. Ovenlight never uses it, so they can turn it off, and their
+   apps stay off the public internet either way. If doctor offers no such link and still
+   reports no HTTPS certificate, the person turns on MagicDNS and HTTPS certificates at
+   https://console.tailscale.com/admin/dns. The certificate comes within a minute, so run
+   doctor again then.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
-   (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
-   signs in with the same Tailscale account. If their tailnet has device approval on,
-   they approve the phone and the app (listed as `family-list`) in the admin console
-   (Machines). Family List then appears.
+   (https://ovenlight.app/start#phone has a code for each, to scan with the phone),
+   chooses Use My Own Computers, taps Connect and signs in with the same Tailscale
+   account. If their tailnet has device approval on, they approve the phone and the app
+   (listed as `family-list`) in the admin console (Machines). Family List then appears.
 
 [Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
 ones that come later, such as sharing.

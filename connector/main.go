@@ -25,11 +25,13 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"golang.org/x/term"
 )
 
 const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
 
 Usage:
+  ovenlight welcome                               a ready-made first app for your phone
   ovenlight new "<App Name>" [--dir <parent>] [--port <n>]   a starter app to build on, and how to publish it
   ovenlight publish --port <n> --name "<App>" [--slug <slug>] [--shareable]
   ovenlight publish --slug <slug> --shareable     make a published app shareable
@@ -47,7 +49,7 @@ Usage:
   ovenlight update off|on                         stop installing updates, or start again (it checks daily either way)
   ovenlight update now --index <file>             install the release a canary index names, at once (testing a release)
 
-Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which records you as the owner):
+Sharing (share sets it up: a Tailscale API access token the first time, then a yes to each app's policy change):
   ovenlight auth set                              reads the secret from stdin
   ovenlight auth status [--check]
   ovenlight auth remove
@@ -55,7 +57,8 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight setup-sharing --owner <login> [--owner-label <name>]   change the recorded owner
   ovenlight setup-sharing --rollback              restore the policy saved before the last change
   ovenlight setup-sharing --remove <slug>         take an unshared app's tags out of the policy
-  ovenlight share <slug> --to "<Name>"            invite link and QR code
+  ovenlight share <slug> [--to "<Name>"]          invite link and QR code (without --to, it asks who it's for)
+  ovenlight share <slug> ... --owner <login> [--owner-label <name>]   a first share that can't tell who owns the apps
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
   ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)
@@ -161,7 +164,7 @@ func main() {
 		"run": cmdRun, "publish": cmdPublish, "unpublish": cmdUnpublish, "status": cmdStatus, "doctor": cmdDoctor, "check": cmdCheck,
 		"auth": cmdAuth, "setup-sharing": cmdSetupSharing, "share": cmdShare, "guests": cmdGuests,
 		"revoke": cmdRevoke, "feedback": cmdFeedback, "mcp": cmdMCP, "logs": cmdLogs,
-		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
+		"new": cmdNew, "welcome": cmdWelcome, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
 		"version": func([]string) error { fmt.Println(version()); return nil },
 	}
 	cmd, args := os.Args[1], os.Args[2:]
@@ -381,6 +384,7 @@ type publishResult struct {
 	State     string  `json:"state,omitempty"`
 	URL       string  `json:"url,omitempty"`
 	LoginURL  string  `json:"loginURL,omitempty"`
+	HTTPSURL  string  `json:"httpsURL,omitempty"` // logged in, Tailscale's link that turns HTTPS on for the tailnet (see noteHTTPS)
 	Shareable string  `json:"shareable,omitempty"`
 	Note      string  `json:"note,omitempty"`
 	Notice    string  `json:"notice,omitempty"`
@@ -502,7 +506,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		}
 		if shareable {
 			if cfg.Owner == "" {
-				return fmt.Errorf("sharing isn't set up: run `ovenlight auth set`, then `ovenlight publish --slug %s --shareable` in a terminal", app.Slug)
+				return fmt.Errorf("sharing isn't set up: run `ovenlight share %s` in a terminal", app.Slug)
 			}
 			app.Shareable = true
 		}
@@ -595,7 +599,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			if st.Slug != app.Slug {
 				continue
 			}
-			res.State, res.URL, res.LoginURL, res.node = st.State, st.URL, st.LoginURL, &st
+			res.State, res.URL, res.LoginURL, res.HTTPSURL, res.node = st.State, st.URL, st.LoginURL, st.HTTPSURL, &st
 			if c := cmp.Or(noLinkCheck(st, p), lockedOutCheck(st)); c != nil {
 				res.Problems = append(res.Problems, *c)
 				return res, nil
@@ -636,6 +640,110 @@ func waitCertificate(p *paths, res *publishResult, waiting func()) {
 	if c := certificateFinding(p, res.App.Slug, reply); c != nil && c.Status != statusOK {
 		res.Problems = append(res.Problems, *c)
 	}
+}
+
+// How long publish, in a terminal, waits for a new node's owner: to sign in, which can
+// mean making a Tailscale account first, and to accept Tailscale's link that turns HTTPS
+// on. httpsAskWait bounds the wait for that link, and for the node to serve once HTTPS
+// is on (its next try to serve comes within 30 s).
+var (
+	loginWait    = 10 * time.Minute
+	httpsWait    = 5 * time.Minute
+	httpsAskWait = 45 * time.Second
+	// httpsServeWait is how long a running node on a tailnet with HTTPS on gets to serve, as
+	// it does once Up returns.
+	httpsServeWait = 5 * time.Second
+)
+
+// refresh reads the node publish waits on again. A read that fails leaves what publish
+// last read, and the wait goes on to its deadline.
+func (res *publishResult) refresh(p *paths) {
+	time.Sleep(time.Second)
+	reply, err := callDaemon(p.state, "status", 10*time.Second)
+	if st := nodeStatus(res.App.Slug, reply); err == nil && st != nil {
+		res.State, res.URL, res.LoginURL, res.HTTPSURL, res.node = st.State, st.URL, st.LoginURL, st.HTTPSURL, st
+	}
+}
+
+// waitLogin waits up to loginWait for the node publish found waiting for its first login
+// to sign in and start, and stops when the node can't get a login (noLinkCheck).
+func waitLogin(p *paths, res *publishResult) {
+	for deadline := time.Now().Add(loginWait); (res.State == "needs-login" || res.State == "starting") && noLinkCheck(*res.node, p) == nil && time.Now().Before(deadline); {
+		res.refresh(p)
+	}
+}
+
+// waitHTTPS waits for the node publish found running to serve HTTPS, calling link once,
+// with whether publish waits there, with Tailscale's link that turns HTTPS on when the node has one (see noteHTTPS). It
+// waits up to httpsAskWait for that link, then up to httpsWait for the owner to accept
+// it, unless Tailscale says nothing waits at the link, and then up to httpsAskWait for
+// the node to serve. It stops at once when there's nothing to ask, and within
+// httpsServeWait when HTTPS was on already, for publish's wait for the certificate.
+func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
+	shown, accepted := false, false
+	for deadline := time.Now().Add(httpsAskWait); res.State == "running" && time.Now().Before(deadline); res.refresh(p) {
+		switch st := res.node; {
+		case st.HTTPS == httpsOff:
+			return
+		case st.HTTPS == httpsLink && !shown:
+			shown = true
+			link(st.HTTPSURL, !st.HTTPSNoWait)
+			if st.HTTPSNoWait {
+				return
+			}
+			deadline = time.Now().Add(httpsWait)
+		case st.HTTPS == "" && !accepted: // HTTPS is on: the node serves at its next try, or soon if it was on all along
+			accepted, deadline = true, time.Now().Add(httpsServeWait)
+			if shown {
+				deadline = time.Now().Add(httpsAskWait)
+			}
+		}
+	}
+}
+
+// ownerWatching reports whether a person runs publish, or share: its input and output are
+// both a terminal. A coding agent's shell often hands back output only when the command
+// ends, so publish waits, and either opens a link in the browser, only for a person. Tests
+// stub it.
+var ownerWatching = func() bool { return fromTerminal() && term.IsTerminal(int(os.Stdout.Fd())) }
+
+// waitForOwner waits, when a person runs publish, for a new node's owner to sign in and
+// turn HTTPS on, opening each link in the browser as it prints it, so the first publish
+// ends with the app on the phone. For an agent it
+// prints nothing and waits for nothing: it gets the login link as before, and doctor gives
+// it the HTTPS link once the node signs in. It reports whether it waited for each.
+func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
+	if !res.Daemon || res.node == nil || !ownerWatching() {
+		return false, false
+	}
+	if res.State == "needs-login" && res.LoginURL != "" && !res.App.Shareable && noLinkCheck(*res.node, p) == nil {
+		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\nWaiting for you to sign in...\n", res.LoginURL)
+		openBrowser(res.LoginURL)
+		signIn = true
+		waitLogin(p, res)
+	}
+	if res.State == "running" {
+		httpsWaited = true
+		waitHTTPS(p, res, showHTTPSLink)
+	}
+	if c := cmp.Or(noLinkCheck(*res.node, p), lockedOutCheck(*res.node)); signIn && c != nil {
+		res.Problems = append(res.Problems, *c)
+		fmt.Println()
+		printChecks([]Check{*c}, true)
+	}
+	return signIn, httpsWaited
+}
+
+// httpsFallback is the finding for a node publish waited on that runs but can't serve
+// HTTPS, with no link or one the owner didn't accept: the admin console's DNS page, as
+// doctor gives it. It is nil for a node that may still be starting.
+func httpsFallback(res *publishResult) *Check {
+	st := res.node
+	if res.State != "running" || st == nil || (st.HTTPS != httpsOff && st.HTTPS != httpsLink) {
+		return nil
+	}
+	c := certificateCheck(res.App.Slug, st.DNSName, certFailed, cmp.Or(st.Error, "HTTPS certificates are off for your tailnet"))
+	return &c
 }
 
 // restartFix says how to restart the connector, a fix for the person: one that runs and
@@ -683,7 +791,11 @@ func checkRetired(p *paths, slug string) error {
 	return nil
 }
 
-func cmdPublish(args []string) error {
+func cmdPublish(args []string) error { return publish(args, true) }
+
+// publish is the publish command. askKeepWarm asks, as an app becomes shareable, whether
+// guests' phones may keep a copy; share leaves that to the line after its invite.
+func publish(args []string, askKeepWarm bool) error {
 	fs, p := newFlags("publish")
 	port := fs.Int("port", 0, "local port the app listens on (127.0.0.1)")
 	name := fs.String("name", "", "app name shown in Ovenlight")
@@ -740,7 +852,7 @@ func cmdPublish(args []string) error {
 		return err
 	}
 	if (*ownerFlag != "" || *labelFlag != "") && (!*shareable || cfg.Owner != "") {
-		return errors.New("--owner and --owner-label record the first owner, with --shareable; `ovenlight setup-sharing --owner` changes a recorded one")
+		return errors.New("--owner and --owner-label record the first owner, with --shareable, while none is recorded: `ovenlight setup-sharing --owner` changes a recorded one")
 	}
 	if found && existing.Shareable && existing.Port != app.Port && !*shareable && fromTerminal() {
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s.\n", app.Name, app.Port, startedWith(app))
@@ -773,7 +885,7 @@ func cmdPublish(args []string) error {
 		}
 		// Becoming shareable is when guests' copies are worth deciding: like an invite, the
 		// owner's call, in a terminal.
-		if !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
+		if askKeepWarm && !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
 			fmt.Printf("\nKeep Warm: your phone keeps a copy of %s for when this computer can't be reached. Your guests' phones can keep "+
 				"one too, read-only, of what each of them opened. A guest you remove keeps theirs until Ovenlight on their phone "+
 				"learns of it, 30 days at most.\n", app.Name)
@@ -813,12 +925,21 @@ func cmdPublish(args []string) error {
 	if err != nil {
 		return err
 	}
-	switch {
+	signIn, httpsWaited := waitForOwner(p, res)
+	switch c := httpsFallback(res); {
 	case !res.Daemon:
 		fmt.Printf("\nThe connector isn't running, so nothing is served yet. %s.\n", startFix(p))
 	case res.node != nil && noLinkCheck(*res.node, p) != nil, res.State == "locked-out": // a problem above
 	case res.State == "needs-login" && res.App.Shareable:
 		fmt.Printf("\nIts node needs to log in again as a shareable app node: %s\n", reshareCommand(res.App.Slug))
+	case res.State == "needs-login" && signIn:
+		fmt.Println("\nNot signed in yet. Run `ovenlight status` to see the sign-in link and what comes next.")
+	case httpsWaited && res.State == "running" && res.node.HTTPS == httpsLink && res.node.HTTPSNoWait:
+		fmt.Println("\nHTTPS isn't on yet. Run `ovenlight status` to see the link and what comes next.")
+	case httpsWaited && c != nil:
+		res.Problems = append(res.Problems, *c)
+		fmt.Println()
+		printChecks([]Check{*c}, true)
 	case res.State == "needs-login" && res.LoginURL != "":
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
 	case res.State == "needs-approval":
@@ -1255,6 +1376,8 @@ func cmdStatus(args []string) error {
 			case a.State == "locked-out":
 				c := lockedOutCheck(a.NodeStatus)
 				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
+			case a.HTTPSURL != "": // in place of tsnet's error, which sends the owner to the admin console
+				fmt.Printf("\nHTTPS NEEDED for %s: open this link to turn on HTTPS for your tailnet, so your phone can open the app (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  %s\n", a.Name, a.HTTPSURL)
 			case a.Cert == certFailed:
 				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
 				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)
@@ -1262,7 +1385,7 @@ func cmdStatus(args []string) error {
 			if c := lockedOutDevicesCheck(a.NodeStatus, f.wrap); c != nil {
 				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
 			}
-			if a.Error != "" && a.State != "needs-login" {
+			if a.Error != "" && a.State != "needs-login" && a.HTTPSURL == "" {
 				fmt.Printf("\n%s: %s\n", a.Name, a.Error)
 			}
 		}
@@ -1270,7 +1393,7 @@ func cmdStatus(args []string) error {
 	s := out.Sharing
 	fmt.Println()
 	if s.Owner == "" {
-		fmt.Println("Sharing: not set up (ovenlight auth set, then ovenlight publish --slug <app> --shareable).")
+		fmt.Println("Sharing: not set up (ovenlight share <app> sets it up).")
 	} else {
 		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
 		if s.ReviewInvites > 0 {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1508,5 +1509,34 @@ func TestNameTakenThroughAGroupLink(t *testing.T) {
 	}
 	if _, _, err := st.resolvePerson(guestRef{To: "Kim"}); err == nil || !strings.Contains(err.Error(), "is already the name of someone you share with") {
 		t.Errorf("Kim: %v", err)
+	}
+}
+
+// The QR code draws only with the 256-color cube's black (16) and white (231), which a
+// terminal theme leaves alone, and resets after each row: never with the sixteen basic
+// colors a theme remaps, which can leave the code grey on grey.
+func TestQRDrawsWithTheCubesBlackAndWhite(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeQR(&buf, joinPage+"#v=2&key=k"); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	seen := map[string]int{}
+	for _, m := range regexp.MustCompile("\x1b\\[([0-9;]*)m").FindAllStringSubmatch(out, -1) {
+		seen[m[1]]++
+	}
+	allowed := map[string]bool{"0": true}
+	for _, fg := range []string{"38;5;16", "38;5;231"} {
+		for _, bg := range []string{"48;5;16", "48;5;231"} {
+			allowed[fg+";"+bg] = true
+		}
+	}
+	for code := range seen {
+		if !allowed[code] {
+			t.Errorf("draws with \\x1b[%sm", code)
+		}
+	}
+	if seen["0"] == 0 || seen["38;5;16;48;5;16"] == 0 || seen["38;5;231;48;5;231"] == 0 {
+		t.Errorf("no reset, or no all-black or all-white cell: %v", seen)
 	}
 }
