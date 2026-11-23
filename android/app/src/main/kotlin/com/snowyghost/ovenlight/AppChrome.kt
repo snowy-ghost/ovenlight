@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -19,12 +20,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +39,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +88,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,11 +98,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -121,6 +130,8 @@ import java.net.URI
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -295,6 +306,123 @@ class ChromeGestures(
     private companion object {
         /** About as long as a fling scrolls on after the finger lifts. */
         const val FLING_MILLIS = 1_500L
+    }
+}
+
+/**
+ * A pull down from the handle or All apps, which goes back to the launcher (iOS's PullsDown):
+ * it starts once one finger passes the touch slop going more down than sideways, and from then
+ * the app follows it down, unless it doesn't [follow]. Letting go goes home when where the finger
+ * would come to rest, a flick projected as iOS projects one, is 120 dp down and more down than
+ * sideways. A finger held still before it lifts flicks nothing (Compose's VelocityTracker). Any
+ * other way the finger goes, the touch is the view's own. Pixels and milliseconds.
+ */
+class HandlePull(density: Float, private val touchSlop: Float, private val follow: Boolean = true) {
+    private val home = 120 * density
+    private var dx = 0f
+    private var dy = 0f
+    private var setOff = false
+    private val velocity = VelocityTracker()
+
+    /** Whether this touch is a pull, and so no tap. */
+    var pulling = false
+        private set
+
+    /** How far down the app follows the finger. */
+    val offset: Float get() = if (pulling && follow) maxOf(0f, dy) else 0f
+
+    fun down(time: Long) = velocity.addPosition(time, Offset.Zero)
+
+    /** The finger moved by ([x], [y]) since its last move: whether the pull has the touch. */
+    fun moved(x: Float, y: Float, time: Long): Boolean {
+        dx += x
+        dy += y
+        velocity.addPosition(time, Offset(dx, dy))
+        if (!setOff && dx * dx + dy * dy >= touchSlop * touchSlop) {
+            setOff = true
+            pulling = dy > abs(dx)
+        }
+        return pulling
+    }
+
+    /** The finger lifted: whether the app goes home. */
+    fun lifted(time: Long): Boolean {
+        if (!pulling) return false
+        velocity.addPosition(time, Offset(dx, dy))
+        val flick = velocity.calculateVelocity()
+        val restX = dx + flick.x * GLIDE_SECONDS
+        val restY = dy + flick.y * GLIDE_SECONDS
+        return restY > abs(restX) && restY > home
+    }
+
+    private companion object {
+        /** How far a flick carries on, per point a second, at iOS's normal deceleration: 0.998 a millisecond. */
+        const val GLIDE_SECONDS = 0.998f / (1 - 0.998f) / 1000
+    }
+}
+
+/** How far down the open app follows a pull from its handle or All apps ([pullsHome]), in pixels: AppHostView moves it by [offset]. */
+@Stable
+class AppPull(private val scope: CoroutineScope) {
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    private var settling: Job? = null
+
+    fun follow(to: Float) {
+        settling?.cancel()
+        offset = to
+    }
+
+    /** Back up: springing back from a pull that let go short, or going [home], up into its icon as the app zooms there (AppLayer). */
+    fun settle(home: Boolean) {
+        settling?.cancel()
+        if (offset == 0f) return
+        val curve: AnimationSpec<Float> = if (home) tween(APP_ZOOM_MILLIS, easing = FastOutSlowInEasing) else spring(stiffness = Spring.StiffnessMediumLow)
+        settling = scope.launch { animate(offset, 0f, animationSpec = curve) { value, _ -> offset = value } }
+    }
+}
+
+@Composable
+fun rememberAppPull(): AppPull {
+    val scope = rememberCoroutineScope()
+    return remember { AppPull(scope) }
+}
+
+/**
+ * A pull down from here goes [home] ([HandlePull]), the open app following the finger through
+ * [pull]. With Remove animations on, a swipe goes home without following. It takes the touch
+ * only once it's a pull, so a tap stays the view's own. A second finger or a cancelled touch
+ * springs back.
+ */
+internal fun Modifier.pullsHome(pull: AppPull, home: () -> Unit): Modifier = pointerInput(pull, home) {
+    awaitEachGesture {
+        val first = awaitFirstDown(requireUnconsumed = false)
+        val gesture = HandlePull(density, viewConfiguration.touchSlop, follow = ValueAnimator.areAnimatorsEnabled())
+        gesture.down(first.uptimeMillis)
+        var goes = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == first.id }
+                if (change == null || event.changes.count { it.pressed } > 1) break
+                if (!change.pressed) {
+                    // A cancelled touch comes as a lift that starts out taken.
+                    goes = !change.isConsumed && gesture.lifted(change.uptimeMillis)
+                    if (gesture.pulling) change.consume()
+                    break
+                }
+                // Moves as the finger made them, though the app under it moves along.
+                val moved = change.positionChange()
+                if (gesture.moved(moved.x, moved.y, change.uptimeMillis)) {
+                    change.consume()
+                    pull.follow(gesture.offset)
+                }
+            }
+        } finally {
+            if (gesture.pulling) pull.settle(home = goes)
+        }
+        if (goes) home()
     }
 }
 
@@ -610,6 +738,8 @@ fun AppChrome(
     /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
+    /** How far down a pull from the handle or All apps has the open app. */
+    pull: AppPull = rememberAppPull(),
 ) {
     // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
     // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
@@ -632,7 +762,7 @@ fun AppChrome(
         ) {
             // The menu keeps the reader's text size; the pill caps it.
             val reader = LocalDensity.current
-            CappedFontScale { Pill(app, icon, actions, reader, label) }
+            CappedFontScale { Pill(app, icon, actions, reader, label, pull) }
         }
         AnimatedVisibility(
             visible = !controller.isShown && !touchExploration,
@@ -640,7 +770,7 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label) { controller.reveal() } }
+            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label, pull, actions.home) { controller.reveal() } }
         }
     }
 }
@@ -707,7 +837,7 @@ private val CaretUp = GenericShape { size, _ ->
 }
 
 @Composable
-private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, reader: Density, label: CopyLabel?) {
+private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, reader: Density, label: CopyLabel?, pull: AppPull) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Surface(
@@ -721,7 +851,7 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, reader: 
             .height(48.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = actions.home) {
+            IconButton(onClick = actions.home, Modifier.pullsHome(pull, actions.home)) {
                 Icon(painterResource(R.drawable.ic_apps), contentDescription = stringResource(R.string.chrome_all_apps))
             }
             VerticalDivider(Modifier.height(18.dp), color = colors.outlineVariant)
@@ -839,20 +969,23 @@ val chromeTop: WindowInsets
  * just below the status bar, which takes its own touches (they pull down the shade). The whole
  * band takes a tap for it, and so does a 48 dp target around the mark, reaching below the band:
  * with no status bar above, in the bottom half of split screen, the divider's grip takes taps on
- * the mark itself. Narrow, so the page's top row keeps its own taps. It works on any page,
- * however the page scrolls.
+ * the mark itself. Narrow, so the page's top row keeps its own taps. A pull down on either
+ * goes [home] ([pullsHome]), except one from the band's top, which Android gives the shade (it
+ * takes a swipe that starts up to about 12 dp below the status bar), as Notification Center
+ * takes the iPhone's top edge. It works on any page, however the page scrolls.
  */
 @Composable
-private fun ChromeHandle(header: Color, tag: CopyLabel?, reveal: () -> Unit) {
+private fun ChromeHandle(header: Color, tag: CopyLabel?, pull: AppPull, home: () -> Unit, reveal: () -> Unit) {
     val menu = stringResource(R.string.chrome_show_menu)
     val label = tag?.let { "${it.tag}. $menu" } ?: menu
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.align(Alignment.TopCenter).size(width = 120.dp, height = 48.dp).pointerInput(reveal) { detectTapGestures { reveal() } })
+        Box(Modifier.align(Alignment.TopCenter).size(width = 120.dp, height = 48.dp).pointerInput(reveal) { detectTapGestures { reveal() } }.pullsHome(pull, home))
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(ChromeHandleHeight)
                 .clickable(role = Role.Button, onClick = reveal)
+                .pullsHome(pull, home)
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
@@ -935,7 +1068,7 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
  */
 @Composable
 fun AppChromeHost(
-    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean,
+    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean, pull: AppPull = rememberAppPull(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1064,6 +1197,7 @@ fun AppChromeHost(
             liveAgain,
         ),
         tipWaits = explained,
+        pull = pull,
     )
     val made = copyMade
     if (aboutCopy && made != null) {

@@ -20,6 +20,64 @@ class ChromeRulesTests {
     private fun move(y: Float, x: Float = 200f, at: Long = 0) = gestures.touched(MotionEvent.ACTION_MOVE, x, y, at)
     private fun up(y: Float, x: Float = 200f, at: Long = 0) = gestures.touched(MotionEvent.ACTION_UP, x, y, at)
 
+    /** A pull from the handle at 2 pixels a dp, with an 8 px touch slop, [y] further down each 16 ms, let go [heldFor] after its last move. */
+    private fun pull(steps: Int, y: Float, follow: Boolean = true, heldFor: Long = 0): Pair<HandlePull, Boolean> {
+        val pull = HandlePull(density = 2f, touchSlop = 8f, follow = follow)
+        pull.down(0)
+        for (step in 1..steps) pull.moved(0f, y, step * 16L)
+        return pull to pull.lifted(steps * 16L + heldFor)
+    }
+
+    /** As the iPhone's PullsDown: home past 120 dp where the finger would come to rest, flicked or not. */
+    @Test
+    fun testAPullGoesHomePastItsThresholdOrFlicked() {
+        // Slow and held still before letting go, so only the distance counts: 240 px is the line.
+        assertTrue(pull(50, 5f, heldFor = 100).second)
+        assertFalse(pull(46, 5f, heldFor = 100).second)
+        // The same short pull, let go while moving, carries on past it: 1000 px a second for half a second.
+        assertTrue(pull(15, 16f).second)
+        assertFalse("held still, a flick flicks nothing", pull(15, 16f, heldFor = 100).second)
+        // A short flick goes home, a slow short pull doesn't.
+        assertTrue(pull(3, 20f).second)
+        assertFalse(pull(10, 2f).second)
+    }
+
+    /** It starts past the touch slop going more down than sideways, and the app follows it then, and only then. */
+    @Test
+    fun testOnlyAPullDownTakesTheTouch() {
+        val pull = HandlePull(density = 2f, touchSlop = 8f)
+        pull.down(0)
+        assertFalse("within the slop", pull.moved(0f, 6f, 16))
+        assertEquals(0f, pull.offset)
+        assertTrue(pull.moved(0f, 6f, 32))
+        assertEquals(12f, pull.offset)
+        assertTrue(pull.moved(0f, -20f, 48))
+        assertEquals("never above where it started", 0f, pull.offset)
+        // Sideways or up at the slop, the touch stays the view's, however it goes after.
+        for ((x, y) in listOf(10f to 4f, 0f to -10f, 7f to -7f)) {
+            val other = HandlePull(density = 2f, touchSlop = 8f)
+            other.down(0)
+            assertFalse(other.moved(x, y, 16))
+            assertFalse(other.moved(0f, 400f, 32))
+            assertEquals(0f, other.offset)
+            assertFalse(other.lifted(48))
+        }
+        // Set off down, but more sideways than down where it lands, it goes nowhere.
+        val aside = HandlePull(density = 2f, touchSlop = 8f)
+        aside.down(0)
+        assertTrue(aside.moved(0f, 10f, 16))
+        assertTrue(aside.moved(400f, 300f, 32))
+        assertFalse(aside.lifted(200))
+    }
+
+    /** With Remove animations on, the app doesn't follow, and the pull goes home all the same. */
+    @Test
+    fun testWithoutAnimationsThePullStillGoesHome() {
+        val (gesture, home) = pull(50, 5f, follow = false, heldFor = 100)
+        assertTrue(home)
+        assertEquals(0f, gesture.offset)
+    }
+
     @Test
     fun testScrollingDownHidesItAndScrollingUpLeavesItBe() {
         down(800f)

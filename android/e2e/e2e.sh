@@ -18,8 +18,9 @@
 # launcher and waits for its page, then stops Pantry on the connector and checks that opening it
 # says it isn't running, never showing the connector's 502 text as the page, and that Try again
 # opens it once it runs again.
-# chrome opens Recipes, closes the pill's one-time tip, brings the pill back with its handle,
-# opens the app menu and writes feedback, locks and unlocks with the note still there, sends
+# chrome opens Recipes, closes the pill's one-time tip, pulls down in the page to bring the pill
+# back, pulls down on All apps and then on the handle to land on the launcher each time, brings
+# the pill back with its handle, opens the app menu and writes feedback, locks and unlocks with the note still there, sends
 # it, and checks that the connector got it, screenshot and all, with no pill or handle in the
 # screenshot.
 # downloads opens a Recipes page that downloads a cookie-gated file over http and a blob, and
@@ -1485,6 +1486,28 @@ if [[ $SCENARIO == chrome ]]; then
   absent "the pill still shows beside its handle" -xF "Recipes options" -- screen_text
   shot chrome-tucked
   note "the tip showed under the handle once the page loaded; once closed, the handle stayed"
+  # A pull down in the page brings the pill back and stays in the app, and one on All apps or the
+  # handle goes home, as on the iPhone.
+  handle=($(bounds text "Show app menu"))
+  [[ ${#handle[@]} == 4 ]] || fail "no bounds for the handle"
+  # Android opens the shade for a swipe from the band's top, so the pull starts in the handle's
+  # reach, half the band's height below it.
+  hx=$(((handle[0] + handle[2]) / 2)) hy=$((handle[3] + (handle[3] - handle[1]) / 2))
+  a shell input swipe $hx $((handle[3] + 300)) $hx $((handle[3] + 900)) 800
+  await_text 5 "All apps" "Recipe Box" || { shot chrome-failed; fail "a pull in the page didn't bring the pill back: $(screen_text | tr '\n' '|')"; }
+  absent "a pull in the page went home" -xF Pantry -- screen_text
+  apps=($(bounds text "All apps"))
+  [[ ${#apps[@]} == 4 ]] || fail "no bounds for All apps"
+  a shell input swipe $(((apps[0] + apps[2]) / 2)) $(((apps[1] + apps[3]) / 2)) $(((apps[0] + apps[2]) / 2)) $(((apps[1] + apps[3]) / 2 + 600)) 800
+  await_text 10 Recipes Pantry || { shot chrome-failed; fail "a pull on All apps didn't go home: $(screen_text | tr '\n' '|')"; }
+  tap_text Recipes
+  await_text 20 "Recipe Box" "Show app menu" || { shot chrome-failed; fail "Recipes didn't open again after the pull home: $(screen_text | tr '\n' '|')"; }
+  a shell input swipe $hx $hy $hx $((hy + 600)) 800
+  await_text 10 Recipes Pantry || { shot chrome-failed; fail "a pull on the handle didn't go home: $(screen_text | tr '\n' '|')"; }
+  shot chrome-pulled-home
+  tap_text Recipes
+  await_text 20 "Recipe Box" "Show app menu" || { shot chrome-failed; fail "Recipes didn't open again after the pull home: $(screen_text | tr '\n' '|')"; }
+  note "a pull down in the page brought the pill back in Recipes, and one down from All apps or the handle went home"
   tap_text "Show app menu"
   await_text 5 "All apps" "Recipes options" || fail "the handle didn't bring the pill back: $(screen_text | tr '\n' '|')"
   # Where the pill reaches down to, for the screenshot's check.

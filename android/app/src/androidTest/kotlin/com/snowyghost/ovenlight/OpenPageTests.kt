@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.animation.ValueAnimator
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
@@ -8,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
@@ -211,8 +213,11 @@ class OpenPageTests {
         return seen
     }
 
-    /** The middle of what on screen shows or describes itself as [label], in any window but the page's. */
-    private fun find(label: String): Pair<Float, Float>? {
+    /**
+     * The middle of what on screen shows or describes itself as [label], in any window but the page's.
+     * [fresh]: where it is now, past UiAutomation's cache, which a move alone doesn't update.
+     */
+    private fun find(label: String, fresh: Boolean = false): Pair<Float, Float>? {
         screen()
         fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (node == null || node.className == "android.webkit.WebView") return null
@@ -220,6 +225,7 @@ class OpenPageTests {
             return (0 until node.childCount).firstNotNullOfOrNull { walk(node.getChild(it)) }
         }
         val node = instrumentation.uiAutomation.windows.firstNotNullOfOrNull { walk(it.root) } ?: return null
+        if (fresh) node.refresh()
         val box = Rect().also(node::getBoundsInScreen)
         return box.exactCenterX() to box.exactCenterY()
     }
@@ -544,6 +550,96 @@ class OpenPageTests {
         assertFalse("a tap at the app's top corner locked Ovenlight", model.lock.isLocked.value)
         val seen = screen()
         for (mark in listOf("Lock Ovenlight", "More")) assertFalse("the launcher's $mark under the app: $seen", seen.contains(mark))
+    }
+
+    /**
+     * A finger pressed for 50 ms at [from], then drawn [by] pixels down over [millis] in real time,
+     * as WebView takes its moves. Each move carries the time it stands for, never ahead of the
+     * clock, since delivering one can take longer than the gap between them. [before] runs before
+     * it lifts, at once after its last move, and it lifts even if [before] fails, so no touch stays
+     * down for the next test.
+     */
+    private fun pullDown(from: Pair<Float, Float>, by: Float, millis: Long, before: () -> Unit = {}) {
+        val (x, y) = from
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, dy: Float, at: Long) = instrumentation.sendPointerSync(MotionEvent.obtain(down, at, action, x, y + dy, 0))
+        send(MotionEvent.ACTION_DOWN, 0f, down)
+        Thread.sleep(50)
+        val steps = maxOf(1, (millis / 16).toInt())
+        var at = down + 50
+        for (step in 1..steps) {
+            Thread.sleep(millis / steps)
+            at += millis / steps
+            send(MotionEvent.ACTION_MOVE, by * step / steps, at)
+        }
+        val held = SystemClock.uptimeMillis()
+        try {
+            before()
+        } finally {
+            send(MotionEvent.ACTION_UP, by, at + SystemClock.uptimeMillis() - held)
+        }
+    }
+
+    private fun goneHome() = waitFor("the launcher") { onMain { model.router.openApp.value == null } }
+
+    private fun reopen() {
+        onMain { model.router.open(app) }
+        waitFor("the app's page on screen") { onMain { model.pool.onScreen == app.id } }
+        waitFor("the handle") { find("Show app menu") != null }
+    }
+
+    /**
+     * A pull down that starts in the page only brings the pill back. One on All Apps or on the
+     * handle goes home, slow or flicked, the app following the finger down on its way.
+     */
+    @Test
+    fun testThePageKeepsItsPullsAndTheChromeGoesHome() {
+        val density = onMain { page.view.resources.displayMetrics.density }
+        // A page that scrolls, as WebView reports a pull past the top only of one that does.
+        evaluate("document.body.insertAdjacentHTML('beforeend', \"<div style='height:5000px'></div>\")")
+        val (width, height) = onMain { page.view.rootView.width to page.view.rootView.height }
+        pullDown(width / 2f to height / 3f, by = 200 * density, millis = 800)
+        waitFor("the pill") { find("All apps") != null }
+        assertSame(app, onMain { model.router.openApp.value })
+        pullDown(find("All apps")!!, by = 400 * density, millis = 1_000)
+        goneHome()
+
+        reopen()
+        tap(find("Show app menu")!!)
+        waitFor("the pill") { find("All apps") != null }
+        // Below the page's fields and its choice.
+        tap(width / 2f to height * 0.9f)
+        waitFor("the pill tucked away") { find("Show app menu") != null && find("All apps") == null }
+        // A swipe from the band's top opens the shade, as the iPhone's top edge opens Notification
+        // Center: Android takes one that starts up to about 12 dp below the status bar. So the pull
+        // starts in the handle's reach just below the band.
+        fun reach() = find("Show app menu")!!.let { (x, y) -> x to y + ChromeHandleHeight.value * density }
+        // The app follows the finger, unless Remove animations is on. It opens again with
+        // animations off, so the handle is found where it ends up, not mid zoom.
+        val scale = Settings.Global.getString(instrumentation.targetContext.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE) ?: "1"
+        fun animations(scale: String) {
+            shell("settings put global animator_duration_scale $scale")
+            waitFor("animations at $scale") { onMain { ValueAnimator.areAnimatorsEnabled() == (scale.toFloat() > 0) } }
+        }
+        try {
+            for (follows in listOf(false, true)) {
+                animations(if (follows) "1" else "0")
+                val handle = find("Show app menu")!!
+                pullDown(reach(), by = 400 * density, millis = 1_000) {
+                    val moved = (find("Show app menu", fresh = true)?.second ?: 0f) - handle.second
+                    assertEquals("the handle moved $moved px", follows, moved > 300 * density)
+                }
+                goneHome()
+                animations("0")
+                reopen()
+            }
+        } finally {
+            animations(scale)
+        }
+
+        // A flick, 60 dp at 1200 dp a second, goes the rest of the way.
+        pullDown(reach(), by = 60 * density, millis = 50)
+        goneHome()
     }
 
     @Test
