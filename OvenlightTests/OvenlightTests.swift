@@ -3616,11 +3616,11 @@ final class NodeMachineTests: XCTestCase {
         XCTAssertEqual(node.state, .ready, "no state of its own")
         XCTAssertTrue(node.isLockedOut)
         XCTAssertEqual(node.summary, "Locked Out by Tailnet Lock")
-        XCTAssertEqual(SettingsView.computersSummary(node), "Locked Out by Tailnet Lock", "not connected as anyone")
+        XCTAssertEqual(SettingsView.computersSummary(node), "Locked Out", "Settings' row, with the rest on its page")
         node.pretend(status: status(health: "[]"))
         XCTAssertFalse(node.isLockedOut)
         XCTAssertEqual(node.summary, "Connected", "signed")
-        XCTAssertEqual(SettingsView.computersSummary(node), "Connected as Riley")
+        XCTAssertEqual(SettingsView.computersSummary(node), "Connected")
     }
 
     /// Polls repeat the same status while nothing changes, and only a change redraws: the
