@@ -10,7 +10,9 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,8 +21,10 @@ import org.junit.runner.RunWith
 /**
  * The welcome scene end to end, in Ovenlight itself on a fresh install (PullHomeTests on
  * iPhone): Join with invite stays the first button, Set up my computer opens, and Close goes
- * back to the same welcome, with nothing turned on; Connect my computer opens Tailscale's
- * sign-in in one tap. What Copy puts on the clipboard is SetUpComputerTests' to check.
+ * back to the same welcome, with nothing turned on. Connect my computer opens Tailscale's
+ * sign-in in one tap, and Back from it ends the attempt. Each test ends with owner mode turned
+ * off, so the next one starts at the welcome whatever the last one left. What Copy puts on the
+ * clipboard is SetUpComputerTests' to check.
  */
 @RunWith(AndroidJUnit4::class)
 class SetUpComputerSceneTests {
@@ -55,9 +59,11 @@ class SetUpComputerSceneTests {
     }
 
     /**
-     * One tap on Connect my computer, and Tailscale's sign-in page is what opens next; backing out
-     * turns owner mode off again. Back goes from the tab as a person's would, so Ovenlight is in
-     * front again and nothing is left open for the next test.
+     * One tap on Connect my computer, and Tailscale's sign-in page is what opens next. Back goes
+     * from the tab as a person's would, and the attempt ends with Ovenlight in front and nothing
+     * open. Whether owner mode goes off then depends on whether the browser answered in time to
+     * keep Ovenlight alive behind the tab, which a device can't promise:
+     * NodeManagerTests.testAClosedPageUndoesOwnerModeOnlyWhenKeptAlive covers both endings.
      */
     @Test
     fun testConnectMyComputerOpensTheSignInInOneTap() {
@@ -69,9 +75,17 @@ class SetUpComputerSceneTests {
         }
         assertTrue("the tap turned owner mode on", onMain { OvenlightApp.model.nodes.ownerEnabled.value })
         InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        waitFor("owner mode off again, with Ovenlight in front and nothing open") {
+        // Kept alive, the attempt ends after the node's next SIGN_IN_CLOSE_POLLS polls, about a second apart.
+        waitFor("the attempt over, with Ovenlight in front and nothing open", millis = 20_000) {
             composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED &&
-                onMain { OvenlightApp.model.run { openTab == null && router.sheet.value == null && !nodes.ownerEnabled.value } }
+                onMain { OvenlightApp.model.run { openTab == null && router.sheet.value == null && !nodes.signInPending } }
         }
+    }
+
+    /** Owner mode off for the next test, as Settings' Stop using my own computers turns it off, whether this one passed or not. */
+    @After
+    fun turnOwnerModeOff() {
+        val nodes = OvenlightApp.model.nodes
+        if (onMain { nodes.ownerEnabled.value }) runBlocking(Dispatchers.Main) { nodes.disableOwner() }
     }
 }
