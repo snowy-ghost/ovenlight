@@ -53,10 +53,13 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
                     Divider()
                     Button(action: settings) { Label("Settings", systemImage: "gearshape") }
                 } label: {
-                    GlassIconLabel(systemName: "ellipsis")
+                    GlassIconLabel(systemName: "ellipsis", glass: false)
                 }
                 // A menu tints its label with the accent; match the Lock button beside it.
                 .tint(.primary)
+                // On the menu, not its label: iOS lifts the label into the menu as it opens and
+                // puts it back clipped to its square frame, cutting the glass's round edge.
+                .glassIcon()
                 .accessibilityLabel("More")
                 .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
             }
@@ -83,14 +86,22 @@ struct GlassIconButton: View {
 
 struct GlassIconLabel: View {
     let systemName: String
+    /// Off where the glass goes on the control around the label instead (`glassIcon`).
+    var glass = true
 
     var body: some View {
-        Image(systemName: systemName)
+        let icon = Image(systemName: systemName)
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(.primary)
             .frame(width: 44, height: 44)
-            .ovenlightGlass(in: Circle(), interactive: true)
-            .contentShape(Circle())
+        if glass { icon.glassIcon() } else { icon }
+    }
+}
+
+extension View {
+    /// A corner control's round glass, which takes the taps across its whole circle.
+    func glassIcon() -> some View {
+        ovenlightGlass(in: Circle(), interactive: true).contentShape(Circle())
     }
 }
 
