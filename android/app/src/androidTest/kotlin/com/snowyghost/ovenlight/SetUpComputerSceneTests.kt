@@ -1,12 +1,15 @@
 package com.snowyghost.ovenlight
 
+import android.accessibilityservice.AccessibilityService
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,15 +54,24 @@ class SetUpComputerSceneTests {
         assertWelcomeOrder()
     }
 
-    /** One tap on Connect my computer, and Tailscale's sign-in page is what opens next; backing out turns owner mode off again. */
+    /**
+     * One tap on Connect my computer, and Tailscale's sign-in page is what opens next; backing out
+     * turns owner mode off again. Back goes from the tab as a person's would, so Ovenlight is in
+     * front again and nothing is left open for the next test.
+     */
     @Test
     fun testConnectMyComputerOpensTheSignInInOneTap() {
         runBlocking { OvenlightApp.model.lock.unlock(fingerprint) }
         assertWelcomeOrder()
         composeRule.onNodeWithText(LauncherWelcome.connect).performClick()
-        waitFor("Tailscale's sign-in page", millis = 45_000) { onMain { OvenlightApp.model.router.sheet.value is RootSheet.Login } }
+        waitFor("Tailscale's sign-in page", millis = 45_000) {
+            onMain { OvenlightApp.model.openTab is RootSheet.Login } && composeRule.activityRule.scenario.state == Lifecycle.State.CREATED
+        }
         assertTrue("the tap turned owner mode on", onMain { OvenlightApp.model.nodes.ownerEnabled.value })
-        onMain { OvenlightApp.model.nodes.cancelSignIn() }
-        waitFor("owner mode off again") { onMain { !OvenlightApp.model.nodes.ownerEnabled.value } }
+        InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        waitFor("owner mode off again, with Ovenlight in front and nothing open") {
+            composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED &&
+                onMain { OvenlightApp.model.run { openTab == null && router.sheet.value == null && !nodes.ownerEnabled.value } }
+        }
     }
 }
