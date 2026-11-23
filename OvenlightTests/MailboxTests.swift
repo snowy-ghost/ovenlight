@@ -1653,7 +1653,8 @@ final class MailboxFetchTests: XCTestCase {
         let (app, node) = try await guestPhone()
         let id = app.dataStoreID
         _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        // Fetched now: the page below opens the copy by the real clock (`KeepWarmSession.open`).
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         let started = await node.front.ensureRunning()
         XCTAssertTrue(started)
         defer { node.front.stop() }
@@ -1795,7 +1796,8 @@ final class MailboxFetchTests: XCTestCase {
     func testARegistrationThatFindsItsKeyMakesNoWipe() async throws {
         let (app, _) = try await guestPhone()
         let registry = try XCTUnwrap(GuestManager.shared.registry)
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        // Fetched now, so only a wipe, never the real clock's age, takes these copies.
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID, fetched: .now)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
         let registration = PushRegistration(defaults: defaults)
@@ -1812,7 +1814,7 @@ final class MailboxFetchTests: XCTestCase {
             await registry.remove(starter.id)
             CopyStore.shared.remove(starter.dataStoreID)
         }
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID, fetched: .now)
         XCTAssertNotNil(registration.due(starter), "the starter's registration")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(store.exists(app.dataStoreID), "a registration took the copy")
