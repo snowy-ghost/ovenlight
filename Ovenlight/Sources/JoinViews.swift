@@ -138,7 +138,8 @@ private struct InviteEntryView: View {
                     HStack(spacing: 12) { quickPaths }
                     VStack(spacing: 12) { quickPaths }
                 }
-                .frame(maxWidth: .infinity)
+                // Left, as the line above and Or Type It below are.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             } header: {

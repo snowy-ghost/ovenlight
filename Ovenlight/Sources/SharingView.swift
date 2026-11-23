@@ -257,7 +257,17 @@ struct SharingList: View {
     /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
     /// its way, Try Again for a node that's off or failed, and for a stuck one, which only
     /// reopening Ovenlight gets past, how to do that. Nil once it's connected.
-    enum NotConnectedStep: Equatable { case signIn(URL), approve, connecting, tryAgain, stuck }
+    enum NotConnectedStep: Equatable {
+        case signIn(URL), approve, connecting, tryAgain, stuck
+
+        /// On its way, the card says Connecting with the spinner alone, as Settings and Set Up
+        /// do: the no-network symbol and the line that explains being disconnected would read
+        /// as a failure there.
+        var title: String { self == .connecting ? ConnectionCopy.connecting : SharingList.notConnected }
+        var explains: Bool { self != .connecting }
+    }
+
+    static let notConnected = "Not Connected"
 
     static func notConnectedStep(_ state: NodeState) -> NotConnectedStep? {
         switch state {
@@ -286,23 +296,30 @@ struct SharingList: View {
             if !sharing.isAvailable {
                 // Try Again sits below the view rather than in its actions, where a list row
                 // pushes the symbol out of the card.
+                let step = Self.notConnectedStep(node.state)
                 VStack(spacing: 0) {
                     ContentUnavailableView {
-                        Label("Not Connected", systemImage: "network.slash")
+                        if step?.explains ?? true {
+                            Label(step?.title ?? Self.notConnected, systemImage: "network.slash")
+                        } else {
+                            // The style the view gives a Label's title.
+                            WholeWords(step?.title ?? Self.notConnected).font(.title2.bold())
+                        }
                     } description: {
-                        FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
+                        if step?.explains ?? true { FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") } }
                     }
-                    switch Self.notConnectedStep(node.state) {
+                    switch step {
                     case .signIn(let url):
                         // In place of this sheet, as Add App's sign-in goes.
                         notConnectedButton("Sign In Again") { router.present(.login(url)) }
                     case .approve:
                         notConnectedButton("Open Machines Page") { router.present(.approve) }
                     case .connecting:
+                        // The title says it.
                         ProgressView()
                             .controlSize(.large)
                             .padding(.bottom, 16)
-                            .accessibilityLabel(ConnectionCopy.connecting)
+                            .accessibilityHidden(true)
                     case .tryAgain:
                         notConnectedButton("Try Again") { Task { await node.owner.restart() } }
                     case .stuck:

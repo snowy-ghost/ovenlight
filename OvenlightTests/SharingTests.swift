@@ -645,6 +645,7 @@ final class MembershipTests: XCTestCase {
     /// People & Sharing's Not Connected card leaves no state bare: Sign In Again while the node
     /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
     /// its way, Try Again for a node that's off or failed, and for a stuck one only the words.
+    /// On its way, it says Connecting with progress alone.
     func testTheNotConnectedCardsStep() throws {
         let login = try XCTUnwrap(URL(string: "https://login.example"))
         typealias Step = SharingList.NotConnectedStep
@@ -658,6 +659,12 @@ final class MembershipTests: XCTestCase {
         ]
         for (state, step) in cases {
             XCTAssertEqual(SharingList.notConnectedStep(state), step, "\(state)")
+        }
+        XCTAssertEqual(Step.connecting.title, "Connecting…")
+        XCTAssertFalse(Step.connecting.explains, "under Connecting… the no-network symbol and the disconnected line read as a failure")
+        for step: Step in [.signIn(login), .approve, .tryAgain, .stuck] {
+            XCTAssertEqual(step.title, "Not Connected", "\(step)")
+            XCTAssertTrue(step.explains, "\(step)")
         }
     }
 

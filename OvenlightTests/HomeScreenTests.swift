@@ -396,6 +396,34 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(row.accessibilityValue, "After 5 Minutes")
     }
 
+    /// Settings' rows meet with no pixel between them under a section's header, which shows
+    /// the paper through as a hairline (`WholePoints`). The Pro's width puts Support's header a
+    /// fraction of a point tall where it opened that gap.
+    func testSettingsRowsMeetUnderTheirHeaders() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(SettingsView()
+            .environmentObject(NodeManager.shared)
+            .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            .environmentObject(Router())
+            .environmentObject(LockManager()))
+        host.view.window?.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        host.view.layoutIfNeeded()
+        settle()
+        var rows: [CGRect] = []
+        func walk(_ view: UIView) {
+            if view is UICollectionViewCell { rows.append(view.convert(view.bounds, to: nil)) }
+            view.subviews.forEach(walk)
+        }
+        walk(host.view)
+        rows.sort { $0.minY < $1.minY }
+        XCTAssertGreaterThan(rows.count, 4)
+        for (above, below) in zip(rows, rows.dropFirst()) {
+            let gap = below.minY - above.maxY
+            XCTAssertFalse(gap > 0.01 && gap < 1, "a \(gap) point gap under the row at \(above.minY)")
+        }
+    }
+
     /// The top bar's failure is said as it shows, and not while something covers the launcher.
     func testAFailedPillIsSaidWhileTheLauncherShows() throws {
         var said: [String] = []

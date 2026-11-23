@@ -396,6 +396,21 @@ enum SignInShown: Equatable {
     var working: String { isLanding ? ConnectionCopy.connecting : SignInCopy.starting }
 }
 
+/// Short words that break only between them, a line each at most, and shrink before they'd
+/// break inside one or leave a word's ellipsis on a line of its own.
+struct WholeWords: View {
+    let words: String
+    init(_ words: String) { self.words = words }
+
+    var body: some View {
+        Text(words.replacingOccurrences(of: "…", with: "\u{2060}…"))
+            .lineLimit(words.split(separator: " ").count)
+            .minimumScaleFactor(0.7)
+            .multilineTextAlignment(.center)
+            .accessibilityLabel(words)
+    }
+}
+
 /// Connect My Computer, or Sign In: a light tap, then a spinner and the starting words at the
 /// same size until Tailscale's page opens, Connecting… once a login landed, and Try Again once
 /// it gives up.
@@ -411,12 +426,17 @@ struct SignInButton: View {
             taps += 1
             action()
         } label: {
-            HStack(spacing: 8) {
-                // Small, so the button keeps its height.
-                if shown.isWorking { ProgressView().controlSize(.small) }
-                Text(shown.isWorking ? shown.working : shown == .failed ? SignInCopy.tryAgain : title)
+            if shown.isWorking {
+                // Small, so the button keeps its height. Above the words once they don't fit
+                // beside it on one line, which would break them mid-word.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(shown.working).fixedSize() }
+                    VStack(spacing: 8) { ProgressView().controlSize(.small); WholeWords(shown.working) }
+                }
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+            } else {
+                Text(shown == .failed ? SignInCopy.tryAgain : title).frame(maxWidth: fullWidth ? .infinity : nil)
             }
-            .frame(maxWidth: fullWidth ? .infinity : nil)
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
