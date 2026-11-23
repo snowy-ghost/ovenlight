@@ -93,6 +93,9 @@ class SettingsViewTests {
             .fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription),
     )
 
+    /** Where it sits in the page, scrolled or not. */
+    private fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+
     private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
 
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
@@ -252,8 +255,6 @@ class SettingsViewTests {
         show { SettingsState(shared = listOf(sharedOwner("riley", "Riley", "Recipe Box", "Garden Log"), sharedOwner("kim", "Kim", joining = listOf("Pantry" to null)))) }
         row("Shared with you").performClick()
         inEveryLook {
-            // Where each sits in the page, scrolled or not.
-            fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
             // Each person's group in order: their name, their apps, then their Leave.
             val order = listOf("Riley", "Recipe Box", "Garden Log", ConnectionCopy.leaveApps("Riley"), "Kim", "Pantry", ConnectionCopy.leaveApps("Kim"))
             assertShows(*order.toTypedArray())
@@ -309,12 +310,16 @@ class SettingsViewTests {
         assertLacks("Shared with you", "Riley")
     }
 
+    /** Settings' one row for a signed-in owner's computers, which opens their page. */
+    private fun openComputers() = composeRule.onNode(hasClickAction() and hasText("Your computers")).performScrollTo().performClick()
+
     /** Stuck, the row's message is the instruction: Reconnect would only queue up behind what's stuck. */
     @Test
     fun testAStuckOwnerIsToldToReopenAndOfferedNoReconnect() {
         show { SettingsState(owner = OwnerSettings(NodeState.Failed(ConnectionCopy.stuck), deviceName = "pixel-9"), reconnect = {}, stopUsingMyOwnComputers = {}) }
-        assertShows("Your computers", "Sign out")
-        assertEquals(2, composeRule.onAllNodesWithText(ConnectionCopy.stuck).fetchSemanticsNodes().size)
+        assertShows(ConnectionCopy.stuck)
+        openComputers()
+        assertShows("Status", ConnectionCopy.stuck, "Sign out")
         assertLacks("Reconnect")
     }
 
@@ -324,9 +329,9 @@ class SettingsViewTests {
         var reconnects = 0
         var signedOut = 0
         show { SettingsState(owner = OwnerSettings(NodeState.Idle, deviceName = "pixel-9"), reconnect = { reconnects++ }, stopUsingMyOwnComputers = { signedOut++ }) }
+        openComputers()
         inEveryLook {
-            assertShows("Your computers", "Reconnect", "Sign out")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Idle.summary(lockedOut = false)).fetchSemanticsNodes().size)
+            assertShows("Status", NodeState.Idle.summary(lockedOut = false), "Reconnect", "Sign out")
             assertLacks("Stop using my own computers")
         }
         row("Reconnect").performClick()
@@ -336,30 +341,34 @@ class SettingsViewTests {
         assertEquals(1, signedOut)
     }
 
-    /** A signed-in owner's node can look ready and carry nothing, so Reconnect shows once it's up as well as at Off. */
+    /**
+     * A signed-in owner's node can look ready and carry nothing, so Reconnect shows once it's up as
+     * well as at Off: on Your computers once signed in, on Settings before.
+     */
     @Test
     fun testReconnectShowsOffOrSignedInAndNeverOnTheWayIn() {
         var owner by mutableStateOf<OwnerSettings?>(null)
         show { SettingsState(owner = owner) }
-        fun at(state: NodeState, hasNoAccount: Boolean = false) {
+        fun reconnects(state: NodeState, hasNoAccount: Boolean = false): Boolean {
             owner = OwnerSettings(state, hasNoAccount = hasNoAccount, deviceName = "pixel-9")
             composeRule.waitForIdle()
+            val page = owner!!.hasPage
+            if (page) openComputers()
+            val shows = composeRule.onAllNodesWithText("Reconnect").fetchSemanticsNodes().isNotEmpty()
+            if (page) composeRule.onNodeWithContentDescription("Back").performClick()
+            return shows
         }
         for (state in listOf(NodeState.Idle, NodeState.Failed("No network"), NodeState.Connecting, NodeState.Ready, NodeState.Retrying(1))) {
-            at(state)
-            assertShows("Reconnect")
+            assertTrue("$state", reconnects(state))
         }
         for (state in listOf(NodeState.Starting, NodeState.NeedsLogin(URI("https://login.example")), NodeState.AwaitingApproval, NodeState.Failed(ConnectionCopy.stuck))) {
-            at(state)
-            assertLacks("Reconnect")
+            assertFalse("$state", reconnects(state))
         }
         for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Retrying(1))) {
-            at(state, hasNoAccount = true)
-            assertLacks("Reconnect")
+            assertFalse("$state with no account", reconnects(state, hasNoAccount = true))
         }
         for (state in listOf(NodeState.Idle, NodeState.Failed("No network"))) {
-            at(state, hasNoAccount = true)
-            assertShows("Reconnect")
+            assertTrue("$state with no account", reconnects(state, hasNoAccount = true))
         }
         owner = null
         composeRule.waitForIdle()
@@ -371,9 +380,8 @@ class SettingsViewTests {
         var stopped = false
         show { SettingsState(owner = OwnerSettings(NodeState.Starting, hasNoAccount = true, deviceName = "pixel-9"), stopUsingMyOwnComputers = { stopped = true }) }
         inEveryLook {
-            assertShows("Your computers", "Stop using my own computers", "Advanced", "Status", "This phone", "pixel-9")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Connecting.summary(lockedOut = false)).fetchSemanticsNodes().size)
-            assertLacks("Use my own computers", "Sign in to your computers", "Sign out", "Approve this phone", "Tailscale account", "Tailnet")
+            assertShows("Your computers", NodeState.Connecting.summary(lockedOut = false), "Stop using my own computers")
+            assertLacks("Use my own computers", "Sign in to your computers", "Sign out", "Approve this phone")
         }
         row("Stop using my own computers").performClick()
         assertTrue(stopped)
@@ -385,44 +393,97 @@ class SettingsViewTests {
         var signedIn: URI? = null
         show { SettingsState(owner = OwnerSettings(NodeState.NeedsLogin(login), hasNoAccount = true, deviceName = "pixel-9"), signIn = { signedIn = it }) }
         inEveryLook {
-            assertShows("Sign in to your computers", "Stop using my own computers", "Advanced", NodeState.NeedsLogin(login).summary(lockedOut = false), "pixel-9")
-            assertLacks("Your computers", "Use my own computers", "Sign out", "Approve this phone", "Tailscale account")
+            assertShows("Sign in to your computers", "Stop using my own computers")
+            assertLacks("Your computers", "Use my own computers", "Sign out", "Approve this phone")
         }
         row("Sign in to your computers").performClick()
         assertEquals(login, signedIn)
     }
 
+    /**
+     * With no account signed in, or at a sign-in, the computers stay on Settings as they were,
+     * and no row opens their page. An account going to a sign-in takes the page back to Settings.
+     */
     @Test
-    fun testAwaitingApproval() {
-        var approving = false
-        show {
-            SettingsState(owner = OwnerSettings(NodeState.AwaitingApproval, account = dimitri, deviceName = "pixel-9"), approve = { approving = true })
+    fun testBeforeAnAccountTheComputersStayOnSettings() {
+        val login = URI("https://login.example.com/a/1234")
+        var owner by mutableStateOf(OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"))
+        show { SettingsState(owner = owner) }
+        openComputers()
+        assertShows("Status")
+        val states = listOf(
+            OwnerSettings(NodeState.NeedsLogin(login), hasNoAccount = true, deviceName = "pixel-9") to listOf("Sign in to your computers", "Stop using my own computers"),
+            OwnerSettings(NodeState.Starting, hasNoAccount = true, deviceName = "pixel-9") to listOf("Your computers", "Connecting", "Stop using my own computers"),
+            OwnerSettings(NodeState.Idle, hasNoAccount = true, deviceName = "pixel-9") to listOf("Your computers", "Off", "Reconnect", "Stop using my own computers"),
+            OwnerSettings(NodeState.NeedsLogin(null), hasNoAccount = true, deviceName = "pixel-9") to listOf("Your computers", ConnectionCopy.couldNotConnect, "Reconnect", "Stop using my own computers"),
+            // An account at a sign-in again: still its way in, not the page.
+            OwnerSettings(NodeState.NeedsLogin(login), account = dimitri, deviceName = "pixel-9") to listOf("Sign in to your computers"),
+        )
+        for ((state, shows) in states) {
+            owner = state
+            composeRule.waitForIdle()
+            inEveryLook {
+                assertShows(*shows.toTypedArray())
+                assertLacks("Status", "Tailscale account", "Tailnet", "This phone", "pixel-9", "Advanced")
+                // The state's row reads as one element, with nothing to tap.
+                for (node in composeRule.onAllNodes(hasText("Your computers")).fetchSemanticsNodes()) assertFalse("$state", node.config.contains(SemanticsActions.OnClick))
+            }
         }
-        inEveryLook {
-            assertShows("Your computers", "Approve this phone", "Sign out", "Tailscale account", "dimitri@example.com")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.AwaitingApproval.summary(lockedOut = false)).fetchSemanticsNodes().size)
-            assertLacks("Stop using my own computers", "Sign in to your computers")
-        }
-        row("Approve this phone").performClick()
-        assertTrue(approving)
     }
 
+    /** Signed in, Settings has one row for the computers, saying who's connected, and the rest is on its page. */
     @Test
-    fun testConnectedShowsTheAccountAndAdvanced() {
-        show {
-            SettingsState(
-                owner = OwnerSettings(NodeState.Ready, account = dimitri, tailnet = "dimitri@example.com", deviceName = "pixel-9"),
-                version = "1.0.0 (12)",
-            )
-        }
+    fun testASignedInOwnersComputersAreOneRow() {
+        show { SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, tailnet = "example.com", deviceName = "pixel-9"), version = "1.0.0 (12)") }
         inEveryLook {
-            assertShows(
-                "Your computers", "Connected as Dimitri", "Sign out",
-                "Advanced", "Status", NodeState.Ready.summary(lockedOut = false), "Tailscale account", "Tailnet", "This phone", "pixel-9",
+            val node = composeRule.onNode(hasClickAction() and hasText("Your computers")).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(listOf("Your computers", "Connected as Dimitri"), node.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+            assertLacks(
+                "Reconnect", "Sign out", "Advanced", "Status", "Tailnet", "Tailscale account", "This phone", "pixel-9", "dimitri@example.com",
+                "Approve this phone", "Stop using my own computers", "Sign in to your computers", "Use my own computers",
             )
-            assertEquals(2, composeRule.onAllNodesWithText("dimitri@example.com").fetchSemanticsNodes().size)
-            assertLacks("Approve this phone", "Stop using my own computers", "Sign in to your computers", "Use my own computers")
+            assertShows("Pilot Light", "Version")
         }
+        openComputers()
+        assertLacks("Require screen lock")
+        assertShows("Status")
+    }
+
+    /** Your computers, top to bottom: the connection's details, Reconnect with what it's for, and Sign out last. Back goes to Settings. */
+    @Test
+    fun testTheComputersPageHoldsItsDetailsReconnectAndSignOut() {
+        var reconnects = 0
+        var closed = false
+        show(onClose = { closed = true }) {
+            SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, tailnet = "example.com", deviceName = "pixel-9"), reconnect = { reconnects++ })
+        }
+        val footer = "Restarts this phone’s connection to your computers. Try it if an app won’t open and its computer is awake and online."
+        inEveryLook {
+            openComputers()
+            val order = listOf(
+                "Status", NodeState.Ready.summary(lockedOut = false), "Tailscale account", "dimitri@example.com", "Tailnet", "example.com",
+                "This phone", "pixel-9", "Reconnect", footer, "Sign out",
+            )
+            assertShows(*order.toTypedArray())
+            val tops = order.map(::top)
+            assertEquals(order.toString(), tops.sorted(), tops)
+            // Each detail is one element, its name and value, with nothing to tap.
+            for (detail in listOf("Status", "Tailscale account", "Tailnet", "This phone")) {
+                assertFalse(detail, composeRule.onNode(hasText(detail)).fetchSemanticsNode().config.contains(SemanticsActions.OnClick))
+            }
+            assertLacks("Approve this phone", "Require screen lock", "Stop using my own computers")
+            // The back arrow and Back both return to Settings, not out of it.
+            if (look.value == Look.Dark) {
+                composeRule.runOnUiThread { back.onBackPressed() }
+            } else {
+                composeRule.onNodeWithContentDescription("Back").performClick()
+            }
+            assertShows("Require screen lock")
+            assertFalse(closed)
+        }
+        openComputers()
+        row("Reconnect").performClick()
+        assertEquals(1, reconnects)
     }
 
     @Test
@@ -432,9 +493,30 @@ class SettingsViewTests {
     }
 
     @Test
+    fun testAwaitingApproval() {
+        var approving = false
+        show {
+            SettingsState(owner = OwnerSettings(NodeState.AwaitingApproval, account = dimitri, deviceName = "pixel-9"), approve = { approving = true })
+        }
+        assertShows("Your computers", NodeState.AwaitingApproval.summary(lockedOut = false))
+        assertLacks("Approve this phone")
+        openComputers()
+        inEveryLook {
+            assertShows("Status", NodeState.AwaitingApproval.summary(lockedOut = false), "Tailscale account", "dimitri@example.com", "Approve this phone", "Sign out")
+            assertTrue(top("Approve this phone") < top("Sign out"))
+            assertLacks("Reconnect", "Stop using my own computers", "Sign in to your computers")
+        }
+        row("Approve this phone").performClick()
+        assertTrue(approving)
+    }
+
+    /** Sign out asks first, and once it's done the page goes back to Settings by itself. */
+    @Test
     fun testSignOutAsksFirst() {
         var signedOut = 0
-        show { SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), stopUsingMyOwnComputers = { signedOut++ }) }
+        var owner by mutableStateOf<OwnerSettings?>(OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"))
+        show { SettingsState(owner = owner, stopUsingMyOwnComputers = { signedOut++; owner = null }) }
+        openComputers()
         inEveryLook {
             row("Sign out").performClick()
             inDialog("Sign out of your computers?").assertIsDisplayed()
@@ -447,6 +529,8 @@ class SettingsViewTests {
         inDialog("Sign out").performClick()
         assertEquals(1, signedOut)
         composeRule.onNode(isDialog()).assertDoesNotExist()
+        assertShows("Require screen lock", "Use my own computers")
+        assertLacks("Status")
     }
 
     @Test

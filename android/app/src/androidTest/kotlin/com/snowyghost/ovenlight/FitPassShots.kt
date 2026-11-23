@@ -19,18 +19,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -164,19 +160,36 @@ class FitPassShots {
         shot("invite-result")
     }
 
-    private val owner = OwnerSettings(NodeState.Ready, TailnetStatus.User("dimitri@example.com", "Dimitri"), "example.com", deviceName = "pixel-9")
+    private val owner = OwnerSettings(NodeState.Ready, TailnetStatus.User("jordan@example.com", "Jordan"), "example.com", deviceName = "pixel-9")
 
     @Test
     fun testSettingsOwner() {
         show { SettingsScreen(SettingsState(version = "1.1.0 (40)", owner = owner), onClose = {}) }
         shot("settings-owner")
-        // Advanced at the top, under the bar.
-        val advanced = composeRule.onNodeWithText("Advanced").fetchSemanticsNode().boundsInRoot.top
-        val bar = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.bottom
-        composeRule.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, advanced - bar) }
-        shot("settings-owner-advanced")
         composeRule.onNodeWithText("Acknowledgements").performScrollTo()
         shot("settings-owner-end")
+    }
+
+    @Composable
+    private fun YourComputers(owner: OwnerSettings) =
+        SettingsScreen(SettingsState(owner = owner), onClose = {}, pages = remember { mutableStateListOf(SettingsPage.List, SettingsPage.Computers) })
+
+    @Test
+    fun testYourComputers() {
+        show { YourComputers(owner) }
+        shot("your-computers")
+    }
+
+    @Test
+    fun testYourComputersAwaitingApproval() {
+        show { YourComputers(owner.copy(state = NodeState.AwaitingApproval, tailnet = null)) }
+        shot("your-computers-approval")
+    }
+
+    @Test
+    fun testYourComputersFailed() {
+        show { YourComputers(owner.copy(state = NodeState.Failed(ConnectionCopy.stopped))) }
+        shot("your-computers-failed")
     }
 
     private val riley = sharedOwner("m1", "Riley", "House Guide", "Pantry")
