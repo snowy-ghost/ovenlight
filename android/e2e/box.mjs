@@ -24,7 +24,10 @@ async function get(name) {
 const plainly = (bytes) => /Recipe Box|Soup at seven/.test(bytes.toString("latin1"));
 
 if (command === "find") {
-  const key = Object.keys(slots).find((k) => k.startsWith(`${args[0]}/`) && sent(k) && !args.slice(1).includes(k));
+  // A slot's kind is set only when a manifest is written ahead of its PUT. `sent` alone is also
+  // on a slot a ledger that started over keeps for a phone that registered before the
+  // connector's first round, which holds no manifest yet.
+  const key = Object.keys(slots).find((k) => k.startsWith(`${args[0]}/`) && sent(k) && slots[k].kind && !args.slice(1).includes(k));
   if (!key) process.exit(1);
   console.log(key);
 } else if (command === "slot") {
