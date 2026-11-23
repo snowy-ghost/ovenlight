@@ -41,8 +41,9 @@ a install -t "$APK" >/dev/null || refuse "the debug build didn't install on $S"
 
 echo "== seeding the worst saved values"
 copy=$(uuidgen | tr 'A-Z' 'a-z')
-# Writes stdin to a file in Ovenlight's data folder, as Ovenlight.
-put() { a exec-in "run-as $PKG sh -c 'cat > $1'"; }
+# Writes stdin to a file in Ovenlight's data folder, as Ovenlight. Through shell, which waits
+# for the write and passes on its status: exec-in returns before the device has written.
+put() { a shell "run-as $PKG sh -c 'cat > $1'"; }
 a shell "run-as $PKG mkdir -p files/Ovenlight no_backup/Ovenlight/copies/$copy no_backup/Ovenlight/people shared_prefs" ||
   refuse "run-as can't write Ovenlight's data folder"
 # Saved lists with an entry this build can't read, holding a number no JSON writer writes back.
@@ -67,10 +68,6 @@ put shared_prefs/settings.xml <<EOF || refuse "the prefs weren't written"
     <boolean name="pilotLight.playBought" value="true" />
 </map>
 EOF
-# exec-in passes on no exit status, so each file is looked for.
-a shell "run-as $PKG ls files/Ovenlight/apps.json files/Ovenlight/memberships.json files/Ovenlight/dismissed-hosts.json \
-  no_backup/Ovenlight/mailbox.json no_backup/Ovenlight/copies/$copy/copy.json \
-  no_backup/Ovenlight/people/$copy shared_prefs/settings.xml" >/dev/null || refuse "a seeded file isn't there"
 
 phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
 crashes() { a logcat -d -b crash -T "$1" 2>/dev/null | grep -F "$PKG" || true; }
