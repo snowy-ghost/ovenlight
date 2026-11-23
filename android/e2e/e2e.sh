@@ -19,8 +19,9 @@
 # says it isn't running, never showing the connector's 502 text as the page, and that Try again
 # opens it once it runs again.
 # chrome opens Recipes, closes the pill's one-time tip, pulls down in the page to bring the pill
-# back, pulls down on All apps and then on the handle to land on the launcher each time, brings
-# the pill back with its handle, opens the app menu and writes feedback, locks and unlocks with the note still there, sends
+# back, pulls down on All apps and then on the handle's mark to land on the launcher each time
+# (a swipe from the status bar between them stays in Recipes), brings the pill back with its
+# handle, opens the app menu and writes feedback, locks and unlocks with the note still there, sends
 # it, and checks that the connector got it, screenshot and all, with no pill or handle in the
 # screenshot.
 # downloads opens a Recipes page that downloads a cookie-gated file over http and a blob, and
@@ -1490,9 +1491,9 @@ if [[ $SCENARIO == chrome ]]; then
   # handle goes home, as on the iPhone.
   handle=($(bounds text "Show app menu"))
   [[ ${#handle[@]} == 4 ]] || fail "no bounds for the handle"
-  # Android opens the shade for a swipe from the band's top, so the pull starts in the handle's
-  # reach, half the band's height below it.
-  hx=$(((handle[0] + handle[2]) / 2)) hy=$((handle[3] + (handle[3] - handle[1]) / 2))
+  # The mark sits in the middle of the band's foot, 10 dp above its bottom.
+  dpi=$(a shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
+  hx=$(((handle[0] + handle[2]) / 2)) hy=$((handle[3] - 10 * dpi / 160))
   a shell input swipe $hx $((handle[3] + 300)) $hx $((handle[3] + 900)) 800
   await_text 5 "All apps" "Recipe Box" || { shot chrome-failed; fail "a pull in the page didn't bring the pill back: $(screen_text | tr '\n' '|')"; }
   absent "a pull in the page went home" -xF Pantry -- screen_text
@@ -1502,12 +1503,18 @@ if [[ $SCENARIO == chrome ]]; then
   await_text 10 Recipes Pantry || { shot chrome-failed; fail "a pull on All apps didn't go home: $(screen_text | tr '\n' '|')"; }
   tap_text Recipes
   await_text 20 "Recipe Box" "Show app menu" || { shot chrome-failed; fail "Recipes didn't open again after the pull home: $(screen_text | tr '\n' '|')"; }
+  # A swipe from the status bar is the system's: it pulls down the shade, and Recipes stays.
+  a shell input swipe $hx $((handle[1] / 2)) $hx $((handle[1] / 2 + 600)) 800
+  sleep 2
+  a shell cmd statusbar collapse
+  await_text 5 "Recipe Box" "Show app menu" || { shot chrome-failed; fail "a swipe from the status bar left Recipes: $(screen_text | tr '\n' '|')"; }
+  absent "a swipe from the status bar went home" -xF Pantry -- screen_text
   a shell input swipe $hx $hy $hx $((hy + 600)) 800
-  await_text 10 Recipes Pantry || { shot chrome-failed; fail "a pull on the handle didn't go home: $(screen_text | tr '\n' '|')"; }
+  await_text 10 Recipes Pantry || { shot chrome-failed; fail "a pull on the handle's mark didn't go home: $(screen_text | tr '\n' '|')"; }
   shot chrome-pulled-home
   tap_text Recipes
   await_text 20 "Recipe Box" "Show app menu" || { shot chrome-failed; fail "Recipes didn't open again after the pull home: $(screen_text | tr '\n' '|')"; }
-  note "a pull down in the page brought the pill back in Recipes, and one down from All apps or the handle went home"
+  note "a pull down in the page brought the pill back in Recipes, one from the status bar left it to the shade, and one down from All apps or the handle's mark went home"
   tap_text "Show app menu"
   await_text 5 "All apps" "Recipes options" || fail "the handle didn't bring the pill back: $(screen_text | tr '\n' '|')"
   # Where the pill reaches down to, for the screenshot's check.

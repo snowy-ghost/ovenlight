@@ -205,8 +205,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     SystemBarIcons(band, behindButtons)
     Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
-        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(ChromeHandleHeight))
-        Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = ChromeHandleHeight)) {
+        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(chromeBand))
+        Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
             AndroidView(
                 // The activity's context before the view joins its window, where WebView registers its
                 // component callbacks through it: they come off through the same context as it leaves,

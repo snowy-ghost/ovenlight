@@ -304,8 +304,8 @@ class AppChromeTests {
         composeRule.setContent {
             Looked(look.value) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) {
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(ChromeHandleHeight))
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = ChromeHandleHeight)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(chromeBand))
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = chromeBand)) {
                         if (covered) {
                             LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
                         } else {

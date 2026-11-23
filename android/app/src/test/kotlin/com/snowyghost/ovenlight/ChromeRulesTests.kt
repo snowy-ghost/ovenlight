@@ -78,6 +78,26 @@ class ChromeRulesTests {
         assertEquals(0f, gesture.offset)
     }
 
+    /** Android only: the system takes a swipe that starts near the screen's top, so the band grows until the handle's middle is clear of it. */
+    @Test
+    fun testTheHandleSitsBelowTheSystemsSwipeFromTheTop() {
+        fun mark(top: Float, statusBar: Float, cutout: Float, density: Float) = top + chromeBandHeight(top, statusBar, cutout, density) - 10 * density
+        // Ovenlight_API36: a 142 px status bar around a camera cutout, which Android's swipe from
+        // the top reaches 12 dp past, to 174 px. The handle's middle is 8 dp below it.
+        assertEquals(79.25f, chromeBandHeight(142f, 142f, 142f, 2.625f), 0.01f)
+        assertEquals(174f + 8 * 2.625f, mark(142f, 142f, 142f, 2.625f), 0.01f)
+        // Ovenlight_API29: no cutout, and a 136 px status bar deeper than 24 dp, so the band is the handle's.
+        assertEquals(55f, chromeBandHeight(136f, 136f, 0f, 2.75f), 0.01f)
+        // A status bar already well below the cutout's reach changes nothing.
+        assertEquals(20f, chromeBandHeight(60f, 60f, 30f, 1f), 0.01f)
+        // A short status bar meets the 24 dp line.
+        assertEquals(24f + 8 + 10 - 18, chromeBandHeight(18f, 18f, 0f, 1f), 0.01f)
+        // In the lower half of split screen, with no status bar or cutout above, nothing reaches the band.
+        assertEquals(40f, chromeBandHeight(0f, 0f, 0f, 2f), 0.01f)
+        // A desktop window's caption bar, deeper than the line, leaves the band as it is.
+        assertEquals(20f, chromeBandHeight(80f, 24f, 0f, 1f), 0.01f)
+    }
+
     @Test
     fun testScrollingDownHidesItAndScrollingUpLeavesItBe() {
         down(800f)

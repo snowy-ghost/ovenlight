@@ -123,12 +123,14 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.view.drawToBitmap
 import java.net.URI
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -951,8 +953,38 @@ internal fun AboutCopyDialog(detail: String, tryAgain: () -> Unit, close: () -> 
     )
 }
 
-/** The handle's height, which the band at the top of an open app holds below [chromeTop] (AppHostView). */
+/** The handle's height, and the least of the band at the top of an open app, below [chromeTop] ([chromeBand]). */
 val ChromeHandleHeight = 20.dp
+
+/**
+ * The height of the band at the top of an open app, below its [top]: the handle's, or more, so
+ * the handle's middle sits 8 dp below where Android's swipe from the top of the screen ends. The
+ * system takes a swipe that starts above that line (it pulls down the shade), so a pull from the
+ * handle is the handle's. The line is the status bar's bottom, or 24 dp down, or 12 dp past a top
+ * cutout, whichever is deepest: SystemGesturesPointerEventListener's swipe start, which Android 12
+ * on also gives apps as the top of mandatorySystemGestures. Android 10 and 11 take nothing below
+ * the status bar. A window with no status bar or cutout above it, as in the lower half of split
+ * screen, isn't at the screen's top and has no such line. Pixels.
+ */
+fun chromeBandHeight(top: Float, statusBar: Float, cutout: Float, density: Float): Float {
+    // Rounded up, as the system's sizes are whole pixels.
+    val swipesEnd = if (statusBar <= 0f && cutout <= 0f) 0f else maxOf(statusBar, ceil(24 * density), if (cutout > 0f) cutout + ceil(12 * density) else 0f)
+    return maxOf(ChromeHandleHeight.value * density, swipesEnd + (8 + ChromeHandleHeight.value / 2) * density - top)
+}
+
+/** The band at the top of an open app ([chromeBandHeight]), below [chromeTop]: AppHostView holds it, and the handle sits at its foot. */
+val chromeBand: Dp
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable get() {
+        val density = LocalDensity.current
+        val height = chromeBandHeight(
+            chromeTop.getTop(density).toFloat(),
+            WindowInsets.statusBarsIgnoringVisibility.getTop(density).toFloat(),
+            WindowInsets.displayCutout.getTop(density).toFloat(),
+            density.density,
+        )
+        return with(density) { height.toDp() }
+    }
 
 /**
  * Where the band at the top of an open app and the handle in it start: below the status bar, the
@@ -965,28 +997,30 @@ val chromeTop: WindowInsets
         .union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
 
 /**
- * What stays of the chrome while it's tucked away: a small handle at the top center, in the band
- * just below the status bar, which takes its own touches (they pull down the shade). The whole
- * band takes a tap for it, and so does a 48 dp target around the mark, reaching below the band:
- * with no status bar above, in the bottom half of split screen, the divider's grip takes taps on
- * the mark itself. Narrow, so the page's top row keeps its own taps. A pull down on either
- * goes [home] ([pullsHome]), except one from the band's top, which Android gives the shade (it
- * takes a swipe that starts up to about 12 dp below the status bar), as Notification Center
- * takes the iPhone's top edge. It works on any page, however the page scrolls.
+ * What stays of the chrome while it's tucked away: a small handle at the top center, at the foot
+ * of the band just below the status bar, which takes its own touches (they pull down the shade).
+ * The whole band takes a tap for it, and so does a 48 dp target around the mark, reaching below
+ * the band: with no status bar above, in the bottom half of split screen, the divider's grip
+ * takes taps on the mark itself. Narrow, so the page's top row keeps its own taps. A pull down on
+ * either goes [home] ([pullsHome]), from the mark too, which sits below the system's own swipe
+ * from the top ([chromeBandHeight]). It works on any page, however the page scrolls.
  */
 @Composable
 private fun ChromeHandle(header: Color, tag: CopyLabel?, pull: AppPull, home: () -> Unit, reveal: () -> Unit) {
     val menu = stringResource(R.string.chrome_show_menu)
     val label = tag?.let { "${it.tag}. $menu" } ?: menu
+    val band = chromeBand
+    val above = band - ChromeHandleHeight
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.align(Alignment.TopCenter).size(width = 120.dp, height = 48.dp).pointerInput(reveal) { detectTapGestures { reveal() } }.pullsHome(pull, home))
+        Box(Modifier.align(Alignment.TopCenter).padding(top = above).size(width = 120.dp, height = 48.dp).pointerInput(reveal) { detectTapGestures { reveal() } }.pullsHome(pull, home))
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(ChromeHandleHeight)
+                .height(band)
                 .clickable(role = Role.Button, onClick = reveal)
                 .pullsHome(pull, home)
-                .semantics { contentDescription = label },
+                .semantics { contentDescription = label }
+                .padding(top = above),
             contentAlignment = Alignment.Center,
         ) {
             // With a label, the handle is its tag.

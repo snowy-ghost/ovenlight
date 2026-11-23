@@ -217,7 +217,10 @@ class OpenPageTests {
      * The middle of what on screen shows or describes itself as [label], in any window but the page's.
      * [fresh]: where it is now, past UiAutomation's cache, which a move alone doesn't update.
      */
-    private fun find(label: String, fresh: Boolean = false): Pair<Float, Float>? {
+    private fun find(label: String, fresh: Boolean = false): Pair<Float, Float>? = bounds(label, fresh)?.let { it.exactCenterX() to it.exactCenterY() }
+
+    /** Where [label] is on screen, as [find] finds it. */
+    private fun bounds(label: String, fresh: Boolean = false): Rect? {
         screen()
         fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (node == null || node.className == "android.webkit.WebView") return null
@@ -226,8 +229,7 @@ class OpenPageTests {
         }
         val node = instrumentation.uiAutomation.windows.firstNotNullOfOrNull { walk(it.root) } ?: return null
         if (fresh) node.refresh()
-        val box = Rect().also(node::getBoundsInScreen)
-        return box.exactCenterX() to box.exactCenterY()
+        return Rect().also(node::getBoundsInScreen)
     }
 
     /** The topmost of Ovenlight's windows. */
@@ -260,16 +262,12 @@ class OpenPageTests {
 
     // The safe area
 
-    /** The page's `env(safe-area-inset-top)` and the status bar's height, both in CSS pixels (dp). */
-    private fun topInsets(): Pair<Double, Double> {
+    /** The page's `env(safe-area-inset-top)`, in CSS pixels (dp). */
+    private fun topInset(): Double {
         evaluate("document.body.insertAdjacentHTML('beforeend', \"<div id=inset style='position:fixed;padding-top:env(safe-area-inset-top)'></div>\")")
         val env = number("parseFloat(getComputedStyle(document.getElementById('inset')).paddingTop)")
         evaluate("document.getElementById('inset').remove()")
-        val bar = onMain {
-            val insets = ViewCompat.getRootWindowInsets(page.view) ?: error("no insets")
-            insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()).top / page.view.resources.displayMetrics.density.toDouble()
-        }
-        return env to bar
+        return env
     }
 
     private fun viewTop(): Int = onMain { IntArray(2).also(page.view::getLocationOnScreen)[1] }
@@ -417,9 +415,14 @@ class OpenPageTests {
     fun testEveryPageStartsBelowTheStatusBarAndTheHandle() {
         val density = onMain { page.view.resources.displayMetrics.density }
         fun assertBelowTheBand(how: String) {
-            val bar = topInsets().second
-            waitFor("the page below the band, $how") { kotlin.math.abs(viewTop() / density - (bar + ChromeHandleHeight.value)) < 1 }
-            assertEquals("$how: env(safe-area-inset-top)", 0.0, topInsets().first, 0.0)
+            val below = onMain {
+                val insets = ViewCompat.getRootWindowInsets(page.view) ?: error("no insets")
+                val top = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()).top.toFloat()
+                val statusBar = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top.toFloat()
+                top + chromeBandHeight(top, statusBar, insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top.toFloat(), density)
+            }
+            waitFor("the page below the band, $how") { kotlin.math.abs(viewTop() - below) < density }
+            assertEquals("$how: env(safe-area-inset-top)", 0.0, topInset(), 0.0)
         }
         onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), html.replace("initial-scale=1", "initial-scale=1, viewport-fit=cover"), "text/html", "utf-8", null) }
         waitFor("the cover page") { onMain { page.look.value.cover } }
@@ -580,7 +583,11 @@ class OpenPageTests {
         }
     }
 
-    private fun goneHome() = waitFor("the launcher") { onMain { model.router.openApp.value == null } }
+    /** Home, and the page gone from the window, so the app opens again afresh, its pill tucked away, rather than coming back mid close. */
+    private fun goneHome() {
+        waitFor("the launcher") { onMain { model.router.openApp.value == null } }
+        waitFor("the page to leave the window") { onMain { !page.view.isAttachedToWindow } }
+    }
 
     private fun reopen() {
         onMain { model.router.open(app) }
@@ -610,10 +617,20 @@ class OpenPageTests {
         // Below the page's fields and its choice.
         tap(width / 2f to height * 0.9f)
         waitFor("the pill tucked away") { find("Show app menu") != null && find("All apps") == null }
-        // A swipe from the band's top opens the shade, as the iPhone's top edge opens Notification
-        // Center: Android takes one that starts up to about 12 dp below the status bar. So the pull
-        // starts in the handle's reach just below the band.
-        fun reach() = find("Show app menu")!!.let { (x, y) -> x to y + ChromeHandleHeight.value * density }
+        // The pull starts on the mark, in the middle of the band's foot, which sits 8 dp or more
+        // below where the system's own swipe from the top ends, as the window's insets give it.
+        fun mark() = bounds("Show app menu")!!.let { it.exactCenterX() to it.bottom - ChromeHandleHeight.value / 2 * density }
+        val swipesEnd = onMain {
+            val insets = ViewCompat.getRootWindowInsets(page.view) ?: error("no insets")
+            maxOf(insets.getInsets(WindowInsetsCompat.Type.statusBars()).top, insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).top)
+        }
+        assertTrue("the mark at ${mark().second}, the system's swipe to $swipesEnd", mark().second >= swipesEnd + 8 * density - 1)
+        // A swipe from the status bar is the system's: it pulls down the shade, and the app stays.
+        shell("input swipe ${width / 2} ${swipesEnd / 2} ${width / 2} ${swipesEnd / 2 + (400 * density).toInt()} 1000")
+        Thread.sleep(1_500)
+        shell("cmd statusbar collapse")
+        assertSame("a swipe from the status bar left the app", app, onMain { model.router.openApp.value })
+        waitFor("the handle after the shade") { find("Show app menu") != null }
         // The app follows the finger, unless Remove animations is on. It opens again with
         // animations off, so the handle is found where it ends up, not mid zoom.
         val scale = Settings.Global.getString(instrumentation.targetContext.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE) ?: "1"
@@ -625,7 +642,7 @@ class OpenPageTests {
             for (follows in listOf(false, true)) {
                 animations(if (follows) "1" else "0")
                 val handle = find("Show app menu")!!
-                pullDown(reach(), by = 400 * density, millis = 1_000) {
+                pullDown(mark(), by = 400 * density, millis = 1_000) {
                     val moved = (find("Show app menu", fresh = true)?.second ?: 0f) - handle.second
                     assertEquals("the handle moved $moved px", follows, moved > 300 * density)
                 }
@@ -638,7 +655,7 @@ class OpenPageTests {
         }
 
         // A flick, 60 dp at 1200 dp a second, goes the rest of the way.
-        pullDown(reach(), by = 60 * density, millis = 50)
+        pullDown(mark(), by = 60 * density, millis = 50)
         goneHome()
     }
 
