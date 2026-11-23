@@ -629,18 +629,27 @@ internal fun AdminAppIcon(state: SharingState, app: AdminApp) {
     AppIconView(tile, image, 40.dp)
 }
 
-/** Not connected, with the step past it ([NotConnectedStep]): a stuck node says what to do instead of why. */
+/**
+ * Not connected, with the step past it ([NotConnectedStep]): a stuck node says what to do instead of
+ * why, and one on its way says Connecting with progress alone, as Settings and Set up do.
+ */
 @Composable
 private fun NotConnected(state: SharingState) {
     val step = state.notConnected
-    val detail = if (step == NotConnectedStep.Stuck) ConnectionCopy.stuckBody else stringResource(R.string.sharing_not_connected_detail)
+    val busy = step == NotConnectedStep.Busy
+    val detail = when (step) {
+        NotConnectedStep.Stuck -> ConnectionCopy.stuckBody
+        NotConnectedStep.Busy -> null
+        else -> stringResource(R.string.sharing_not_connected_detail)
+    }
     val button = when (step) {
         is NotConnectedStep.SignIn -> stringResource(R.string.app_sign_in)
         NotConnectedStep.Approve -> stringResource(R.string.launcher_open_machines)
         NotConnectedStep.TryAgain -> stringResource(R.string.try_again)
         NotConnectedStep.Busy, NotConnectedStep.Stuck, null -> null
     }
-    Unavailable(stringResource(R.string.sharing_not_connected), detail, button, busy = step == NotConnectedStep.Busy, onStep = { step?.let(state.takeStep) })
+    val title = if (busy) ConnectionCopy.connecting else stringResource(R.string.sharing_not_connected)
+    Unavailable(title, detail, button, busy = busy, onStep = { step?.let(state.takeStep) })
 }
 
 /** When there's nothing to list: what, and why or what to do, with the next step's [button] or progress while [busy]. */

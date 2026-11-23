@@ -154,7 +154,8 @@ class SharingViewTests {
     /**
      * Not connected offers the step past it by the owner's node, as the launcher's cards do: the
      * sign-in page in one tap, the Machines page for an approval, Try again for a node that's off or
-     * failed, progress while it's on its way, and for a stuck one what to do with no button.
+     * failed, Connecting with progress alone while it's on its way, and for a stuck one what to do
+     * with no button.
      */
     @Test
     fun testNotConnectedOffersTheStepPastIt() {
@@ -175,6 +176,10 @@ class SharingViewTests {
             composeRule.onNode(hasClickAction() and (hasText("Sign in") or hasText("Open Machines page") or hasText("Try again"))).assertDoesNotExist()
             composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).let { if (shown == NotConnectedStep.Busy) it.assertExists() else it.assertDoesNotExist() }
             composeRule.onNodeWithText(ConnectionCopy.stuckBody).let { if (shown == NotConnectedStep.Stuck) it.assertExists() else it.assertDoesNotExist() }
+            val busy = shown == NotConnectedStep.Busy
+            composeRule.onNodeWithText(ConnectionCopy.connecting).let { if (busy) it.assertExists() else it.assertDoesNotExist() }
+            composeRule.onNodeWithText("Not connected").let { if (busy) it.assertDoesNotExist() else it.assertExists() }
+            composeRule.onNodeWithText("Ovenlight needs to be connected to your computers to manage sharing.").let { if (shown == null) it.assertExists() else it.assertDoesNotExist() }
         }
         assertEquals(emptyList<NotConnectedStep>(), taken)
     }
