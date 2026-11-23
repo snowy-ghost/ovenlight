@@ -260,6 +260,24 @@ struct WorkingIndicator: View {
 }
 
 extension View {
+    /// Under a pinned bottom bar. On iOS 26 its soft scroll edge lets the page show through,
+    /// whatever the bar's background: a hard edge covers it.
+    @ViewBuilder
+    func opaqueBottomEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom)
+        } else {
+            self
+        }
+    }
+
+    /// A card on the launcher, between its side margins: `TailnetBanner`'s and Pilot Light's.
+    func launcherCard() -> some View {
+        padding(18)
+            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 26)
+    }
+
     /// At least 44 points tall, all of it taking the tap: for a plain text button's label.
     func minimumHitArea() -> some View {
         frame(minHeight: 44).contentShape(Rectangle())
@@ -408,10 +426,24 @@ extension PrimitiveButtonStyle where Self == OvenlightProminentButtonStyle {
 struct FormFooter<Content: View>: View {
     @ViewBuilder let content: Content
 
-    var body: some View { content.foregroundStyle(Color.footerText) }
+    var body: some View { WholePoints { content.foregroundStyle(Color.footerText) } }
 }
 
 typealias FormHeader<Content: View> = FormFooter<Content>
+
+/// Its content, a whole number of points tall: a list lays a section's first row out under a
+/// header a fraction of a point tall at a rounded offset and the later rows at the exact one,
+/// which leaves a pixel's gap between two rows that shows the paper through.
+struct WholePoints: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: size.width, height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
 
 /// A warning: the symbol in orange, the words in `Color.footerText`, since orange text is too
 /// faint to read on a light background. Not `.secondary`, which in a form footer, already

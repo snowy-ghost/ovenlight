@@ -92,16 +92,16 @@ enum Discovery {
         }
     }
 
-    /// Among an owner's probed hosts, those whose silence brings another look in a minute:
-    /// shareable app nodes (by their tag), hosts of apps already found (a private app's node
-    /// is untagged), and hosts this look sees for the first time. Found is the node's last
-    /// look or a launcher tile the owner's own discovery added, which a miss doesn't take
-    /// away. A laptop or TV without a connector misses once, and then no more.
+    /// Among an owner's probed hosts, those whose silence brings another look: shareable app
+    /// nodes (by their tag), hosts of apps already found (a private app's node is untagged),
+    /// and hosts still owed a sooner look (`misses`, `missWait`). Found is the node's last look
+    /// or a launcher tile the owner's own discovery added, which a miss doesn't take away. A
+    /// laptop or TV without a connector misses through its sooner looks, and then no more.
     static func watchedHosts(_ hosts: [String], in status: TailnetStatus?, found: Set<String>, apps: [WebApp],
-                             seenBefore: Set<String>) -> Set<String> {
+                             misses: [String: Int]) -> Set<String> {
         let tagged = taggedHosts(in: status)
         let found = found.union(apps.filter { $0.discovered && !$0.isShared }.map { normalizedHost($0.host) })
-        return Set(hosts).filter { tagged.contains($0) || found.contains($0) || !seenBefore.contains($0) }
+        return Set(hosts).filter { tagged.contains($0) || found.contains($0) || misses[$0] ?? 0 <= soonerLooks }
     }
 
     /// The owner's online machines that could run a connector. Phones and tablets can't,
@@ -142,8 +142,34 @@ enum Discovery {
     /// as a newly published app's first answer can, or after a send that may go again
     /// (`MembershipNode.lookSoon`). Not otherwise: each look wakes every app node's
     /// connection, and keeps it out of idle.
-    static func lookAgain(hostsChanged: Bool, lastLook: Date?, missed: Bool, now: Date) -> Bool {
-        hostsChanged || missed && lastLook.map { now.timeIntervalSince($0) > 60 } == true
+    static func lookAgain(hostsChanged: Bool, lastLook: Date?, missed: Bool, wait: TimeInterval = 60, now: Date) -> Bool {
+        hostsChanged || missed && lastLook.map { now.timeIntervalSince($0) > wait } == true
+    }
+
+    /// Each host's looks in a row that missed it from its first, up to the last sooner one
+    /// (`missWait`), and past them once it answers: its sooner looks come once, whatever the
+    /// other hosts did. Every look the node makes itself counts, one that heard nothing at all
+    /// too: a first-run owner's computer has no connector, so none of their looks hears
+    /// anything until their first app's node answers. A pull's look doesn't count.
+    static func misses(_ before: [String: Int], hosts: [String], answered: [String: Bool]) -> [String: Int] {
+        var after = before
+        for host in hosts where before[host] ?? 0 <= soonerLooks {
+            after[host] = answered[host] == true ? soonerLooks + 1 : (before[host] ?? 0) + 1
+        }
+        return after
+    }
+
+    static let soonerLooks = 2
+
+    /// The wait before the look after one that missed a host: 10 seconds after a host's first
+    /// miss and 20 after its second, since a newly published app's node takes a few seconds to
+    /// come up, then a minute. The soonest any of `hosts` is owed.
+    static func missWait(_ misses: [String: Int], hosts: [String]) -> TimeInterval {
+        switch hosts.compactMap({ misses[$0] }).filter({ $0 <= soonerLooks }).min() {
+        case 1: 10
+        case 2: 20
+        default: 60
+        }
     }
 
     /// Fetches every candidate's manifest concurrently. `firstAnswer` runs as the first host

@@ -1,3 +1,4 @@
+import StoreKitTest
 import SwiftUI
 import XCTest
 @testable import Ovenlight
@@ -354,7 +355,8 @@ final class TapAndVoiceOverTests: XCTestCase {
             ("Can’t Use This Invite", AnyView(JoinFlowView(request: JoinRequest(invite: .failure(.notAnInvite))))),
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
-            ("When your computer sleeps, Pilot Light stays lit.", AnyView(PilotLightPitch())),
+            (PilotLightPitch.headline, AnyView(PilotLightPitch())),
+            (PilotLightHowItWorks.title, AnyView(PilotLightHowItWorks())),
             ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
         ]
         for (title, screen) in titles {
@@ -392,6 +394,34 @@ final class TapAndVoiceOverTests: XCTestCase {
             .environmentObject(lock)
         let row = try element("Require \(lock.biometry.name)", in: settings)
         XCTAssertEqual(row.accessibilityValue, "After 5 Minutes")
+    }
+
+    /// Settings' rows meet with no pixel between them under a section's header, which shows
+    /// the paper through as a hairline (`WholePoints`). The Pro's width puts Support's header a
+    /// fraction of a point tall where it opened that gap.
+    func testSettingsRowsMeetUnderTheirHeaders() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(SettingsView()
+            .environmentObject(NodeManager.shared)
+            .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            .environmentObject(Router())
+            .environmentObject(LockManager()))
+        host.view.window?.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        host.view.layoutIfNeeded()
+        settle()
+        var rows: [CGRect] = []
+        func walk(_ view: UIView) {
+            if view is UICollectionViewCell { rows.append(view.convert(view.bounds, to: nil)) }
+            view.subviews.forEach(walk)
+        }
+        walk(host.view)
+        rows.sort { $0.minY < $1.minY }
+        XCTAssertGreaterThan(rows.count, 4)
+        for (above, below) in zip(rows, rows.dropFirst()) {
+            let gap = below.minY - above.maxY
+            XCTAssertFalse(gap > 0.01 && gap < 1, "a \(gap) point gap under the row at \(above.minY)")
+        }
     }
 
     /// The top bar's failure is said as it shows, and not while something covers the launcher.
@@ -439,16 +469,23 @@ final class TapAndVoiceOverTests: XCTestCase {
         let locked = try frame(of: "Locked Out by Tailnet Lock", in: TailnetStatusPill(state: .ready, lockedOut: true) {})
         XCTAssertGreaterThan(locked.height, 0)
         XCTAssertEqual(UIHostingController(rootView: TailnetStatusPill(state: .ready) {}).sizeThatFits(in: CGSize(width: 400, height: 1000)), .zero, "connected: nothing")
-        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
-        XCTAssertEqual(Grid.emptyFooter(lockedOut: true),
+        XCTAssertEqual(ConnectionCopy.lockedOutDetail,
                        "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.")
+        var retried = 0
+        let banner = TailnetBanner(card: .lockedOut, signedInBefore: true, connect: { _ in }, approve: {}, retry: { retried += 1 })
+        let card = try frame(of: ConnectionCopy.lockedOutDetail, in: banner)
+        XCTAssertGreaterThan(card.height, 0, "the empty launcher's card says it")
+        // Its words end "then try again", and the card has the button for it.
+        let tryAgain = try element(TailnetBanner.couldNotConnect.button, in: banner)
+        XCTAssertTrue(tryAgain.accessibilityActivate())
+        XCTAssertEqual(retried, 1)
     }
 
     /// With no network the pill says the phone is offline, though the node still reads ready, a
     /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
     func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {
         for state: NodeState in [.ready, .idle, .connecting, .failed("Can’t connect.")] {
-            let pill = try frame(of: ConnectionCopy.offline, in: TailnetStatusPill(state: state, offline: true) {})
+            let pill = try frame(of: ConnectionCopy.offlineStatus, in: TailnetStatusPill(state: state, offline: true) {})
             XCTAssertGreaterThan(pill.height, 0, "\(state)")
         }
         XCTAssertNil(TailnetStatusPill.failure(.failed("Can’t connect."), offline: true), "a failure said under Offline")
@@ -487,5 +524,180 @@ final class TapAndVoiceOverTests: XCTestCase {
         said = []
         XCTAssertNoThrow(try frame(of: "Removing", in: WorkingIndicator("Removing", announces: false)))
         XCTAssertEqual(said, [])
+    }
+}
+
+@MainActor
+final class PrivacyCoverTests: XCTestCase {
+    /// A passkey's sheet over Tailscale's sign-in page puts the cover up on UIKit's notice. When
+    /// the sheet goes with no phase change SwiftUI reports, UIKit's notice that Ovenlight is
+    /// active again takes it down, so the launcher isn't left under the wordmark alone.
+    func testTheCoverComesDownWhenOvenlightIsActiveAgain() async throws {
+        for _ in 0..<300 where OverlayPresenter.installed == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first { $0 is UIWindowScene })
+        overlay.update(isLocked: false, isActive: true)
+        defer { overlay.update(isLocked: false, isActive: true) }
+        NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
+        XCTAssertFalse(overlay.isActive, "the cover goes up")
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        XCTAssertTrue(overlay.isActive, "the cover stayed up with Ovenlight active")
+        XCTAssertTrue(OverlayPresenter.showsPages)
+    }
+}
+
+/// On a small phone at the default text size, each screen's one thing to do shows without a
+/// scroll: hosted in a window that size, with its safe insets, and read from what VoiceOver finds.
+@MainActor
+final class FitTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        await MainActor.run {
+            windows.forEach { $0.isHidden = true }
+            windows = []
+        }
+    }
+
+    /// `root` in a window `size` big, insets 47 top and 34 bottom, clear of the test phone's own.
+    private func show<Root: View>(_ root: Root, size: CGSize) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.frame = CGRect(origin: .zero, size: size)
+        window.makeKeyAndVisible()
+        windows.append(window)
+        window.frame.origin.y = window.safeAreaInsets.top
+        window.layoutIfNeeded()
+        XCTAssertEqual(window.safeAreaInsets, .zero, "the test phone's screen leaves room for the window")
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0)
+        host.view.layoutIfNeeded()
+        return window
+    }
+
+    /// What VoiceOver finds in `window`: each element's words and where it is on the screen.
+    private func elements(in window: UIWindow) -> [(label: String, frame: CGRect)] {
+        var found: [(label: String, frame: CGRect)] = []
+        func walk(_ element: NSObject) {
+            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame)) }
+            let count = element.accessibilityElementCount()
+            let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+            for case let child as NSObject in children { walk(child) }
+            for child in (element as? UIView)?.subviews ?? [] { walk(child) }
+        }
+        walk(window)
+        return found
+    }
+
+    /// The frames of the elements whose words contain `words`, once one shows, up to 15 s.
+    private func frames(_ words: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws -> [CGRect] {
+        for _ in 0..<150 {
+            let found = elements(in: window).filter { $0.label.contains(words) }.map(\.frame)
+            if !found.isEmpty { return found }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("no \(words) in \(elements(in: window).map(\.label))", file: file, line: line)
+        return []
+    }
+
+    /// `words` show between the window's status bar and home indicator insets (`show`).
+    private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let clear = window.frame.inset(by: UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0))
+        for frame in try await frames(words, in: window, file: file, line: line) {
+            XCTAssertTrue(clear.contains(frame), "\(words) at \(frame), outside \(clear)", file: file, line: line)
+        }
+    }
+
+    /// The paid screen's plans and Try It Free in view, the terms ending 16 above the plans.
+    private func assertPlansFit(_ paid: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await assertInside("Try It Free", paid, file: file, line: line)
+        try await assertInside("$39.99", paid, file: file, line: line)
+        try await assertInside("$4.99", paid, file: file, line: line)
+        let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
+        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+    }
+
+    func testEachScreensActionFitsASmallPhone() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let phone = CGSize(width: 390, height: 844)
+
+        // The paid screen: the plans, Try It Free and the terms above them.
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
+        let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        try await assertPlansFit(paid)
+        // At rest the terms end 16 above the bar's hard edge, 16 above the plans, and the small
+        // print's first line is wholly under the bar, so the page shows it goes on.
+        let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar")
+        let smallPrint = try await frames("Everything Pilot Light sends", in: paid).map(\.minY).min() ?? 0
+        XCTAssertGreaterThanOrEqual(smallPrint, bar, "the small print starts under the bar")
+        paid.isHidden = true
+
+        // The same while the computers are read, and with a purchase waiting for approval.
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false) }
+        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        _ = try await frames("Try It Free", in: looking)
+        // Once the screen's own look is over, so the line stays.
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        store.pretend(awaitingApproval: false, looking: true)
+        _ = try await frames(ConnectionCopy.lookingFor(owner: nil), in: looking)
+        try await Task.sleep(for: .milliseconds(300))
+        try await assertPlansFit(looking)
+        looking.isHidden = true
+        store.pretend(awaitingApproval: true, looking: true)
+        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        _ = try await frames(PilotLightCopy.awaitingApproval, in: awaiting)
+        try await Task.sleep(for: .milliseconds(300))
+        try await assertPlansFit(awaiting)
+        awaiting.isHidden = true
+        store.pretend(awaitingApproval: false, looking: false)
+
+        // The set-up sheet with the owner's first app arrived: Open it.
+        let nodes = NodeManager.shared, enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in nodes.pretend(ownerEnabled: enabled) }
+        nodes.pretend(ownerEnabled: true)
+        await registry.mergeDiscovered([DiscoveredApp(host: "chores.tail0000.ts.net", manifest: OvenlightManifest(name: "Chores", version: 1))])
+        let sheet = try show(SetUpComputerSheet().environmentObject(nodes).environmentObject(registry)
+            .environmentObject(Router()).environmentObject(LockManager()), size: phone)
+        try await assertInside("Open Chores", sheet)
+        sheet.isHidden = true
+        nodes.pretend(ownerEnabled: enabled)
+
+        // Join with Invite on a phone that can scan: Paste and Scan Invite Code on one row,
+        // inside the margins.
+        let scan = JoinFlowView.canScan
+        addTeardownBlock { @MainActor in JoinFlowView.canScan = scan }
+        JoinFlowView.canScan = true
+        let join = try show(JoinFlowView(request: JoinRequest()).environmentObject(LockManager()), size: phone)
+        let scanner = try await frames("Scan Invite Code", in: join).first ?? .null
+        // The button, not the prompt above it that starts with the same word.
+        let paste = try XCTUnwrap(elements(in: join).first { $0.label == "Paste" }?.frame, "no Paste")
+        XCTAssertEqual(paste.midY, scanner.midY, accuracy: 1, "Paste and Scan Invite Code aren't on one row")
+        XCTAssertLessThan(paste.maxX, scanner.minX, "Paste isn't first")
+        XCTAssertGreaterThanOrEqual(paste.minX, 16, "Paste is past the margin")
+        XCTAssertLessThanOrEqual(scanner.maxX, phone.width - 16, "Scan Invite Code is past the margin")
+        let image = XCTAttachment(image: UIGraphicsImageRenderer(bounds: join.bounds).image { _ in
+            join.drawHierarchy(in: join.bounds, afterScreenUpdates: true)
+        })
+        image.name = "join-entry-390x844"
+        image.lifetime = .keepAlways
+        add(image)
+        join.isHidden = true
+
+        // The welcome, on the smallest screen Ovenlight runs on.
+        let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
+        try await assertInside(SignInCopy.connect, welcome)
     }
 }

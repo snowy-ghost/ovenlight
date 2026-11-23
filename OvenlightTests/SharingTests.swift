@@ -642,6 +642,49 @@ final class MembershipTests: XCTestCase {
         }
     }
 
+    /// People & Sharing's Not Connected card leaves no state bare: Sign In Again while the node
+    /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
+    /// its way, Try Again for a node that's off or failed, and for a stuck one only the words.
+    /// On its way, it says Connecting with progress alone.
+    func testTheNotConnectedCardsStep() throws {
+        let login = try XCTUnwrap(URL(string: "https://login.example"))
+        typealias Step = SharingList.NotConnectedStep
+        let cases: [(NodeState, Step?)] = [
+            (.needsLogin(login), .signIn(login)),
+            (.awaitingApproval, .approve),
+            (.starting, .connecting), (.connecting, .connecting), (.retrying(attempt: 1), .connecting),
+            (.idle, .tryAgain), (.failed("No network"), .tryAgain), (.failed(ConnectionCopy.couldNotStart), .tryAgain),
+            (.failed(ConnectionCopy.stuck), .stuck),
+            (.ready, nil),
+        ]
+        for (state, step) in cases {
+            XCTAssertEqual(SharingList.notConnectedStep(state), step, "\(state)")
+        }
+        XCTAssertEqual(Step.connecting.title, "Connecting…")
+        XCTAssertFalse(Step.connecting.explains, "under Connecting… the no-network symbol and the disconnected line read as a failure")
+        for step: Step in [.signIn(login), .approve, .tryAgain, .stuck] {
+            XCTAssertEqual(step.title, "Not Connected", "\(step)")
+            XCTAssertTrue(step.explains, "\(step)")
+        }
+    }
+
+    /// While not connected a Sharing row keeps its app's people and drops whether it's online,
+    /// which only the last read said.
+    func testARowSaysOnlineOnlyWhileConnected() {
+        let app = AdminApp(slug: "chores", name: "Chores", online: true, shareable: true, guests: 2)
+        XCTAssertEqual(SharingAppRow.summary(app, connected: true), "Online · 2 people")
+        XCTAssertEqual(SharingAppRow.summary(app, connected: false), "2 people")
+        var off = app
+        off.online = false
+        off.guests = 1
+        XCTAssertEqual(SharingAppRow.summary(off, connected: true), "\(ConnectionCopy.cantBeReached) · 1 person")
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "1 person")
+        off.guests = 0
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Not shared yet")
+        off.shareable = false
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Only you")
+    }
+
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
     /// waits for nothing.
     func testAReconnectTappedTwiceRestartsOnce() async throws {
@@ -1876,6 +1919,20 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.phase(for: invite))
     }
 
+    /// The join sheet's bar: Cancel only while leaving gives up a join that isn't running, Done
+    /// once it runs or the app is already here.
+    @MainActor
+    func testTheJoinSheetCancelsOnlyAJoinNotRunning() {
+        let cancels: [(JoinPhase?, Bool, Bool)] = [
+            (nil, false, true), (nil, true, false),
+            (.failed(.expired), false, true), (.failed(.expired), true, true), (.nameTaken("Sam"), false, true),
+            (.joining, false, false), (.claiming, false, false), (.joined(UUID()), false, false),
+        ]
+        for (phase, added, cancel) in cancels {
+            XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
+        }
+    }
+
     /// The join landing while its sheet shows opens the app once.
     @MainActor
     func testJoiningOpensTheApp() async throws {
@@ -2482,6 +2539,43 @@ final class GuestSilenceTests: XCTestCase {
         XCTAssertEqual(looksUntilRestart(), GuestSilence.firstRestart * 2)
         for _ in 0..<10 { _ = looksUntilRestart() }
         XCTAssertEqual(looksUntilRestart(), GuestSilence.maxGap)
+    }
+
+    /// A pull that hears nothing isn't counted, however often the person pulls; one that hears
+    /// an answer still starts over.
+    func testAPullIsntCountedAsALook() {
+        var silence = GuestSilence()
+        let hosts = ["two-nights.example.ts.net"]
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+        for _ in 0..<10 { XCTAssertFalse(silence.record(probed: hosts, reachable: false, pulled: true), "a pull counted") }
+        XCTAssertTrue(silence.record(probed: hosts, reachable: false), "the pulls reset the count")
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+        XCTAssertFalse(silence.record(probed: hosts, reachable: true, pulled: true))
+        for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
+    }
+
+    /// A pull moves neither the clock the automatic looks run from nor the stale clocks, so
+    /// pulling again and again can't put off the looks a silent guest's restart counts, or the
+    /// restart a stale node is owed. Coming back to the front resets the stale clocks.
+    @MainActor
+    func testAPullLeavesTheAutomaticClocksRunning() async throws {
+        let node = MembershipNode(id: "pull-clock-test") { nil }
+        node.pretend(readyWith: StubProtocol.session())
+        await node.rediscover()
+        let automatic = try XCTUnwrap(node.lastProbe)
+        try await Task.sleep(for: .milliseconds(20))
+        await node.rediscover(pulled: true)
+        XCTAssertEqual(node.lastProbe, automatic, "a pull put off the automatic looks")
+
+        let owner = NodeManager.shared.owner
+        var outOfPoll = StaleNode()
+        _ = outOfPoll.polled(outOfMapPoll: true, canHear: true, now: .now)
+        owner.pretend(stale: outOfPoll)
+        defer { owner.pretend(stale: StaleNode()) }
+        await NodeManager.shared.didBecomeActive(pulled: true)
+        XCTAssertEqual(owner.staleClocks, outOfPoll, "a pull reset the stale clocks")
+        await NodeManager.shared.didBecomeActive()
+        XCTAssertEqual(owner.staleClocks, StaleNode())
     }
 
     func testAnAnswerOrNothingOnlineNeverRestarts() {
@@ -3252,8 +3346,8 @@ final class AdminAPITests: XCTestCase {
     }
 
     /// An owner's host that doesn't answer brings another look when it's a shareable app's
-    /// node, a private app's untagged node already found, or new this look; a laptop or TV
-    /// without a connector misses once, and then no more.
+    /// node, a private app's untagged node already found, or still owed a sooner look; a
+    /// laptop or TV without a connector misses through those, and then no more.
     func testWatchesAppHostsAndNewOnes() throws {
         let json = """
         {"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},
@@ -3265,10 +3359,15 @@ final class AdminAPITests: XCTestCase {
         let status = try XCTUnwrap(TailnetStatus.decode(Data(json.utf8)))
         let (coach, notes, tv) = ("coach.tailabc123.ts.net", "notes.tailabc123.ts.net", "tv.tailabc123.ts.net")
         let hosts = [coach, notes, tv]
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: []), [coach, notes, tv], "all new")
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], seenBefore: Set(hosts)), [coach, notes],
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [:]), [coach, notes, tv], "all new")
+        let missed = Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [notes], apps: [], misses: missed), [coach, notes],
                        "the private app found on the untagged node, not the TV")
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], seenBefore: Set(hosts)), [coach])
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: missed), [coach])
+        // An untagged host found on its first look stays watched for its sooner looks, though
+        // seen: a private app's node published a moment ago.
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [], misses: [coach: 1, notes: 1, tv: Discovery.soonerLooks]),
+                       [coach, notes, tv])
     }
 
     /// A private app that misses a look leaves the node's list, but its tile stays on the
@@ -3288,7 +3387,8 @@ final class AdminAPITests: XCTestCase {
         let typed = WebApp(name: "TV", startURL: URL(string: "https://tv.tailabc123.ts.net/")!)
         var shared = WebApp(name: "Book Club", startURL: URL(string: "https://book.tailabc123.ts.net/")!, discovered: true)
         shared.membershipID = "riley"
-        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared], seenBefore: Set(hosts)),
+        XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared],
+                                              misses: Dictionary(uniqueKeysWithValues: hosts.map { ($0, Discovery.soonerLooks + 1) })),
                        ["notes.tailabc123.ts.net"])
     }
 
@@ -3325,6 +3425,160 @@ final class AdminAPITests: XCTestCase {
                      OwnerSharing.Machine(adminHost: "gone.t.ts.net", apps: [app("echo")])]
         XCTAssertEqual(OwnerSharing.firstRound(candidates, known: known), ["notes.t.ts.net", "echo.t.ts.net", "web.t.ts.net"],
                        "the host a machine answered on first, and hosts no machine still online listed")
+    }
+
+    /// An app its computer no longer lists, in an answer read in full, was unpublished: only
+    /// that, and never on silence, doubt or a first answer.
+    func testAnAppItsComputerNoLongerListsWasUnpublished() throws {
+        typealias Listing = OwnerSharing.Listing
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
+        let pc = ["coach.t.ts.net": "coach"]
+        func run(_ answers: [Listing], _ previous: [[String: String]]) -> Set<String> {
+            OwnerSharing.unpublished(answers, previous: previous.map(last)).gone
+        }
+        let unread = try JSONDecoder().decode(EachDecoded<AdminApp>.self, from: Data("""
+            [{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/","online":true,"shareable":true,"guests":0},{"slug":7}]
+            """.utf8))
+        // What this pass's answers say, what each computer listed last time: what was unpublished.
+        let table: [(String, [Listing], [[String: String]], Set<String>)] = [
+            ("dropped from its computer's list", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [mac, pc],
+             ["notes.t.ts.net"]),
+            ("asked on the app that went", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [mac], ["notes.t.ts.net"]),
+            ("a first answer", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])], [], []),
+            ("an entry that didn't read", [Listing(adminHost: "chores.t.ts.net", unread)], [mac], []),
+            ("still starting, listed with no address", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"],
+                                                                unaddressed: ["notes"])], [mac], []),
+            ("moved to another computer", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"]),
+                                           Listing(adminHost: "coach.t.ts.net", hosts: pc.merging(["notes.t.ts.net": "notes"]) { $1 })],
+             [mac, pc], []),
+            ("an answer sharing hosts with two computers from before",
+             [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores", "coach.t.ts.net": "coach"])], [mac, pc], []),
+            ("one computer from before split in two", [Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"]),
+                                                       Listing(adminHost: "notes.t.ts.net", hosts: ["notes.t.ts.net": "notes"])], [mac], []),
+            ("every app still listed", [Listing(adminHost: "notes.t.ts.net", hosts: mac)], [mac], []),
+        ]
+        for (label, answers, previous, gone) in table {
+            XCTAssertEqual(run(answers, previous), gone, label)
+        }
+        let kept = OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"], unaddressed: ["notes"])],
+                                            previous: [last(mac)]).listed
+        XCTAssertEqual(kept, [last(mac)], "an app node still starting keeps its host for next time")
+        XCTAssertEqual(OwnerSharing.unpublished([Listing(adminHost: "chores.t.ts.net", unread)], previous: [last(mac)]).listed, [last(mac)],
+                       "a listing in doubt leaves the one before")
+    }
+
+    /// A computer's listing as it is kept, from its apps' hosts and slugs: it answered on the first host.
+    private func last(_ hosts: [String: String]) -> OwnerSharing.LastListing {
+        OwnerSharing.LastListing(adminHost: hosts.keys.min()!, apps: hosts.sorted { $0.value < $1.value }.map { .init(slug: $1, host: $0) })
+    }
+
+    /// A computer that doesn't answer (asleep, offline, its connector stopped) removes nothing,
+    /// and what it listed waits for its next answer.
+    func testAComputerThatDoesntAnswerRemovesNothing() {
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"]
+        let pc = ["coach.t.ts.net": "coach"]
+        let pass = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: [last(mac), last(pc)])
+        XCTAssertEqual(pass.gone, [])
+        XCTAssertEqual(Set(pass.listed), [last(mac), last(pc)])
+        XCTAssertEqual(OwnerSharing.unpublished([], previous: [last(mac), last(pc)]).gone, [], "no computer answered")
+    }
+
+    /// Each computer's last listing is kept on the phone, in Android's shape, so the first
+    /// answer after Ovenlight starts again removes an app its computer stopped listing. A first
+    /// answer ever still removes nothing, and Sign Out forgets the listing.
+    @MainActor
+    func testTheLastListingOutlivesARelaunch() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let both = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"])
+        let first = OwnerSharing.unpublished([both], previous: defaults.ownerComputerListings)
+        XCTAssertEqual(first.gone, [], "a first answer ever removes nothing")
+        defaults.ownerComputerListings = first.listed
+
+        let saved = try XCTUnwrap(defaults.data(forKey: "ownerComputerListings"))
+        let shape = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        XCTAssertEqual(shape.first?["adminHost"] as? String, "chores.t.ts.net")
+        XCTAssertEqual(shape.first?["apps"] as? [[String: String]], [["slug": "chores", "host": "chores.t.ts.net"],
+                                                                   ["slug": "notes", "host": "notes.t.ts.net"]])
+
+        // Started again: only what was saved is left, and the computer answers without Notes.
+        let relaunched = try XCTUnwrap(UserDefaults(suiteName: #function))
+        let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
+        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: relaunched.ownerComputerListings).gone, ["notes.t.ts.net"])
+
+        UserDefaults.standard.ownerComputerListings = first.listed
+        OwnerSharing.shared.forget()
+        XCTAssertNil(UserDefaults.standard.data(forKey: "ownerComputerListings"), "Sign Out forgets the listing")
+    }
+
+    /// After a relaunch, a computer that doesn't answer the first pass keeps its saved listing,
+    /// so its next answer still removes what it stopped listing.
+    func testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"], pc = ["coach.t.ts.net": "coach"]
+        defaults.ownerComputerListings = [last(mac), last(pc)]
+        let first = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: defaults.ownerComputerListings)
+        XCTAssertEqual(first.gone, [])
+        defaults.ownerComputerListings = first.listed
+        let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
+        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: defaults.ownerComputerListings).gone, ["notes.t.ts.net"])
+    }
+
+    /// An unpublished app goes as Remove App takes it, a shared app and one added by its
+    /// address stay, and publishing it again brings it back: it isn't dismissed.
+    @MainActor
+    func testAnUnpublishedAppGoesAndComesBackWhenPublishedAgain() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!, discovered: true)
+        let typed = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail0000.ts.net/")!, discovered: false)
+        var shared = WebApp(name: "Echo", startURL: URL(string: "https://echo.taildef456.ts.net/")!, discovered: true)
+        shared.membershipID = "m1"
+        try SavedJSON.encode([chores, typed, shared], keeping: []).write(to: dir.appendingPathComponent("apps.json"))
+        // The manager holds its registry weakly.
+        let guests = GuestManager.shared, launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        guests.registry = registry
+        defer { withExtendedLifetime(registry) { guests.registry = launcher } }
+        // The shared manager's queue goes empty, so this leaves no notice for later tests.
+        addTeardownBlock { @MainActor in repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil }
+        let removal = try XCTUnwrap(guests.unpublished(["chores.tail0000.ts.net", "notes.tail0000.ts.net", "echo.taildef456.ts.net"]))
+        await removal.value
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes", "Echo"])
+        XCTAssertEqual(guests.notice?.title, ConnectionCopy.unpublishedTitle(apps: ["Chores"]))
+        XCTAssertNil(guests.unpublished(["chores.tail0000.ts.net"]), "said once")
+        await registry.mergeDiscovered([DiscoveredApp(host: "chores.tail0000.ts.net", manifest: OvenlightManifest(name: "Chores", version: 1))])
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes", "Echo", "Chores"], "published again, it's back")
+        XCTAssertEqual(ConnectionCopy.unpublishedTitle(apps: ["Chores"]), "Chores Is No Longer Published")
+        XCTAssertEqual(ConnectionCopy.unpublished(apps: ["Chores"]),
+                       "Your computer no longer publishes Chores, so Ovenlight removed it and everything it stored on this \(ConnectionCopy.device). Publish it again to bring it back here.")
+        XCTAssertEqual(ConnectionCopy.unpublishedTitle(apps: ["Chores", "Coach"]), "Apps No Longer Published")
+        XCTAssertEqual(ConnectionCopy.unpublished(apps: ["Chores", "Coach"]),
+                       "Your computer no longer publishes Chores and Coach, so Ovenlight removed them and everything they stored on this \(ConnectionCopy.device). Publish one again to bring it back here.")
+    }
+
+    /// An app added by its address stays when its computer stops publishing it, whether
+    /// discovery found it after it was added or before.
+    @MainActor
+    func testAnAppAddedByItsAddressOutlivesUnpublishing() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let guests = GuestManager.shared, launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        guests.registry = registry
+        defer { withExtendedLifetime(registry) { guests.registry = launcher } }
+        addTeardownBlock { @MainActor in repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil }
+        let notes = "notes.tail0000.ts.net", chores = "chores.tail0000.ts.net"
+        registry.add(url: URL(string: "https://\(notes)/")!)
+        await registry.mergeDiscovered([DiscoveredApp(host: notes, manifest: OvenlightManifest(name: "Notes", version: 1)),
+                                        DiscoveredApp(host: chores, manifest: OvenlightManifest(name: "Chores", version: 1))])
+        registry.add(url: URL(string: "https://\(chores)/")!)
+        XCTAssertEqual(registry.apps.map(\.discovered), [true, true], "both are a connector's apps")
+        XCTAssertNil(guests.unpublished([notes, chores]), "an app added by its address went")
+        XCTAssertEqual(registry.apps.map(\.host), [notes, chores])
+        let saved = try JSONDecoder().decode(WebApp.self, from: JSONEncoder().encode(registry.apps[1]))
+        XCTAssertTrue(saved.addedByAddress, "the mark isn't saved")
     }
 
     /// A computer that failed this pass keeps what it had, with why, rather than showing
@@ -3431,7 +3685,9 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.signIn(toOpen: "Echo"), ConnectionCopy.cantOpen("Echo"), ConnectionCopy.pageFailed,
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             NodeState.starting.summary(lockedOut: false), NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary(lockedOut: false),
-            LauncherWelcome.title, LauncherWelcome.guestLead, LauncherWelcome.ownerLead, LauncherWelcome.makerLead,
+            LauncherWelcome.title, LauncherWelcome.guestLead, LauncherWelcome.ownerLead, LauncherWelcome.howLead, LauncherWelcome.howLink,
+            LauncherWelcome.howLabel, SignInCopy.connect, SignInCopy.slow,
+            TailnetBanner.finding, TailnetBanner.signedInTitle, TailnetBanner.signedInBody,
             TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",

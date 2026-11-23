@@ -41,15 +41,21 @@ struct SharedSettingsSections: View {
         }
         if !node.ownerEnabled {
             Section {
-                Button("Use My Own Computers") {
+                Button {
                     node.enableOwner()
                     dismiss()
+                } label: {
+                    Label { Text("Use My Own Computers") } icon: {
+                        SettingsSymbol(systemName: "network", color: .ember)
+                    }
                 }
             } footer: {
                 FormFooter {
                     Text("Open apps that run on your own computers. You’ll sign in once to connect them.")
                 }
             }
+            // Black words beside the symbol, as Support's rows have.
+            .tint(.primary)
             .ovenlightRows()
         }
     }

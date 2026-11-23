@@ -124,7 +124,7 @@ private struct AppPage: View {
                             } else if node.state == .awaitingApproval {
                                 sheet = .approve
                             } else if !node.ownerEnabled {
-                                node.enableOwner()
+                                node.signIn()
                             }
                         } retry: {
                             Task { await nodeAction.node.restart() }
@@ -226,7 +226,7 @@ private struct AppPage: View {
             if !Task.isCancelled { notSaved = false }
         }
         // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens. The
-        // way back is the coordinator's Live Again.
+        // way back is the coordinator's Live again.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
         }
@@ -274,6 +274,10 @@ private struct AppPage: View {
         }
         .sheet(item: $feedback) { capture in
             FeedbackSheet(app: app, screenshot: capture.image, pageURL: capture.pageURL)
+        }
+        // The sign-in page the overlay's Connect waited for: the root can't present over the app.
+        .onChange(of: node.signInIntent.login) {
+            if sheet == nil, feedback == nil, let url = node.takeSignInLogin() { sheet = .login(url) }
         }
         .mailComposer($mail)
         .leaveConfirmation($leaving, before: onLeave)
@@ -508,7 +512,7 @@ struct NodeActionOverlay: View {
     }
 
     private var content: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             switch action {
             case .signIn:
                 symbol("person.badge.key")
@@ -528,7 +532,7 @@ struct NodeActionOverlay: View {
             }
             Button(action: close) { Text("Back to Apps").minimumHitArea() }
         }
-        .padding(28)
+        .padding(24)
         .ovenlightGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(24)
     }
@@ -624,6 +628,6 @@ struct LoadErrorView: View {
             .padding(.top, 22)
         }
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 24)
     }
 }

@@ -100,12 +100,20 @@ final class AppRegistry: ObservableObject {
         return Screenshot.image(from: data, maxPixels: 288)
     }
 
-    /// Adds an app by its address, or returns the owner's own app already listed for that host.
+    /// Adds an app by its address, or returns the owner's own app already listed for that host,
+    /// now marked as added by it too.
     @discardableResult
     func add(url: URL) -> WebApp {
         let host = Discovery.normalizedHost(url.host ?? "")
-        if let listed = apps.first(where: { !$0.isShared && Discovery.normalizedHost($0.host) == host }) { return listed }
-        let app = WebApp(name: url.host ?? url.absoluteString, startURL: url)
+        if let index = apps.firstIndex(where: { !$0.isShared && Discovery.normalizedHost($0.host) == host }) {
+            if !apps[index].addedByAddress {
+                apps[index].addedByAddress = true
+                save()
+            }
+            return apps[index]
+        }
+        var app = WebApp(name: url.host ?? url.absoluteString, startURL: url)
+        app.addedByAddress = true
         dismissedHosts.remove(Discovery.normalizedHost(app.host))
         apps.append(app)
         save()
@@ -208,10 +216,11 @@ final class AppRegistry: ObservableObject {
 
     /// Removes the app and deletes everything it stored (cookies, storage, caches, and files
     /// waiting to be saved).
-    /// Discovery won't add one of the owner's own apps back.
-    func remove(_ id: UUID) async {
+    /// Discovery won't add one of the owner's own apps back, unless `dismissing` is false: an
+    /// app its computer stopped publishing comes back once it's published again.
+    func remove(_ id: UUID, dismissing: Bool = true) async {
         guard let app = apps.first(where: { $0.id == id }) else { return }
-        if !app.isShared { dismissedHosts.insert(Discovery.normalizedHost(app.host)) }
+        if dismissing, !app.isShared { dismissedHosts.insert(Discovery.normalizedHost(app.host)) }
         await remove([app])
     }
 

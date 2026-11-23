@@ -29,13 +29,19 @@ struct LauncherView: View {
     }
 
     var body: some View {
-        let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
+        // Connect My Computer keeps the welcome up until the person is signed in or backs out.
+        let welcome = registry.apps.isEmpty && (!node.ownerEnabled || node.signInHoldsWelcome) && GuestManager.shared.shownMemberships.isEmpty
         let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
+        let card = OwnerEmptyState.of(ownerEnabled: node.ownerEnabled, state: node.state, account: node.status?.account?.loginName,
+                                      signedIn: !node.ownerHasNoAccount || node.owner.loginLanded, looked: node.owner.hasLooked,
+                                      lockedOut: node.owner.isLockedOut, apps: registry.apps)
+            ?? OwnerEmptyState.banner(ownerEnabled: node.ownerEnabled, state: node.state)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, lockedOut: node.owner.isLockedOut,
+                TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? OwnerEmptyState.pill(node.state, beside: card) : .idle,
+                                  lockedOut: node.owner.isLockedOut,
                                   offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }
@@ -47,14 +53,16 @@ struct LauncherView: View {
             if welcome {
                 LauncherWelcome(join: { router.present(.join(JoinRequest())) }, setUp: { router.present(.setUpComputer) })
             } else {
-            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
+            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
                            copyMade: { node.copyMade(of: $0) },
                            open: { router.open($0) },
                            move: { registry.move($0, to: $1) },
                            remove: { removing = $0 },
                            addApp: { router.present(.addApp) },
-                           setUp: { router.present(.setUpComputer) }) { app in
+                           refresh: { [registry, node] in
+                               await LauncherRefresh.shared.pull { await RootView.lookAgain(registry: registry, node: node, pulled: true) }
+                           }) { app in
                 menu(for: app)
             } preview: { app in
                 AppPreviewCard(app: app, icon: registry.icon(for: app),
@@ -64,8 +72,11 @@ struct LauncherView: View {
                     .task { if !app.isShared { await refreshSharing() } }
             } header: {
                 VStack(spacing: 0) {
-                    TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
-                                  connect: { router.present(.login($0)) }, approve: { router.present(.approve) }, wayBack: connectWayBack)
+                    TailnetBanner(card: card, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
+                                  connect: { url in if let url { router.present(.login(url)) } else { node.signIn() } },
+                                  approve: { router.present(.approve) },
+                                  setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack,
+                                  retry: { Task { await node.owner.restart() } })
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -75,6 +86,8 @@ struct LauncherView: View {
             }
             // Any larger and names break inside words.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            // The card changes, or leaves as the first app arrives, and the tiles move with it.
+            .animation(.smooth, value: card)
             }
         }
         .background(HomeWallpaper())
@@ -129,6 +142,8 @@ struct LauncherView: View {
                  + (app.discovered ? " It won’t come back on its own. Add it again with Add App." : ""))
         }
         .sensoryFeedback(.success, trigger: removals)
+        // The owner's first app arrives: the card gives way to its tile.
+        .modifier(OwnerArrival.Said(arrival: OwnerArrival(apps: registry.apps, readInFull: registry.readInFull), shown: shown))
         .onChange(of: registry.apps.isEmpty) { _, empty in if empty { isEditing = false } }
     }
 
@@ -175,6 +190,12 @@ struct LauncherView: View {
                         Label(ConnectionCopy.leaveApps(owner), systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 }
+            }
+        }
+        // As on the Home Screen: Edit near the bottom, over the destructive actions.
+        Section {
+            Button { withAnimation { isEditing = true } } label: {
+                Label("Edit Apps", systemImage: "apps.iphone")
             }
         }
         Section {
@@ -232,73 +253,248 @@ struct LauncherView: View {
     }
 }
 
-/// The owner's sign-in or approval card, a widget above the apps until Ovenlight is
-/// connected to the tailnet. The only place on the Home Screen that names Tailscale;
+/// The first of the owner's apps to arrive on a launcher that had none of theirs, for its haptic
+/// and announcement: not a reordering, a removal, or a list read late (`AppRegistry.reloadIfFailed`).
+struct OwnerArrival: Equatable {
+    var first: WebApp?
+    var readInFull: Bool
+
+    init(apps: [WebApp], readInFull: Bool) {
+        first = apps.first { !$0.isShared && $0.discovered }
+        self.readInFull = readInFull
+    }
+
+    static func arrived(from old: OwnerArrival, to new: OwnerArrival) -> WebApp? {
+        old.readInFull && new.readInFull && old.first == nil ? new.first : nil
+    }
+
+    /// The success haptic and the "{App} is on your phone" announcement, as it arrives.
+    struct Said: ViewModifier {
+        let arrival: OwnerArrival
+        let shown: Bool
+        /// The app that arrived, until none of the owner's is left.
+        @State private var arrived: WebApp?
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: arrival) { old, new in
+                    arrived = OwnerArrival.arrived(from: old, to: new) ?? (new.first == nil ? nil : arrived)
+                }
+                .sensoryFeedback(.success, trigger: arrived?.id) { _, new in new != nil }
+                .announcing(arrived.map { SetUpComputerSheet.arrived($0.name) }, shown: shown)
+        }
+    }
+}
+
+/// The one card on the owner's launcher while no app of theirs is found, from owner mode, the
+/// node and the apps: the next step, or that the phone is looking. Never nothing.
+enum OwnerEmptyState: Equatable {
+    /// Sign in: at the node's page, or, with none yet, through `NodeManager.signIn`.
+    case connect(URL?)
+    case approve
+    /// Signed in, with the node on its way to ready or its first look not back yet.
+    case finding
+    /// The node failed: nothing waits, so the card's button starts it again.
+    case couldNotConnect
+    /// Only reopening Ovenlight gets past a stuck node (`NodeState.isStuck`): the card says how,
+    /// and offers no button.
+    case stuck
+    /// Ready, with no app yet. The account once the node has read it.
+    case signedIn(account: String?)
+    case lockedOut
+
+    /// Nil with owner mode off or an app of the owner's on the launcher (one someone shared
+    /// doesn't count); otherwise exactly one card. `looked`: the ready node's first look came back.
+    static func of(ownerEnabled: Bool, state: NodeState, account: String?, signedIn: Bool, looked: Bool, lockedOut: Bool,
+                   apps: [WebApp]) -> OwnerEmptyState? {
+        guard ownerEnabled, !apps.contains(where: { !$0.isShared }) else { return nil }
+        if let card = banner(ownerEnabled: true, state: state) { return card }
+        if lockedOut { return .lockedOut }
+        if state.isStuck { return .stuck }
+        // No account: the step is to sign in, which starts a failed node over.
+        guard signedIn else { return .connect(nil) }
+        switch state {
+        case .failed: return .couldNotConnect
+        case .ready where looked: return .signedIn(account: account)
+        default: return .finding
+        }
+    }
+
+    /// The pill's state beside `card`: one card, one action, so the pill keeps quiet beside a
+    /// card, but for Offline.
+    static func pill(_ state: NodeState, beside card: OwnerEmptyState?) -> NodeState {
+        card == nil ? state : .idle
+    }
+
+    /// An owner with apps sees a card only for a step to take: sign in again, or approval.
+    static func banner(ownerEnabled: Bool, state: NodeState) -> OwnerEmptyState? {
+        guard ownerEnabled else { return nil }
+        switch state {
+        case .needsLogin(let url): return .connect(url)
+        case .awaitingApproval: return .approve
+        default: return nil
+        }
+    }
+}
+
+/// The owner's card above the apps (`OwnerEmptyState`). The only place on the Home Screen that
+/// names Tailscale. Beside a card the pill keeps quiet (`OwnerEmptyState.pill`); with apps up,
 /// connecting and failures show in `TailnetStatusPill`.
 struct TailnetBanner: View {
-    let state: NodeState
+    let card: OwnerEmptyState?
     /// Connected before and not signed out since: the sign-in ended (it expired, or the phone
     /// was removed from the account), which the card says rather than starting over.
     let signedInBefore: Bool
-    let connect: (URL) -> Void
+    let connect: (URL?) -> Void
     let approve: () -> Void
-    /// Under Connect, the way back from Use My Own Computers (`wayBack`).
+    /// Set Up My Computer, from the Signed In card.
+    var setUp: () -> Void = {}
+    /// Under Connect, the way back from owner mode (`wayBack`).
     var wayBack: (label: String, action: () -> Void)?
+    /// Locked out's Try Again.
+    var retry: () -> Void = {}
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Half a headline capital: a badge's middle sits that far above the title's first baseline.
+    @ScaledMetric(relativeTo: .headline) private var halfCap = 6.0
 
     static func signIn(before: Bool) -> (title: String, message: String, button: String) {
         before ? ("Sign In Again", "This \(ConnectionCopy.device)’s Tailscale sign-in ended. Sign in again to reach your computers.", "Sign In")
             : ("Connect Your Computers", "Sign in with the Tailscale account your computers use, and the apps on them show up here. Ovenlight connects to them privately, without a VPN.", "Connect")
     }
 
-    /// The first Connect card's way back, which undoes Use My Own Computers: to the welcome
-    /// screen and an invite when that is where it lands, else Not Now for someone with shared
-    /// apps. None on Sign In Again.
+    static let finding = "Looking for your apps…"
+    static let couldNotConnect = (title: "Couldn’t Connect", button: "Try Again")
+    static var couldNotConnectBody: String { "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale." }
+    static let signedInTitle = "You’re Signed In"
+    static let signedInBody = "Apps you publish on your computer show up here on their own."
+    static let signedInAs = "Signed in as"
+    static func signedInAs(_ account: String) -> String { "\(signedInAs) \(account)" }
+
+    /// The first Connect card's way back, which undoes owner mode: to the welcome screen and an
+    /// invite when that is where it lands, else Not Now for someone with shared apps. None on
+    /// Sign In Again.
     static func wayBack(signedInBefore: Bool, toWelcome: Bool) -> String? {
         signedInBefore ? nil : toWelcome ? "I Have an Invite Instead" : "Not Now"
     }
 
     var body: some View {
-        switch state {
-        case .needsLogin(let url):
+        switch card {
+        case .connect(let url):
             let copy = Self.signIn(before: signedInBefore)
-            card {
+            panel {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        SettingsSymbol(systemName: "network", color: .ember)
-                        Text(copy.title)
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    title(copy.title, symbol: "network")
                     Text(copy.message)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button { connect(url) } label: {
-                        Text(copy.button)
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ovenlightProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                    prominent(copy.button) { connect(url) }
                     if let wayBack {
                         Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
                             .buttonStyle(.borderless)
                     }
                 }
             }
-        case .awaitingApproval:
-            card { OwnerApprovalPrompt(approve: approve) }
-        default:
+        case .approve:
+            panel { OwnerApprovalPrompt(approve: approve) }
+        case .finding:
+            panel {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(Self.finding).font(.subheadline)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        case .signedIn(let account):
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(Self.signedInTitle, symbol: "checkmark.circle")
+                    Text(Self.signedInBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let account {
+                        Group {
+                            // At the largest sizes an address would break mid-word, so it gets its
+                            // own line and shrinks to fit there.
+                            if typeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(Self.signedInAs)
+                                    Text(account).lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Text(Self.signedInAs(account))
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondaryText)
+                    }
+                    prominent("Set Up My Computer", action: setUp)
+                    DifferentAccountButton()
+                }
+            }
+        case .couldNotConnect:
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(Self.couldNotConnect.title, symbol: "exclamationmark.triangle")
+                    Text(Self.couldNotConnectBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // Through the sign-in, so the Connect card takes over if one turns out to be needed.
+                    prominent(Self.couldNotConnect.button) { connect(nil) }
+                }
+            }
+        case .stuck:
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    title(ConnectionCopy.stuckTitle, symbol: "exclamationmark.triangle")
+                    Text(ConnectionCopy.stuckBody)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .lockedOut:
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(ConnectionCopy.lockedOutDetail)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // The words end "then try again": the node starts over, as the pill's retry does.
+                    prominent(Self.couldNotConnect.button, action: retry)
+                }
+            }
+        case nil:
             EmptyView()
         }
     }
 
-    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+    private func title(_ text: String, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            SettingsSymbol(systemName: symbol, color: .ember)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + halfCap }
+            Text(text)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func prominent(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.ovenlightProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+    }
+
+    private func panel(@ViewBuilder _ content: () -> some View) -> some View {
         content()
-            .padding(18)
-            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .padding(.horizontal, 26)
-            .padding(.top, 6)
+            .launcherCard()
+            // Room for the card's shadow under the scroll view's top edge, which clips it.
+            .padding(.top, 12)
             .padding(.bottom, 4)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
@@ -315,13 +511,11 @@ struct OwnerApprovalPrompt: View {
     /// the way out instead.
     var offersDifferentAccount = true
     @EnvironmentObject private var node: NodeManager
-    @EnvironmentObject private var registry: AppRegistry
-    @State private var confirming = false
 
     var body: some View {
         let name = Text(node.deviceName).bold()
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 SettingsSymbol(systemName: "checkmark.shield", color: .ember)
                 Text(ConnectionCopy.approveDevice)
                     .font(.headline)
@@ -340,25 +534,40 @@ struct OwnerApprovalPrompt: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             // Signed in with the wrong account, the way out: back to the Connect card.
-            if offersDifferentAccount { differentAccountButton }
+            if offersDifferentAccount { DifferentAccountButton() }
         }
-        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
     }
-
-    private var differentAccountButton: some View {
-        Button { if Self.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
-            Text(Self.differentAccount).frame(maxWidth: .infinity).minimumHitArea()
-        }
-        .buttonStyle(.borderless)
-    }
-
-    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
 
     static let differentAccount = "Use a Different Account"
 
     /// Whether undoing the owner's sign-in asks first: the apps found on the owner's computers
     /// would go with their data.
     static func asksFirst(_ apps: [WebApp]) -> Bool { apps.contains { !$0.isShared && $0.discovered } }
+}
+
+/// Use a Different Account: back to the sign-in with owner mode kept on, asking first when apps
+/// found on the computers would go.
+struct DifferentAccountButton: View {
+    var fullWidth = true
+    @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var registry: AppRegistry
+    @State private var confirming = false
+    /// The words' own height, for the compact button's spacing.
+    @State private var height: CGFloat = 44
+
+    var body: some View {
+        Button { if OwnerApprovalPrompt.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+            Text(OwnerApprovalPrompt.differentAccount)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .frame(maxWidth: fullWidth ? .infinity : nil).minimumHitArea()
+        }
+        .buttonStyle(.borderless)
+        // Compact, in a list of steps: spaced by its words, its 44 points still taking the tap.
+        .padding(.vertical, fullWidth ? 0 : -max(0, 44 - height) / 2)
+        .ownerRemovalConfirmation($confirming, signedIn: true) { useDifferentAccount() }
+    }
+
+    private func useDifferentAccount() { Task { await node.useDifferentAccount() } }
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
@@ -406,10 +615,9 @@ struct TailscaleSheet: View {
         }
     }
 
-    /// The sign-in page to show: the node's latest. A node restarted mid sign-in (coming back
-    /// from an authenticator app can find its listener dead) signs in under a new key, at a new
-    /// link, and the old page would sign in the node that's gone. Between links, and after
-    /// the sign-in, the page stays.
+    /// The sign-in page to show: the node's latest. A node that asks for a page again (a key
+    /// that expired) offers a new link for a new key, and the old page would sign in a key the
+    /// node no longer holds. Between links, and after the sign-in, the page stays.
     static func page(_ page: URL, state: NodeState) -> URL {
         if case .needsLogin(let url) = state { return url }
         return page
@@ -430,16 +638,25 @@ struct TailscaleSheet: View {
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
     /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
     /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
+    /// A login that landed holds the wait past `wait` (`MembershipNode.isLanding`), until the
+    /// node is past its sign-in or its wait fails.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
-                           waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
+                           waiting wait: Duration = .seconds(5),
+                           landing: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
+        let landing = landing ?? { NodeManager.shared.owner.isLanding }
         SafariData.holds += 1
+        // The page that left, so its wait can't undo a newer tap's.
+        let page = NodeManager.shared.signInIntent.page
         return Task {
             defer { SafariData.holds -= 1 }
             let deadline = ContinuousClock.now + wait
-            while mayReachApproval(state()), ContinuousClock.now < deadline {
+            while mayReachApproval(state()) && ContinuousClock.now < deadline || landing() {
                 try? await Task.sleep(for: .milliseconds(250))
             }
+            // A page Connect My Computer opened, closed with no account signed in, takes back
+            // what the tap turned on.
+            NodeManager.shared.signInPageLeft(page)
             guard shown == 0 else { return }
             signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
             let handedOn = ContinuousClock.now
@@ -701,10 +918,10 @@ struct AppPreviewCard: View {
     }
 
     /// An offline tile with no copy: the phone is offline, or else its computer can't be reached.
-    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offline : ConnectionCopy.cantBeReached }
+    static func noCopy(phoneOffline: Bool) -> String { phoneOffline ? ConnectionCopy.offlineStatus : ConnectionCopy.cantBeReached }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             AppIconView(app: app, image: icon, size: 88)
             VStack(spacing: 3) {
                 Text(app.name)
@@ -786,6 +1003,8 @@ struct AddAppView: View {
             .ovenlightGroupedBackground()
             .navigationTitle("Add App")
             .navigationBarTitleDisplayMode(.inline)
+            // Add App is for owner mode, which shows it: it goes with it.
+            .onChange(of: node.ownerEnabled) { if !node.ownerEnabled { dismiss() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 if ownerSuffix != nil {
@@ -830,6 +1049,7 @@ struct SettingsView: View {
     @State private var confirming = false
     @State private var mail: MailDraft?
     @State private var showingPrivacyPolicy = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -878,11 +1098,15 @@ struct SettingsView: View {
                         }
                         // While no account is signed in, "Use My Own Computers" can still be taken back.
                         if node.ownerHasNoAccount {
-                            Button("Stop Using My Own Computers") {
+                            Button {
                                 if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
                                     confirming = true
                                 } else {
                                     stopUsingMyOwnComputers()
+                                }
+                            } label: {
+                                Label { Text("Stop Using My Own Computers") } icon: {
+                                    SettingsSymbol(systemName: "rectangle.portrait.and.arrow.right", color: .gray)
                                 }
                             }
                         }
@@ -902,7 +1126,11 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                     Section {
-                        NavigationLink("Advanced") { AdvancedSettingsView() }
+                        NavigationLink { AdvancedSettingsView() } label: {
+                            Label { Text("Advanced") } icon: {
+                                SettingsSymbol(systemName: "gearshape.2.fill", color: .gray)
+                            }
+                        }
                     }
                     .ovenlightRows()
                 }
@@ -912,7 +1140,8 @@ struct SettingsView: View {
                             SettingsSymbol(systemName: "envelope.fill", color: .blue)
                         }
                     }
-                    Link(destination: AppLinks.writeReview) {
+                    // A Button, as its neighbours are: a Link row draws its own full-width separator.
+                    Button { openURL(AppLinks.writeReview) } label: {
                         Label { Text("Rate Ovenlight") } icon: {
                             SettingsSymbol(systemName: "star.fill", color: .yellow)
                         }

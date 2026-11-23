@@ -47,7 +47,9 @@ struct LockScreen: View {
                 .controlSize(.large)
                 // Two lines at most, so it stays a capsule.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                .padding(.horizontal, 40)
+                // As wide as every other full-width primary.
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 24)
         }
         .sensoryFeedback(.error, trigger: failures)
         // A light click as Face ID starts looking.
@@ -120,7 +122,7 @@ private struct LockLayout<Message: View, Controls: View>: View {
             VStack(spacing: 0) {
                 // Scrolls only when the largest text sizes don't fit above the controls.
                 ScrollView {
-                    VStack(spacing: 14) {
+                    VStack(spacing: 16) {
                         // The message speaks for the whole block.
                         Text("Ovenlight")
                             .font(.display(.largeTitle))

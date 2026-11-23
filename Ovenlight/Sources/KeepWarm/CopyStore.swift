@@ -32,6 +32,9 @@ struct CopyManifest: Decodable, Equatable {
     /// The ID of the person the connector built the copy for.
     var person: String?
     var entries: [Entry]
+    /// How long the copy may show from when it came (`CopyStore.young`): the manifest's
+    /// `maxAge`, read by `limit`.
+    var maxAge: TimeInterval
 
     /// The format this build reads. A newer one is ignored, and the copy on hand kept.
     static let version = 1
@@ -42,7 +45,7 @@ struct CopyManifest: Decodable, Equatable {
     /// `maxRequests` (256) and the start page, so 257, and 300 leaves a margin.
     static let maxEntries = 300
 
-    enum CodingKeys: String, CodingKey { case version, made, whoami, entries }
+    enum CodingKeys: String, CodingKey { case version, made, whoami, entries, maxAge }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +53,17 @@ struct CopyManifest: Decodable, Equatable {
         made = try c.decode(Date.self, forKey: .made)
         person = try c.decodeIfPresent(Person.self, forKey: .whoami)?.id
         entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
+        maxAge = try Self.limit(in: c, forKey: .maxAge)
+    }
+
+    /// A copy's `maxAge`, in whole seconds, wherever a manifest names it (a direct copy, and a
+    /// mailbox `copy` or `starter`): absent or null is `CopyStore.maxAge`, which also caps it.
+    /// Zero, a negative, a fraction, a string, a bool or a number past 64 bits throws, so the
+    /// manifest doesn't decode and the copy on hand stays.
+    static func limit<Key: CodingKey>(in c: KeyedDecodingContainer<Key>, forKey key: Key) throws -> TimeInterval {
+        guard let seconds = try c.decodeIfPresent(Int64.self, forKey: key) else { return CopyStore.maxAge }
+        guard seconds > 0 else { throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "maxAge isn't positive") }
+        return min(TimeInterval(seconds), CopyStore.maxAge)
     }
 
     /// Decodes and checks a manifest: a known version, and a copy no larger than a copy may
@@ -116,22 +130,26 @@ struct CopyStore: Sendable {
         .appendingPathComponent("Ovenlight/copies", isDirectory: true))
 
     /// A copy not refreshed for this long is deleted: a guest removed while away loses it
-    /// even if their iPhone never hears of it.
+    /// even if their iPhone never hears of it. The longest a copy may show, and how long it
+    /// shows unless its manifest names less (`CopyManifest.limit`).
     static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
-    /// Whether a copy fetched at `fetched` may still show. One fetched while the clock ran
-    /// more than a day ahead isn't, or it would outlive `maxAge` by the difference once the
-    /// clock is set back. Less is allowed, so a small correction keeps a copy, which can then
-    /// outlive `maxAge` by as much.
-    static func young(_ fetched: Date, now: Date) -> Bool {
+    /// Whether a copy fetched at `fetched` may still show, with its limit `maxAge`. One fetched
+    /// while the clock ran more than a day ahead isn't, or it would outlive its limit by the
+    /// difference once the clock is set back. Less is allowed, so a small correction keeps a
+    /// copy, which can then outlive its limit by as much.
+    static func young(_ fetched: Date, maxAge: TimeInterval, now: Date) -> Bool {
         (-24 * 60 * 60..<maxAge).contains(now.timeIntervalSince(fetched))
     }
 
-    /// When a copy was made, when this iPhone brought it, and whom it was built for.
+    /// When a copy was made, when this iPhone brought it, whom it was built for, and its limit.
     struct Stamp: Equatable, Sendable {
         let made: Date
         let fetched: Date
         let person: String?
+        var maxAge = CopyStore.maxAge
+
+        func young(now: Date) -> Bool { CopyStore.young(fetched, maxAge: maxAge, now: now) }
     }
 
     private enum Known: Sendable {
@@ -169,7 +187,7 @@ struct CopyStore: Sendable {
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
         guard let (fetched, manifest, raw) = readCopy(storeID) else { return nil }
-        guard Self.young(fetched, now: now) else {
+        guard Self.young(fetched, maxAge: manifest.maxAge, now: now) else {
             expire(storeID, now: now)
             return nil
         }
@@ -208,6 +226,17 @@ struct CopyStore: Sendable {
             let version: Int
             let made: Date
             let whoami: CopyManifest.Person?
+            let maxAge: TimeInterval
+
+            private enum CodingKeys: String, CodingKey { case version, made, whoami, maxAge }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                version = try c.decode(Int.self, forKey: .version)
+                made = try c.decode(Date.self, forKey: .made)
+                whoami = try c.decodeIfPresent(CopyManifest.Person.self, forKey: .whoami)
+                maxAge = try CopyManifest.limit(in: c, forKey: .maxAge)
+            }
         }
         let fetched: Date
         let manifest: Manifest
@@ -217,7 +246,7 @@ struct CopyStore: Sendable {
     /// what `warm` read and what commits and removals since have said, never from disk, since
     /// tiles draw from it on the main thread.
     func stamp(for storeID: UUID, now: Date = .now) -> Stamp? {
-        guard case .copy(let stamp) = stamps.withLock({ $0[storeID] }), Self.young(stamp.fetched, now: now) else { return nil }
+        guard case .copy(let stamp) = stamps.withLock({ $0[storeID] }), stamp.young(now: now) else { return nil }
         return stamp
     }
 
@@ -250,7 +279,7 @@ struct CopyStore: Sendable {
             if stamps.withLock({ $0[id] }) == nil, readStamp(for: id, now: now) != nil { found = true }
             switch stamps.withLock({ $0[id] }) {
             case .copy(let stamp)?:
-                if !Self.young(stamp.fetched, now: now) { expire(id, now: now) }
+                if !stamp.young(now: now) { expire(id, now: now) }
             case Known.none?:
                 if hasAged(directory(for: id), now: now) { expire(id, now: now) }
             case nil:
@@ -260,7 +289,8 @@ struct CopyStore: Sendable {
         return found
     }
 
-    /// Whether a folder is there whose files were all written `maxAge` ago or more.
+    /// Whether a folder is there whose files were all written `maxAge` ago or more: for one
+    /// that can't be read, as while the iPhone is locked, so never by the copy's own limit.
     private func hasAged(_ folder: URL, now: Date) -> Bool {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
         return names.allSatisfy { name in
@@ -273,7 +303,7 @@ struct CopyStore: Sendable {
     /// (`young`).
     func hasAged(_ storeID: UUID, now: Date) -> Bool {
         guard case .copy(let stamp)? = stamps.withLock({ $0[storeID] }) else { return false }
-        return !Self.young(stamp.fetched, now: now)
+        return !stamp.young(now: now)
     }
 
     /// Deletes a store's copy or files that have aged, unless a fetch may be writing to it, or
@@ -297,7 +327,7 @@ struct CopyStore: Sendable {
         _ = readStamp(for: storeID, now: now)
         // Under the count's lock, as in `expire`, so no fetch commits between the look and the removal.
         fetches.withLock {
-            guard $0[storeID] == nil, case .copy(let stamp)? = stamps.withLock({ $0[storeID] }), stamp.fetched <= now, !Self.young(stamp.fetched, now: now) else { return }
+            guard $0[storeID] == nil, case .copy(let stamp)? = stamps.withLock({ $0[storeID] }), stamp.fetched <= now, !stamp.young(now: now) else { return }
             remove(storeID)
         }
     }
@@ -316,8 +346,8 @@ struct CopyStore: Sendable {
         guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data.shallowJSON(limit: Self.fileDepth)), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
-        let stamp = Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id)
-        if !Self.young(file.fetched, now: now) { expire(storeID, now: now) }
+        let stamp = Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id, maxAge: file.manifest.maxAge)
+        if !stamp.young(now: now) { expire(storeID, now: now) }
         return .copy(stamp)
     }
 
@@ -349,7 +379,7 @@ struct CopyStore: Sendable {
         else { throw CocoaError(.fileWriteUnknown) }
         try prepare(storeID)
         try Self.wrap(raw, fetched: fetched).write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
-        stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
+        stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person, maxAge: manifest.maxAge)) }
         // Never over a whoami seen or written meanwhile.
         if names, person == nil, let id = manifest.person {
             persons.withLock { persons in
@@ -374,7 +404,7 @@ struct CopyStore: Sendable {
             guard fetches[storeID] ?? 0 <= 1 else { return }
             var named = Set(manifest?.entries.map(\.body) ?? [])
             if exists(storeID) {
-                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: now) else { return }
+                guard let copy = readCopy(storeID), Self.young(copy.fetched, maxAge: copy.manifest.maxAge, now: now) else { return }
                 named.formUnion(copy.manifest.entries.map(\.body))
             }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []

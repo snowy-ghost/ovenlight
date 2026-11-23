@@ -4,6 +4,7 @@ import Network
 import os
 import StoreKitTest
 import protocol SwiftUI.View
+import struct SwiftUI.NavigationStack
 import struct SwiftUI.ObservedObject
 import class SwiftUI.UIHostingController
 import UserNotifications
@@ -1195,6 +1196,81 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: late + 24 * 3600))
     }
 
+    /// A mailbox copy shows for its `maxAge` from when it was made, and the relay can't serve it
+    /// again once that's past: one served a day short of it lasts one more day.
+    func testAMailboxCopyShowsForItsMaxAgeFromWhenItWasMade() async throws {
+        let made = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+        let limit: TimeInterval = 7 * 24 * 3600
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: Int(limit))
+        let fetched = await mailbox.refresh(target, unlocked: true, now: made)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertEqual(store.stamp(for: storeID, now: made)?.maxAge, limit)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + limit - 1))
+        XCTAssertNil(store.copy(for: storeID, now: made + limit))
+
+        try setUpWithError()
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: Int(limit))
+        let late = await mailbox.refresh(target, unlocked: true, now: made + limit - 24 * 3600)
+        XCTAssertEqual(late, .updated)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + limit - 1))
+        XCTAssertNil(store.copy(for: storeID, now: made + limit), "more than one more day")
+        let replayed = await mailbox.refresh(target, unlocked: true, now: made + limit)
+        XCTAssertEqual(replayed, .refused)
+    }
+
+    /// A newer mailbox copy brings its own limit, longer or shorter than the one it replaces.
+    func testANewerMailboxCopyReplacesTheLimit() async throws {
+        let made = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", maxAge: 86_400)
+        _ = await mailbox.refresh(target, unlocked: true, now: made)
+        XCTAssertEqual(store.stamp(for: storeID, now: made)?.maxAge, 86_400)
+        try serveCopy(made: "2026-10-23T18:31:00Z", seq: 1761244260000, etag: "\"2\"")
+        let longer = await mailbox.refresh(target, unlocked: true, now: made + 60)
+        XCTAssertEqual(longer, .updated)
+        XCTAssertNotNil(store.copy(for: storeID, now: made + 2 * 86_400))
+        try serveCopy(made: "2026-10-23T18:32:00Z", seq: 1761244320000, etag: "\"3\"", maxAge: 86_400)
+        let shorter = await mailbox.refresh(target, unlocked: true, now: made + 120)
+        XCTAssertEqual(shorter, .updated)
+        XCTAssertNil(store.copy(for: storeID, now: made + 120 + 86_400))
+    }
+
+    /// A mailbox copy whose `maxAge` can't be read is never shown, and the copy here stays. An
+    /// `off` or `removed` naming any wipes the copy as one without it would.
+    func testABadMaxAgeRefusesTheCopyAndARevocationIgnoresIt() async throws {
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        for (index, bad) in ([0, -1, 1.5, "604800", true] as [Any]).enumerated() {
+            try serveCopy(made: "2026-10-23T18:40:00Z", seq: 1761244800000 + index, etag: "\"b\(index)\"", maxAge: bad)
+            let refused = await mailbox.refresh(target, unlocked: true, now: now)
+            XCTAssertEqual(refused, .failed, "\(bad)")
+            XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"), "\(bad)")
+        }
+        for (kind, outcome) in [("removed", Mailbox.Outcome.removed), ("off", .off)] {
+            for bad in [0, "604800"] as [Any] {
+                try setUpWithError()
+                _ = await mailbox.refresh(target, unlocked: true, now: now)
+                let record = try XCTUnwrap(vectors.manifests.first { $0.kind == kind })
+                var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(record.plain.utf8)) as? [String: Any])
+                plain["maxAge"] = bad
+                StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"2\""],
+                                                                            try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+                let revoked = await mailbox.refresh(target, unlocked: true, now: now)
+                XCTAssertEqual(revoked, outcome, "\(kind) \(bad)")
+                XCTAssertNil(store.copy(for: storeID, now: now), "\(kind) \(bad)")
+            }
+        }
+    }
+
+    /// A copy staged while the iPhone is locked takes its limit when it's committed at the unlock.
+    func testAStagedCopyTakesItsMaxAgeAtTheUnlock() async throws {
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"7\"", maxAge: 86_400)
+        let locked = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(locked, .staged)
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.maxAge, 86_400)
+    }
+
     /// A relay that sends a byte now and then, inside the session's timeout, is given up on
     /// at each object's ceiling, so the store's fetch slot comes free.
     func testADribblingRelayIsGivenUpOn() async throws {
@@ -2117,12 +2193,13 @@ final class MailboxFetchTests: XCTestCase {
     /// to `recipient` (this iPhone's key in the vectors unless given), built for `person` (the
     /// vectors' unless given), its one page at `path`.
     private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil, path: String = "/",
-                           to recipient: Curve25519.KeyAgreement.PublicKey? = nil) throws {
+                           to recipient: Curve25519.KeyAgreement.PublicKey? = nil, maxAge: Any? = nil) throws {
         let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
         var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
         plain["host"] = target.host
         plain["made"] = made
         plain["seq"] = seq
+        plain["maxAge"] = maxAge
         plain["entries"] = (plain["entries"] as? [[String: Any]])?.map { $0.merging(["path": path]) { $1 } }
         if let person, var whoami = plain["whoami"] as? [String: Any] {
             whoami["userId"] = person
@@ -2221,6 +2298,8 @@ final class MailboxFetchTests: XCTestCase {
                     var whoami: String?
                     var seq: Int64
                     var stored: Bool
+                    /// The copy's limit in seconds, absent at 30 days.
+                    var maxAge: Int64?
                 }
                 var now: Date
                 var kind: String
@@ -2238,8 +2317,9 @@ final class MailboxFetchTests: XCTestCase {
             var steps: [Step]
         }
         func seconds(_ date: Date?) -> String { date.map { String(Int64(floor($0.timeIntervalSince1970))) } ?? "none" }
-        func state(person: String?, made: Date?, fetched: Date?, whoami: String?, seq: Int64, stored: Bool) -> String {
-            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)), taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
+        func state(person: String?, made: Date?, fetched: Date?, maxAge: TimeInterval?, whoami: String?, seq: Int64, stored: Bool) -> String {
+            "copy \(person ?? "none") made \(seconds(made)) fetched \(seconds(fetched)) for \(maxAge.map { String(Int64($0)) } ?? "none"), "
+                + "taken for \(whoami ?? "no one"), seq \(seq) \(stored ? "stored" : "unstored")"
         }
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/mailbox/traces.json")
@@ -2257,7 +2337,7 @@ final class MailboxFetchTests: XCTestCase {
             StubProtocol.answers = Dictionary(uniqueKeysWithValues: (trace.bodies ?? [:]).map { ("/v1/box/c/\($0.key)", (200, [:], $0.value)) })
             for (index, step) in trace.steps.enumerated() {
                 let sealed = try step.manifest.map { try seal(Data(trace.manifests[$0].utf8), to: key.publicKey) }
-                // A copy 30 days old ages out first, as the app's next look at it would have it.
+                // A copy at its limit ages out first, as the app's next look at it would have it.
                 _ = store.copy(for: target.storeID, now: step.now)
                 switch step.kind {
                 case "opens":
@@ -2274,9 +2354,11 @@ final class MailboxFetchTests: XCTestCase {
                 }
                 let stamp = store.stamp(for: target.storeID, now: step.now), record = ledger.read()?[target.slot]
                 let held = step.held
-                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, whoami: store.person(of: target.storeID),
-                                     seq: record?.seq ?? 0, stored: record?.store != nil),
-                               state(person: held.person, made: held.made, fetched: held.fetched, whoami: held.whoami, seq: held.seq, stored: held.stored),
+                XCTAssertEqual(state(person: stamp?.person, made: stamp?.made, fetched: stamp?.fetched, maxAge: stamp?.maxAge,
+                                     whoami: store.person(of: target.storeID), seq: record?.seq ?? 0, stored: record?.store != nil),
+                               state(person: held.person, made: held.made, fetched: held.fetched,
+                                     maxAge: held.made == nil ? nil : held.maxAge.map(TimeInterval.init) ?? CopyStore.maxAge,
+                                     whoami: held.whoami, seq: held.seq, stored: held.stored),
                                "seed \(trace.seed), phone \(trace.phone), step \(index) (\(step.kind): \(step.branch))")
             }
         }
@@ -3453,11 +3535,29 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
     }
 
-    /// A subscriber sees that Pilot Light is on and their computers before what it does; anyone
-    /// else sees what it does first.
+    /// A subscriber sees that Pilot Light is on and their computers, then how it works in place of
+    /// the pitch; anyone else sees what it does first, with its terms right under it.
     func testASubscriberSeesStatusBeforeThePitch() {
-        XCTAssertEqual(PilotLightView.order(covered: true), [.status, .computers, .pitch])
-        XCTAssertEqual(PilotLightView.order(covered: false), [.pitch, .computers, .status])
+        XCTAssertEqual(PilotLightView.order(covered: true), [[.status], [.warnings], [.computers], [.howItWorks]])
+        XCTAssertEqual(PilotLightView.order(covered: false), [[.status, .pitch, .terms], [.computers]])
+        XCTAssertEqual(PilotLightView.order(covered: false, awaiting: true), [[.status, .terms], [.computers]], "the wait in the pitch's place")
+        XCTAssertEqual(PilotLightView.order(covered: true, awaiting: true), PilotLightView.order(covered: true))
+    }
+
+    /// Each row a short title and one plain sentence, inside the budget that keeps it to two
+    /// lines; the exceptions the rows leave out are in How It Works and the sharing footer.
+    func testThePitchRowsFitTheirBudget() {
+        XCTAssertEqual(PilotLightPitch.rows.map(\.title), ["Your apps open with the latest", "Invites open right away",
+                                                          "Our servers deliver notifications", "Know when your computer is offline"])
+        for row in PilotLightPitch.rows {
+            XCTAssertLessThanOrEqual(row.title.count, 34, row.title)
+            XCTAssertLessThanOrEqual(row.detail.count, 75, row.detail)
+            XCTAssertFalse(row.detail.contains("("), row.detail)
+        }
+        XCTAssertEqual(PilotLightHowItWorks.lines, ["A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+                                                    "Guests keep a copy too only if you choose that on your computer."])
+        XCTAssertEqual(SharingCopy.starterCopyFooter("Recipe Box"),
+                       "With Pilot Light, a personal invite shows a copy of Recipe Box while your computer sleeps, until the person can join. A group link waits for your computer.")
     }
 
     /// A subscriber who bought on this iPhone sees no store: no Upgrade, no plans, no Restore,
@@ -3556,7 +3656,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     /// Only what changed goes, so a change on another of the owner's phones meanwhile stays.
     @MainActor
-    func testTheSleepAlertSheetSavesAPartialChange() async throws {
+    func testTheSleepAlertSavesAPartialChange() async throws {
         func body(_ old: SleepAlert, _ new: SleepAlert) -> String? { SleepAlert.change(from: old, to: new).map { String(decoding: $0, as: UTF8.self) } }
         let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
         XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
@@ -3637,7 +3737,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// With notifications off, the sheet says so with a way to Settings, as the Pilot Light
     /// screen does, though the computer is away and its own settings can't change.
     @MainActor
-    func testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() async throws {
+    func testTheSleepAlertOpensSettingsWhileNotificationsAreOff() async throws {
         let host = "sheet.tailabc123.ts.net", pilot = PilotLightStore.shared, push = PushRegistration.shared
         pilot.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": true]))], proof: "apple:jws", asked: pilot.alertAnswers)
         push.authorizationRead(.denied)
@@ -3647,7 +3747,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: SleepAlertSheet(host: host, apps: ["Chores"]))
+        window.rootViewController = UIHostingController(rootView: SleepAlertPage(host: host, apps: ["Chores"]))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func find(_ label: String, in object: NSObject) -> NSObject? {
@@ -3666,15 +3766,15 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
     }
 
-    /// The sheet closes as Pilot Light lapses, since its row goes, and stays closed when it
-    /// comes back.
+    /// The page opens pushed, not as a sheet, goes back as Pilot Light lapses, since its row
+    /// goes, and stays closed when it comes back.
     @MainActor
-    func testTheSleepAlertSheetClosesAsPilotLightLapses() async throws {
+    func testTheSleepAlertClosesAsPilotLightLapses() async throws {
         final class Cover: ObservableObject { @Published var covered = true }
         struct Host: View {
             @ObservedObject var cover: Cover
             let computers: [String: PilotLightStore.Computer]
-            var body: some View { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) }
+            var body: some View { NavigationStack { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) } }
         }
         let host = "lapse.tailabc123.ts.net", cover = Cover()
         let computers = [host: PilotLightStore.Computer.status(try status(["active": true, "alerts": true, "alertsDefault": false]))]
@@ -3703,30 +3803,28 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         let row = try XCTUnwrap(button, "no sleep alert row")
         row.accessibilityActivate()
-        func presented() async throws -> Bool {
-            for _ in 0..<40 where root.presentedViewController == nil && hosting.presentedViewController == nil {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return root.presentedViewController != nil || hosting.presentedViewController != nil
+        // Pushed in the screen's own stack, not a sheet.
+        func stack(_ controller: UIViewController) -> UINavigationController? {
+            controller as? UINavigationController ?? controller.children.lazy.compactMap(stack).first
         }
-        let opened = try await presented()
-        XCTAssertTrue(opened, "the sheet never opened")
+        func shown() -> Bool { (stack(hosting)?.viewControllers.count ?? 0) > 1 }
+        for _ in 0..<40 where !shown() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(shown(), "the page never opened")
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "it opened as a sheet")
         cover.covered = false
-        for _ in 0..<60 where root.presentedViewController != nil || hosting.presentedViewController != nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet stayed open after Pilot Light lapsed")
+        for _ in 0..<60 where shown() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(shown(), "the page stayed open after Pilot Light lapsed")
         cover.covered = true
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet came back with Pilot Light")
+        XCTAssertFalse(shown(), "the page came back with Pilot Light")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer
     /// listed offline shows them read-only, and says when they can change.
     @MainActor
     func testTheSheetIsReadOnlyWhileTheComputerIsAway() async throws {
-        XCTAssertTrue(SleepAlertSheet.unanswered(AdminError.unreachable))
-        XCTAssertFalse(SleepAlertSheet.unanswered(AdminError.failed("bad quiet hours")))
+        XCTAssertTrue(SleepAlertPage.unanswered(AdminError.unreachable))
+        XCTAssertFalse(SleepAlertPage.unanswered(AdminError.failed("bad quiet hours")))
         XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac", apps: []), "Change these while Riley’s Mac is online.")
         XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: ["Chores", "Recipes"]),
                        "Change these while the computer with Chores and Recipes is online.")
@@ -3744,13 +3842,13 @@ final class PilotLightSleepAlertTests: XCTestCase {
             try await store.changeAlerts(change, on: host, session: URLSession(configuration: lost))
             XCTFail("an unanswered change went through")
         } catch {
-            XCTAssertTrue(SleepAlertSheet.unanswered(error))
+            XCTAssertTrue(SleepAlertPage.unanswered(error))
         }
         // An edit made while a save was out stays for the next save, which sends the failed one too.
         let first = SleepAlert(on: true, isDefault: false, quiet: nil), later = SleepAlert(on: true, isDefault: false, quiet: .overnight)
-        XCTAssertEqual(SleepAlertSheet.settled(later, after: first, answer: first), later)
-        XCTAssertNil(SleepAlertSheet.settled(first, after: first, answer: first), "the computer's answer shows again")
-        XCTAssertNil(SleepAlertSheet.settled(nil, after: first, answer: first))
+        XCTAssertEqual(SleepAlertPage.settled(later, after: first, answer: first), later)
+        XCTAssertNil(SleepAlertPage.settled(first, after: first, answer: first), "the computer's answer shows again")
+        XCTAssertNil(SleepAlertPage.settled(nil, after: first, answer: first))
     }
 
     /// An edit made from a default status goes nowhere once another phone pins the switch, and
@@ -3760,7 +3858,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         let wanted = SleepAlert(on: true, isDefault: true, quiet: nil)
         XCTAssertNil(SleepAlert.change(from: pinned, to: wanted), "a default switch is never sent")
         XCTAssertNotEqual(wanted, pinned)
-        XCTAssertNil(SleepAlertSheet.settled(wanted, after: wanted, answer: pinned))
+        XCTAssertNil(SleepAlertPage.settled(wanted, after: wanted, answer: pinned))
     }
 
     /// A quiet window the connector would refuse waits for the next save, and its reason stays
@@ -3770,14 +3868,14 @@ final class PilotLightSleepAlertTests: XCTestCase {
         for from in ["07:00", "07:30"] {
             let wanted = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: from, to: "07:00"))
             XCTAssertNil(SleepAlert.change(from: computer, to: wanted), "a window the connector would refuse isn't sent")
-            let shown = try XCTUnwrap(SleepAlertSheet.settled(wanted, after: wanted, answer: computer), from)
+            let shown = try XCTUnwrap(SleepAlertPage.settled(wanted, after: wanted, answer: computer), from)
             XCTAssertEqual(shown.quiet, wanted.quiet)
             XCTAssertNotNil(shown.quiet?.problem)
         }
         // Saved with the switch it rode along with: the window waits on top of the new answer.
         let both = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: "07:00", to: "07:00"))
         let answer = SleepAlert(on: true, isDefault: false, quiet: nil)
-        XCTAssertEqual(SleepAlertSheet.settled(both, after: both, answer: answer), both)
+        XCTAssertEqual(SleepAlertPage.settled(both, after: both, answer: answer), both)
     }
 
     /// The locale decides how a phone shows times, never how it sends them: Arabic and Persian
@@ -3817,7 +3915,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
             try await store.changeAlerts(change, on: host, session: StubProtocol.session())
             XCTFail("a refused change went through")
         } catch {
-            XCTAssertFalse(SleepAlertSheet.unanswered(error))
+            XCTAssertFalse(SleepAlertPage.unanswered(error))
             XCTAssertEqual(AdminError.message(for: error), "Quiet hours can't be longer than 23 hours")
         }
         XCTAssertEqual(store.computers[host], .status(last))

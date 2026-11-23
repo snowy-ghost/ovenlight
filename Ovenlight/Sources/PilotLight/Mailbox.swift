@@ -398,7 +398,7 @@ struct Mailbox: Sendable {
             }
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
-            guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
+            guard now.timeIntervalSince(copy.made) < copy.maxAge else { return .refused }
             // An age expiry meanwhile leaves the store to this, as it does a direct fetch.
             store.fetching(target.storeID, true)
             defer { store.fetched(target.storeID, now: now) }
@@ -417,7 +417,7 @@ struct Mailbox: Sendable {
                 return .unchanged
             }
             // Aged from when the computer made it, not from when it came: a relay serving a
-            // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
+            // copy a day short of its limit, while it withholds a revocation, gives one more day.
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch, now: now), !Task.isCancelled,
                   (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false, now: now)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
@@ -535,7 +535,7 @@ struct Mailbox: Sendable {
               let manifest = MailboxManifest.decode(plain), Self.isStarter(manifest, of: invite),
               let expires = manifest.expires, expires > now,
               let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil,
-              now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
+              now.timeIntervalSince(copy.made) < copy.maxAge else { return nil }
         let storeID = UUID()
         store.fetching(storeID, true)
         defer { store.fetched(storeID, now: now) }

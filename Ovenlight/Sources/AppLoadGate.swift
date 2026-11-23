@@ -191,7 +191,10 @@ enum ConnectionCopy {
     static let stopped = "Ovenlight lost its connection."
     static let couldNotStart = "Ovenlight couldn’t connect."
     /// A start or stop that never ended: only a new process gets past it (see `MembershipNode.inOrder`).
-    static let stuck = "Ovenlight is stuck. Swipe up on it in the App Switcher, then open it again."
+    /// The launcher's card shows the title over the body; one line, where no card is up, says both.
+    static let stuckTitle = "Ovenlight Is Stuck"
+    static let stuckBody = "Swipe up on it in the App Switcher, then open it again."
+    static let stuck = "\(stuckTitle.prefix(1))\(stuckTitle.dropFirst().lowercased()). \(stuckBody)"
     /// Ovenlight's own connection never came up: the phone's network, not the computer.
     static let notConnected = "Ovenlight couldn’t connect. Check that you’re online, then try again."
     /// The same, over an app that didn't open (`AppLoadGate.notConnected`).
@@ -249,7 +252,10 @@ enum ConnectionCopy {
     }
     static func signIn(toOpen app: String) -> String { "Sign In to Open \(app)" }
     static func cantOpen(_ app: String) -> String { "Can’t Open \(app)" }
+    /// The error page's title, since it is one.
     static let offline = "You’re Offline"
+    /// The phone has no network, as a status: the pill, a tile's badge and its value.
+    static let offlineStatus = "Offline"
     static let offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     static let pageFailed = "This page couldn’t load. Try again in a moment."
 
@@ -309,6 +315,14 @@ enum ConnectionCopy {
         let names = ListFormatter.localizedString(byJoining: apps)
         let them = apps.count == 1 ? "it and everything it" : "them and everything they"
         return "\(owner) stopped sharing \(names) with you, so Ovenlight removed \(them) stored on this \(device)."
+    }
+    static func unpublishedTitle(apps: [String]) -> String {
+        apps.count == 1 ? "\(apps[0]) Is No Longer Published" : "Apps No Longer Published"
+    }
+    static func unpublished(apps: [String]) -> String {
+        let names = ListFormatter.localizedString(byJoining: apps)
+        let (them, one) = apps.count == 1 ? ("it and everything it", "it") : ("them and everything they", "one")
+        return "Your computer no longer publishes \(names), so Ovenlight removed \(them) stored on this \(device). Publish \(one) again to bring it back here."
     }
     /// After a move closed the copy on screen. With no name from the connector, the person goes unnamed.
     static func movedTitle(to name: String?) -> String { "Now Shared as \(name ?? "Another Person")" }

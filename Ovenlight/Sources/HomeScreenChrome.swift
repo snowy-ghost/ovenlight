@@ -132,7 +132,7 @@ struct TailnetStatusPill: View {
         // With no network the phone is what can't reach anything, whatever the node last said:
         // a node that still reads ready, a failure Try Again can't fix, or a guest's apps.
         if offline && !state.isStuck {
-            status(ConnectionCopy.offline, busy: false)
+            status(ConnectionCopy.offlineStatus, busy: false)
         } else {
             switch state {
             case .starting, .connecting, .retrying:
@@ -166,8 +166,8 @@ struct TailnetStatusPill: View {
         case .failed(let message):
             Button(action: retry) {
                 HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("\(message) \(Text("Try Again").bold())").fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text("\(message) \(Text("Try Again").bold().foregroundStyle(Color.overLightLink))").fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 14)

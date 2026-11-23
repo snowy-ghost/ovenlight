@@ -473,7 +473,7 @@ extension ConnectionCopy {
 
     static func liveAgain(_ app: String) -> String { "\(app) is live again" }
     /// The chrome's label and its handle's tag as the page goes live again, for a moment.
-    static let liveAgainTag = "Live Again"
+    static let liveAgainTag = "Live again"
 
     static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 

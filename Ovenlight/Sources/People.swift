@@ -477,6 +477,27 @@ struct MoveDeviceSheet: View {
             : SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above")
     }
 
+    /// A section's header. The first one carries the question above it, in full, since an
+    /// inline title cuts a long device name short. As a header, its text lines up with the
+    /// headers' on every iOS.
+    @ViewBuilder
+    private func header(_ text: String, first: Bool) -> some View {
+        if first {
+            VStack(alignment: .leading, spacing: 24) {
+                Text(SharingCopy.moveTitle(SharingCopy.device(of: person.name, joined: joined, titled: true)))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .textCase(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                FormHeader { Text(text) }
+            }
+            .padding(.top, 8)
+        } else {
+            FormHeader { Text(text) }
+        }
+    }
+
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
         guard namesake == nil else { return nil }
@@ -502,7 +523,7 @@ struct MoveDeviceSheet: View {
                             .accessibilityAddTraits(chosen?.id == choice.id ? .isSelected : [])
                         }
                     } header: {
-                        FormHeader { Text(SharingCopy.someoneYouShareWith) }
+                        header(SharingCopy.someoneYouShareWith, first: true)
                     }
                     .ovenlightRows()
                 }
@@ -520,7 +541,7 @@ struct MoveDeviceSheet: View {
                         }
                         .onSubmit { Task { await move() } }
                 } header: {
-                    FormHeader { Text(SharingCopy.someoneNew) }
+                    header(SharingCopy.someoneNew, first: choices.isEmpty)
                 } footer: {
                     FormFooter {
                         NameProblemLabel(name: name, error: error) {
@@ -537,7 +558,6 @@ struct MoveDeviceSheet: View {
                 .ovenlightRows()
             }
             .ovenlightGroupedBackground()
-            .navigationTitle(SharingCopy.moveTitle(SharingCopy.device(of: person.name, joined: joined, titled: true)))
             .announcing(error)
             .announcing(namesakeWarning)
             .navigationBarTitleDisplayMode(.inline)

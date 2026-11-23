@@ -104,6 +104,10 @@ enum SharingCopy {
     /// What makes an app shareable on its computer. It asks there who the app is for, which the
     /// phone doesn't know, so it names no one.
     static func shareCommand(_ slug: String) -> String { "ovenlight share \(slug)" }
+    /// Under the Keep Warm command, for an app only its owner keeps a copy of.
+    static func starterCopyFooter(_ app: String) -> String {
+        "With Pilot Light, a personal invite shows a copy of \(app) while your computer sleeps, until the person can join. A group link waits for your computer."
+    }
     static let inviteGroup = "Invite a Group"
     static let groupName = "Group name"
     static let groupNamePrompt = "Family chat"
@@ -242,21 +246,92 @@ enum SharingCopy {
 /// over the owner's own node.
 struct SharingList: View {
     @EnvironmentObject private var registry: AppRegistry
+    @EnvironmentObject private var router: Router
     @ObservedObject private var sharing = OwnerSharing.shared
     @ObservedObject private var pilotLight = PilotLightStore.shared
+    @ObservedObject private var node = NodeManager.shared
     @State private var showingPricing = false
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
+
+    /// The Not Connected card's step, as the launcher's card has it: Sign In Again while the node
+    /// asks for a sign-in, the Machines page while it waits for approval, progress while it's on
+    /// its way, Try Again for a node that's off or failed, and for a stuck one, which only
+    /// reopening Ovenlight gets past, how to do that. Nil once it's connected.
+    enum NotConnectedStep: Equatable {
+        case signIn(URL), approve, connecting, tryAgain, stuck
+
+        /// On its way, the card says Connecting with the spinner alone, as Settings and Set Up
+        /// do: the no-network symbol and the line that explains being disconnected would read
+        /// as a failure there.
+        var title: String { self == .connecting ? ConnectionCopy.connecting : SharingList.notConnected }
+        var explains: Bool { self != .connecting }
+    }
+
+    static let notConnected = "Not Connected"
+
+    static func notConnectedStep(_ state: NodeState) -> NotConnectedStep? {
+        switch state {
+        case .needsLogin(let url): .signIn(url)
+        case .awaitingApproval: .approve
+        case .starting, .connecting, .retrying: .connecting
+        case .failed where state.isStuck: .stuck
+        case .idle, .failed: .tryAgain
+        case .ready: nil
+        }
+    }
 
     private var feedbackCount: Int { FeedbackInbox.unseen(sharing.machines.flatMap(\.feedback), seenUntil: feedbackSeenUntil) }
     private var peopleCount: Int { sharing.machines.reduce(0) { $0 + GuestPerson.all($1.guests.guests).count } }
 
+    private func notConnectedButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(.body.weight(.semibold)).frame(maxWidth: .infinity) }
+            .buttonStyle(.ovenlightProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .padding([.horizontal, .bottom], 16)
+    }
+
     var body: some View {
         List {
             if !sharing.isAvailable {
-                ContentUnavailableView {
-                    Label("Not Connected", systemImage: "network.slash")
-                } description: {
-                    FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
+                // Try Again sits below the view rather than in its actions, where a list row
+                // pushes the symbol out of the card.
+                let step = Self.notConnectedStep(node.state)
+                VStack(spacing: 0) {
+                    ContentUnavailableView {
+                        if step?.explains ?? true {
+                            Label(step?.title ?? Self.notConnected, systemImage: "network.slash")
+                        } else {
+                            // The style the view gives a Label's title.
+                            WholeWords(step?.title ?? Self.notConnected).font(.title2.bold())
+                        }
+                    } description: {
+                        if step?.explains ?? true { FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") } }
+                    }
+                    switch step {
+                    case .signIn(let url):
+                        // In place of this sheet, as Add App's sign-in goes.
+                        notConnectedButton("Sign In Again") { router.present(.login(url)) }
+                    case .approve:
+                        notConnectedButton("Open Machines Page") { router.present(.approve) }
+                    case .connecting:
+                        // The title says it.
+                        ProgressView()
+                            .controlSize(.large)
+                            .padding(.bottom, 16)
+                            .accessibilityHidden(true)
+                    case .tryAgain:
+                        notConnectedButton("Try Again") { Task { await node.owner.restart() } }
+                    case .stuck:
+                        // Under Not Connected, the stuck card's words with the title that says what "it" is.
+                        Text(ConnectionCopy.stuck)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .padding([.horizontal, .bottom], 16)
+                    case nil:
+                        EmptyView()
+                    }
                 }
                 .ovenlightRows()
             } else if sharing.machines.isEmpty {
@@ -272,7 +347,7 @@ struct SharingList: View {
                         NavigationLink {
                             SharingAppView(machineID: machine.id, slug: app.slug)
                         } label: {
-                            SharingAppRow(app: app)
+                            SharingAppRow(app: app, connected: sharing.isAvailable)
                         }
                     }
                 } header: {
@@ -293,7 +368,7 @@ struct SharingList: View {
                             LabeledContent {
                                 Text("\(peopleCount)")
                             } label: {
-                                Label("People", systemImage: "person.2")
+                                SharingSymbolRow(title: "People", systemImage: "person.2")
                             }
                         }
                     }
@@ -303,7 +378,7 @@ struct SharingList: View {
                         LabeledContent {
                             if feedbackCount > 0 { Text("\(feedbackCount)") }
                         } label: {
-                            Label("Feedback", systemImage: "exclamationmark.bubble")
+                            SharingSymbolRow(title: "Feedback", systemImage: "exclamationmark.bubble")
                         }
                     }
                 } footer: {
@@ -342,36 +417,58 @@ struct SharingList: View {
     }
 }
 
-private struct SharingAppRow: View {
+/// A row with a symbol in place of an app's icon: the symbol centred in the icon's column and
+/// the same gap, so its title starts where the apps' names do.
+private struct SharingSymbolRow: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .foregroundStyle(Color.ember)
+                // At least the icon's width: the largest sizes outgrow it.
+                .frame(minWidth: AdminAppIcon.size)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+}
+
+struct SharingAppRow: View {
     let app: AdminApp
+    /// While not connected the list is the last one read: it keeps who has each app, and says
+    /// nothing of whether the app can be reached now.
+    let connected: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             AdminAppIcon(app: app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name)
-                Text(summary).font(.caption).foregroundStyle(Color.secondaryText)
+                Text(Self.summary(app, connected: connected)).font(.caption).foregroundStyle(Color.secondaryText)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var summary: String {
-        let state = app.online ? "Online" : ConnectionCopy.cantBeReached
-        guard app.shareable else { return "\(state) · Only you" }
-        return "\(state) · " + (app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people")
+    static func summary(_ app: AdminApp, connected: Bool) -> String {
+        let people = !app.shareable ? "Only you" : app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
+        guard connected else { return people }
+        return "\(app.online ? "Online" : ConnectionCopy.cantBeReached) · \(people)"
     }
 }
 
 /// A connector's app with its icon from the Home Screen, or a plain tile when it isn't there.
 struct AdminAppIcon: View {
+    static let size: CGFloat = 36
     let app: AdminApp
     @EnvironmentObject private var registry: AppRegistry
 
     var body: some View {
         let local = registry.apps.first { !$0.isShared && Discovery.normalizedHost($0.host) == app.host }
         let tile = local ?? WebApp(name: app.name, startURL: URL(string: app.url ?? "https://\(app.slug).invalid/")!)
-        AppIconView(app: tile, image: local.flatMap(registry.icon(for:)), size: 36)
+        AppIconView(app: tile, image: local.flatMap(registry.icon(for:)), size: Self.size)
     }
 }
 
@@ -456,7 +553,7 @@ struct SharingAppView: View {
                                         Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                             .font(.footnote.monospaced())
                                             .textSelection(.enabled)
-                                        Text("With Pilot Light, someone you invite by name sees a copy of \(app.name) while your computer sleeps, until they can join.")
+                                        Text(SharingCopy.starterCopyFooter(app.name))
                                     }
                                 }
                             }
@@ -678,10 +775,19 @@ struct InviteComposer: View {
                         if !choices.isEmpty {
                             Section {
                                 ForEach(choices) { person in
+                                    // The whole row is the button. Add a Device is an action, in the
+                                    // ember, dimmed with the names while an invite is made; Invited
+                                    // and the device count are statuses.
+                                    let adds = person.guests.contains { $0.app == app.slug }
                                     Button { Task { await create(person) } } label: {
-                                        LabeledContent(person.name, value: person.guests.contains { $0.app == app.slug } ? "Add a Device"
-                                                       : person.guests.isEmpty ? "Invited" : person.devices)
+                                        LabeledContent {
+                                            Text(adds ? "Add a Device" : person.guests.isEmpty ? "Invited" : person.devices)
+                                                .foregroundStyle(adds && !working ? AnyShapeStyle(Color.ember) : AnyShapeStyle(.secondary))
+                                        } label: {
+                                            Text(person.name)
+                                        }
                                     }
+                                    // The name stays in the label colour.
                                     .tint(.primary)
                                     .disabled(working)
                                 }
@@ -723,7 +829,7 @@ struct InviteComposer: View {
                 }
                 .onAppear { if case .anyone = target { focused = true } }
             }
-            .presentationDetents(choices.isEmpty ? [.medium] : [.medium, .large])
+            .presentationDetents(choices.isEmpty ? [.medium] : [.large])
             // A swipe meanwhile would lose the link, which shows once.
             .interactiveDismissDisabled(working)
             // From the first tap, and while a Create that failed says why.
@@ -1131,7 +1237,7 @@ private struct FeedbackDetail: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(16)
         }
         .ovenlightGroupedBackground()
         .navigationTitle(machine.apps.first { $0.slug == item.app }?.name ?? item.app)

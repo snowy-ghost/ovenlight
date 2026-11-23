@@ -358,9 +358,21 @@ struct PullsDown: ViewModifier {
         return true
     }
 
+    /// Whether `LetGo` goes back: a UI test turns it off (`-withoutLetGo YES`, in Debug builds
+    /// only) to see the cover's own pull go home.
+    #if DEBUG
+    static var letsGo: Bool { !UserDefaults.standard.bool(forKey: "withoutLetGo") }
+    #else
+    static let letsGo = true
+    #endif
+
     func body(content: Content) -> some View {
         Group {
-            if Self.fades(reduceMotion: reduceMotion) { content } else { content.gesture(Downward()) }
+            if Self.fades(reduceMotion: reduceMotion) {
+                content
+            } else {
+                content.gesture(Downward()).gesture(LetGo(back: Self.letsGo ? back : {}))
+            }
         }
         .highPriorityGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
             // Far enough, or flicked: where the finger would come to rest.
@@ -376,7 +388,7 @@ struct PullsDown: ViewModifier {
     /// iOS adds or renames stays off the page too.
     static func mayPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
         guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder),
-              !(other is Downward.Recognizer), !(other is UILongPressGestureRecognizer),
+              !(other is Bystander), !(other is UILongPressGestureRecognizer),
               !holder.interactions.contains(where: {
                   ($0 as? UILargeContentViewerInteraction)?.gestureRecognizerForExclusionRelationship === other
               }) else { return false }
@@ -434,6 +446,77 @@ struct PullsDown: ViewModifier {
             override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
                 guard let view else { return false }
                 return PullsDown.mayPull(other, over: view)
+            }
+        }
+    }
+
+    /// Goes `back` on a swipe down the cover's pull let go, as the swipe does where it fades:
+    /// the pull doesn't start when the finger has already gone far by the first move the app
+    /// sees (a quick flick, or a busy main thread). On the simulator it never started at 30
+    /// points or more and always did at 19 or less. One the pull took is still under way as
+    /// the finger lifts. A hold before the finger sets off is a long press's, as the Large
+    /// Content Viewer's, and fails it.
+    struct LetGo: UIGestureRecognizerRepresentable {
+        let back: () -> Void
+
+        /// A long press's default `minimumPressDuration`.
+        static let hold: TimeInterval = 0.5
+
+        func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+
+        func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) { recognizer.back = back }
+
+        final class Recognizer: Bystander {
+            var back: () -> Void = {}
+            private var start: CGPoint?
+            private var last: (at: CGPoint, time: TimeInterval)?
+            private var setOff = false
+            private var velocity = CGVector.zero
+
+            override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+                guard start == nil, numberOfTouches == 1, let touch = touches.first else {
+                    state = .failed
+                    return
+                }
+                start = touch.location(in: nil)
+                last = (touch.location(in: nil), touch.timestamp)
+            }
+
+            override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+                guard let start, let last, let touch = touches.first else { return }
+                let now = touch.location(in: nil)
+                if !setOff {
+                    guard hypot(now.x - start.x, now.y - start.y) >= Downward.slop else {
+                        if touch.timestamp - last.time > LetGo.hold { state = .failed }
+                        return
+                    }
+                    setOff = true
+                }
+                if touch.timestamp > last.time {
+                    let dt = touch.timestamp - last.time
+                    velocity = CGVector(dx: (now.x - last.at.x) / dt, dy: (now.y - last.at.y) / dt)
+                }
+                self.last = (now, touch.timestamp)
+            }
+
+            override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+                defer { super.touchesEnded(touches, with: event) }
+                guard let start, let last, let touch = touches.first, let view else { return }
+                let now = touch.location(in: nil)
+                // Where the finger would come to rest, as a scroll view projects a flick. One
+                // that stopped before it lifted flicks nothing.
+                let flick = touch.timestamp - last.time > 0.05 ? .zero : velocity
+                let rate = UIScrollView.DecelerationRate.normal.rawValue, glide = rate / (1 - rate) / 1000
+                let dx = now.x - start.x + flick.dx * glide, dy = now.y - start.y + flick.dy * glide
+                let holder = sequence(first: view as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+                if dy > abs(dx), dy > 120, holder?.transitionCoordinator == nil { back() }
+            }
+
+            override func reset() {
+                start = nil
+                last = nil
+                setOff = false
+                velocity = .zero
             }
         }
     }
