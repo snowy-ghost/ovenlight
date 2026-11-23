@@ -42,6 +42,13 @@ struct AppChrome: View {
     /// iPhone Duo's), so the handle can't sit there.
     static let statusBarTaps: CGFloat = 20
 
+    /// How far below the top safe area a control at the top of the screen starts. Where the
+    /// status bar runs down a side, the screen has no top safe area, but iOS still takes the
+    /// taps in its top `statusBarTaps`, so the control starts below them; anywhere else, nothing.
+    static func belowStatusBarTaps(_ insets: EdgeInsets) -> CGFloat {
+        insets.statusBarEdge != nil ? statusBarTaps : 0
+    }
+
     /// How far the band reaches below the top safe area. Under a status bar with an island or
     /// a notch, the handle fits in the bar's area below it, so the page starts right under the
     /// bar. A copy's tag doesn't fit there, and the band grows as the copy opens (`isCopy`),

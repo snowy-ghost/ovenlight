@@ -19,6 +19,9 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     /// More menu entries, above Settings.
     @ViewBuilder let menuItems: MenuItems
 
+    /// `AppChrome.belowStatusBarTaps`, read from the screen's safe area.
+    @State private var belowStatusBarTaps: CGFloat = 0
+
     var body: some View {
         HStack(spacing: 8) {
             if isEditing {
@@ -66,6 +69,12 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
+        // Beside a status bar down one side, as far from the top as from the side.
+        .padding(.top, belowStatusBarTaps)
+        .background {
+            Color.clear.ignoresSafeArea()
+                .onGeometryChange(for: CGFloat.self) { AppChrome.belowStatusBarTaps($0.safeAreaInsets) } action: { belowStatusBarTaps = $0 }
+        }
         .animation(.smooth(duration: 0.25), value: isEditing)
     }
 }

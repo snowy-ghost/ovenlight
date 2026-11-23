@@ -701,3 +701,67 @@ final class FitTests: XCTestCase {
         try await assertInside(SignInCopy.connect, welcome)
     }
 }
+
+/// The launcher's corner controls, hosted in a window with a phone's safe insets and read from
+/// what VoiceOver finds.
+@MainActor
+final class TopBarInsetTests: XCTestCase {
+    /// Where Lock and More sit in a view whose safe insets are exactly `insets`, relative to its corner.
+    private func corners(_ insets: UIEdgeInsets) async throws -> [(label: String, frame: CGRect)] {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.frame = CGRect(x: 0, y: 0, width: 380, height: 400)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        // A window's root view takes the screen's top inset wherever the window is: the bar goes
+        // in below it, as a child, and takes only `insets`.
+        let host = UIHostingController(rootView: VStack {
+            HomeTopBar(isEditing: .constant(false), showsLock: true, showsAddApp: false, showsEditApps: false,
+                       lock: {}, addApp: {}, settings: {}) { EmptyView() } menuItems: { EmptyView() }
+            Spacer()
+        })
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.view.frame = root.view.bounds.inset(by: root.view.safeAreaInsets)
+        host.didMove(toParent: root)
+        host.additionalSafeAreaInsets = insets
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(host.view.safeAreaInsets, insets)
+        let corner = host.view.convert(CGPoint.zero, to: nil)
+        var found: [(label: String, frame: CGRect)] = []
+        // The safe area is read after the first layout: wait for the bar to settle.
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(100))
+            found = []
+            func walk(_ element: NSObject) {
+                if element.isAccessibilityElement, let label = element.accessibilityLabel, ["Lock Ovenlight", "More"].contains(label) {
+                    found.append((label, element.accessibilityFrame.offsetBy(dx: -corner.x, dy: -corner.y)))
+                }
+                let count = element.accessibilityElementCount()
+                let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                    : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+                for case let child as NSObject in children { walk(child) }
+                for child in (element as? UIView)?.subviews ?? [] { walk(child) }
+            }
+            walk(window)
+        }
+        XCTAssertEqual(Set(found.map(\.label)), ["Lock Ovenlight", "More"])
+        return found
+    }
+
+    /// Beside a status bar down one side (the iPhone Duo's cover), with no top safe area, Lock
+    /// and More start as far from the top as from the side, below the top iOS keeps for the
+    /// status bar's taps. Under an island they stay 4 below the safe area.
+    func testTheCornerControlsStartBelowTheTopTheStatusBarKeeps() async throws {
+        for (label, frame) in try await corners(UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)) where frame.width == 44 {
+            XCTAssertGreaterThanOrEqual(frame.minY, AppChrome.statusBarTaps, label)
+            XCTAssertGreaterThanOrEqual(frame.minY, 16, "\(label): as far from the top as from the side")
+        }
+        for (label, frame) in try await corners(UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)) where frame.width == 44 {
+            XCTAssertEqual(frame.minY, 66, label)
+        }
+    }
+}
