@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -150,6 +151,69 @@ class SharingViewTests {
         refresh = { refreshes += 1 },
     )
 
+    /**
+     * Not connected offers the step past it by the owner's node, as the launcher's cards do: the
+     * sign-in page in one tap, the Machines page for an approval, Try again for a node that's off or
+     * failed, Connecting with progress alone while it's on its way, and for a stuck one what to do
+     * with no button.
+     */
+    @Test
+    fun testNotConnectedOffersTheStepPastIt() {
+        val page = URI("https://login.tailscale.com/a/1")
+        val taken = mutableListOf<NotConnectedStep>()
+        var step: NotConnectedStep? by mutableStateOf(NotConnectedStep.SignIn(page))
+        composeRule.setContent {
+            OvenlightTheme { SharingScreen(state().copy(isAvailable = false, notConnected = step, takeStep = { taken += it }), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }
+        }
+        for ((shown, button) in listOf(NotConnectedStep.SignIn(page) to "Sign in", NotConnectedStep.Approve to "Open Machines page", NotConnectedStep.TryAgain to "Try again")) {
+            step = shown
+            composeRule.onNodeWithText(button).performClick()
+            assertEquals(shown, taken.removeAt(taken.lastIndex))
+            composeRule.onNodeWithText("Ovenlight needs to be connected to your computers to manage sharing.").assertExists()
+        }
+        for (shown in listOf(NotConnectedStep.Busy, NotConnectedStep.Stuck, null)) {
+            step = shown
+            composeRule.onNode(hasClickAction() and (hasText("Sign in") or hasText("Open Machines page") or hasText("Try again"))).assertDoesNotExist()
+            composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).let { if (shown == NotConnectedStep.Busy) it.assertExists() else it.assertDoesNotExist() }
+            composeRule.onNodeWithText(ConnectionCopy.stuckBody).let { if (shown == NotConnectedStep.Stuck) it.assertExists() else it.assertDoesNotExist() }
+            val busy = shown == NotConnectedStep.Busy
+            composeRule.onNodeWithText(ConnectionCopy.connecting).let { if (busy) it.assertExists() else it.assertDoesNotExist() }
+            composeRule.onNodeWithText("Not connected").let { if (busy) it.assertDoesNotExist() else it.assertExists() }
+            composeRule.onNodeWithText("Ovenlight needs to be connected to your computers to manage sharing.").let { if (shown == null) it.assertExists() else it.assertDoesNotExist() }
+        }
+        assertEquals(emptyList<NotConnectedStep>(), taken)
+    }
+
+    /**
+     * The step by the owner's node: none while owner mode is off or the node is ready. A landed
+     * sign-in ([NodeState.landed]) is busy while its wait runs and Try again past it.
+     */
+    @Test
+    fun testTheNotConnectedCardsStep() {
+        val page = URI("https://login.tailscale.com/a/1")
+        assertEquals(NotConnectedStep.Busy, NotConnectedStep.of(ownerEnabled = true, NodeState.NeedsLogin(null), signInPending = true))
+        assertEquals(NotConnectedStep.SignIn(page), NotConnectedStep.of(ownerEnabled = true, NodeState.NeedsLogin(page), signInPending = true))
+        val cases = listOf(
+            NodeState.NeedsLogin(page) to NotConnectedStep.SignIn(page), NodeState.NeedsLogin(null) to NotConnectedStep.TryAgain,
+            NodeState.AwaitingApproval to NotConnectedStep.Approve, NodeState.Idle to NotConnectedStep.TryAgain,
+            NodeState.Failed(ConnectionCopy.couldNotStart) to NotConnectedStep.TryAgain, NodeState.Failed(ConnectionCopy.stuck) to NotConnectedStep.Stuck,
+            NodeState.Starting to NotConnectedStep.Busy, NodeState.Connecting to NotConnectedStep.Busy, NodeState.Retrying(1) to NotConnectedStep.Busy,
+            NodeState.Ready to null,
+        )
+        for ((state, step) in cases) {
+            assertEquals("$state", step, NotConnectedStep.of(ownerEnabled = true, state))
+            assertNull("$state, owner mode off", NotConnectedStep.of(ownerEnabled = false, state))
+        }
+    }
+
+    /** The list's rows start their text in one column, an app's icon or not. */
+    @Test
+    fun testTheListsRowsLineUp() {
+        show(state())
+        val starts = listOf("Book Club", "People", "Feedback").map { composeRule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().left }
+        assertEquals(starts.toString(), 1, starts.toSet().size)
+    }
+
     private fun show(state: SharingState, root: SharingPage = SharingPage.List) = show(state, SharingPlace(root))
 
     private fun show(state: SharingState, place: SharingPlace) {
@@ -244,6 +308,19 @@ class SharingViewTests {
         text("You\u200B (guest) · Book Club · 3 hours ago").assertIsDisplayed()
         text("Y\uFE0Fou\n (guest) · Book Club · 4 hours ago").assertIsDisplayed()
         text("You · Book Club · 2 hours ago").assertIsDisplayed()
+    }
+
+    /** Not connected, the last answer's apps keep their names and who they're for, but not whether they're online, which no one knows now. */
+    @Test
+    fun testARowSaysOnlineOnlyWhileConnected() {
+        show(state().copy(isAvailable = false))
+        text("Not connected").assertIsDisplayed()
+        text("Book Club").assertIsDisplayed()
+        text("2 people").assertIsDisplayed()
+        text("Only you").assertIsDisplayed()
+        composeRule.onNodeWithText("Online", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Can’t be reached", substring = true).assertDoesNotExist()
+        text("People").assertIsDisplayed()
     }
 
     @Test
@@ -471,7 +548,7 @@ class SharingViewTests {
             composeRule.waitForIdle()
         }
         val nudge = "Only you keep a saved copy of Book Club for when your computer is asleep. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
-        val starter = "With Pilot Light, someone you invite by name sees a copy of Book Club while your computer sleeps, until they can join."
+        val starter = "With Pilot Light, a personal invite shows a copy of Book Club while your computer sleeps, until the person can join. A group link waits for your computer."
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()

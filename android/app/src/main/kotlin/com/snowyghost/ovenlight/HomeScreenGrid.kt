@@ -60,14 +60,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -228,8 +234,6 @@ fun HomeScreenGrid(
     apps: List<WebApp>,
     /** Set up for the owner's own computers: the empty grid invites their apps. A guest's stays blank while the first invite joins. */
     ownerEnabled: Boolean,
-    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
-    lockedOut: Boolean,
     icon: (WebApp) -> Bitmap?,
     iconRevisions: Map<UUID, Int>,
     /** Apps whose computer is offline. */
@@ -240,8 +244,6 @@ fun HomeScreenGrid(
     /** Moves an app to an index in the list, and saves the order. */
     move: (UUID, Int) -> Unit,
     addApp: () -> Unit,
-    /** Set up my computer, under the grid until the owner has an app of their own. */
-    setUp: () -> Unit,
     modifier: Modifier = Modifier,
     /** A screen or an open app covers the grid: an open menu goes, or it would stay on top. */
     covered: Boolean = false,
@@ -260,7 +262,7 @@ fun HomeScreenGrid(
     val measurer = rememberTextMeasurer()
     val (labelLines, sharedByLine) = remember(measurer, density, typography, largeText) {
         fun height(text: String, style: TextStyle) = with(density) { measurer.measure(text, style).size.height.toDp() }.value
-        height(if (largeText) "A\nA" else "A", typography.bodySmall) to height("A", typography.labelSmall)
+        height(if (largeText) "A\nA" else "A", typography.bodySmall) to height("A", typography.bodySmall)
     }
     var drag by remember { mutableStateOf<IconDrag?>(null) }
     var menuFor by remember { mutableStateOf<UUID?>(null) }
@@ -490,12 +492,6 @@ fun HomeScreenGrid(
                         }
                     }
                 }
-                // Until the owner has an app of their own, beside apps someone shared too.
-                // Its text starts where the slot's icon does.
-                if (HomeGridFooter.offersSetUp(ownerEnabled, apps)) {
-                    val inset = layout.sideMargin + (layout.columnWidth - layout.iconSize) / 2
-                    EmptyGridFooter(lockedOut, setUp, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
-                }
             }
         }
     }
@@ -562,15 +558,16 @@ private fun AppTile(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val ring = if (focused) Modifier.border(2.dp, colors.primary, AppIconShape) else Modifier
         Box(Modifier.size(iconSize).graphicsLayer { scaleX = scale; scaleY = scale }.then(ring)) {
+            val paused = offline && !opensCopy
             AppIconView(
                 app, image, iconSize,
                 Modifier.graphicsLayer {
                     shadowElevation = elevation.toPx()
                     shape = AppIconShape
-                    alpha = if (offline && !opensCopy) 0.5f else 1f
-                },
+                    alpha = if (paused) 0.6f else 1f
+                }.then(if (paused) Modifier.grayscale() else Modifier),
             )
-            // One with no copy is only dimmed: TalkBack hears its state.
+            // One with no copy is only greyed, as Android shows a paused app: TalkBack hears its state.
             if (offline && opensCopy) CopyBadge(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
         }
         Spacer(Modifier.height(HomeGridLayout.labelGap.dp))
@@ -591,7 +588,7 @@ private fun AppTile(
             app.sharedBy?.let { owner ->
                 // Over the light, secondary text stays faint, so higher contrast, and the dark, take the label's color.
                 val color = if (LocalHighContrast.current || isSystemInDarkTheme()) label else colors.onSurfaceVariant
-                Text(ConnectionCopy.sharedBy(owner), style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(ConnectionCopy.sharedBy(owner), style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -604,6 +601,18 @@ private fun AppTile(
  */
 private val labelColor: Color
     @Composable get() = if (isSystemInDarkTheme()) Color.White else MaterialTheme.colorScheme.onSurface
+
+/** Draws its content without color, as the launcher shows a paused app's icon. */
+private fun Modifier.grayscale(): Modifier = drawWithCache {
+    val paint = Paint().apply { colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
+    onDrawWithContent {
+        drawIntoCanvas { canvas ->
+            canvas.saveLayer(Rect(Offset.Zero, size), paint)
+            drawContent()
+            canvas.restore()
+        }
+    }
+}
 
 /** An app's icon: its cached image, or a monogram on its theme color (the ember without one). */
 @Composable
@@ -694,28 +703,3 @@ private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** The grid's foot until the owner has an app of their own (HomeScreenGrid.emptyFooter and offersSetUp on iPhone). */
-object HomeGridFooter {
-    /**
-     * For an owner none of whose apps are their own: one someone shared doesn't count, so a
-     * guest who turns owner sees it too.
-     */
-    fun offersSetUp(ownerEnabled: Boolean, apps: List<WebApp>): Boolean = ownerEnabled && apps.none { !it.isShared }
-
-    /** What keeps the owner's apps out, or where they come from. */
-    fun text(lockedOut: Boolean): String = if (lockedOut) ConnectionCopy.lockedOutDetail else "Your apps show up here once your computer is set up."
-}
-
-/** Under the empty slot, or apps someone shared: its words, and Set up my computer unless Tailnet Lock keeps the owner out. */
-@Composable
-private fun EmptyGridFooter(lockedOut: Boolean, setUp: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(HomeGridFooter.text(lockedOut), style = MaterialTheme.typography.bodySmall, color = labelColor)
-        if (!lockedOut) {
-            // Its text starts with the words over it, past the button's own padding.
-            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = LocalOvenColors.current.overLightLink), contentPadding = PaddingValues(horizontal = 0.dp)) {
-                Text(LauncherWelcome.setUp)
-            }
-        }
-    }
-}

@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -14,8 +15,8 @@ class Answer(val path: String, val status: Int = 200, val headers: Map<String, S
 
 fun sha(text: String) = CopyManifest.sha256(text.toByteArray())
 
-/** A manifest as the connector writes it, for [answers], built for [person]. */
-fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam"): ByteArray {
+/** A manifest as the connector writes it, for [answers], built for [person], with [maxAge] if given. */
+fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam", maxAge: JsonElement? = null): ByteArray {
     val entries = answers.map {
         JsonObject(
             mapOf(
@@ -29,14 +30,14 @@ fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z", perso
         mapOf("role" to "guest", "user" to "Sam", "userId" to person, "app" to "recipes", "appName" to "Recipe Box", "owner" to "Riley")
             .mapValues { JsonPrimitive(it.value) },
     )
-    return JsonObject(mapOf("version" to JsonPrimitive(1), "made" to JsonPrimitive(made), "whoami" to whoami, "entries" to JsonArray(entries)))
-        .toString().toByteArray()
+    val fields = mapOf("version" to JsonPrimitive(1), "made" to JsonPrimitive(made), "whoami" to whoami, "entries" to JsonArray(entries))
+    return JsonObject(fields + listOfNotNull(maxAge?.let { "maxAge" to it })).toString().toByteArray()
 }
 
-/** Saves a copy of [answers] in [store], as the fetcher would, its files stamped with when they were written on java.time's clock. */
-fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now()): UUID {
+/** Saves a copy of [answers] in [store], as the fetcher would, with [maxAge] if given, its files stamped with when they were written on java.time's clock. */
+fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now(), maxAge: JsonElement? = null): UUID {
     for (answer in answers) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
-    store.commit(manifest(answers), fetched, id)
+    store.commit(manifest(answers, maxAge = maxAge), fetched, id)
     store.directory(id).walk().forEach { it.setLastModified(Instant.now().toEpochMilli()) }
     return id
 }

@@ -42,8 +42,10 @@ class FakeNode(val id: String, private val clients: FakeClients, val authKey: St
         clients.onStatus()
         return clients.status[id] ?: clients.anyStatus ?: error("no status")
     }
+    /** As ipnlocal's: at NeedsLogin with no page it logs in afresh under a new key, which drops a login control took before its netmap, and a page shows up. */
     override fun loginInteractive() {
         clients.loginRequests += 1
+        if (clients.status[id]?.let(TailnetStatus::decode)?.signInURLGone == true) clients.status[id] = status("NeedsLogin", authURL = "https://login.tailscale.com/a/afresh")
     }
     override fun logout() {
         clients.onLogout()

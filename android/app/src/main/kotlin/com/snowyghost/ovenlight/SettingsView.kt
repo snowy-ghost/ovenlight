@@ -5,11 +5,14 @@ import android.content.Intent
 import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -69,9 +73,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -117,16 +125,18 @@ data class OwnerSettings(
     val hasFoundApps: Boolean = false,
     /** See [TailnetStatus.isLockedOut]. */
     val lockedOut: Boolean = false,
+    /** See [NodeManager.signInPending]: a landed sign-in is connecting while it waits. */
+    val signInPending: Boolean = false,
 ) {
     /** Who "Connected as" names: only once connected with an account. */
     val connectedAs: String?
         get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
-    val summary: String get() = state.summary(lockedOut)
+    val summary: String get() = state.summary(lockedOut, signInPending)
 
     companion object {
         /** As Settings shows the owner's node: its [state], and its account, tailnet and lock from its last [status]. */
-        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false) = OwnerSettings(
-            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true,
+        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false, signInPending: Boolean = false) = OwnerSettings(
+            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true, signInPending,
         )
     }
 }
@@ -176,6 +186,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val ownerEnabled by nodes.ownerEnabled.collectAsState()
     val nodeState by nodes.owner.state.collectAsState()
     val status by nodes.owner.status.collectAsState()
+    val signInStage by nodes.signInStage.collectAsState()
     val noScreenLock by model.lock.noPasscode.collectAsState()
     // Read in every recomposition, not remembered, since the grace window moves with the clock.
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
@@ -200,6 +211,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             hasNoAccount = nodes.ownerHasNoAccount,
             deviceName = nodes.deviceName,
             hasFoundApps = apps.any { !it.isShared && it.discovered },
+            signInPending = signInStage != NodeManager.SignInStage.None,
         ),
         version = version,
         setLockAfter = { seconds ->
@@ -273,72 +285,74 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
     val error = MaterialTheme.colorScheme.error
     val primary = MaterialTheme.colorScheme.primary
     GroupedScreen(stringResource(R.string.settings), onBack = onClose, scroll = scroll) {
-        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            SettingsGroup(
-                footer = {
-                    if (state.noScreenLock) {
-                        Footer(stringResource(R.string.settings_no_screen_lock))
-                        TextButton(onClick = state.setScreenLock, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(stringResource(R.string.settings_set_screen_lock))
-                        }
-                    } else {
-                        Footer(stringResource(R.string.settings_lock_footer))
-                    }
-                },
-            ) {
-                row { shape ->
-                    SettingsRow(
-                        shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
-                        value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
-                        onClick = { choosingDelay = true },
-                    )
-                }
-            }
-            if (state.shared.isNotEmpty()) {
+        // Most rows here have an icon, so every row's text starts in the same column.
+        CompositionLocalProvider(LocalIconColumn provides true) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 SettingsGroup(
-                    header = stringResource(R.string.settings_shared_with_you),
-                    footer = { Footer(stringResource(R.string.settings_shared_footer)) },
-                ) {
-                    for (owner in state.shared) {
-                        row(owner.membershipID) { shape ->
-                            val joining = stringResource(R.string.settings_joining)
-                            val supporting = when {
-                                owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
-                                owner.joining.isEmpty() -> joining
-                                else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
+                    footer = {
+                        if (state.noScreenLock) {
+                            Footer(stringResource(R.string.settings_no_screen_lock))
+                            TextButton(onClick = state.setScreenLock, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(stringResource(R.string.settings_set_screen_lock))
                             }
-                            SettingsRow(
-                                shape, owner.ownerName,
-                                supporting = supporting,
-                                trailing = {
-                                    // Each says whose apps, so TalkBack tells one Leave from another.
-                                    TextButton(onClick = { leaving = owner }, modifier = Modifier.semantics { contentDescription = ConnectionCopy.leaveApps(owner.ownerName) }) {
-                                        Text(stringResource(R.string.leave), color = error)
-                                    }
-                                },
-                            )
+                        } else {
+                            Footer(stringResource(R.string.settings_lock_footer))
+                        }
+                    },
+                ) {
+                    row { shape ->
+                        SettingsRow(
+                            shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
+                            value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
+                            onClick = { choosingDelay = true },
+                        )
+                    }
+                }
+                if (state.shared.isNotEmpty()) {
+                    SettingsGroup(
+                        header = stringResource(R.string.settings_shared_with_you),
+                        footer = { Footer(stringResource(R.string.settings_shared_footer)) },
+                    ) {
+                        for (owner in state.shared) {
+                            row(owner.membershipID) { shape ->
+                                val joining = stringResource(R.string.settings_joining)
+                                val supporting = when {
+                                    owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
+                                    owner.joining.isEmpty() -> joining
+                                    else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
+                                }
+                                SettingsRow(shape, owner.ownerName, supporting = supporting)
+                            }
+                            // A destructive row of its own, as Remove and Sign out are, naming whose apps.
+                            row("${owner.membershipID} leave") { shape ->
+                                SettingsRow(
+                                    shape, ConnectionCopy.leaveApps(owner.ownerName), color = error,
+                                    leading = { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) },
+                                    onClick = { leaving = owner },
+                                )
+                            }
                         }
                     }
                 }
-            }
-            val owner = state.owner
-            if (owner == null) {
-                SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
-                    row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, onClick = state.useMyOwnComputers) }
+                val owner = state.owner
+                if (owner == null) {
+                    SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
+                        row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, leading = { Icon(painterResource(R.drawable.ic_lan), contentDescription = null, tint = primary) }, onClick = state.useMyOwnComputers) }
+                    }
+                } else {
+                    OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
                 }
-            } else {
-                OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
-            }
-            SettingsGroup(header = stringResource(R.string.settings_support)) {
-                row { shape ->
-                    SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
+                SettingsGroup(header = stringResource(R.string.settings_support)) {
+                    row { shape ->
+                        SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
+                    }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.rate_ovenlight), icon = R.drawable.ic_star, onClick = state.rate) }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
                 }
-                row { shape -> SettingsRow(shape, stringResource(R.string.rate_ovenlight), icon = R.drawable.ic_star, onClick = state.rate) }
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
-            }
-            SettingsGroup {
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
+                SettingsGroup {
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
+                }
             }
         }
     }
@@ -396,9 +410,9 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
     @Composable
     fun icon(drawable: Int) = Icon(painterResource(drawable), contentDescription = null, tint = primary)
     SettingsGroup {
-        val login = owner.state as? NodeState.NeedsLogin
+        val login = (owner.state as? NodeState.NeedsLogin)?.url
         if (login != null) {
-            row { shape -> SettingsRow(shape, stringResource(R.string.sign_in_to_your_computers), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = { state.signIn(login.url) }) }
+            row { shape -> SettingsRow(shape, stringResource(R.string.sign_in_to_your_computers), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = { state.signIn(login) }) }
         } else {
             row { shape ->
                 SettingsRow(
@@ -409,7 +423,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             if (owner.state == NodeState.AwaitingApproval) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
             }
-            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount)) {
+            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount, owner.signInPending)) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
             }
             // Node up or not, so an owner is never left without a way out.
@@ -491,7 +505,8 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
  * to refresh, and Refresh on the title for TalkBack, which can't pull, one swipe past Back: an
  * action shows only on what it lands on. [actions] gets the same refresh, for an overflow menu
  * that keyboards and Switch Access reach. The title also names the pane for TalkBack, since it
- * replaces another screen in the same window.
+ * replaces another screen in the same window. [bottomBar], with [scroll], is pinned under the
+ * content ([PinnedBar]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -504,9 +519,11 @@ internal fun GroupedScreen(
     actions: @Composable RowScope.(refresh: () -> Unit) -> Unit = {},
     refresh: (suspend () -> Unit)? = null,
     paneTitle: String = title,
+    bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val background = LocalOvenColors.current.groupedBackground
+    val pinned = bottomBar.takeIf { scroll != null && pinsBar() }
     val direction = LocalLayoutDirection.current
     // A page coming back keeps its place in [scroll], and its bar starts as tinted as that leaves it.
     val barHeight = with(LocalDensity.current) { TopAppBarDefaults.TopAppBarExpandedHeight.toPx() }
@@ -545,6 +562,7 @@ internal fun GroupedScreen(
                 scrollBehavior = bar,
             )
         },
+        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, pinned) },
     ) { bars ->
         // Clear of a navigation bar or cutout at the side, in landscape.
         val start = bars.calculateStartPadding(direction)
@@ -559,18 +577,47 @@ internal fun GroupedScreen(
             }
         }
         // The keyboard shrinks the scrolling area, so the field being typed in scrolls into view above it.
-        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end)
+        // A pinned bar ends it too, so what scrolls into view is never under the bar.
+        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end, bottom = if (pinned != null) bars.calculateBottomPadding() else 0.dp)
         val column = @Composable {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(8.dp))
                 content(PaddingValues())
-                Spacer(Modifier.height(bars.calculateBottomPadding() + 24.dp))
+                if (bottomBar != null && pinned == null) Column(Modifier.padding(top = 24.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = bottomBar)
+                Spacer(Modifier.height(if (pinned != null) 24.dp else bars.calculateBottomPadding() + 24.dp))
             }
         }
         if (refresh == null) return@Scaffold Box(modifier, contentAlignment = Alignment.TopCenter) { column() }
         PullToRefreshBox(refreshing, onRefresh, modifier, contentAlignment = Alignment.TopCenter) { column() }
     }
 }
+
+/**
+ * A screen's purchase or "done, open it" action, pinned under its scrolling content, above the
+ * navigation bar: on the page's [background], a step deeper while content passes beneath, as the
+ * top bar does ([scrollingBarColors]). [content] sets its own padding.
+ */
+@Composable
+internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composable ColumnScope.() -> Unit) {
+    val color by animateColorAsState(if (scroll.canScrollForward) MaterialTheme.colorScheme.surfaceContainerHigh else background, label = "bar")
+    Box(Modifier.fillMaxWidth().background(color).navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
+}
+
+/**
+ * Below accessibility text sizes and with the height of a phone held upright: at 1.5 and over, or
+ * in landscape or a short split screen, a pinned bar would take much of the window, so it ends the
+ * scroll instead.
+ */
+@Composable
+internal fun pinsBar(): Boolean {
+    val density = LocalDensity.current
+    return density.fontScale < 1.5f && with(density) { LocalWindowInfo.current.containerSize.height.toDp() } >= PINNED_BAR_MIN_HEIGHT_DP.dp
+}
+
+/** The least window height, in dp, a pinned bar keeps its place in. */
+internal const val PINNED_BAR_MIN_HEIGHT_DP = 480
 
 /**
  * A top app bar's colors on [background], a step deeper once content scrolls under it, as
@@ -631,6 +678,9 @@ internal fun Footer(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
+/** A screen whose rows have icons: a row without one keeps the icon's column blank ([SettingsRow]). */
+internal val LocalIconColumn = staticCompositionLocalOf { false }
+
 /**
  * One row: a headline, maybe with a value or detail under it, a monochrome icon (or another
  * [leading] view) and a trailing control. A row without [onClick] reads as one element.
@@ -667,7 +717,7 @@ internal fun SettingsRow(
         headlineContent = { Text(headline, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) },
         modifier = Modifier.clip(shape).then(action).then(if (value != null) Modifier.semantics { stateDescription = value } else Modifier),
         supportingContent = value?.let { { Text(it, Modifier.clearAndSetSemantics {}) } } ?: supporting?.let { { Text(it) } },
-        leadingContent = leading,
+        leadingContent = leading ?: if (LocalIconColumn.current) { { Spacer(Modifier.size(24.dp)) } } else null,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow, leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant),
     )

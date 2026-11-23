@@ -118,10 +118,16 @@ class AppRegistry(
     /** The app's cached icon on disk, if one was fetched. Decoding it for the launcher is Android's. */
     fun iconFile(app: WebApp): File? = app.iconFile?.let { File(iconsDirectory, it) }
 
-    /** Adds an app by its address. One of the owner's already listed at that host is returned as it is, and nothing is added. */
+    /** Adds an app by its address. One of the owner's already listed at that host is returned, now marked as added by it too, and nothing is added. */
     fun add(url: URI): WebApp {
-        apps.firstOrNull { !it.isShared && Discovery.normalizedHost(it.host) == Discovery.normalizedHost(url.host ?: "") }?.let { return it }
-        val app = WebApp(name = url.host ?: url.toString(), startURL = url)
+        apps.firstOrNull { !it.isShared && Discovery.normalizedHost(it.host) == Discovery.normalizedHost(url.host ?: "") }?.let { listed ->
+            if (listed.addedByAddress) return listed
+            val marked = listed.copy(addedByAddress = true)
+            apps = apps.map { if (it.id == listed.id) marked else it }
+            save()
+            return marked
+        }
+        val app = WebApp(name = url.host ?: url.toString(), startURL = url, addedByAddress = true)
         dismissedHosts = dismissedHosts - Discovery.normalizedHost(app.host)
         apps = apps + app
         save()
@@ -226,11 +232,12 @@ class AppRegistry(
 
     /**
      * Removes the app and deletes everything it stored (cookies, storage, caches, and files
-     * waiting to be saved). Discovery won't add one of the owner's own apps back.
+     * waiting to be saved). Unless [dismiss] is off, as for an app its computer no longer
+     * publishes, discovery won't add one of the owner's own apps back.
      */
-    suspend fun remove(id: UUID) = withContext(NonCancellable) {
+    suspend fun remove(id: UUID, dismiss: Boolean = true) = withContext(NonCancellable) {
         val app = apps.firstOrNull { it.id == id } ?: return@withContext
-        if (!app.isShared) dismissedHosts = dismissedHosts + Discovery.normalizedHost(app.host)
+        if (dismiss && !app.isShared) dismissedHosts = dismissedHosts + Discovery.normalizedHost(app.host)
         remove(listOf(app))
     }
 

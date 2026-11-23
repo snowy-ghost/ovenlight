@@ -115,6 +115,9 @@ class JoinViewsTests {
         state = JoinState(canScan = true)
         show(JoinRequest())
         inEveryLook(ConnectionCopy.invitePrompt, "Paste", "Or type it", "Invite link", "Scan invite code")
+        // The two quick paths, then typing.
+        val tops = listOf("Paste", "Scan invite code", "Or type it", "Invite link").map { node(it).getBoundsInRoot().top }
+        assertEquals(tops.sorted(), tops)
         composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).assertIsDisplayed()
         composeRule.onNodeWithText("Continue").assertIsNotEnabled()
         clipboard.setPrimaryClip(ClipData.newPlainText(null, "Pizza night? Here's Echo Board: $link"))

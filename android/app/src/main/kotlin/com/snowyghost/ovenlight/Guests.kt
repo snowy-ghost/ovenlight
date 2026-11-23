@@ -356,6 +356,9 @@ data class Notice(val title: String, val message: String, val invite: InviteLink
             return Notice(ConnectionCopy.noLongerSharedTitle, ConnectionCopy.noLongerShared(remaining.map { it.name }, first.sharedBy ?: "Its owner"))
         }
 
+        /** The notice for the owner's apps their computer no longer publishes ([GuestManager.unpublished]). */
+        fun unpublished(apps: List<String>) = Notice(ConnectionCopy.unpublishedTitle(apps), ConnectionCopy.unpublished(apps))
+
         /** The notice for a move that closed [app] on screen. [name]: the new person, as the moving whoami gives them. */
         fun moved(app: WebApp, name: String?) = Notice(ConnectionCopy.movedTitle(name), ConnectionCopy.moved(app.name, app.sharedBy ?: "Its owner", name))
     }

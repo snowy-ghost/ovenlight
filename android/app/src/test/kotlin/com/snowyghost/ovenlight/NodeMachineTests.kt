@@ -111,6 +111,17 @@ class NodeMachineTests {
         assertEquals(emptyList<TailnetStatus.Peer>(), needsLogin.peers)
     }
 
+    /** A login is any state past NeedsLogin, a named account, or a node key, expired or not. */
+    @Test
+    fun testALoginIsAnyStatePastNeedsLoginOrANamedAccount() {
+        fun status(backend: String, more: String = "") = TailnetStatus.decode("""{"BackendState":"$backend"$more}""")!!
+        assertFalse(status("NoState").holdsLogin)
+        assertFalse(status("NeedsLogin").holdsLogin)
+        for (backend in listOf("Starting", "NeedsMachineAuth", "Running", "Stopped")) assertTrue(backend, status(backend).holdsLogin)
+        assertTrue("an account named", status("NeedsLogin", ""","Self":{"UserID":7},"User":{"7":{"LoginName":"riley@example.com","DisplayName":"Riley"}}""").holdsLogin)
+        assertTrue("a node key", status("NeedsLogin", ""","HaveNodeKey":true""").holdsLogin)
+    }
+
     /** Tailnet Lock keeps a node out with a warning in its Health whose words may change, and whose link ends it. */
     @Test
     fun testALockedOutNodeIsKnownByTheLinkItsWarningEndsWith() {

@@ -57,6 +57,7 @@ testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no tr
 testOnlyTLSGoesThrough                          # iPhone only: the front proxy. Android's proxy takes CONNECT only, and a page's http:// gets 405 (TestOnlyAConnectIsChallenged)
 testALongPressOnALinkCanOnlyCopyIt             # iPhone only: WKWebView's link preview and its Safari sheet; Android's WebView shows no link preview
 testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: the sign-in sheet's onDisappear routing
+testTheJoinSheetCancelsOnlyAJoinNotRunning      # iPhone only: a sheet bar's Cancel or Done; Android's join page has one Close in its bar
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testTheFrontProxySaysWhetherACallReachedTheComputer  # iPhone only: no front proxy. The one proxy says it: proxy_test.go, TestTheProxySaysWhetherAnAppsCallReachedItsHost
 testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: proxy_test.go, TestAnUnansweredCallOnAnOpenTunnelSaysSo
@@ -114,6 +115,7 @@ testABindingKeptAsOvenlightEndsAfterItsKeychainWrite  # iPhone only: the Keychai
 testOpeningAndClosingACopyLeaveTheMainActorFreeWhileTheStoreIsLocked  # iPhone only: a test holds the store's lock through the iPhone's DEBUG holdingFetchCount. Android's lock is private to CopyStore: it counts fetches up under it inside Dispatchers.IO (KeepWarmSession.start) and down with no lock (CopyStore.fetching)
 testADownloadStartsUnderTheAskForMoreFiles     # iPhone only: its ask past a few sheets in a row, which lists the files waiting. Android has no such ask: its way out sits on the page's own dialogs in the run, and none is a cover (testADownloadStartsUnderThePagesOwnDialog)
 testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inactive Ovenlight is a paused activity, where a page can't act (testNothingOpensWhileOvenlightIsAway)
+testTheCoverComesDownWhenOvenlightIsActiveAgain  # iPhone only: the privacy cover is an iPhone window that UIKit's scene notices raise and lower; Android keeps Recents' screenshot off instead (MainActivity)
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
@@ -179,6 +181,7 @@ testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up n
 testANewWindowDuringATapLeavesItsOtherNodeCounted # iPhone only: WebKit's response callback carries no request, so the node the load named is kept from its action, while Android reads each answer's own request (testAForgedOtherNodeOnALoadThatNamedNoNodeChangesNothing)
 testASecondRemovalWaitsForTheFetchTheFirstEnded # iPhone only: nothing holds an iPhone commit, so the fetch runs on through its cancellation and the test waits on removing itself. Android holds the commit and pins the same wait through two revocations (testASecondRevocationWaitsForTheFetchTheFirstEnded)
 testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send comes back with no answer, while Android's post rethrows the cancellation (fetchOrNull), so no send cut short reaches the look
+testSettingsRowsMeetUnderTheirHeaders  # SwiftUI only: a List lays a section's first row out at a rounded offset under a header a fraction of a point tall, which leaves a pixel's gap. Compose measures and places in whole pixels
 EOF
 }
 

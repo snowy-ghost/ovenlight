@@ -92,8 +92,8 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
             .then(label.clickLabel?.let { Modifier.clickable(role = Role.Button, onClickLabel = it, onClick = onClick) } ?: Modifier)
             .semantics { contentDescription = label.text }
             .heightIn(min = 48.dp)
-            .padding(start = 10.dp, end = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(start = 8.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(label.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))

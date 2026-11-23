@@ -125,8 +125,9 @@ object Discovery {
      * Among an owner's probed hosts, those whose silence brings another look in a minute:
      * shareable app nodes (by their tag), hosts of apps already found (a private app's node is
      * untagged) or whose tile discovery left on the launcher ([apps]: a miss drops it from
-     * [found]), and hosts this look sees for the first time. A laptop or TV without a connector
-     * misses once, and then no more.
+     * [found]), and hosts this look sees for the first time, which [seenBefore] leaves out until
+     * their sooner looks are under way ([EARLY_LOOKS]). A laptop or TV without a connector misses
+     * those, and then no more.
      */
     fun watchedHosts(hosts: List<String>, status: TailnetStatus?, found: Set<String>, apps: List<WebApp>, seenBefore: Set<String>): Set<String> {
         val tagged = taggedHosts(status)
@@ -136,12 +137,27 @@ object Discovery {
 
     /**
      * Whether a ready node looks at its hosts again: when a computer comes online or goes away
-     * (the owner's new apps, and tiles), and a minute after a look that missed a host, as a newly
-     * published app's first answer can, or after a send that may go again (MembershipNode.lookSoon).
-     * Not otherwise: each look wakes every app node's connection, and keeps it out of idle.
+     * (the owner's new apps, and tiles), and after a look that missed a host, as a newly published
+     * app's first answer can, or after a send that may go again (MembershipNode.lookSoon), by
+     * [lookAgainAfterMillis]. Not otherwise: each look wakes every app node's connection, and
+     * keeps it out of idle.
      */
-    fun lookAgain(hostsChanged: Boolean, lastLookMillis: Long?, missed: Boolean, nowMillis: Long): Boolean =
-        hostsChanged || missed && lastLookMillis?.let { nowMillis - it > 60_000 } == true
+    fun lookAgain(hostsChanged: Boolean, lastLookMillis: Long?, missed: Boolean, nowMillis: Long, newMisses: Int = 0): Boolean =
+        hostsChanged || missed && lastLookMillis?.let { nowMillis - it >= lookAgainAfterMillis(newMisses) } == true
+
+    /**
+     * The wait after a look that missed a host: a minute, though sooner while a host newly seen
+     * has missed only its first look or two ([newMisses], the fewest any such host has missed), since a computer just set up
+     * often answers seconds later. The ready node's 10-second poll makes these about right.
+     */
+    fun lookAgainAfterMillis(newMisses: Int): Long = when (newMisses) {
+        1 -> 10_000L
+        2 -> 20_000L
+        else -> 60_000L
+    }
+
+    /** The sooner looks a host newly seen gets after its first miss ([lookAgainAfterMillis]), tag or none. */
+    const val EARLY_LOOKS = 2
 
     /** The tailnet's app nodes, by their connector's tag: only a tailnet admin can apply one. */
     fun taggedHosts(status: TailnetStatus?): Set<String> =

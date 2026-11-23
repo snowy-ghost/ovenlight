@@ -62,8 +62,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -91,19 +92,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -288,6 +296,22 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.join_paste), style = MaterialTheme.typography.titleMedium)
         }
+        // The two quick paths, as equals, before typing.
+        if (canScan) {
+            FilledTonalButton(
+                onClick = {
+                    // Turned off for good, the scanner says so, with the way to Settings.
+                    RuntimePermissions.request(context, listOf(Manifest.permission.CAMERA), refusedForGood = { scanning = true }) { granted ->
+                        if (granted) scanning = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.join_scan), style = MaterialTheme.typography.titleMedium)
+            }
+        }
         Text(
             stringResource(R.string.join_type_it), style = MaterialTheme.typography.titleSmall, color = colors.primary,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).semantics { heading() },
@@ -320,21 +344,6 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 Text(stringResource(R.string.join_continue))
             }
         }
-        if (canScan) {
-            OutlinedButton(
-                onClick = {
-                    // Turned off for good, the scanner says so, with the way to Settings.
-                    RuntimePermissions.request(context, listOf(Manifest.permission.CAMERA), refusedForGood = { scanning = true }) { granted ->
-                        if (granted) scanning = true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.join_scan), style = MaterialTheme.typography.titleMedium)
-            }
-        }
     }
     if (scanning) {
         val haptics = LocalHapticFeedback.current
@@ -362,8 +371,8 @@ internal fun clearClipboard(context: Context, text: String) {
 
 /** A link that isn't an invite Ovenlight can use, and why. */
 @Composable
-private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScroll(contentPadding = 32.dp) {
-    Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
+private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScroll(contentPadding = 24.dp) {
+    Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
     Text(
         stringResource(R.string.join_cant_use), Modifier.padding(top = 16.dp).semantics { heading() },
         style = OvenType.displayTitle, textAlign = TextAlign.Center,
@@ -372,7 +381,7 @@ private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScr
         message, Modifier.padding(top = 8.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
     )
-    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).heightIn(min = 56.dp)) {
+    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
         Text(stringResource(R.string.join_try_another), style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -494,7 +503,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         // At a compact height the icon gives way, so the question still shows above the actions.
         val compact = maxHeight < 480.dp
-        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 Column(
                     Modifier.verticalScroll(scroll).heightIn(min = maxHeight).fillMaxWidth().animateContentSize(),
@@ -502,7 +511,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     verticalArrangement = Arrangement.Bottom,
                 ) {
                     Spacer(Modifier.height(24.dp))
-                    if (!compact) Box(Modifier.padding(bottom = 22.dp)) {
+                    if (!compact) Box(Modifier.padding(bottom = 24.dp)) {
                         AppIconView(added ?: preview, image = image, size = 88.dp)
                         // Named in full: the column's own AnimatedVisibility is in scope too.
                         androidx.compose.animation.AnimatedVisibility(
@@ -517,8 +526,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     }
                     // Announced as the join goes along.
                     Column(
-                        Modifier.padding(bottom = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+                        Modifier.padding(bottom = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         @Composable
                         fun title(text: String) = Text(text, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
@@ -552,7 +561,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 // An app already here, joined again, by its own names.
                                 title(ConnectionCopy.joining(added?.sharedBy ?: invite.owner, added?.name ?: invite.name))
                                 detail(ConnectionCopy.joiningDetail)
-                                CircularProgressIndicator(Modifier.padding(top = 6.dp))
+                                CircularProgressIndicator(Modifier.padding(top = 8.dp))
                             }
                             preflight is Preflight.Refused -> {
                                 title(preflight.error.title(invite.owner, invite.name))
@@ -598,7 +607,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         )
                     }
                     if (warns) {
-                        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
                             Text(
                                 ConnectionCopy.privateServer(invite.control.bareHost.orEmpty(), invite.owner),
@@ -620,7 +629,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
  * so, with the way to Settings, and starts once the camera is allowed there.
  */
 @Composable
-private fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
+internal fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
     Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Light icons on the camera's black, in light mode too.
         FullScreenDialogBars(dark = true)
@@ -736,47 +745,148 @@ object LauncherWelcome {
     const val title = "Welcome to Ovenlight"
     /** Over Join with invite: whose button it is. */
     const val inviteLeadIn = "Got an invite?"
-    /** Over Use my own computers, as above. */
-    const val ownAppsLeadIn = "Made your own apps?"
-    /** Over Set up my computer, as above. */
-    const val makerLeadIn = "Want to make your own apps?"
+    /** Over Connect my computer, as above. */
+    const val ownerLeadIn = "Make your own apps?"
+    const val connect = "Connect my computer"
+    /** Under Connect my computer, for someone who hasn't set the computer up: [setUpLeadIn], then [setUpLink], which opens Set up my computer. */
+    const val setUpLeadIn = "Not set up yet? "
+    const val setUpLink = "Here’s how"
+    /** What TalkBack reads for the whole line. */
+    const val setUpSpoken = "How to set up your computer"
+    /** The launcher's own way to the same screen. */
     const val setUp = "Set up my computer"
+
+    // Connect my computer's sign-in, on the welcome and in Set up my computer's second step
+    const val starting = "Opening Tailscale…"
+    const val slow = "This can take a moment on a slow connection."
+    const val failed = "Couldn’t reach Tailscale. Check your connection."
+}
+
+/** What Connect my computer, or Set up my computer's Sign in, shows as its sign-in goes ([NodeManager.signIn]). */
+enum class SignInButton {
+    Idle, Starting, Slow, Failed;
+
+    val busy: Boolean get() = this == Starting || this == Slow
+
+    companion object {
+        /** With the page open it goes on starting; with the phone offline the sign-in can't get anywhere. Back from the page, it's idle again. */
+        fun of(stage: NodeManager.SignInStage, phoneOffline: Boolean): SignInButton = when {
+            stage == NodeManager.SignInStage.None || stage == NodeManager.SignInStage.Closing -> Idle
+            stage == NodeManager.SignInStage.Failed || phoneOffline -> Failed
+            stage == NodeManager.SignInStage.Slow -> Slow
+            else -> Starting
+        }
+
+        /** Busy, it says Tailscale is opening, or once Tailscale's page has closed on a sign-in it took ([NodeState.landed]), connecting, as any node does. */
+        fun busyWords(landed: Boolean): String = if (landed) ConnectionCopy.connecting else LauncherWelcome.starting
+    }
+}
+
+/**
+ * The sign-in button: a light haptic on the tap, then a spinner and its [SignInButton.busyWords]
+ * at the same size, which can't be tapped again, then Try again once it fails.
+ */
+@Composable
+internal fun SignInButtonView(
+    label: String, button: SignInButton, signIn: () -> Unit, modifier: Modifier = Modifier, textStyle: TextStyle = LocalTextStyle.current, landed: Boolean = false,
+) {
+    val haptics = LocalHapticFeedback.current
+    val tonal = ButtonDefaults.filledTonalButtonColors()
+    FilledTonalButton(
+        // Disabled alone still lets an accessibility service's click through.
+        onClick = {
+            if (!button.busy) {
+                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                signIn()
+            }
+        },
+        modifier, enabled = !button.busy,
+        // Waiting, it looks as it did: only the spinner says it's busy.
+        colors = tonal.copy(disabledContainerColor = tonal.containerColor, disabledContentColor = tonal.contentColor),
+    ) {
+        if (button.busy) {
+            CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        val text = when (button) {
+            SignInButton.Idle -> label
+            SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(landed)
+            SignInButton.Failed -> stringResource(R.string.try_again)
+        }
+        Text(text, style = textStyle, textAlign = TextAlign.Center)
+    }
+}
+
+/** Under the sign-in button: it's slow, or what failed. Said as it changes. */
+@Composable
+internal fun SignInLine(button: SignInButton, modifier: Modifier = Modifier, color: Color = Color.Unspecified, textAlign: TextAlign? = null) {
+    val line = when (button) {
+        SignInButton.Slow -> LauncherWelcome.slow
+        SignInButton.Failed -> LauncherWelcome.failed
+        else -> return
+    }
+    Text(line, modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = color, textAlign = textAlign)
 }
 
 /**
  * The launcher before anything is set up. Nothing here assumes the person runs their own
- * computers: a friend who got an invite starts here too, and never sees a sign-in. Scrolls only
- * when the largest font sizes don't fit.
+ * computers: a friend who got an invite starts here too, and never sees a sign-in. Two groups,
+ * each a lead-in over its button, far enough apart to read as two; the owner's has the way to
+ * set the computer up under it. The block sits a little below the middle, and scrolls only when
+ * the largest font sizes don't fit.
  */
 @Composable
-fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, setUp: () -> Unit, modifier: Modifier = Modifier) {
+fun LauncherWelcome(
+    join: () -> Unit, signIn: () -> Unit, cancel: () -> Unit, button: SignInButton, setUp: () -> Unit, modifier: Modifier = Modifier, landed: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
     val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
-    CenteredScroll(modifier) {
-        // The join screen's column: at most 640 dp, less 28 dp a side.
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-            // Each audience's line over its own button, so each sees at once which is theirs.
+    val link = LocalOvenColors.current.overLightLink
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // 1.4 to 1 above and below, so the block's middle sits at about 58 percent of the height.
+            Spacer(Modifier.weight(1.4f).heightIn(min = 24.dp))
+            val wide = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             val leadIn = MaterialTheme.typography.bodyMedium
-            Spacer(Modifier.height(24.dp))
+            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(32.dp))
             Text(LauncherWelcome.inviteLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            // The column's width, as the join screen's primary button.
-            Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
+            Button(onClick = join, modifier = wide.heightIn(min = 56.dp)) {
+                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             }
-            Spacer(Modifier.height(24.dp))
-            Text(LauncherWelcome.ownAppsLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
-            val link = LocalOvenColors.current.overLightLink
-            TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
-                Text(stringResource(R.string.use_my_own_computers))
+            Spacer(Modifier.height(40.dp))
+            Text(LauncherWelcome.ownerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            SignInButtonView(LauncherWelcome.connect, button, signIn, wide.heightIn(min = 56.dp), MaterialTheme.typography.titleMedium, landed)
+            // The slow or failure line's slot, kept while empty so the block never jumps when it shows.
+            val line = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.lineHeight.toDp() }
+            Row(Modifier.padding(top = 8.dp).heightIn(min = line), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (button == SignInButton.Failed) Icon(painterResource(R.drawable.ic_error), contentDescription = null, Modifier.size(16.dp), tint = colors.error)
+                SignInLine(button, Modifier.weight(1f, fill = false), overLight, TextAlign.Center)
             }
-            Spacer(Modifier.height(24.dp))
-            Text(LauncherWelcome.makerLeadIn, style = leadIn, color = overLight, textAlign = TextAlign.Center)
-            TextButton(onClick = setUp, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
-                Text(LauncherWelcome.setUp)
+            Spacer(Modifier.height(12.dp))
+            // Where the link line was, Cancel, while the sign-in waits.
+            if (button == SignInButton.Idle) {
+                TextButton(onClick = setUp, Modifier.heightIn(min = 48.dp).semantics { contentDescription = LauncherWelcome.setUpSpoken }) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = overLight)) { append(LauncherWelcome.setUpLeadIn) }
+                            withStyle(SpanStyle(color = link, fontWeight = FontWeight.SemiBold)) { append(LauncherWelcome.setUpLink) }
+                        },
+                        Modifier.clearAndSetSemantics {}, style = leadIn, textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                TextButton(onClick = cancel, Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                    Text(stringResource(R.string.cancel), style = leadIn)
+                }
             }
+            Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
         }
     }
 }

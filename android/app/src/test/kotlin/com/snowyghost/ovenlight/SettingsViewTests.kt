@@ -215,10 +215,8 @@ class SettingsViewTests {
             row("Recipe Box", substring = true).assertIsDisplayed()
             row("Garden Log", substring = true).assertIsDisplayed()
             row("Notes · Can’t reach Kim’s Notes\nPantry · Joining…", substring = true).assertIsDisplayed()
-            assertEquals(3, composeRule.onAllNodesWithText("Leave").fetchSemanticsNodes().size)
-            // TalkBack hears whose apps each Leave is for.
-            composeRule.onNodeWithContentDescription(ConnectionCopy.leaveApps("Riley")).assertExists()
-            composeRule.onNodeWithContentDescription(ConnectionCopy.leaveApps("Sam")).assertExists()
+            // Each Leave is a row of its own, saying whose apps it's for.
+            for (owner in listOf("Riley", "Sam", "Kim")) composeRule.onNodeWithText(ConnectionCopy.leaveApps(owner)).assertExists()
             // Still not set up for their own computers, so nothing names the network.
             assertShows("Use my own computers")
             assertLacks("Advanced")
@@ -231,7 +229,7 @@ class SettingsViewTests {
         val left = mutableListOf<String>()
         show { SettingsState(shared = listOf(SharedOwner("riley", "Riley", listOf("Recipe Box")), SharedOwner("sam", "Sam", listOf("Notes"))), leave = { left += it }) }
         inEveryLook {
-            composeRule.onAllNodesWithText("Leave")[0].performScrollTo().performClick()
+            composeRule.onNodeWithText(ConnectionCopy.leaveApps("Riley")).performScrollTo().performClick()
             inDialog(ConnectionCopy.leaveTitle("Riley")).assertIsDisplayed()
             inDialog(ConnectionCopy.leaveDetail("Riley")).assertIsDisplayed()
             composeRule.checkAccessibility()
@@ -239,7 +237,7 @@ class SettingsViewTests {
             assertTrue(left.isEmpty())
             composeRule.onNode(isDialog()).assertDoesNotExist()
         }
-        composeRule.onAllNodesWithText("Leave")[1].performScrollTo().performClick()
+        composeRule.onNodeWithText(ConnectionCopy.leaveApps("Sam")).performScrollTo().performClick()
         inDialog(ConnectionCopy.leaveTitle("Sam")).assertIsDisplayed()
         inDialog("Leave").performClick()
         assertEquals(listOf("sam"), left)

@@ -7,6 +7,8 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsEnabled
@@ -36,6 +39,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -65,6 +70,7 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -123,7 +129,7 @@ class LauncherViewTests {
     @Test
     fun testGuestsSeeNoNetworkName() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body")
+        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body")
         val labels = R.string::class.java.fields.filter { it.name.startsWith("launcher_") && it.name !in ownerOnly }
         assertTrue(labels.size > 20)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley"))
@@ -141,36 +147,108 @@ class LauncherViewTests {
     @Test
     fun testWelcome() {
         val presented = mutableListOf<RootSheet>()
-        var enabled = false
-        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
+        var signIns = 0
+        var cancels = 0
+        show(LauncherState(present = { presented += it }, signIn = { signIns++ }, cancelSignIn = { cancels++ }))
         composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
-        // Each button's own line sits over it.
+        // Two groups, each a lead-in over its button, and the way to set up under the owner's.
+        val title = composeRule.onNodeWithText(LauncherWelcome.title).getUnclippedBoundsInRoot()
         val invite = composeRule.onNodeWithText("Got an invite?").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val join = composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).getUnclippedBoundsInRoot()
-        val ownApps = composeRule.onNodeWithText("Made your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val own = composeRule.onNodeWithText("Use my own computers").getUnclippedBoundsInRoot()
-        val maker = composeRule.onNodeWithText("Want to make your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val setUp = composeRule.onNodeWithText("Set up my computer").getUnclippedBoundsInRoot()
-        assertTrue(invite.bottom <= join.top && join.bottom <= ownApps.top && ownApps.bottom <= own.top && own.bottom <= maker.top && maker.bottom <= setUp.top)
+        val join = composeRule.onNodeWithText("Join with invite").getUnclippedBoundsInRoot()
+        val owner = composeRule.onNodeWithText("Make your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val connect = composeRule.onNodeWithText("Connect my computer").getUnclippedBoundsInRoot()
+        val setUp = composeRule.onNodeWithContentDescription("How to set up your computer").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(title.bottom <= invite.top && invite.bottom <= join.top && join.bottom <= owner.top && owner.bottom <= connect.top && connect.bottom <= setUp.top)
+        assertTrue("the groups sit further apart than a lead-in from its button", owner.top - join.bottom > connect.top - owner.bottom + 20.dp)
+        assertTrue("both buttons are 56 high", join.bottom - join.top >= 56.dp && connect.bottom - connect.top >= 56.dp)
+        assertTrue("the link line is a 48 dp target", setUp.bottom - setUp.top >= 48.dp)
+        composeRule.onNodeWithText("Use my own computers").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Lock Ovenlight").assertDoesNotExist()
-        composeRule.onNodeWithText(ConnectionCopy.joinWithInvite).performClick()
+        composeRule.onNodeWithText("Join with invite").performClick()
         assertTrue(presented.single() is RootSheet.Join)
-        composeRule.onNodeWithText("Use my own computers").performClick()
-        assertTrue(enabled)
+        assertEquals("Join ends a sign-in under way first", 1, cancels)
+        composeRule.onNodeWithText("Connect my computer").performClick()
+        assertEquals(1, signIns)
         composeRule.onNodeWithContentDescription("More").performClick()
         composeRule.onNodeWithText("Add app").assertDoesNotExist()
     }
 
-    /** Someone with no invite has a third line over its own button, which opens Set up my computer and turns nothing on. */
+    /** The link line under Connect my computer opens Set up my computer and turns nothing on. */
     @Test
     fun testTheWelcomeScreenPointsToTheSetup() {
-        assertEquals("Want to make your own apps?", LauncherWelcome.makerLeadIn)
+        assertEquals("Not set up yet? Here’s how", LauncherWelcome.setUpLeadIn + LauncherWelcome.setUpLink)
         val presented = mutableListOf<RootSheet>()
-        var enabled = false
-        show(LauncherState(present = { presented += it }, enableOwner = { enabled = true }))
-        composeRule.onNodeWithText("Set up my computer").performClick()
+        var signIns = 0
+        show(LauncherState(present = { presented += it }, signIn = { signIns++ }))
+        composeRule.onNodeWithContentDescription("How to set up your computer").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
-        assertFalse(enabled)
+        assertEquals(0, signIns)
+    }
+
+    /**
+     * While Connect my computer's sign-in waits the welcome stays, without the pill: the button
+     * shows it's opening and can't be tapped again, Cancel takes the link line's place, the slow
+     * line comes at 8 seconds, and Try again once it fails or the phone is offline.
+     */
+    @Test
+    fun testConnectMyComputerWorksInPlaceAndCancelGoesBack() {
+        var signIns = 0
+        var cancels = 0
+        var state by mutableStateOf(
+            LauncherState(
+                ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), signInStage = NodeManager.SignInStage.Starting,
+                signIn = { signIns++ }, cancelSignIn = { cancels++ },
+            ),
+        )
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.checkAccessibility()
+        composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn’t connect.", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
+        val busy = composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction())
+        busy.assertIsNotEnabled()
+        busy.performClick()
+        composeRule.runOnIdle { busy.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() }
+        assertEquals("a busy button takes no second activation, TalkBack's included", 0, signIns)
+        composeRule.onNodeWithContentDescription("How to set up your computer").assertDoesNotExist()
+        composeRule.onNodeWithText(LauncherWelcome.slow).assertDoesNotExist()
+        // The line under the button has its slot while empty, so nothing moves when it shows.
+        fun cancelTop() = composeRule.onNodeWithText("Cancel").getUnclippedBoundsInRoot().top
+        val cancelAt = cancelTop()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(1, cancels)
+
+        state = state.copy(signInStage = NodeManager.SignInStage.Slow)
+        composeRule.onNodeWithText("This can take a moment on a slow connection.").assertIsDisplayed()
+        composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
+        assertEquals(cancelAt, cancelTop())
+
+        for (failed in listOf(state.copy(signInStage = NodeManager.SignInStage.Failed), state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true))) {
+            state = failed
+            composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
+            composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+            assertEquals(cancelAt, cancelTop())
+            signIns = 0
+            composeRule.onNodeWithText("Try again").assertIsEnabled().performClick()
+            assertEquals(1, signIns)
+        }
+
+        // Begun with owner mode on already, from Set up my computer, it leaves the launcher as it is.
+        state = state.copy(ownerWasEnabled = true, phoneOffline = false)
+        composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
+        state = state.copy(signInStage = NodeManager.SignInStage.None, ownerEnabled = false)
+        composeRule.onNodeWithText("Connect my computer").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("How to set up your computer").assertIsDisplayed()
+    }
+
+    /** At the largest font size the welcome scrolls, and every label wraps rather than being cut. */
+    @Test
+    @Config(qualifiers = "w320dp-h568dp")
+    fun testTheWelcomeAtTheLargestFontScrolls() {
+        show(LauncherState(), fontScale = 2f)
+        composeRule.onNode(hasScrollAction()).assertExists()
+        composeRule.onNodeWithText("Connect my computer").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("How to set up your computer").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -221,20 +299,226 @@ class LauncherViewTests {
         assertTrue(presented.single() is RootSheet.Sharing)
     }
 
+    /**
+     * Owner mode on and no app of the owner's found: always exactly one card, whatever the node,
+     * the account, Tailnet Lock and the apps someone shared. None for a guest, and once an app of
+     * the owner's is here, only a sign-in or an approval.
+     */
     @Test
-    fun testOwnersEmptyGrid() {
-        val presented = mutableListOf<RootSheet>()
-        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }))
-        composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
-        composeRule.onNodeWithText("Add app").performClick()
-        composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertIsDisplayed()
-        composeRule.onNodeWithText("Set up my computer").performClick()
-        assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
+    fun testEachStateShowsItsCard() {
+        val login = URI("https://login.tailscale.com/a/1")
+        val failed = NodeState.Failed("Couldn’t connect.")
+        val stuck = NodeState.Failed(ConnectionCopy.stuck)
+        val connect = OwnerEmptyState.Connect(null)
+        // owner mode, node, account, Tailnet Lock, apps, first look back: the card, written out by hand.
+        data class Row(val on: Boolean, val state: NodeState, val account: Boolean, val locked: Boolean, val apps: List<WebApp>, val looked: Boolean, val card: OwnerEmptyState?)
+        val rows = listOf(
+            Row(false, NodeState.Idle, false, false, emptyList(), false, null),
+            Row(false, NodeState.NeedsLogin(login), false, false, emptyList(), false, null),
+            Row(false, NodeState.Ready, true, false, emptyList(), true, null),
+            Row(true, NodeState.Idle, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Starting, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Connecting, false, false, emptyList(), false, connect),
+            Row(true, NodeState.Retrying(1), false, false, emptyList(), false, connect),
+            Row(true, failed, false, false, emptyList(), false, connect),
+            Row(true, stuck, false, false, emptyList(), false, OwnerEmptyState.Failed(tryAgain = false)),
+            Row(true, failed, false, false, listOf(guide), true, connect),
+            Row(true, NodeState.NeedsLogin(login), false, false, emptyList(), false, OwnerEmptyState.Connect(login)),
+            Row(true, NodeState.NeedsLogin(login), true, false, listOf(recipes), true, OwnerEmptyState.Connect(login)),
+            Row(true, NodeState.AwaitingApproval, true, false, emptyList(), false, OwnerEmptyState.Approve),
+            Row(true, NodeState.AwaitingApproval, true, false, listOf(recipes), false, OwnerEmptyState.Approve),
+            Row(true, NodeState.Idle, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Starting, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Connecting, true, false, emptyList(), true, OwnerEmptyState.Finding),
+            Row(true, NodeState.Retrying(2), true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, failed, true, false, emptyList(), true, OwnerEmptyState.Failed(tryAgain = true)),
+            Row(true, stuck, true, false, emptyList(), false, OwnerEmptyState.Failed(tryAgain = false)),
+            Row(true, failed, true, false, listOf(guide), false, OwnerEmptyState.Failed(tryAgain = true)),
+            Row(true, failed, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
+            Row(true, NodeState.Ready, true, false, emptyList(), false, OwnerEmptyState.Finding),
+            Row(true, NodeState.Ready, true, false, emptyList(), true, OwnerEmptyState.SignedIn),
+            Row(true, NodeState.Ready, true, false, listOf(guide), true, OwnerEmptyState.SignedIn),
+            Row(true, NodeState.Ready, true, true, emptyList(), true, OwnerEmptyState.LockedOut),
+            Row(true, NodeState.Connecting, true, true, emptyList(), false, OwnerEmptyState.LockedOut),
+            Row(true, NodeState.Ready, true, false, listOf(recipes), true, null),
+            Row(true, NodeState.Ready, true, false, listOf(guide, recipes), false, null),
+            Row(true, NodeState.Ready, true, true, listOf(recipes), true, null),
+            Row(true, failed, false, false, listOf(recipes), false, null),
+        )
+        for (row in rows) assertEquals(row.toString(), row.card, OwnerEmptyState.of(row.on, row.state, row.account, row.locked, row.apps, row.looked))
+
+        // And no combination with owner mode on and no app of the owner's goes without a card.
+        val states = listOf(
+            NodeState.Idle, NodeState.Starting, NodeState.Connecting, NodeState.Retrying(1), NodeState.NeedsLogin(login),
+            NodeState.AwaitingApproval, NodeState.Ready, failed, stuck,
+        )
+        for (state in states) for (account in listOf(false, true)) for (locked in listOf(false, true))
+            for (apps in listOf(emptyList(), listOf(guide))) for (looked in listOf(false, true))
+                assertNotNull("$state, account: $account, locked out: $locked, apps: ${apps.map { it.name }}, looked: $looked", OwnerEmptyState.of(true, state, account, locked, apps, looked))
     }
 
     /**
-     * A ready node Tailnet Lock keeps out isn't shown as connected: the pill says so, and the
-     * empty grid says how to let this phone in rather than pointing at the computers.
+     * Before any account, a failed or starting node's card is the sign-in, not a search: its
+     * button runs Connect my computer, and busy, ignores a second tap and TalkBack's activation.
+     */
+    @Test
+    fun testATapWhileStartingDoesNothing() {
+        var signIns = 0
+        var state by mutableStateOf(
+            LauncherState(ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), ownerWasEnabled = true, signIn = { signIns++ }),
+        )
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Looking for your apps…").assertDoesNotExist()
+        composeRule.onNodeWithText("Connect your computers").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect").performClick()
+        assertEquals(1, signIns)
+
+        state = state.copy(ownerState = NodeState.Starting, signInStage = NodeManager.SignInStage.Starting)
+        composeRule.checkAccessibility()
+        val busy = composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction())
+        busy.assertIsNotEnabled()
+        busy.performClick()
+        composeRule.runOnIdle { busy.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() }
+        assertEquals("a busy button takes no second activation", 1, signIns)
+
+        state = state.copy(signInStage = NodeManager.SignInStage.Failed)
+        composeRule.onNodeWithText(LauncherWelcome.failed).assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsEnabled().performClick()
+        assertEquals(2, signIns)
+    }
+
+    /** An owner with apps sees a card only for a step to take: a sign-in or an approval. */
+    @Test
+    fun testAnOwnerWithAppsSeesOnlySignInAndApproval() {
+        val login = URI("https://login.tailscale.com/a/1")
+        assertEquals(OwnerEmptyState.Connect(login), OwnerEmptyState.of(true, NodeState.NeedsLogin(login), hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertEquals("the used page is gone", OwnerEmptyState.Failed(tryAgain = true), OwnerEmptyState.of(true, NodeState.NeedsLogin(null), hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertEquals(OwnerEmptyState.Approve, OwnerEmptyState.of(true, NodeState.AwaitingApproval, hasAccount = true, lockedOut = false, listOf(recipes), looked = true))
+        assertNull(OwnerEmptyState.of(true, NodeState.Ready, hasAccount = true, lockedOut = true, listOf(recipes), looked = true))
+        assertNull(OwnerEmptyState.of(false, NodeState.NeedsLogin(login), hasAccount = false, lockedOut = false, listOf(recipes), looked = true))
+    }
+
+    @Test
+    fun testTheSignedInCardsWords() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Looking for your apps…", context.getString(R.string.launcher_finding))
+        assertEquals("You’re signed in", context.getString(R.string.launcher_signed_in_title))
+        assertEquals("Apps you publish on your computer show up here on their own.", context.getString(R.string.launcher_signed_in_body))
+        assertEquals("Signed in as riley@example.com", context.getString(R.string.launcher_signed_in_as, "riley@example.com"))
+        assertEquals("Signed in as riley@example.com", SetUpComputer.signedIn("riley@example.com"))
+        assertEquals("Signed in", SetUpComputer.signedIn)
+    }
+
+    /** Signed in and failed: the card alone says so, the pill quiet beside it, and its Try again starts the connection again through the sign-in. */
+    @Test
+    fun testAFailedConnectionsCardTriesAgain() {
+        var signIns = 0
+        var retries = 0
+        show(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed("Couldn’t connect."), signedInBefore = true, signIn = { signIns++ }, retry = { retries++ }))
+        composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+        composeRule.onNodeWithText("Your apps show up here once this phone reaches Tailscale.").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in again").assertDoesNotExist()
+        val buttons = composeRule.onAllNodesWithText("Try again")
+        assertEquals("the card's alone", 1, buttons.fetchSemanticsNodes().size)
+        buttons[0].performClick()
+        assertEquals(1, signIns)
+        assertEquals(0, retries)
+        composeRule.checkAccessibility()
+    }
+
+    /** A stuck node's card, signed in or not, offers no Try again: a restart refuses it, and only reopening Ovenlight gets past it, as the pill says. */
+    @Test
+    fun testAStuckConnectionsCardOffersNothing() {
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.stuck), signedInBefore = true))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        for (signedIn in listOf(true, false)) {
+            state = state.copy(signedInBefore = signedIn)
+            composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.stuckBody).assertIsDisplayed()
+            // The card is the one surface: the pill says nothing beside it.
+            composeRule.onNodeWithText(ConnectionCopy.stuck).assertDoesNotExist()
+            composeRule.onNodeWithText("Couldn’t connect").assertDoesNotExist()
+            composeRule.onNodeWithText("Try again").assertDoesNotExist()
+            composeRule.onNodeWithText(LauncherWelcome.connect).assertDoesNotExist()
+        }
+        composeRule.checkAccessibility()
+    }
+
+    /** The owner's empty launcher keeps the Add app slot under its card in every node state, and no footer line. */
+    @Test
+    fun testOwnersEmptyGrid() {
+        val presented = mutableListOf<RootSheet>()
+        var node by mutableStateOf<NodeState>(NodeState.Ready)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = node, signedInBefore = true, ownerLooked = true, present = { presented += it })) } }
+        composeRule.checkAccessibility()
+        composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
+        composeRule.onNodeWithText("Add app").performClick()
+        composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf(RootSheet.AddApp, RootSheet.SetUpComputer), presented)
+        val cards = mapOf(
+            NodeState.Idle to "Looking for your apps…", NodeState.Starting to "Looking for your apps…", NodeState.Connecting to "Looking for your apps…",
+            NodeState.Retrying(1) to "Looking for your apps…", NodeState.NeedsLogin(URI("https://login.tailscale.com/a/1")) to "Sign in again",
+            NodeState.AwaitingApproval to "Approve this phone", NodeState.Failed("Couldn’t connect.") to "Couldn’t connect",
+            NodeState.Failed(ConnectionCopy.stuck) to ConnectionCopy.stuckTitle,
+        )
+        for ((state, card) in cards) {
+            node = state
+            composeRule.onNodeWithText("Add app").assertIsDisplayed()
+            composeRule.onNodeWithText(card).assertIsDisplayed()
+            composeRule.onNodeWithText("Your apps show up here once your computer is set up.").assertDoesNotExist()
+        }
+    }
+
+    /**
+     * Signed in with nothing found yet: the card says the apps come on their own, names the
+     * account, opens Set up my computer, and offers a different account. Before the first look,
+     * it's still looking.
+     */
+    @Test
+    fun testTheSignedInCard() {
+        val presented = mutableListOf<RootSheet>()
+        var switched = 0
+        val account = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},"""))
+        var state by mutableStateOf(
+            LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = account, present = { presented += it }, useDifferentAccount = { switched++ }),
+        )
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Looking for your apps…").assertIsDisplayed()
+        composeRule.onNodeWithText("You’re signed in").assertDoesNotExist()
+        state = state.copy(ownerLooked = true)
+        composeRule.checkAccessibility()
+        composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
+        composeRule.onNodeWithText("Apps you publish on your computer show up here on their own.").assertIsDisplayed()
+        composeRule.onNodeWithText("Signed in as riley@example.com").assertIsDisplayed()
+        composeRule.onNodeWithText("Set up my computer").performClick()
+        assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
+        composeRule.onNodeWithText("Use a different account").performClick()
+        assertEquals(1, switched)
+        // No account read yet, though signed in before: no footnote rather than a blank one.
+        state = state.copy(ownerStatus = null, signedInBefore = true)
+        composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
+        composeRule.onNodeWithText("Signed in as", substring = true).assertDoesNotExist()
+    }
+
+    /** The first app of the owner's to arrive takes the card's place, and TalkBack is told it's here. */
+    @Test
+    fun testOnlyTheOwnersFirstAppArrivingIsAnnounced() {
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true, ownerLooked = true))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Recipe Box is on your phone").assertDoesNotExist()
+        state = state.copy(apps = listOf(recipes))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("You’re signed in").assertDoesNotExist()
+        tile("Recipe Box").assertIsDisplayed()
+        composeRule.onNode(hasContentDescription("Recipe Box is on your phone") and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).assertExists()
+    }
+
+    /**
+     * A ready node Tailnet Lock keeps out isn't shown as connected: the card says so, with the
+     * pill quiet beside it, and how to let this phone in rather than pointing at the computers.
+     * Its Try again is a pull ([NodeManager.rediscover] asks the node at once), busy while one runs.
      */
     @Test
     fun testALockedOutOwnerIsToldOnTheLauncher() {
@@ -242,19 +526,61 @@ class LauncherViewTests {
             """{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}""",
         )
         var status by mutableStateOf(lockedOut)
-        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status)) } }
+        var pulls = 0
+        var refreshing by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme {
+                LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status, signedInBefore = true, ownerLooked = true, refreshing = refreshing, refresh = { pulls++ }))
+            }
+        }
         composeRule.checkAccessibility()
-        val doctor = "Your apps show up here once your computer is set up."
-        composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
-        ).assertIsDisplayed()
-        composeRule.onNodeWithText(doctor).assertDoesNotExist()
+        val detail =
+            "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+        assertEquals(1, composeRule.onAllNodesWithText("Locked out by Tailnet Lock").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText(detail).assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").assertDoesNotExist()
+        composeRule.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(1, pulls)
+        refreshing = true
+        composeRule.onNodeWithText("Try again").assertIsNotEnabled()
+        refreshing = false
         status = TailnetStatus.decode("""{"BackendState":"Running"}""")
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
-        composeRule.onNodeWithText(doctor).assertIsDisplayed()
+        composeRule.onNodeWithText(detail).assertDoesNotExist()
+        composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").assertIsDisplayed()
+    }
+
+    /**
+     * A pull down on the launcher refreshes, for a guest, an owner with apps and an owner's empty
+     * launcher with its card, and More's menu and TalkBack's action on it do the same. The welcome
+     * has nothing to refresh.
+     */
+    @Test
+    fun testAPullDownRefreshes() {
+        var pulls = 0
+        var state by mutableStateOf(LauncherState(apps = listOf(guide), memberships = listOf(membership()), refresh = { pulls++ }))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        for (case in listOf(state, state.copy(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready), state.copy(apps = emptyList(), memberships = emptyList(), ownerEnabled = true, ownerState = NodeState.Ready, ownerLooked = true))) {
+            state = case
+            pulls = 0
+            composeRule.onNode(hasScrollAction()).performTouchInput { swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400) }
+            composeRule.waitForIdle()
+            assertEquals("${case.apps.map { it.name }}", 1, pulls)
+            val more = composeRule.onNodeWithContentDescription("More").fetchSemanticsNode()
+            more.config[SemanticsActions.CustomActions].single { it.label == "Refresh" }.action()
+            assertEquals(2, pulls)
+            composeRule.onNodeWithContentDescription("More").performClick()
+            composeRule.onNodeWithText("Refresh").performClick()
+            assertEquals(3, pulls)
+            composeRule.onNodeWithText("Refresh").assertDoesNotExist()
+        }
+        state = LauncherState(refresh = { pulls++ })
+        composeRule.onNodeWithText(LauncherWelcome.title).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("More").performClick()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertDoesNotExist()
+        assertTrue(composeRule.onNodeWithContentDescription("More").fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty())
     }
 
     @Test
@@ -276,7 +602,7 @@ class LauncherViewTests {
     fun testAnOfflinePhonesTilesSayThePhoneIsOffline() {
         val made = Instant.now().minusSeconds(60)
         show(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(recipes.id, garden.id), copies = mapOf(recipes.id to made), phoneOffline = true))
-        assertEquals(ConnectionCopy.offline, stateOf("Garden Log"))
+        assertEquals(ConnectionCopy.offlineStatus, stateOf("Garden Log"))
         assertTrue(stateOf("Recipe Box").orEmpty().startsWith("Opens a saved copy from "))
     }
 
@@ -396,7 +722,7 @@ class LauncherViewTests {
         assertEquals(listOf<RootSheet>(RootSheet.Login(login)), presented)
     }
 
-    /** Before a sign-in, the Connect card undoes Use my own computers, and back on the welcome screen opens Join with invite. */
+    /** Before a sign-in, the Connect card's I have an invite instead turns owner mode off and, back on the welcome screen, opens Join with invite. */
     @Test
     fun testTheConnectCardHasAWayBack() {
         val presented = mutableListOf<RootSheet>()
@@ -487,6 +813,49 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Use a different account").assertDoesNotExist()
     }
 
+    /** Android only: over an app, the sign-in is busy while its page opens, as the launcher's card is, and takes no tap. */
+    @Test
+    fun testACoversSignInIsBusyWhileItsPageOpens() {
+        var connects = 0
+        var busy by mutableStateOf(true)
+        composeRule.setContent { OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", { connects++ }, {}, {}, busy = busy) } }
+        val button = composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction())
+        button.assertIsNotEnabled()
+        button.performClick()
+        assertEquals(0, connects)
+        busy = false
+        composeRule.onNodeWithText(LauncherWelcome.starting).assertDoesNotExist()
+        composeRule.onNode(hasText("Sign in") and hasClickAction()).assertIsEnabled().performClick()
+        assertEquals(1, connects)
+    }
+
+    /**
+     * Once Tailscale's page has closed on a sign-in it took, the welcome's and the Connect card's
+     * busy button says Connecting, as a node that is connecting does; past the mark, Couldn't
+     * connect over an app says what the load error does.
+     */
+    @Test
+    fun testALandedSignInSaysConnecting() {
+        val landed = LauncherState(ownerEnabled = true, ownerState = NodeState.NeedsLogin(null), signInStage = NodeManager.SignInStage.Starting)
+        var state by mutableStateOf(landed)
+        var cover by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme {
+                if (cover) NodeActionCard(recipes, NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), "pixel-9", {}, {}, {}) else LauncherView(state)
+            }
+        }
+        for ((place, shown) in listOf("the welcome" to landed, "the Connect card" to landed.copy(ownerWasEnabled = true))) {
+            state = shown
+            composeRule.onNode(hasText(ConnectionCopy.connecting) and hasClickAction()).assertIsNotEnabled()
+            composeRule.onNodeWithText(LauncherWelcome.starting).assertDoesNotExist()
+            state = shown.copy(ownerState = NodeState.Starting)
+            composeRule.onNode(hasText(LauncherWelcome.starting) and hasClickAction()).assertIsNotEnabled()
+            assertTrue(place, composeRule.onAllNodes(hasText(ConnectionCopy.connecting) and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        }
+        cover = true
+        composeRule.onNodeWithText("Check that your phone is online, then try again.").assertIsDisplayed()
+    }
+
     @Test
     fun testPendingInvites() {
         val presented = mutableListOf<RootSheet>()
@@ -525,7 +894,7 @@ class LauncherViewTests {
         composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = node, phoneOffline = true)) } }
         for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Idle, NodeState.Failed(ConnectionCopy.couldNotStart))) {
             node = state
-            composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
             composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
             // Nor does TalkBack hear the failure it hides, or its Try again.
             composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
@@ -534,6 +903,24 @@ class LauncherViewTests {
         }
         node = NodeState.Failed(ConnectionCopy.stuck)
         composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+    }
+
+    /** One card, one action: beside a card about a problem the pill says nothing, unless the phone is offline. */
+    @Test
+    fun testThePillKeepsQuietBesideACard() {
+        var state by mutableStateOf(LauncherState(ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart), signedInBefore = true))
+        composeRule.setContent { OvenlightTheme { LauncherView(state) } }
+        composeRule.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Try again").assertCountEquals(1)
+        state = state.copy(phoneOffline = true)
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
+        // Beside a stuck node's card too.
+        state = state.copy(ownerState = NodeState.Failed(ConnectionCopy.stuck))
+        composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertIsDisplayed()
+        state = state.copy(phoneOffline = false)
+        composeRule.onNodeWithText(ConnectionCopy.offlineStatus).assertDoesNotExist()
     }
 
     @Test
@@ -691,7 +1078,8 @@ class LauncherViewTests {
         composeRule.setContent {
             OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.Failed(ConnectionCopy.stuck), "pixel-9", {}, {}, {}) }
         }
-        composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.stuckTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.stuckBody).assertIsDisplayed()
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
@@ -710,7 +1098,7 @@ class LauncherViewTests {
         val cant = "Can’t be reached"
         assertEquals(ConnectionCopy.opensCopy(made, now, hours24 = false), ConnectionCopy.badge(true, made, phoneOffline = true, cant, hours24 = false, now = now))
         assertEquals(cant, ConnectionCopy.badge(true, null, phoneOffline = false, cant, hours24 = false, now = now))
-        assertEquals("the phone is what’s offline", "You’re offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
+        assertEquals("the phone is what’s offline", "Offline", ConnectionCopy.badge(true, null, phoneOffline = true, cant, hours24 = false, now = now))
         assertNull("no badge on the tile", ConnectionCopy.badge(false, made, phoneOffline = false, cant, hours24 = false, now = now))
         var state by mutableStateOf(LauncherState(apps = apps, ownerEnabled = true, ownerState = NodeState.Ready, offline = setOf(garden.id)))
         composeRule.setContent { OvenlightTheme { LauncherView(state) } }
@@ -723,7 +1111,7 @@ class LauncherViewTests {
         tile("Garden Log").performTouchInput { longClick() }
         composeRule.onNodeWithText(cant).assertIsDisplayed()
         state = state.copy(phoneOffline = true)
-        composeRule.onNode(hasText("You’re offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        composeRule.onNode(hasText("Offline") and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
     @Test
@@ -761,6 +1149,19 @@ class LauncherViewTests {
         assertEquals(RootSheet.People(machine.id, "recipe-box"), presented.single())
         tile(sharedTile).performTouchInput { longClick() }
         composeRule.onNodeWithText("Share").assertDoesNotExist()
+    }
+
+    /** A tile's menu keeps its order: Rename, Refresh icon, then sharing, then Clear app data and Remove app. */
+    @Test
+    fun testATilesMenuKeepsItsOrder() {
+        val shareable = AdminApp("recipe-box", "Recipe Box", recipes.startURL.toString(), online = true, shareable = true, guests = 1)
+        val machine = OwnerSharing.Machine(recipes.host, listOf(shareable), AdminGuestList(guests = listOf(AdminGuest("n1", "p1", "Sam", "recipe-box", claimedAt = Instant.ofEpochSecond(1_000)))))
+        show(LauncherState(apps = apps, sharing = { if (it.id == recipes.id) machine to shareable else null }))
+        tile("Recipe Box").performTouchInput { longClick() }
+        val tops = listOf("Rename", "Refresh icon", "Share", "People (1)", "Clear app data", "Remove app").map { item ->
+            item to composeRule.onNode(hasText(item) and hasAnyAncestor(isPopup())).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        }
+        for ((above, below) in tops.zipWithNext()) assertTrue("${above.first} isn't above ${below.first}", above.second < below.second)
     }
 
     @Test

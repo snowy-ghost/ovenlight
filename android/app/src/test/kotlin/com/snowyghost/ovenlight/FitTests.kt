@@ -1,0 +1,188 @@
+package com.snowyghost.ovenlight
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.net.URI
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * What each screen must show without a scroll on the smallest phone the fit pass designs for,
+ * 360 x 800 less its status and navigation bars, which Robolectric draws neither of.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w360dp-h744dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class FitTests {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))
+    private val found = WebApp(name = "Chores", startURL = URI("https://chores.tail0000.ts.net/"), discovered = true)
+    private val signedIn = LauncherState(
+        ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true,
+        ownerStatus = TailnetStatus.decode(status("Running", self = """"Self":{"HostName":"phone","UserID":1},""")),
+    )
+
+    /** Within its own window, a dialog's or a sheet's included, unscrolled: in px. */
+    private fun assertInside(node: SemanticsNodeInteraction, what: String) {
+        val layout = node.fetchSemanticsNode().layoutInfo.coordinates
+        val top = layout.positionInRoot().y
+        val root = layout.findRootCoordinates().size.height
+        assertTrue("$what ends at ${top + layout.size.height} px, past $root", top >= 0 && top + layout.size.height <= root)
+    }
+
+    private fun assertInside(text: String, unmerged: Boolean = false) =
+        assertInside(composeRule.onNodeWithText(text, useUnmergedTree = unmerged), text)
+
+    /**
+     * The paid screen: the plans, Try it free, the line that it renews and the links under them,
+     * with the pitch's last row clear of them. The setup sheet signed in: the third step's number
+     * clears the fold; arrived, Open is in view. At the largest text the bar ends the scroll, and
+     * a scroll reaches each button, and so it does in landscape, too short for a pinned bar.
+     * Then each other screen's primary action, unscrolled.
+     */
+    @Test
+    fun testEachScreensActionFitsASmallPhone() {
+        var paid by mutableStateOf(true)
+        var state by mutableStateOf(signedIn)
+        var fontScale by mutableStateOf(1f)
+        var landscape by mutableStateOf(false)
+        var screen by mutableStateOf<(@Composable () -> Unit)?>(null)
+        composeRule.setContent {
+            Looked(Look.Light) {
+                val upright = LocalWindowInfo.current
+                val density = LocalDensity.current.density
+                val window = if (!landscape) upright else object : WindowInfo {
+                    override val isWindowFocused get() = upright.isWindowFocused
+                    override val containerSize get() = IntSize((800 * density).toInt(), (360 * density).toInt())
+                }
+                CompositionLocalProvider(LocalDensity provides Density(density, fontScale), LocalWindowInfo provides window) {
+                    screen?.invoke() ?: if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
+                }
+            }
+        }
+        for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
+        val row = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second).getUnclippedBoundsInRoot()
+        val yearly = composeRule.onNodeWithText("Yearly").getUnclippedBoundsInRoot()
+        assertTrue("the offline row ends at ${row.bottom}, Yearly starts at ${yearly.top}", row.bottom + 16.dp <= yearly.top)
+
+        paid = false
+        composeRule.waitForIdle()
+        assertInside(SetUpComputer.step(3), unmerged = true)
+        state = signedIn.copy(apps = listOf(found))
+        composeRule.waitForIdle()
+        assertInside(SetUpComputer.open(found.name))
+
+        for ((scale, sideways) in listOf(2f to false, 1f to true)) {
+            fontScale = scale
+            landscape = sideways
+            paid = false
+            assertEndsTheScroll(SetUpComputer.open(found.name))
+            paid = true
+            assertEndsTheScroll(PilotLightCopy.TRY_FREE)
+        }
+        fontScale = 1f
+        landscape = false
+
+        // Every other screen's primary action, with what to tap first to bring it up.
+        val book = AdminApp("book-club", "Book Club", "https://book-club.tail1.ts.net/", online = true, shareable = true, guests = 2)
+        val sharing = SharingState(MutableStateFlow(listOf(OwnerSharing.Machine("book-club.tail1.ts.net", listOf(book)))))
+        val invite = AdminInvite("i9", "Jo", "p9", "book-club", AdminInvite.sent, expires = Instant.now().plusSeconds(7 * 86_400))
+        val launcher = signedIn.copy(ownerLooked = true)
+        val lockedOut = TailnetStatus.decode("""{"BackendState":"Running","Health":["Locked out. For more, see https://tailscale.com/s/locked-out"]}""")
+        val mac = PilotLightStatus(active = true, computer = "Riley’s MacBook", sleepAlert = SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = Instant.now(), answered = Instant.now())
+        val screens: List<Triple<@Composable () -> Unit, String?, List<SemanticsMatcher>>> = listOf(
+            Triple({ JoinFlowScreen(JoinRequest(), JoinState(canScan = true), onClose = {}) }, null, listOf(hasText("Paste"), hasText("Scan invite code"), hasSetTextAction())),
+            Triple({ LockScreen(isLocked = true, isAuthenticating = false, lastError = null, onUnlock = {}) }, null, listOf(hasText("Unlock"))),
+            Triple({ LauncherView(LauncherState()) }, null, listOf(hasText(ConnectionCopy.joinWithInvite), hasText(LauncherWelcome.connect))),
+            Triple(
+                {
+                    val composer = remember { InviteComposer(sharing.machines.value.single(), book).apply { result = AdminShareResult(invite, link = "https://ovenlight.app/join#v=1&key=tskey-auth-k1&owner=Riley&app=book-club&invite=i9&host=book-club.tail1.ts.net&to=Jo") } }
+                    InviteComposerDialog(composer, sharing, rememberCoroutineScope(), onDismiss = {})
+                },
+                null, listOf(hasText("Send invite"), hasText("Copy link")),
+            ),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.Idle, signedInBefore = false, ownerStatus = null)) }, null, listOf(hasText("Connect"))),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.Failed(ConnectionCopy.couldNotStart))) }, null, listOf(hasText("Try again"))),
+            Triple({ LauncherView(launcher.copy(ownerStatus = lockedOut)) }, null, listOf(hasText("Try again"))),
+            Triple({ LauncherView(launcher.copy(ownerState = NodeState.AwaitingApproval)) }, null, listOf(hasText("Open Machines page"))),
+            Triple(
+                { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(mac)), manage = {}), onBack = {}) },
+                PilotLightCopy.SLEEP_ALERT, listOf(hasText("Alert me when", substring = true)),
+            ),
+            Triple({ SharingScreen(sharing.copy(isAvailable = false, notConnected = NotConnectedStep.TryAgain), SharingPlace(SharingPage.List), onClose = {}, scope = rememberCoroutineScope()) }, null, listOf(hasText("Try again"))),
+            Triple({ AddAppDialog(ownerSuffix = "tail1.ts.net", ownerState = NodeState.Ready, add = {}, present = {}, onClose = {}) }, null, listOf(hasText("Add"))),
+        )
+        for ((content, tap, actions) in screens) {
+            screen = content
+            composeRule.waitForIdle()
+            tap?.let { composeRule.onNodeWithText(it).performScrollTo().performClick() }
+            composeRule.waitForIdle()
+            for (action in actions) assertInside(composeRule.onNode(action), action.description)
+        }
+    }
+
+    /** In a window really 800 x 360, too short to pin the bar, a scroll reaches each button and leaves it clear of the top bar. */
+    @Test
+    @Config(qualifiers = "w800dp-h360dp")
+    fun testALandscapeWindowReachesEachButtonBelowTheBar() {
+        var paid by mutableStateOf(false)
+        composeRule.setContent {
+            Looked(Look.Light) {
+                if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(signedIn.copy(apps = listOf(found)), onClose = {})
+            }
+        }
+        assertBelowTheBar(SetUpComputer.open(found.name), "Close")
+        paid = true
+        composeRule.waitForIdle()
+        assertBelowTheBar(PilotLightCopy.TRY_FREE, "Back")
+    }
+
+    private fun assertBelowTheBar(text: String, barButton: String) {
+        assertEndsTheScroll(text)
+        val bar = composeRule.onNodeWithContentDescription(barButton).getUnclippedBoundsInRoot()
+        val button = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot()
+        assertTrue("$text starts at ${button.top}, under the bar's $barButton to ${bar.bottom}", button.top >= bar.bottom)
+        assertInside(composeRule.onNodeWithText(text), text)
+    }
+
+    private fun assertEndsTheScroll(text: String) {
+        val button = composeRule.onNodeWithText(text)
+        assertTrue("$text is in the scroll", hasAnyAncestor(hasScrollAction()).matches(button.fetchSemanticsNode()))
+        button.performScrollTo().assertIsDisplayed()
+    }
+}

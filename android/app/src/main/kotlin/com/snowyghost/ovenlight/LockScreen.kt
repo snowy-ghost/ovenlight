@@ -105,14 +105,14 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = top),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     // The message speaks for the whole block.
                     Text("Ovenlight", style = OvenType.wordmark, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.clearAndSetSemantics {})
                     AnimatedContent(lastError, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "lock message") { error ->
                         Box(
                             Modifier
-                                .padding(horizontal = 40.dp)
+                                .padding(horizontal = 24.dp)
                                 .offset { IntOffset(with(density) { shake.value.dp.toPx() }.roundToInt(), 0) }
                                 .clearAndSetSemantics {
                                     contentDescription = error ?: lockedDescription
@@ -123,7 +123,7 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
                             if (error == null) {
                                 Text(stringResource(R.string.lock_locked), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                     Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                                 }
@@ -132,10 +132,10 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
                     }
                 }
                 // The button rests above the navigation bar.
-                Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onUnlock,
-                        modifier = Modifier.padding(horizontal = 40.dp).widthIn(max = 400.dp).fillMaxWidth().heightIn(min = 56.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp),
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                     ) {
                         Icon(painterResource(R.drawable.ic_lock_open_right), contentDescription = null, tint = LocalOvenColors.current.ember)

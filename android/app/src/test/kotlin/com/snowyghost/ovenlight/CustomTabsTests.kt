@@ -33,12 +33,12 @@ class CustomTabsTests {
     /** Opening Ovenlight's own tab begins an excursion, so the stop that follows isn't leaving; a tab that didn't open begins none. */
     @Test
     fun testATabThatOpensIsAnExcursion() {
-        assertTrue(CustomTabs.open(context, URI("https://ovenlight.app/privacy"), lifecycle))
+        assertEquals(CustomTabs.Opened.Shown, CustomTabs.open(context, URI("https://ovenlight.app/privacy"), lifecycle))
         lifecycle.activityStopped()
         assertFalse("an excursion keeps things running", away)
         lifecycle.activityStarted()
 
-        assertFalse(CustomTabs.open(context, URI("https://ovenlight.app/join"), lifecycle))
+        assertEquals(CustomTabs.Opened.Failed, CustomTabs.open(context, URI("https://ovenlight.app/join"), lifecycle))
         lifecycle.activityStopped()
         assertTrue("no tab, so stopping is leaving", away)
     }
@@ -46,7 +46,7 @@ class CustomTabsTests {
     @Test
     fun testWithNoBrowserTheJoinPageNeverReachesOvenlight() {
         for (link in listOf("https://ovenlight.app/join#v=1", "https://OVENLIGHT.app/Join.html")) {
-            assertFalse(link, CustomTabs.open(context, URI(link), lifecycle))
+            assertEquals(link, CustomTabs.Opened.Failed, CustomTabs.open(context, URI(link), lifecycle))
             assertNull(link, shadowOf(context).nextStartedActivity)
         }
     }
@@ -76,12 +76,13 @@ class CustomTabsTests {
             IntentFilter("android.support.customtabs.action.CustomTabsService").apply { addCategory("androidx.browser.customtabs.category.EphemeralBrowsing") },
         )
 
-        assertTrue(CustomTabs.open(context, URI("https://example.com/"), lifecycle))
+        assertEquals(CustomTabs.Opened.Shown, CustomTabs.open(context, URI("https://example.com/"), lifecycle))
         val page = shadowOf(context).nextStartedActivity
         assertEquals(browser, page.`package`)
         assertTrue("a page's tab", page.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
         assertTrue("in a task of its own, never under Ovenlight's card", page.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
-        assertTrue(CustomTabs.open(context, URI("https://login.tailscale.com/a/abc"), lifecycle, keepAlive = true))
+        // With no session from the browser yet, it opens without the keep-alive.
+        assertEquals(CustomTabs.Opened.Shown, CustomTabs.open(context, URI("https://login.tailscale.com/a/abc"), lifecycle, keepAlive = true))
         val signIn = shadowOf(context).nextStartedActivity
         assertFalse("the sign-in's tab", signIn.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
         assertEquals("in Ovenlight's task, which singleTask's return closes", 0, signIn.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -89,7 +90,7 @@ class CustomTabsTests {
 
     @Test
     fun testWithNoBrowserOtherPagesStillGo() {
-        assertTrue(CustomTabs.open(context, URI("https://ovenlight.app/support"), lifecycle))
+        assertEquals(CustomTabs.Opened.Shown, CustomTabs.open(context, URI("https://ovenlight.app/support"), lifecycle))
         val started = shadowOf(context).nextStartedActivity
         assertEquals("https://ovenlight.app/support", started.dataString)
         assertNull("no browser to name", started.`package`)

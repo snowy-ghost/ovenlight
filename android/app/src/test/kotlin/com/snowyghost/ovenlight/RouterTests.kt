@@ -34,6 +34,55 @@ class RouterTests {
         assertNull(router.sheet.value)
     }
 
+    /**
+     * An app's Connect cover with owner mode off is Connect my computer's one tap: its sign-in
+     * page opens over the app, which stays beneath, and over a sheet nothing opens by itself.
+     */
+    @Test
+    fun testTheCoversConnectOpensTheSignInOverTheApp() {
+        val router = Router()
+        router.open(WebApp(name = "Coach", startURL = URI("https://coach.example.com/")))
+        router.appAppeared()
+        var signIns = 0
+        connectFromCover(NodeState.Idle, ownerEnabled = false, router) { signIns++ }
+        assertEquals(1, signIns)
+        val page = URI("https://login.tailscale.com/a/1")
+        assertTrue(router.offerSignInPage(page))
+        assertEquals(RootSheet.Login(page, signIn = true), router.sheet.value)
+        assertEquals("Coach", router.openApp.value?.name)
+        // Owner mode on and waiting: the cover's tap opens the page the node asks for, with no second sign-in.
+        router.sheet.value = null
+        router.sheetDismissed()
+        connectFromCover(NodeState.NeedsLogin(page), ownerEnabled = true, router) { signIns++ }
+        assertEquals(1, signIns)
+        assertEquals(RootSheet.Login(page), router.sheet.value)
+        assertFalse("over a sheet the page waits for a tap", router.offerSignInPage(page))
+        // The page went with no netmap yet: the tap waits on the node, with no page of its own.
+        router.sheet.value = null
+        router.sheetDismissed()
+        connectFromCover(NodeState.NeedsLogin(null), ownerEnabled = true, router) { signIns++ }
+        assertEquals(2, signIns)
+        assertNull(router.sheet.value)
+    }
+
+    /**
+     * A tab's page after the wait for the browser opens only while its sheet is still up, and a
+     * sign-in page only while Connect my computer's attempt goes on: a Cancel meanwhile leaves it shut.
+     */
+    @Test
+    fun testATabsPageAfterTheWaitOpensOnlyWhileStillWanted() {
+        val router = Router()
+        val page = RootSheet.Login(URI("https://login.tailscale.com/a/1"), signIn = true)
+        router.present(page)
+        assertTrue(router.stillWanted(page, signInPending = true))
+        assertFalse("cancelled during the wait", router.stillWanted(page, signInPending = false))
+        val asked = RootSheet.Login(URI("https://login.tailscale.com/a/1"))
+        router.sheet.value = asked
+        assertTrue("a page the person tapped for needs no attempt", router.stillWanted(asked, signInPending = false))
+        router.sheet.value = RootSheet.Approve
+        assertFalse("replaced meanwhile", router.stillWanted(page, signInPending = true))
+    }
+
     /** iOS's twin waits for the closing cover; on Android the open app closes, then Join shows. */
     @Test
     fun testInviteOverAnOpenAppWaitsForItToClose() {
@@ -322,5 +371,27 @@ class RouterTests {
         router.appsChanged(listOf(app))
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
+    }
+
+    /**
+     * Cancel, or any end, while the sign-in's page waits to open (for the browser, say) takes it
+     * down, so it never opens after the welcome said it wouldn't. One already in its tab, and
+     * another sheet, stay.
+     */
+    @Test
+    fun testASignInsEndTakesDownItsPageNotYetOpen() {
+        val router = Router()
+        val page = RootSheet.Login(URI("https://login.tailscale.com/a/1a2b3c"), signIn = true)
+        router.present(page)
+        router.signInEnded(tabOpen = true)
+        assertEquals("open in its tab, the tab's close takes it down", page, router.sheet.value)
+        router.signInEnded(tabOpen = false)
+        assertNull(router.sheet.value)
+        for (other in listOf(RootSheet.Login(URI("https://login.tailscale.com/a/1a2b3c")), RootSheet.SetUpComputer)) {
+            router.present(other)
+            router.signInEnded(tabOpen = false)
+            assertEquals(other, router.sheet.value)
+            router.sheet.value = null
+        }
     }
 }

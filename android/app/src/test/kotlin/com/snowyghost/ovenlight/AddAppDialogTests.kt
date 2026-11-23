@@ -32,20 +32,31 @@ class AddAppDialogTests {
 
     private val look = mutableStateOf(Look.Light)
     private var ownerSuffix by mutableStateOf<String?>(null)
-    private var ownerEnabled by mutableStateOf(false)
     private var ownerState by mutableStateOf<NodeState>(NodeState.Idle)
     private val added = mutableListOf<URI>()
     private val presented = mutableListOf<RootSheet>()
-    private var usedOwnComputers = 0
     private var closed = 0
+
+    private var ownerEnabled by mutableStateOf(true)
 
     private fun show() = composeRule.setContent {
         Looked(look.value) {
             AddAppDialog(
-                ownerSuffix, ownerEnabled, ownerState, add = { added += it }, useOwnComputers = { usedOwnComputers += 1 },
-                present = { presented += it }, onClose = { closed += 1 },
+                ownerSuffix, ownerState, add = { added += it },
+                present = { presented += it }, onClose = { closed += 1 }, ownerEnabled = ownerEnabled,
             )
         }
+    }
+
+    /** Add app goes if owner mode goes off under it, by a Sign Out elsewhere say. */
+    @Test
+    fun testItClosesWhenOwnerModeGoesOff() {
+        show()
+        composeRule.waitForIdle()
+        assertEquals(0, closed)
+        ownerEnabled = false
+        composeRule.waitForIdle()
+        assertEquals(1, closed)
     }
 
     private fun inEveryLook(vararg texts: String) = composeRule.inEveryLook(look) {
@@ -58,13 +69,8 @@ class AddAppDialogTests {
     @Test
     fun testBeforeSignInItSaysToConnectFirst() {
         show()
-        inEveryLook("Add app", AppAddress.signInFirst, "Use my own computers", "Cancel")
-        composeRule.onNodeWithText("Use my own computers").performClick()
-        assertEquals(1, usedOwnComputers)
-        assertEquals(1, closed)
-
+        inEveryLook("Add app", AppAddress.signInFirst, "Cancel")
         val signIn = URI("https://login.tailscale.com/a/abc")
-        ownerEnabled = true
         ownerState = NodeState.NeedsLogin(signIn)
         inEveryLook(AppAddress.signInFirst, "Sign in to your computers")
         composeRule.onNodeWithText("Sign in to your computers").performClick()
@@ -85,7 +91,6 @@ class AddAppDialogTests {
 
     @Test
     fun testOnlyAnHttpsAddressOnTheOwnersComputersIsAdded() {
-        ownerEnabled = true
         ownerState = NodeState.Ready
         ownerSuffix = "tailabc123.ts.net"
         show()

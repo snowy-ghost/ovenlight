@@ -14,6 +14,11 @@ import androidx.browser.customtabs.CustomTabsServiceConnection
 import androidx.browser.customtabs.CustomTabsSession
 import androidx.core.net.toUri
 import java.net.URI
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Web pages outside Ovenlight's apps (Tailscale's sign-in and Machines page, the support and
@@ -22,12 +27,15 @@ import java.net.URI
  * approval; where no browser offers Custom Tabs, pages open in one browser through ACTION_VIEW.
  */
 object CustomTabs {
+    /** What [open] did: [KeptAlive] when the tab went with Ovenlight's session, which keeps Ovenlight running behind it. */
+    enum class Opened { Failed, Shown, KeptAlive }
+
     private var chosen: String? = null
 
     /** The browser [connect] bound to, how, and the session it gave, once it answers. */
     private var connected: String? = null
     private var connection: CustomTabsServiceConnection? = null
-    private var session: CustomTabsSession? = null
+    private val session = MutableStateFlow<CustomTabsSession?>(null)
 
     /**
      * Connects to the browser ahead of a sign-in or approval. A tab opened with the session it
@@ -42,11 +50,11 @@ object CustomTabs {
         val app = context.applicationContext
         val connection = object : CustomTabsServiceConnection() {
             override fun onCustomTabsServiceConnected(name: ComponentName, client: CustomTabsClient) {
-                session = client.newSession(null)
+                session.value = client.newSession(null)
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
-                session = null
+                session.value = null
             }
 
             // The browser was updated or force-stopped: Ovenlight connects again as it comes to the front.
@@ -67,11 +75,21 @@ object CustomTabs {
         connection?.let { systemCall("disconnect from $connected", Unit) { context.applicationContext.unbindService(it) } }
         connected = null
         connection = null
-        session = null
+        session.value = null
     }
 
     /**
-     * Opens [url]; false when nothing on the phone can show it. Ovenlight's own tab is an
+     * Waits for the browser [connect] just bound to, up to [wait], to give its session: a cold
+     * browser takes a second or so, and a page the node has sooner, as at Connect my computer's
+     * tap, would open without the keep-alive. At once when it has answered or nothing is bound.
+     */
+    suspend fun awaitSession(wait: Duration = 3.seconds) {
+        if (connected == null) return
+        withTimeoutOrNull(wait) { session.first { it != null } }
+    }
+
+    /**
+     * Opens [url], [Opened.Failed] when nothing on the phone can show it. Ovenlight's own tab is an
      * excursion (see AppLifecycle), which opening one begins, so a sign-in or a page read in it
      * finds everything as it left it. Only the sign-in and Machines pages, [keepAlive], go with
      * Ovenlight's session: any other page would get Ovenlight as its referrer, and keep
@@ -81,18 +99,19 @@ object CustomTabs {
      * in a task of their own, as other apps do, never under Ovenlight's card; the sign-in's stay
      * in Ovenlight's task, which singleTask's return closes.
      */
-    fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Boolean {
+    fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Opened {
         val uri = url.toString().toUri()
         val browser = browser(context)
         // With no browser to name, Android would hand Ovenlight's own App Link back to Ovenlight.
-        if (browser == null && NavigationPolicy.isOvenlightLink(url)) return false
+        if (browser == null && NavigationPolicy.isOvenlightLink(url)) return Opened.Failed
         val tabs = browser != null && CustomTabsClient.getPackageName(context, listOf(browser), true) == browser
+        var kept: CustomTabsSession? = null
         val intent = if (tabs) {
-            val session = session?.takeIf { keepAlive && connected == browser }
+            kept = session.value?.takeIf { keepAlive && connected == browser }
             val ephemeral = !keepAlive && CustomTabsClient.isEphemeralBrowsingSupported(context, browser)
-            CustomTabsIntent.Builder(session).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
+            CustomTabsIntent.Builder(kept).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
                 .build().intent.setData(uri).apply {
-                    if (session != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
+                    if (kept != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
                 }
         } else {
             Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -101,10 +120,10 @@ object CustomTabs {
         if (!keepAlive) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (context.startOrFalse(intent)) {
             lifecycle.beginExcursion()
-            return true
+            return if (kept != null) Opened.KeptAlive else Opened.Shown
         }
         chosen = null
-        return false
+        return Opened.Failed
     }
 
     /** The browser pages open in: the default one if it offers Custom Tabs, else any that does, else the default. */

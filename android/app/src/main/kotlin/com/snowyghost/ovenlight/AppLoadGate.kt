@@ -224,8 +224,13 @@ object ConnectionCopy {
     const val stopped = "Ovenlight lost its connection."
     const val couldNotStart = "Ovenlight couldn’t connect."
 
-    /** A start or stop that never ended: only a new process gets past it (see [MembershipNode]). */
-    const val stuck = "Ovenlight is stuck. Swipe it away in your recent apps, then open it again."
+    /**
+     * A start or stop that never ended: only a new process gets past it (see [MembershipNode]).
+     * The launcher's card shows [stuckTitle] and [stuckBody]; anywhere it's one line, [stuck].
+     */
+    const val stuckTitle = "Ovenlight is stuck"
+    const val stuckBody = "Swipe it away in your recent apps, then open it again."
+    const val stuck = "$stuckTitle. $stuckBody"
 
     fun connecting(to: String) = "Connecting to $to…"
     fun cantReach(app: String) = "Can’t reach $app"
@@ -276,7 +281,10 @@ object ConnectionCopy {
     /** The app's cover for [notConnected]. */
     const val couldNotConnect = "Couldn’t connect"
     const val couldNotConnectDetail = "Check that your phone is online, then try again."
+    /** The app cover's title for a phone with no network. */
     const val offline = "You’re offline"
+    /** The same as a status: the launcher's pill, a tile's badge and TalkBack's state for it. */
+    const val offlineStatus = "Offline"
     const val offlineDetail = "Connect to Wi-Fi or mobile data, and Ovenlight tries again."
     /** For an app someone shared, [owner] is who to tell. */
     fun notResponding(app: String, owner: String?) =
@@ -339,6 +347,13 @@ object ConnectionCopy {
     fun noLongerShared(apps: List<String>, owner: String): String {
         val them = if (apps.size == 1) "it and everything it" else "them and everything they"
         return "$owner stopped sharing ${listed(apps)} with you, so Ovenlight removed $them stored on this phone."
+    }
+
+    fun unpublishedTitle(apps: List<String>) = apps.singleOrNull()?.let { "$it is no longer published" } ?: "Apps no longer published"
+    fun unpublished(apps: List<String>): String {
+        val them = if (apps.size == 1) "it and everything it" else "them and everything they"
+        val again = if (apps.size == 1) "it" else "one"
+        return "Your computer no longer publishes ${listed(apps)}, so Ovenlight removed $them stored on this phone. Publish $again again to bring it back here."
     }
 
     /** After a move closed the copy on screen. With no name from the connector, the person goes unnamed. */

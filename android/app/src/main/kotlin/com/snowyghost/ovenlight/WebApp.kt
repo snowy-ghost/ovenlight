@@ -30,6 +30,11 @@ data class WebApp(
     val themeColorHex: String? = null,
     /** Found on the tailnet through a connector's ovenlight.json, rather than added by URL. */
     val discovered: Boolean = false,
+    /**
+     * The person added it by its address, before or after discovery found it: it stays until
+     * they remove it, even once its computer stops publishing it ([OwnerSharing.unpublished]).
+     */
+    val addedByAddress: Boolean = false,
     val id: UUID = UUID.randomUUID(),
     /** File name of the cached icon inside the icons directory, if one was fetched. */
     val iconFile: String? = null,
@@ -114,6 +119,7 @@ data class WebApp(
                 themeColorHex = keptThemeColor(fields.string("themeColorHex")),
                 iconFile = fields.string("iconFile"),
                 discovered = fields.boolean("discovered") ?: false,
+                addedByAddress = fields.boolean("addedByAddress") ?: false,
                 manifestName = fields.string("manifestName"),
                 slug = keptSlug(fields.string("slug")),
                 sharedBy = fields.string("sharedBy"),
@@ -134,6 +140,7 @@ data class WebApp(
                     value.iconFile?.let { put("iconFile", it) }
                     put("dataStoreID", value.dataStoreID.toString().uppercase())
                     put("discovered", value.discovered)
+                    put("addedByAddress", value.addedByAddress)
                     value.manifestName?.let { put("manifestName", it) }
                     value.slug?.let { put("slug", it) }
                     value.membershipID?.let { put("membershipID", it) }
@@ -653,6 +660,6 @@ object AppAddress {
     const val stillConnecting = "Add app opens apps on your own computers. Ovenlight is still connecting to them, and you can add an app here once it’s connected."
 
     /** What Add app says before the owner’s tailnet is seen: to wait while their computers connect, else to connect. */
-    fun beforeConnected(ownerEnabled: Boolean, state: NodeState): String = if (ownerEnabled && state.isBusy) stillConnecting else signInFirst
+    fun beforeConnected(state: NodeState): String = if (state.isBusy) stillConnecting else signInFirst
     const val notYourComputer = "Ovenlight opens apps on your own computers. Publish this app with the Ovenlight connector, or ask its owner for an invite."
 }

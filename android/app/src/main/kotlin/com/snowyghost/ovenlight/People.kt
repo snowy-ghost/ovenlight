@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -355,14 +356,25 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
             SettingsGroup {
                 val only = devices.singleOrNull()?.takeIf(machine.guests::canMove)?.first()?.deviceId
                 if (only != null && !working) {
-                    row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(machine, person, only) }) }
+                    row { shape ->
+                        SettingsRow(
+                            shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary,
+                            // As its menu item shows it, so its text lines up with Remove's below.
+                            leading = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { moving = Moving(machine, person, only) },
+                        )
+                    }
                 }
                 row { shape ->
                     if (working) {
                         // In the row's place, its size and on its background.
                         LabeledProgress(stringResource(R.string.people_removing), Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(LocalOvenColors.current.groupedRow))
                     } else {
-                        SettingsRow(shape, stringResource(R.string.sharing_remove_person, person.name), color = MaterialTheme.colorScheme.error, onClick = { removing = Removal.Everything })
+                        SettingsRow(
+                            shape, stringResource(R.string.sharing_remove_person, person.name), color = MaterialTheme.colorScheme.error,
+                            leading = { Icon(painterResource(R.drawable.ic_person_remove), contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { removing = Removal.Everything },
+                        )
                     }
                 }
             }
@@ -464,9 +476,10 @@ private fun MoveDeviceSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = !working),
     ) {
         FullScreenDialogBars()
+        // The question heads the content rather than the bar, which would cut it; TalkBack still hears it as the pane changes.
         GroupedScreen(
-            SharingCopy.moveTitle(device), onBack = { if (!working) onDismiss() }, scroll = rememberScrollState(),
-            navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
+            "", onBack = { if (!working) onDismiss() }, scroll = rememberScrollState(),
+            navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close), paneTitle = SharingCopy.moveTitle(device),
             actions = {
                 if (working) {
                     LabeledProgress(stringResource(R.string.people_moving))
@@ -478,6 +491,10 @@ private fun MoveDeviceSheet(
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Text(
+                    SharingCopy.moveTitle(device), Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
                 if (choices.isNotEmpty()) {
                     SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {

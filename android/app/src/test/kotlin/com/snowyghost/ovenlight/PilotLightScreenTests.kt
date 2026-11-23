@@ -17,6 +17,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -58,7 +59,12 @@ class PilotLightScreenTests {
 
     private fun show(state: PilotLightScreenState) = composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
 
-    private fun assertShows(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+    /** [text], scrolled to where it's in the scroll: the pinned offer has nothing to scroll. */
+    private fun reach(text: String) = composeRule.onNodeWithText(text).apply {
+        if (hasAnyAncestor(hasScrollAction()).matches(fetchSemanticsNode())) performScrollTo()
+    }
+
+    private fun assertShows(vararg texts: String) = texts.forEach { reach(it).assertIsDisplayed() }
 
     private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
 
@@ -79,7 +85,7 @@ class PilotLightScreenTests {
         composeRule.onNodeWithContentDescription("Copy a line for your agent about book-club").assertExists()
         // Held, so Copied is seen before the clock takes it back.
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+        reach(PilotLightCopy.COPY_LINE).performClick()
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         // Held for the two seconds, then back.
@@ -110,14 +116,29 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), computers = computers), onBack = {})
             }
         }
-        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.SUBHEAD, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
+        inEveryLook { assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.HEADLINE, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES) }
+        assertLacks(PilotLightCopy.HOW_IT_WORKS, *PilotLightCopy.howItWorks.toTypedArray())
         fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
-        assertTrue("the phones line right under the footnote", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.PHONES) && top(PilotLightCopy.PHONES) < top(PilotLightCopy.TRY_FREE))
-        assertTrue("missed counts above the plans", top("recipes") < top(PilotLightCopy.TRY_FREE))
-        assertTrue("the footnote by what it does, above the plans", top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.TRY_FREE))
+        composeRule.onNodeWithText(PilotLightCopy.HEADLINE).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        assertTrue("the rows under the headline", top(PilotLightCopy.HEADLINE) < top(PilotLightCopy.pitch.first().first))
+        assertTrue("missed counts after the rows", top(PilotLightCopy.pitch.last().second) < top("recipes"))
+        assertTrue("the small print ends the scroll", top("recipes") < top(PilotLightCopy.FOOTNOTE) && top(PilotLightCopy.FOOTNOTE) < top(PilotLightCopy.PHONES))
+        // The plans, Try it free and the line that it renews are pinned under the scroll, in that order.
+        assertTrue(top("Yearly") < top(PilotLightCopy.TRY_FREE) && top(PilotLightCopy.TRY_FREE) < top(PilotLightCopy.RENEWS) && top(PilotLightCopy.RENEWS) < top(PilotLightCopy.RESTORE))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
-        assertTrue("nothing missed stays above them", top(PilotLightCopy.NOTHING_MISSED) < top(PilotLightCopy.TRY_FREE))
+        assertTrue("nothing missed stays before the small print", top(PilotLightCopy.NOTHING_MISSED) < top(PilotLightCopy.FOOTNOTE))
+    }
+
+    /** A subscriber reads how it works in place of the pitch and its headline, which they already bought, by the same small print. */
+    @Test
+    fun testASubscriberSeesHowItWorksInPlaceOfThePitch() {
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true), onBack = {}) } }
+        inEveryLook {
+            assertShows(PilotLightCopy.HOW_IT_WORKS, *PilotLightCopy.howItWorks.toTypedArray(), PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES)
+            assertLacks(PilotLightCopy.HEADLINE, PilotLightCopy.RENEWS, *PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray())
+        }
+        composeRule.onNodeWithText(PilotLightCopy.HOW_IT_WORKS).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     /**
@@ -146,8 +167,8 @@ class PilotLightScreenTests {
             composeRule.onNodeWithText(PilotLightCopy.MISSED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             assertTrue(top(hasText(PilotLightCopy.MISSED)) < top(hasText("recipes")))
             assertTrue("each count on its own line", top(hasText("Opened 3 times with no saved copy.")) < top(hasText("Opened once with an old copy.")))
-            // No button from the heading to what follows the list: the agent's block, or the pitch while Pilot Light is on.
-            val listEnd = top(hasText(if (on) PilotLightCopy.HEADLINE else "Want notifications from recipes and book-club? Your agent can add them."))
+            // No button from the heading to what follows the list: the agent's block, or How it works while Pilot Light is on.
+            val listEnd = top(hasText(if (on) PilotLightCopy.HOW_IT_WORKS else "Want notifications from recipes and book-club? Your agent can add them."))
             val buttons = composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
             for (i in buttons.fetchSemanticsNodes().indices) {
                 val buttonTop = buttons[i].getUnclippedBoundsInRoot().top
@@ -182,7 +203,7 @@ class PilotLightScreenTests {
         }
         val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(android.content.ClipboardManager::class.java)
         fun copied(): String {
-            composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+            reach(PilotLightCopy.COPY_LINE).performClick()
             return clipboard.primaryClip?.getItemAt(0)?.text.toString()
         }
         fun top(matcher: SemanticsMatcher) = composeRule.onNode(matcher).getUnclippedBoundsInRoot().top
@@ -239,11 +260,11 @@ class PilotLightScreenTests {
         // Where each sits in the scrolling page, past the screen's edge too.
         fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
         assertTrue(top(PilotLightCopy.HEADLINE) < top("recipes"))
-        assertTrue(top("recipes") < top(PilotLightCopy.TRY_FREE))
+        assertTrue(top("recipes") < top(PilotLightCopy.FOOTNOTE))
         active.value = true
         composeRule.waitForIdle()
         assertTrue(top(PilotLightCopy.ON) < top("recipes"))
-        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
+        assertTrue(top("recipes") < top(PilotLightCopy.HOW_IT_WORKS))
     }
 
     /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
@@ -287,8 +308,8 @@ class PilotLightScreenTests {
         assertTrue(top(PilotLightCopy.ON) < top(PilotLightCopy.MANAGE))
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.SLEEP_ALERT))
         assertTrue(top(PilotLightCopy.SLEEP_ALERT) < top("recipes"))
-        assertTrue(top("recipes") < top(PilotLightCopy.HEADLINE))
-        composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
+        assertTrue(top("recipes") < top(PilotLightCopy.HOW_IT_WORKS))
+        reach(PilotLightCopy.MANAGE).performClick()
         assertEquals(1, managed)
     }
 
@@ -301,7 +322,7 @@ class PilotLightScreenTests {
             assertShows("Yearly", PilotLightCopy.MANAGE)
             assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TELL_US)
         }
-        composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
+        reach(PilotLightCopy.MANAGE).performClick()
         assertEquals(1, managed)
     }
 
@@ -314,7 +335,7 @@ class PilotLightScreenTests {
             assertShows(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE)
             assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, ConnectionCopy.lookingFor(owner = null))
         }
-        composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
+        reach(PilotLightCopy.MANAGE).performClick()
         assertEquals(1, managed)
     }
 
@@ -351,7 +372,7 @@ class PilotLightScreenTests {
         }
     }
 
-    /** A subscriber who bought on this phone sees no store: no plans, no Subscribe, no Restore purchases, just as one a computer covers. */
+    /** A subscriber who bought on this phone sees no store: no plans, no Subscribe, no Restore subscription, just as one a computer covers. */
     @Test
     fun testASubscriberWhoBoughtHereSeesNoStore() {
         val boughtHere = PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly))
@@ -400,7 +421,7 @@ class PilotLightScreenTests {
             assertShows(BillingProblem.Offline.message, "Try again")
             assertLacks(PilotLightCopy.UNAVAILABLE)
         }
-        composeRule.onNodeWithText("Try again").performScrollTo().performClick()
+        reach("Try again").performClick()
         assertEquals(1, retried)
         state.value = state.value.copy(plansProblem = BillingProblem.Unavailable)
         assertShows(PilotLightCopy.UNAVAILABLE)
@@ -437,32 +458,32 @@ class PilotLightScreenTests {
         composeRule.runOnIdle { assertEquals(1, retried) }
     }
 
-    /** Android only: a restore that meets the plans' own problem says it once, under Restore purchases, with Try again still there. */
+    /** Android only: a restore that meets the plans' own problem says it once, under Restore subscription, with Try again still there. */
     @Test
     fun testARestoreThatMeetsThePlansProblemSaysItOnce() {
         composeRule.setContent {
             PilotLightScreen(PilotLightScreenState(plansProblem = BillingProblem.Offline, restore = { it(BillingProblem.Offline.message) }), onBack = {})
         }
-        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        reach(PilotLightCopy.RESTORE).performClick()
         composeRule.onAllNodesWithText(BillingProblem.Offline.message).assertCountEquals(1)
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(BillingProblem.Offline.message)).assertExists()
         assertShows("Try again")
     }
 
-    /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
+    /** A Restore subscription they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
     @Test
     fun testARestoreTheyTappedSaysWhatPlayFound() {
         var found: String? = PilotLightCopy.RESTORE_NONE
         composeRule.setContent { PilotLightScreen(PilotLightScreenState(plans = listOf(yearly, monthly), restore = { it(found) }), onBack = {}) }
         assertLacks(PilotLightCopy.RESTORE_NONE)
-        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        reach(PilotLightCopy.RESTORE).performClick()
         assertShows(PilotLightCopy.RESTORE_NONE)
         found = BillingProblem.Offline.message
-        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        reach(PilotLightCopy.RESTORE).performClick()
         assertShows(BillingProblem.Offline.message)
         assertLacks(PilotLightCopy.RESTORE_NONE)
         found = null
-        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        reach(PilotLightCopy.RESTORE).performClick()
         assertLacks(BillingProblem.Offline.message)
     }
 
@@ -479,10 +500,10 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
         assertEquals(
             "lined up with the screen's other text buttons",
-            composeRule.onNodeWithText("Privacy policy").performScrollTo().getBoundsInRoot().left,
-            composeRule.onNodeWithText("Open settings").performScrollTo().getBoundsInRoot().left,
+            reach("Privacy policy").getBoundsInRoot().left,
+            reach("Open settings").getBoundsInRoot().left,
         )
-        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        reach("Open settings").performClick()
         assertEquals(1, opened)
         state.value = state.value.copy(notificationsOff = false)
         assertLacks(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings")
@@ -495,11 +516,11 @@ class PilotLightScreenTests {
         val bought = mutableListOf<PilotLightPlan>()
         show(PilotLightScreenState(plans = listOf(yearly, monthly), buy = { plan, _ -> bought += plan }))
         inEveryLook {
-            assertShows("Yearly", PilotLightCopy.terms(yearly), "Monthly", PilotLightCopy.terms(monthly), PilotLightCopy.TRY_FREE, PilotLightCopy.RESTORE)
+            assertShows("Yearly", PilotLightCopy.terms(yearly), "Monthly", PilotLightCopy.terms(monthly), PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE)
             assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.MANAGED_ELSEWHERE)
         }
-        composeRule.onNodeWithText("Monthly").performScrollTo().performClick()
-        composeRule.onNodeWithText(PilotLightCopy.SUBSCRIBE).performScrollTo().performClick()
+        reach("Monthly").performClick()
+        reach(PilotLightCopy.SUBSCRIBE).performClick()
         assertEquals(listOf(monthly), bought)
     }
     private val mac = "riley-mac.tail1.ts.net"
@@ -508,7 +529,7 @@ class PilotLightScreenTests {
     private fun alerting(alert: SleepAlert?, name: String? = null, checkedIn: java.time.Instant? = java.time.Instant.EPOCH) =
         mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn, answered = java.time.Instant.EPOCH)))
 
-    private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
+    private fun openSheet() = reach(PilotLightCopy.SLEEP_ALERT).performClick()
 
     /** An offset beyond a day either way isn't a zone: it reads as none, so the zone label can't overflow. */
     @Test
@@ -576,7 +597,7 @@ class PilotLightScreenTests {
         composeRule.setContent { PilotLightScreen(state, onBack = {}) }
         assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings", PilotLightCopy.ALERT_BLOCKED)
         assertLacks(PilotLightCopy.ALERT_NOT_WATCHED)
-        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        reach("Open settings").performClick()
         assertEquals(1, opened)
         state = state.copy(notificationsOff = true)
         assertShows(PilotLightCopy.NOTIFICATIONS_OFF)
@@ -592,7 +613,7 @@ class PilotLightScreenTests {
      * the sleep alert's channel turned off, while the alert is on.
      */
     @Test
-    fun testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() {
+    fun testTheSleepAlertOpensSettingsWhileNotificationsAreOff() {
         var opened = 0
         var channelOpened = 0
         var state by mutableStateOf(
@@ -609,7 +630,7 @@ class PilotLightScreenTests {
         val inSheet = hasText("Open settings") and hasAnyAncestor(isDialog())
         composeRule.onNode(inSheet).performScrollTo().assertIsEnabled().performClick()
         assertEquals(1, opened)
-        composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().assertIsNotEnabled()
+        reach(PilotLightCopy.alertSwitch(computer)).assertIsNotEnabled()
 
         state = state.copy(notificationsOff = false, sleepAlertShows = false)
         composeRule.onAllNodesWithText(PilotLightCopy.SLEEP_ALERT_BLOCKED).assertCountEquals(2)
@@ -745,7 +766,7 @@ class PilotLightScreenTests {
      * then the alert off.
      */
     @Test
-    fun testTheSleepAlertSheetSavesAPartialChange() {
+    fun testTheSleepAlertSavesAPartialChange() {
         val changes = mutableListOf<Pair<String, SleepAlertChange>>()
         val computer = "riley-mini"
         var alert = SleepAlert(on = true, utcOffset = 0)
@@ -766,11 +787,11 @@ class PilotLightScreenTests {
             )
         }
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))
-        composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
+        reach(PilotLightCopy.QUIET_HOURS).performClick()
         assertEquals(listOf("""{"quiet":{"from":"23:00","to":"07:00"}}"""), changes.map { (_, change) -> change.body.toString() })
         inEveryLook { assertShows(PilotLightCopy.FROM, "11\u00A0PM", PilotLightCopy.TO, "7\u00A0AM") }
-        composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
-        composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().performClick()
+        reach(PilotLightCopy.QUIET_HOURS).performClick()
+        reach(PilotLightCopy.alertSwitch(computer)).performClick()
         assertEquals(
             listOf("""{"quiet":{"from":"23:00","to":"07:00"}}""", """{"quiet":null}""", """{"on":false}"""),
             changes.map { (_, change) -> change.body.toString() },
@@ -798,7 +819,7 @@ class PilotLightScreenTests {
 
     /** The sheet closes as Pilot Light lapses, and stays closed when it comes back. */
     @Test
-    fun testTheSleepAlertSheetClosesAsPilotLightLapses() {
+    fun testTheSleepAlertClosesAsPilotLightLapses() {
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), appsOn = { listOf("Recipes") }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         openSheet()
@@ -843,7 +864,7 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11\u00A0PM") }
         composeRule.onNodeWithText(PilotLightCopy.changeWhileOnline(computer)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
-            composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()
+            reach(control).assertIsNotEnabled().performClick()
         }
         assertEquals(emptyList<SleepAlert>(), changes)
 
@@ -956,7 +977,7 @@ class PilotLightScreenTests {
             Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), alertsWanted = wanted), onBack = {}) }
         }
         openSheet()
-        composeRule.onNodeWithText(PilotLightCopy.FROM).performScrollTo().performClick()
+        reach(PilotLightCopy.FROM).performClick()
         composeRule.onNodeWithText("OK").assertIsDisplayed()
         wanted = emptyMap()
         composeRule.waitForIdle()
@@ -999,7 +1020,7 @@ class PilotLightScreenTests {
         // Each look opens the picker anew: a look's new configuration closes a dialog.
         for (each in Look.entries) {
             look.value = each
-            composeRule.onNodeWithText(PilotLightCopy.TO).performScrollTo().performClick()
+            reach(PilotLightCopy.TO).performClick()
             composeRule.onNodeWithContentDescription("7 o'clock", substring = true).performClick()
             composeRule.onNodeWithText("Quiet hours can’t be longer than 23 hours.").assertIsDisplayed()
             composeRule.checkAccessibility()

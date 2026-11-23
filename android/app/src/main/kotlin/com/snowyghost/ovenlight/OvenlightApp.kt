@@ -187,7 +187,7 @@ class AppModel(context: Context) {
         pool.mailbox = it
         guests.starters = it
     }
-    val sharing = OwnerSharing(nodes, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
+    val sharing = OwnerSharing(nodes, preferences, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
     /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
     val pilotLight = PilotLightStore(
@@ -216,6 +216,7 @@ class AppModel(context: Context) {
 
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
     val composer = MutableStateFlow<InviteComposer?>(null)
+
     /** The router's sheet showing in a Custom Tab, kept with the process so a recreated activity returns from it. */
     var openTab: RootSheet? = null
 
@@ -357,7 +358,7 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
     }
 
-    /** Restore purchases, then [found] with what it found to say, if anything. */
+    /** Restore subscription, then [found] with what it found to say, if anything. */
     fun pilotLightRestore(found: (String?) -> Unit) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
@@ -488,12 +489,43 @@ class AppModel(context: Context) {
             pilotLight.ownerForgotten()
         }
         scope.launch { nodes.finishSignOut() }
-        // Opening an app, from anywhere, clears its new dot. Closing one drops its Send feedback;
-        // the lock, which leaves the app open, doesn't.
+        // Opening an app, from anywhere, clears its new dot. Closing one drops its Send feedback,
+        // and ends a sign-in its Connect cover began; the lock, which leaves the app open, doesn't.
         scope.launch {
             router.openApp.collect { app ->
                 app?.let { registry.markOpened(it.id) }
                 pool.appClosed(open = app?.id)
+                nodes.signInSurfaceGone()
+            }
+        }
+        sharing.onUnpublished = guests::unpublished
+        nodes.onSignInPage = router::offerSignInPage
+        // A Tailscale page opened over Set up my computer, the sign-in or the Machines page,
+        // brings the sheet back once it closes, at its new step, unless something else has
+        // opened meanwhile. The router holds one sheet, so the page can't stack over it.
+        scope.launch {
+            var tabOverSetUp = false
+            var previous: RootSheet? = null
+            router.sheet.collect { sheet ->
+                val tab = sheet is RootSheet.Login || sheet == RootSheet.Approve
+                val wasTab = previous is RootSheet.Login || previous == RootSheet.Approve
+                // The sign-in's page, gone before or after its tab opened, ends its wait; one a newer tap put in its place is that tap's.
+                if ((previous as? RootSheet.Login)?.signIn == true && (sheet as? RootSheet.Login)?.signIn != true) nodes.signInPageGone()
+                when {
+                    tab -> tabOverSetUp = previous == RootSheet.SetUpComputer || wasTab && tabOverSetUp
+                    sheet == null && wasTab && tabOverSetUp && router.openApp.value == null -> {
+                        tabOverSetUp = false
+                        router.present(RootSheet.SetUpComputer)
+                    }
+                    else -> tabOverSetUp = false
+                }
+                previous = sheet
+            }
+        }
+        scope.launch {
+            nodes.signInStage.collect { stage ->
+                if (stage == NodeManager.SignInStage.None) router.signInEnded(tabOpen = openTab != null)
+                connectBrowser(context, nodes.owner.state.value)
             }
         }
         // The sign-in page closes once the sign-in is over (see NodeState.endsSignIn).
@@ -549,12 +581,14 @@ class AppModel(context: Context) {
 
     /**
      * Connected to the browser while a sign-in or approval tab may come next, and not once the
-     * sign-in is over (see [CustomTabs.connect]).
+     * sign-in is over (see [CustomTabs.connect]). From Connect my computer's tap on, since its
+     * page opens the moment the node has it, and a tab opened before the browser answers goes
+     * without the keep-alive.
      */
     private fun connectBrowser(context: Context, state: NodeState) {
-        if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval) CustomTabs.connect(context)
+        if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval || nodes.signInPending) CustomTabs.connect(context)
         // Idle too, turned off or closed while away: a sign-in that carries on connects again at NeedsLogin.
-        if (state.endsSignIn || state == NodeState.Idle) CustomTabs.disconnect(context)
+        else if (state.endsSignIn || state == NodeState.Idle) CustomTabs.disconnect(context)
     }
 
     /** Ovenlight came to the front (see [AppLifecycle]). */
@@ -576,13 +610,24 @@ class AppModel(context: Context) {
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
         pool.cameToFront()
-        // The launcher has no pull to refresh; Ovenlight looks for new apps each time it comes
-        // to the front instead.
-        nodes.rediscover()
+        // Ovenlight looks for new apps each time it comes to the front, as a pull on the launcher does.
+        launcherRefresh.cameToFront()
+    }
+
+    /**
+     * New apps and each app's status, then the computers' sharing: coming to the front, and on a
+     * pull, which asks the computers again however recent their last answer.
+     */
+    val launcherRefresh = LauncherRefresh(scope) { pulled ->
+        if (pulled) {
+            registry.reloadIfFailed()
+            nodes.memberships.reloadIfFailed()
+        }
+        nodes.rediscover(pulled)
         // Nothing reaches an app until its node is connected.
         iconRefresh?.cancel()
         iconRefresh = scope.launch { registry.refreshAllMissingIcons { app -> nodes.node(app)?.state?.first { it == NodeState.Ready } != null } }
-        refreshSharing()
+        refreshSharing(force = pulled)
     }
 
     /**
@@ -744,6 +789,28 @@ class Router(
         showWhenClear { this.sheet.value = sheet }
     }
 
+    /**
+     * Connect my computer's sign-in page ([NodeManager.onSignInPage]) opens over the screen it was
+     * tapped on, the welcome, Set up my computer or an app's Connect cover, and over nothing else.
+     * Over an app it is a tab, with the app beneath, as the cover's own sign-in is.
+     */
+    fun offerSignInPage(url: URI): Boolean {
+        val sheet = sheet.value
+        val page = RootSheet.Login(url, signIn = true)
+        return when {
+            openApp.value != null -> (sheet == null).also { if (it) presentTab(page) }
+            sheet == null || sheet == RootSheet.SetUpComputer -> true.also { present(page) }
+            else -> false
+        }
+    }
+
+    /**
+     * A tab's page after the wait for the browser: still the sheet up, and for Connect my
+     * computer's sign-in, its attempt not ended meanwhile ([signInPending]), by Cancel say.
+     */
+    fun stillWanted(page: RootSheet, signInPending: Boolean): Boolean =
+        sheet.value?.id == page.id && (page !is RootSheet.Login || !page.signIn || signInPending)
+
     /** The app or sheet to show next, once all have closed. The last one asked for wins, and it goes before anything in [whenClear]. */
     private var showNext: (() -> Unit)? = null
 
@@ -776,6 +843,11 @@ class Router(
 
     fun sheetAppeared() {
         sheetOnScreen = true
+    }
+
+    /** Connect my computer's sign-in is over: its page, unless already open in a tab ([tabOpen]), no longer opens. */
+    fun signInEnded(tabOpen: Boolean) {
+        if (!tabOpen && (sheet.value as? RootSheet.Login)?.signIn == true) sheet.value = null
     }
 
     /** Both may also come when one item replaces another; the new one is still up then. */
@@ -966,8 +1038,8 @@ sealed class RootSheet {
         override val id: String get() = "join ${request.id}"
     }
 
-    /** Tailscale's sign-in page for the owner's node. */
-    data class Login(val url: URI) : RootSheet() {
+    /** Tailscale's sign-in page for the owner's node, [signIn] when Connect my computer's sign-in opened it ([NodeManager.onSignInPage]). */
+    data class Login(val url: URI, val signIn: Boolean = false) : RootSheet() {
         override val id: String get() = "login $url"
     }
 

@@ -23,10 +23,12 @@ class GuestCopyTests {
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to = "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(owner = null), ConnectionCopy.cantReachDetail(owner = "Riley"),
-            ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineDetail,
+            ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineStatus, ConnectionCopy.offlineDetail,
             ConnectionCopy.notConnected, ConnectionCopy.notResponding("Echo", owner = "Riley"), ConnectionCopy.notResponding("Echo", owner = null),
             NodeState.Starting.summary(lockedOut = false), NodeMachine.next(NodeState.Ready, NodeEvent.Backend("Stopped", null)).summary(lockedOut = false),
-            LauncherWelcome.title, LauncherWelcome.inviteLeadIn, LauncherWelcome.ownAppsLeadIn, LauncherWelcome.makerLeadIn, LauncherWelcome.setUp,
+            LauncherWelcome.title, LauncherWelcome.inviteLeadIn, LauncherWelcome.ownerLeadIn, LauncherWelcome.connect, LauncherWelcome.setUpLeadIn,
+            LauncherWelcome.setUpLink, LauncherWelcome.setUpSpoken, LauncherWelcome.setUp, LauncherWelcome.slow,
+            // Not Opening Tailscale… or its failure line: they follow Connect my computer's tap, the owner's sign-in to Tailscale.
         )
         val report = MailDraft.problemReport(
             appName = "Echo", host = "echo.example.com", sharedBy = "Riley", connection = NodeState.Ready.summary(lockedOut = false),

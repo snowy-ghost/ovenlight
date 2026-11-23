@@ -516,6 +516,29 @@ class GuestCleanupTests {
     }
 
     /**
+     * Android only: a sign-in control took before its netmap shows an owner's app as connecting
+     * while its wait runs, the placeholder before a page, and as Couldn't connect with Try again
+     * past it, over a page or not. With owner mode off no wait ran, so it is the sign-in. A guest's
+     * app never shows it.
+     */
+    @Test
+    fun testALandedSignInShowsAnAppConnectingThenCouldntConnect() {
+        val landed = NodeState.NeedsLogin(null)
+        val own = app("coach.tailabc123.ts.net", null)
+        val shared = app(echo, "a").copy(sharedBy = "Riley")
+        assertEquals(Cover.Placeholder, Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Waiting, landed, own, ownerEnabled = true, signInPending = true) { "" })
+        for (overPage in listOf(false, true)) {
+            assertNull("over a page: $overPage", NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage, signInPending = true))
+            assertEquals(
+                "over a page: $overPage", NodeActionOverlay.Action.Failed(ConnectionCopy.couldNotConnect), NodeActionOverlay.action(landed, own, ownerEnabled = true, overPage),
+            )
+            assertEquals("over a page: $overPage, owner mode off", NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(landed, own, ownerEnabled = false, overPage))
+            assertNull(NodeActionOverlay.action(landed, shared, ownerEnabled = true, overPage, signInPending = true))
+            assertNull(NodeActionOverlay.action(landed, shared, ownerEnabled = true, overPage))
+        }
+    }
+
+    /**
      * With owner mode off and no sign-in, as after Stop using my own computers, one of the owner's
      * apps asks for the sign-in: a name on a tailnet goes through the owner's node, and any other
      * name, refused, takes the owner's node's screen. Only on a tailnet known is it on another account.

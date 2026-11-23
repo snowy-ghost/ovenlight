@@ -543,7 +543,7 @@ fun ConnectionCopy.opensCopy(made: Instant, now: Instant = Instant.now(), hours2
 fun ConnectionCopy.badge(appOffline: Boolean, copyMade: Instant?, phoneOffline: Boolean, cantBeReached: String, hours24: Boolean, now: Instant = Instant.now()): String? = when {
     !appOffline -> null
     copyMade != null -> opensCopy(copyMade, now, hours24)
-    phoneOffline -> offline
+    phoneOffline -> offlineStatus
     else -> cantBeReached
 }
 

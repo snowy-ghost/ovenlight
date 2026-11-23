@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,14 +96,18 @@ object NodeActionOverlay {
      * [overPage]: the app shows a page that loaded, live or its copy, whose Try again restarts a
      * failed node (the copy's, or a live page's under Can't reach), so a failure shows nothing
      * over it. A stuck node, which no Try again restarts, still shows its words and Back to Apps.
+     * A sign-in control took before its netmap ([NodeState.landed]) shows nothing while its wait
+     * runs ([signInPending]), as a node that is connecting, and Couldn't connect after, whose Try
+     * again waits again. With owner mode off no wait ran, so it is the sign-in.
      */
-    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false): Action? {
+    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false, signInPending: Boolean = false): Action? {
         if (overPage && state is NodeState.Failed && !state.isStuck) return null
         if (app.isShared) {
             // A lost login means the share ended; Ovenlight removes the app.
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
         }
         return when {
+            state.landed && ownerEnabled -> if (signInPending) null else Action.Failed(ConnectionCopy.couldNotConnect)
             state is NodeState.NeedsLogin -> Action.SignIn
             state == NodeState.Idle && !ownerEnabled -> Action.SignIn
             state == NodeState.AwaitingApproval -> Action.OwnerApproval
@@ -153,6 +158,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val error by page.loadError.collectAsState()
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
+    val signInStage by model.nodes.signInStage.collectAsState()
     val appNode: MembershipNode? = page.node
     val coverNode = NodeActionOverlay.coverNode(appNode, model.nodes.owner, app, refused = appNode == null, model.nodes.owner.magicDNSSuffixSeen)
     val nodeState = coverNode?.state?.collectAsState()?.value
@@ -183,9 +189,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
     val header = if (loaded) color(look.header) else tint
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
-    val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { node.restart() } } }
+    // The owner's through the manager, which waits on a landed sign-in rather than restart ([NodeManager.restart]).
+    val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { if (node === model.nodes.owner) model.nodes.restart() else node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected) {
+    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
@@ -237,14 +244,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                                 onDispose {}
                             }
                             NodeActionCard(
-                                app, cover.action, deviceName = model.nodes.deviceName,
-                                connect = {
-                                    when (val state = model.nodes.owner.state.value) {
-                                        is NodeState.NeedsLogin -> model.router.presentTab(RootSheet.Login(state.url))
-                                        NodeState.AwaitingApproval -> model.router.presentTab(RootSheet.Approve)
-                                        else -> if (!ownerEnabled) model.nodes.enableOwner()
-                                    }
-                                },
+                                app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
+                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
                                 retry = retryNode,
                                 close = close,
                             )
@@ -323,10 +324,10 @@ internal sealed interface Cover {
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
-            ownerEnabled: Boolean, neverConnected: Boolean = false, cantReachDetail: () -> String,
+            ownerEnabled: Boolean, neverConnected: Boolean = false, signInPending: Boolean = false, cantReachDetail: () -> String,
         ): Cover {
             val overPage = loaded || copyShown
-            val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage) }
+            val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage, signInPending) }
             return when {
                 error != null -> Cover.Error(error)
                 overPage && action != null -> Cover.Node(action)
@@ -378,7 +379,7 @@ private val insideBars: WindowInsets
  * spinner with "Connecting…" only after a beat, so fast loads never show one.
  */
 @Composable
-private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
+internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
     var spinner by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(700)
@@ -392,10 +393,10 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
     ) {
         AppIconView(app, icon, 96.dp)
         val alpha by animateFloatAsState(if (spinner) 1f else 0f, tween(250), label = "spinner")
-        Column(Modifier.padding(top = 28.dp).alpha(alpha), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(top = 24.dp).alpha(alpha), horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
             Text(
-                ConnectionCopy.connecting, Modifier.padding(top = 10.dp),
+                ConnectionCopy.connecting, Modifier.padding(top = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -409,12 +410,12 @@ private fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
 @Composable
 internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
     // A pane, so TalkBack says it as it replaces the placeholder.
-    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 32.dp) {
+    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 24.dp) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
         Text(withCommand(message, ConnectionCopy.doctor), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         retry?.let {
-            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -423,16 +424,30 @@ internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (()
 }
 
 /**
+ * The app's Connect cover: the page the owner's node asks for, over the app, or with owner mode
+ * off, Connect my computer's one tap, whose sign-in opens over the app too ([Router.offerSignInPage]).
+ */
+internal fun connectFromCover(state: NodeState, ownerEnabled: Boolean, router: Router, signIn: () -> Unit) {
+    when (state) {
+        // With no URL, the sign-in control took waits for its netmap ([NodeManager.signIn]), with no page and no restart.
+        is NodeState.NeedsLogin -> state.url?.let { router.presentTab(RootSheet.Login(it)) } ?: signIn()
+        NodeState.AwaitingApproval -> router.presentTab(RootSheet.Approve)
+        else -> if (!ownerEnabled) signIn()
+    }
+}
+
+/**
  * The owner's sign-in or device approval, or a failure, in the launcher's card for the same step,
  * with the way back to the apps. A guest sees only a failure.
  */
 @Composable
-internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit) {
+internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit, busy: Boolean = false) {
     // A pane, so TalkBack says it as it comes up, over the app's copy among others.
     val title = when (action) {
         NodeActionOverlay.Action.SignIn -> ConnectionCopy.signIn(toOpen = app.name)
         NodeActionOverlay.Action.OwnerApproval -> stringResource(R.string.approve_this_phone)
-        is NodeActionOverlay.Action.Failed -> action.message
+        // The stuck card is titled as the launcher's, its fix the body.
+        is NodeActionOverlay.Action.Failed -> if (NodeState.Failed(action.message).isStuck) ConnectionCopy.stuckTitle else action.message
     }
     CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }) {
         val card = Modifier.padding(24.dp).widthIn(max = 480.dp)
@@ -443,15 +458,27 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
         }
         when (action) {
             NodeActionOverlay.Action.SignIn ->
-                LauncherCard(R.drawable.ic_lan, ConnectionCopy.signIn(toOpen = app.name), null, stringResource(R.string.app_sign_in), card, container, back, connect)
+                LauncherCard(
+                    R.drawable.ic_lan, ConnectionCopy.signIn(toOpen = app.name), null, if (busy) LauncherWelcome.starting else stringResource(R.string.app_sign_in),
+                    card, container, back, connect, busy = busy,
+                )
             NodeActionOverlay.Action.OwnerApproval -> LauncherCard(
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(deviceName), stringResource(R.string.launcher_open_machines),
                 card, container, back, connect, spoken = approveSpoken(deviceName),
             )
-            is NodeActionOverlay.Action.Failed -> LauncherCard(
-                R.drawable.ic_warning, action.message, null,
-                stringResource(R.string.try_again).takeUnless { NodeState.Failed(action.message).isStuck }, card, container, back, retry,
-            )
+            is NodeActionOverlay.Action.Failed -> {
+                val stuck = NodeState.Failed(action.message).isStuck
+                // Couldn't connect says what the load error does.
+                val body = when {
+                    stuck -> ConnectionCopy.stuckBody
+                    action.message == ConnectionCopy.couldNotConnect -> ConnectionCopy.couldNotConnectDetail
+                    else -> null
+                }
+                LauncherCard(
+                    R.drawable.ic_warning, title, body?.let { AnnotatedString(it) },
+                    stringResource(R.string.try_again).takeUnless { stuck }, card, container, back, retry,
+                )
+            }
         }
     }
 }

@@ -398,6 +398,9 @@ class GuestManagerTests {
             putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
             putString(NodeManager.OWNER_SUFFIX_KEY, "taildef456.ts.net")
         }
+        // Signed in at an earlier launch.
+        File(folder, "tailscale/${Membership.ownerID}").mkdirs()
+        File(folder, "tailscale/${Membership.ownerID}/tailscaled.state").writeText("""{"_machinekey":"bWs=","_profiles":"e30="}""")
         val s = setup(preferences = preferences)
         assertNull(s.nodes.owner.status.value)
         assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))
@@ -444,6 +447,47 @@ class GuestManagerTests {
         assertNull("the notice waits for the app to go", s.guests.notice.value)
         s.router.appDismissed()
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
+    }
+
+    /**
+     * An app its computer no longer publishes leaves the owner's phone as a guest's does when
+     * sharing ends: it closes, its data goes, and the person is told once. Its host isn't
+     * dismissed, so publishing it again brings the tile back.
+     */
+    @Test
+    fun testAnUnpublishedAppGoesAndComesBackWhenPublishedAgain() = runTest {
+        val wiped = mutableListOf<String>()
+        val s = setup(wiping = { wiped += it })
+        val found = DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1))
+        s.registry.mergeDiscovered(listOf(found))
+        val app = s.registry.apps.single()
+        s.router.open(app)
+        s.router.appAppeared()
+        s.guests.unpublished(listOf(app))
+        s.guests.unpublished(listOf(app))
+        runCurrent()
+        assertNull("the app closes", s.router.openApp.value)
+        assertTrue(s.registry.apps.isEmpty())
+        assertEquals(listOf("clear ${app.dataStoreID}", "delete ${app.dataStoreID}"), wiped)
+        assertNull("the notice waits for the app to go", s.guests.notice.value)
+        s.router.appDismissed()
+        assertEquals(Notice.unpublished(listOf("Notes")).message, s.guests.notice.value?.message)
+        s.guests.notice.value = null
+        s.guests.showWaitingNotice()
+        assertNull("said once", s.guests.notice.value)
+
+        s.registry.mergeDiscovered(listOf(found))
+        assertEquals(listOf("Notes"), s.registry.apps.map { it.name })
+    }
+
+    @Test
+    fun testTheUnpublishedNoticesWords() {
+        val one = Notice.unpublished(listOf("Notes"))
+        assertEquals("Notes is no longer published", one.title)
+        assertEquals("Your computer no longer publishes Notes, so Ovenlight removed it and everything it stored on this phone. Publish it again to bring it back here.", one.message)
+        val two = Notice.unpublished(listOf("Notes", "Coach"))
+        assertEquals("Apps no longer published", two.title)
+        assertEquals("Your computer no longer publishes Notes and Coach, so Ovenlight removed them and everything they stored on this phone. Publish one again to bring it back here.", two.message)
     }
 
     /** Stopping sharing deletes the app's data store, and the copy kept with it, at once (KeepWarmTests has the copy). */
@@ -1344,6 +1388,33 @@ class GuestManagerTests {
         advanceTimeBy(6 * 10_000L)
         assertEquals("the retag took it out of the peers", listOf(guideInvite.host), s.registry.apps.map { it.host })
         assertEquals(listOf(echoInvite.host), forgotten)
+    }
+
+    /**
+     * A pull, which someone can repeat at will, isn't one of the looks whose silence restarts a
+     * guest's node (GuestSilence), and the looks Ovenlight makes on its own still are.
+     */
+    @Test
+    fun testAPullIsntCountedAsALook() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        var answering = true
+        s.clients.respond = { request -> if (request.url.encodedPath == "/__ovenlight/claim") answer(200, "{}") else if (answering) admitted(request) else null }
+        s.guests.accept(echoInvite)
+        advanceTimeBy(5_000)
+        val made = s.clients.nodes.size
+        answering = false
+        repeat(GuestSilence.firstRestart * 2) {
+            s.nodes.rediscover(pulled = true)
+            runCurrent()
+        }
+        assertEquals("no restart", made, s.clients.nodes.size)
+        repeat(GuestSilence.firstRestart) {
+            s.nodes.rediscover()
+            runCurrent()
+        }
+        advanceTimeBy(5_000)
+        assertEquals("restarted", made + 1, s.clients.nodes.size)
     }
 
     /** A shared app's tile follows the name its connector gives it now, unless the guest renamed it. */

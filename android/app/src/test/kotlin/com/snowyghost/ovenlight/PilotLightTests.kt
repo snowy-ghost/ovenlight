@@ -254,7 +254,7 @@ class PilotLightTests {
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertTrue(nodes.ownerIsConnected)
-        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        val sharing = OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {})
         sharing.useFixture(listOf("c" to "c-notes", "b" to "d").map { (admin, app) ->
             OwnerSharing.Machine("$admin.$suffix", listOf(AdminApp(app, app, "https://$app.$suffix/")))
         })
@@ -313,7 +313,7 @@ class PilotLightTests {
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {}))
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertFalse(nodes.ownerIsConnected)
@@ -339,7 +339,7 @@ class PilotLightTests {
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {}))
         assertEquals("not connected", emptySet<String>(), computers.online())
         nodes.enableOwner()
         advanceTimeBy(2_500)
@@ -994,7 +994,7 @@ class PilotLightTests {
         assertFalse(store.unsettled)
     }
 
-    /** Restore purchases finds the account's subscription and hands it on; one acknowledged already isn't again. */
+    /** Restore subscription finds the account's subscription and hands it on; one acknowledged already isn't again. */
     @Test
     fun testRestoreHandsOnTheAccountsPurchase() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
@@ -1895,10 +1895,10 @@ class PilotLightTests {
         )
         val plans = PilotLightPlans.from(listOf(yearly, monthly))
         assertEquals("no trial for an account that had one", listOf("year" to null, "month" to null), plans.map { it.offerToken to it.trial })
-        assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
-        assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
+        assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
+        assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[1]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.SUBHEAD + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -1910,7 +1910,7 @@ class PilotLightTests {
         val monthlyTrial = PilotLightPlans.Offer("monthly", "free-month", "month-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
         val plan = PilotLightPlans.from(listOf(monthly, monthlyTrial)).single()
         assertEquals(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), plan)
-        assertEquals("Free for 1 month, then $4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plan))
+        assertEquals("Free for 1 month, then $4.99 a month.", PilotLightCopy.terms(plan))
     }
 
     /** The pitch's words, as the iPhone's. */
@@ -1928,17 +1928,32 @@ class PilotLightTests {
 
     @Test
     fun testThePitchSaysWhatPilotLightDoes() {
-        assertEquals("Our servers send your apps’ notifications and keep copies for when it sleeps.", PilotLightCopy.SUBHEAD)
         assertEquals(
             listOf(
-                "Your apps open with the latest" to "While your computer sleeps, your phone still shows what changed before it fell asleep.",
-                "Invites open right away" to "Invite one person (not a group) and they see a copy of the app while your computer sleeps, until it wakes.",
-                "Our servers deliver your apps’ notifications" to "When an app on your computer sends one, it reaches you and the people you share the app with.",
-                "Know when your computer can’t be reached" to "Get an alert when your computer stops answering. It’s off at first on a laptop that sleeps when closed.",
+                "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
+                "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
+                "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
+                "Know when your computer is offline" to "Get an alert when it stops answering, and another when it’s back.",
             ),
             PilotLightCopy.pitch,
         )
         assertEquals("Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
+    }
+
+    /** Two lines at most at the row's size: a title of 34 characters at most, a sentence of 75, with no aside. */
+    @Test
+    fun testThePitchRowsFitTheirBudget() {
+        for ((title, sentence) in PilotLightCopy.pitch) {
+            assertTrue(title, title.length <= 34)
+            assertTrue(sentence, sentence.length <= 75 && '(' !in sentence)
+        }
+        assertEquals(
+            listOf(
+                "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
+                "Guests keep a copy too only if you choose that on your computer.",
+            ),
+            PilotLightCopy.howItWorks,
+        )
     }
 
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
@@ -2591,7 +2606,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             clients, MemoryStore(), MembershipStore(File(dir, "Ovenlight").apply { mkdirs() }), File(dir, "tailscale"),
             background, StandardTestDispatcher(scope.testScheduler), { now }, {},
         )
-        sharing = OwnerSharing(nodes, background, { now }, {})
+        sharing = OwnerSharing(nodes, MemoryStore(), background, { now }, {})
         val preferences = MemoryStore()
         if (remembered.isNotEmpty()) {
             preferences.putString(PilotLightStore.ACTIVE_KEY, remembered.entries.joinToString(" ") { (name, expires) -> "$name.$SUFFIX=${expires.epochSecond}" })

@@ -53,10 +53,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -304,6 +304,9 @@ data class SharingState(
     val feedbackSeen: Instant? = null,
     val seeFeedback: (Instant) -> Unit = {},
     val refresh: suspend () -> Unit = {},
+    /** The step past Not connected ([NotConnectedStep.of]), and what its tap does. */
+    val notConnected: NotConnectedStep? = null,
+    val takeStep: (NotConnectedStep) -> Unit = {},
     val refreshIfStale: suspend () -> Unit = {},
     val client: (OwnerSharing.Machine) -> AdminClient? = { null },
     /** The screen lock again, before anything that changes who can open an app (see UnlockPrompt.confirm). */
@@ -333,6 +336,35 @@ data class SharingState(
     }
 }
 
+/** The step past People & sharing's Not connected, by the owner's node, as the launcher's card offers it. */
+sealed interface NotConnectedStep {
+    /** At its sign-in: one tap to the page. */
+    data class SignIn(val url: URI) : NotConnectedStep
+
+    /** Waiting for its approval: the Machines page. */
+    data object Approve : NotConnectedStep
+
+    /** On its way, or a sign-in control took before its netmap ([NodeState.landed]) while its wait runs: progress. */
+    data object Busy : NotConnectedStep
+
+    /** Off or failed ([NodeState.isOff]), or a landed sign-in past its wait: Try again, which waits again ([NodeManager.restart]). */
+    data object TryAgain : NotConnectedStep
+
+    /** Stuck, which only a relaunch ends: what to do, with no button. */
+    data object Stuck : NotConnectedStep
+
+    companion object {
+        fun of(ownerEnabled: Boolean, state: NodeState, signInPending: Boolean = false): NotConnectedStep? = when {
+            !ownerEnabled || state == NodeState.Ready -> null
+            state is NodeState.NeedsLogin -> state.url?.let(::SignIn) ?: if (signInPending) Busy else TryAgain
+            state == NodeState.AwaitingApproval -> Approve
+            state.isStuck -> Stuck
+            state.isOff -> TryAgain
+            else -> Busy
+        }
+    }
+}
+
 /** The model's sharing, for the screens and the composer. */
 @Composable
 fun sharingState(model: AppModel): SharingState {
@@ -346,6 +378,8 @@ fun sharingState(model: AppModel): SharingState {
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
     val ownerState by model.nodes.owner.state.collectAsState()
+    val signInStage by model.nodes.signInStage.collectAsState()
+    val scope = rememberCoroutineScope()
     val preferences = remember { PreferencesStore(context) }
     var feedbackSeen by remember { mutableStateOf(preferences.getString(SharingList.FEEDBACK_SEEN_KEY)?.let(AdminAPI::parseDate)) }
     return SharingState(
@@ -367,6 +401,15 @@ fun sharingState(model: AppModel): SharingState {
             }
         },
         refresh = { sharing.refresh(model.registry.apps) },
+        notConnected = NotConnectedStep.of(ownerEnabled, ownerState, signInStage != NodeManager.SignInStage.None),
+        takeStep = { step ->
+            when (step) {
+                is NotConnectedStep.SignIn -> model.router.present(RootSheet.Login(step.url))
+                NotConnectedStep.Approve -> model.router.present(RootSheet.Approve)
+                NotConnectedStep.TryAgain -> scope.launch { model.nodes.restart() }
+                NotConnectedStep.Busy, NotConnectedStep.Stuck -> Unit
+            }
+        },
         refreshIfStale = { sharing.refreshIfStale(model.registry.apps) },
         client = sharing::client,
         confirm = { reason -> activity?.confirmOwner(reason) ?: false },
@@ -483,8 +526,8 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
     GroupedScreen(stringResource(R.string.launcher_people_sharing), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             when {
-                !state.isAvailable -> Unavailable(stringResource(R.string.sharing_not_connected), stringResource(R.string.sharing_not_connected_detail))
-                state.isLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                !state.isAvailable -> NotConnected(state)
+                state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 machines.isEmpty() -> Unavailable(stringResource(R.string.sharing_no_computers), state.problem ?: stringResource(R.string.sharing_no_computers_detail))
             }
             for (machine in machines) {
@@ -492,7 +535,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
                     for (app in machine.apps) {
                         row(app.slug) { shape ->
                             SettingsRow(
-                                shape, app.name, supporting = appSummary(app), leading = { AdminAppIcon(state, app) },
+                                shape, app.name, supporting = appSummary(app, connected = state.isAvailable), leading = { AdminAppIcon(state, app) },
                                 onClick = { open(SharingPage.App(machine.id, app.slug)) },
                             )
                         }
@@ -504,12 +547,12 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
                 SettingsGroup(footer = tagged?.let { { TaggedDevicesFooter(it, state.openLink) } }) {
                     if (peopleCount > 0) {
                         row { shape ->
-                            SettingsRow(shape, stringResource(R.string.sharing_people), icon = R.drawable.ic_group, trailing = { Count(peopleCount) }, onClick = { open(SharingPage.People) })
+                            SettingsRow(shape, stringResource(R.string.sharing_people), leading = { IconIn40(R.drawable.ic_group) }, trailing = { Count(peopleCount) }, onClick = { open(SharingPage.People) })
                         }
                     }
                     row { shape ->
                         SettingsRow(
-                            shape, stringResource(R.string.sharing_feedback), icon = R.drawable.ic_feedback,
+                            shape, stringResource(R.string.sharing_feedback), leading = { IconIn40(R.drawable.ic_feedback) },
                             trailing = if (feedbackCount > 0) ({ Count(feedbackCount) }) else null, onClick = { open(SharingPage.Feedback()) },
                         )
                     }
@@ -518,6 +561,10 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
         }
     }
 }
+
+/** A row's glyph in the 40 dp an app's icon takes beside it, so the rows' text lines up. */
+@Composable
+private fun IconIn40(icon: Int) = Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(icon), contentDescription = null) }
 
 /** How to make an app shareable, with the command in code type, selectable to copy. */
 @Composable
@@ -539,15 +586,16 @@ internal fun withCommand(text: String, command: String) = buildAnnotatedString {
     if (start >= 0) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, start + command.length)
 }
 
-/** "Online · 2 people", or who it's for when it isn't shareable. */
+/** "Online · 2 people", or who it's for when it isn't shareable. Not [connected], the last answer's reachability is old news, so only who it's for. */
 @Composable
-private fun appSummary(app: AdminApp): String {
-    val state = stringResource(if (app.online) R.string.sharing_online else R.string.sharing_offline)
-    return when {
-        !app.shareable -> stringResource(R.string.sharing_only_you, state)
-        app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet, state)
-        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
+private fun appSummary(app: AdminApp, connected: Boolean): String {
+    val people = when {
+        !app.shareable -> stringResource(R.string.sharing_only_you)
+        app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet)
+        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), app.guests)
     }
+    if (!connected) return people
+    return stringResource(if (app.online) R.string.sharing_online else R.string.sharing_offline) + " · " + people
 }
 
 /** The tagged devices, with Learn more opening Tailscale's pricing in a Custom Tab, as Settings opens the privacy policy. */
@@ -570,7 +618,7 @@ private fun Count(count: Int) = Value("$count")
 
 /** What a row says at its end. */
 @Composable
-private fun Value(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Value(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
 
 /** A connector's app with its icon from the launcher, or a plain tile when it isn't there. */
 @Composable
@@ -578,19 +626,48 @@ internal fun AdminAppIcon(state: SharingState, app: AdminApp) {
     val local = state.localApp(app)
     val tile = local ?: WebApp(name = app.name, startURL = app.url?.let(::uri) ?: URI("https://${app.slug}.invalid/"))
     val image = local?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
-    AppIconView(tile, image, 36.dp)
+    AppIconView(tile, image, 40.dp)
 }
 
-/** When there's nothing to list: what, and why or what to do. */
+/**
+ * Not connected, with the step past it ([NotConnectedStep]): a stuck node says what to do instead of
+ * why, and one on its way says Connecting with progress alone, as Settings and Set up do.
+ */
 @Composable
-internal fun Unavailable(title: String, detail: String? = null) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp).semantics(mergeDescendants = true) {},
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+private fun NotConnected(state: SharingState) {
+    val step = state.notConnected
+    val busy = step == NotConnectedStep.Busy
+    val detail = when (step) {
+        NotConnectedStep.Stuck -> ConnectionCopy.stuckBody
+        NotConnectedStep.Busy -> null
+        else -> stringResource(R.string.sharing_not_connected_detail)
+    }
+    val button = when (step) {
+        is NotConnectedStep.SignIn -> stringResource(R.string.app_sign_in)
+        NotConnectedStep.Approve -> stringResource(R.string.launcher_open_machines)
+        NotConnectedStep.TryAgain -> stringResource(R.string.try_again)
+        NotConnectedStep.Busy, NotConnectedStep.Stuck, null -> null
+    }
+    val title = if (busy) ConnectionCopy.connecting else stringResource(R.string.sharing_not_connected)
+    Unavailable(title, detail, button, busy = busy, onStep = { step?.let(state.takeStep) })
+}
+
+/** When there's nothing to list: what, and why or what to do, with the next step's [button] or progress while [busy]. */
+@Composable
+internal fun Unavailable(title: String, detail: String? = null, button: String? = null, busy: Boolean = false, onStep: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+        }
+        // The next step, as the launcher's cards offer it.
+        // In the button's height, so nothing moves as one gives way to the other.
+        if (busy) Box(Modifier.padding(top = 24.dp).heightIn(min = 56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        button?.let {
+            Button(onClick = onStep, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(it, style = MaterialTheme.typography.titleMedium)
+            }
+        }
     }
 }
 
@@ -954,13 +1031,15 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
                 SettingsGroup(header = stringResource(R.string.sharing_shared_with), footer = { Footer(stringResource(R.string.sharing_shared_with_footer)) }) {
                     for (person in choices) {
                         row(person.id) { shape ->
+                            // Add a device is what the row does, in the action's color; the others say where they stand.
+                            val adds = person.guests.any { it.app == app.slug }
                             val value = when {
-                                person.guests.any { it.app == app.slug } -> stringResource(R.string.sharing_add_a_device)
+                                adds -> stringResource(R.string.sharing_add_a_device)
                                 person.guests.isEmpty() -> stringResource(R.string.sharing_invited)
                                 else -> person.devices
                             }
                             SettingsRow(
-                                shape, person.name, trailing = { Value(value) },
+                                shape, person.name, trailing = { if (adds) Value(value, MaterialTheme.colorScheme.primary) else Value(value) },
                                 onClick = { if (!composer.working) create(person) },
                             )
                         }
@@ -1085,8 +1164,9 @@ private fun InviteResultView(result: AdminShareResult, appName: String, composer
         "", onBack = onDismiss, scroll = rememberScrollState(), navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
         paneTitle = stringResource(R.string.sharing_invite_title, invite.to),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Free content, at the 24 margin: 8 inside GroupedScreen's 16, as Pilot Light's.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.sharing_invite_title, invite.to), Modifier.semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
                 val at = clockTime(invite.expires.atZone(ZoneId.systemDefault()).toLocalTime(), DateFormat.is24HourFormat(context))
                 Text(
@@ -1109,7 +1189,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, composer
                 )
                 Text(stringResource(R.string.sharing_in_person), style = MaterialTheme.typography.bodySmall, color = muted, textAlign = TextAlign.Center)
             }
-            Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = {
                         composer.sheetOpened = System.currentTimeMillis()
@@ -1122,7 +1202,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, composer
                         Text(stringResource(R.string.sharing_send_invite), style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         used()
                         copyLink(context, clipLabel, result.link.orEmpty())
