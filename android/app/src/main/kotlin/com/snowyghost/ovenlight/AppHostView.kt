@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -195,16 +196,17 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
+    val pull = rememberAppPull()
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
     val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
     // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
     val covered = showing.covers
     SystemBarIcons(band, behindButtons)
-    Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
+    Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
-        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(ChromeHandleHeight))
-        Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = ChromeHandleHeight)) {
+        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(chromeBand))
+        Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
             AndroidView(
                 // The activity's context before the view joins its window, where WebView registers its
                 // component callbacks through it: they come off through the same context as it leaves,
@@ -254,7 +256,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action, explained = showing != Cover.None && showing != Cover.Placeholder)
+        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action, explained = showing != Cover.None && showing != Cover.Placeholder, pull = pull)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }

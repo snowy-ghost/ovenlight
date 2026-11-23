@@ -1102,7 +1102,7 @@ fun RootView(model: AppModel) {
 /** Where each app's icon sits on the launcher, in the root's pixels, for its open app to grow from and shrink back into. */
 internal val launcherIcons = mutableMapOf<UUID, Offset>()
 
-private const val APP_ZOOM_MILLIS = 300
+internal const val APP_ZOOM_MILLIS = 300
 
 
 /**

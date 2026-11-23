@@ -300,7 +300,8 @@ class ScreenAccessibilityTests {
     fun testTheLockScreenWithAnError() = check { LockScreen(isLocked = true, isAuthenticating = false, lastError = "Couldn't unlock. Try again.", onUnlock = {}) }
 
     // The open app's own screens. The tucked handle is left out: it is 20 dp tall by design
-    // (design.md), and a pull at the top reaches the pill too.
+    // (design.md), more only to clear the system's swipe below a camera cutout
+    // (chromeBandHeight), and a pull at the top reaches the pill too.
 
     private val chromeActions = AppChromeActions(share = {}, sendFeedback = {})
 

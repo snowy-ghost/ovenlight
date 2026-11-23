@@ -53,6 +53,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -173,6 +174,70 @@ class AppChromeTests {
         assertShown(recipes)
     }
 
+    /**
+     * A pull down on the handle or All apps goes home, slow or flicked, as on the iPhone (PullsDown),
+     * and a short one does nothing. A tap on the handle still brings the pill back, and a pull that
+     * starts in the page never goes home. Neither the tip nor a trial changes it, and going home
+     * leaves the tip due.
+     */
+    @Test
+    fun testAPullDownOnTheHandleOrAllAppsGoesHome() {
+        val store = MemoryStore()
+        val controller = ChromeController(store)
+        loaded = true
+        show(recipes, controller)
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        val dp = composeRule.density.density
+        fun handle() = node("Show app menu")
+        // Short and slow: 40 dp in a second.
+        handle().performTouchInput { swipe(center, center + Offset(0f, 40 * dp), durationMillis = 1_000) }
+        assertEquals(emptyList<String>(), done)
+        assertTucked()
+        // Long and slow, then a flick of 30 dp.
+        handle().performTouchInput { swipe(center, center + Offset(0f, 200 * dp), durationMillis = 1_000) }
+        assertEquals(listOf("home"), done)
+        handle().performTouchInput { swipe(center, center + Offset(0f, 30 * dp), durationMillis = 50) }
+        assertEquals(listOf("home", "home"), done)
+        // The tip stays due, and still shows.
+        assertTucked()
+        assertTrue(controller.tipDue)
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        // A pull off to the side, in the page, is the page's.
+        val aside = 100 * dp
+        val below = (ChromeHandleHeight.value + 16) * dp
+        composeRule.onRoot().performTouchInput { swipe(Offset(centerX - aside, below), Offset(centerX - aside, below + 200 * dp), durationMillis = 1_000) }
+        assertEquals(listOf("home", "home"), done)
+        // Sideways is no pull, and a tap is still a tap.
+        handle().performTouchInput { swipe(center, center + Offset(150 * dp, 100 * dp), durationMillis = 1_000) }
+        assertEquals(listOf("home", "home"), done)
+        handle().performTouchInput { click() }
+        assertShown(recipes)
+        node("All apps").performTouchInput { swipe(center, center + Offset(0f, 200 * dp), durationMillis = 1_000) }
+        assertEquals(listOf("home", "home", "home"), done)
+        assertShown(recipes)
+        // A trial's handle, with no tip to teach it, goes home all the same.
+        shownController = ChromeController(MemoryStore(), teachesHandle = false)
+        composeRule.waitForIdle()
+        handle().performTouchInput { swipe(center, center + Offset(0f, 200 * dp), durationMillis = 1_000) }
+        assertEquals(listOf("home", "home", "home", "home"), done)
+    }
+
+    /** Over a copy, the handle is its tag, and a pull on the tag goes home too. */
+    @Test
+    fun testAPullOnTheHandlesTagGoesHome() {
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = CopyLabel.liveAgain, touchExploration = false,
+                )
+            }
+        }
+        node("Live again. Show app menu").performTouchInput { swipe(center, center + Offset(0f, 200 * composeRule.density.density), durationMillis = 1_000) }
+        assertEquals(listOf("home"), done)
+    }
+
     /** A trial app shows no tip, even once its page has loaded. The tip stays due for the next app. */
     @Test
     fun testATrialAppShowsNoTipAndLeavesItDue() {
@@ -239,8 +304,8 @@ class AppChromeTests {
         composeRule.setContent {
             Looked(look.value) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) {
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(ChromeHandleHeight))
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = ChromeHandleHeight)) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(chromeBand))
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = chromeBand)) {
                         if (covered) {
                             LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
                         } else {
