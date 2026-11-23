@@ -360,7 +360,11 @@ struct PullsDown: ViewModifier {
 
     func body(content: Content) -> some View {
         Group {
-            if Self.fades(reduceMotion: reduceMotion) { content } else { content.gesture(Downward()) }
+            if Self.fades(reduceMotion: reduceMotion) {
+                content
+            } else {
+                content.gesture(Downward()).gesture(LetGo(back: back))
+            }
         }
         .highPriorityGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
             // Far enough, or flicked: where the finger would come to rest.
@@ -376,7 +380,7 @@ struct PullsDown: ViewModifier {
     /// iOS adds or renames stays off the page too.
     static func mayPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
         guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder),
-              !(other is Downward.Recognizer), !(other is UILongPressGestureRecognizer),
+              !(other is Bystander), !(other is UILongPressGestureRecognizer),
               !holder.interactions.contains(where: {
                   ($0 as? UILargeContentViewerInteraction)?.gestureRecognizerForExclusionRelationship === other
               }) else { return false }
@@ -434,6 +438,55 @@ struct PullsDown: ViewModifier {
             override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
                 guard let view else { return false }
                 return PullsDown.mayPull(other, over: view)
+            }
+        }
+    }
+
+    /// Goes `back` on a swipe down the cover's pull let go, as the swipe does where it fades:
+    /// the pull never starts when the finger has already gone about 30 points by the first
+    /// move the app sees (a quick flick, or a busy main thread). One the pull took is still
+    /// under way as the finger lifts.
+    struct LetGo: UIGestureRecognizerRepresentable {
+        let back: () -> Void
+
+        func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+
+        func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) { recognizer.back = back }
+
+        final class Recognizer: Bystander {
+            var back: () -> Void = {}
+            private var start: CGPoint?
+            private var last: (at: CGPoint, time: TimeInterval)?
+            private var velocity = CGVector.zero
+
+            override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+                if start == nil, numberOfTouches == 1 { start = location(in: nil) } else { state = .failed }
+            }
+
+            override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+                guard let touch = touches.first else { return }
+                let now = touch.location(in: nil)
+                if let last, touch.timestamp > last.time {
+                    let dt = touch.timestamp - last.time
+                    velocity = CGVector(dx: (now.x - last.at.x) / dt, dy: (now.y - last.at.y) / dt)
+                }
+                last = (now, touch.timestamp)
+            }
+
+            override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+                defer { super.touchesEnded(touches, with: event) }
+                guard let start, let now = touches.first?.location(in: nil), let view else { return }
+                // Where the finger would come to rest, as a scroll view projects a flick.
+                let rate = UIScrollView.DecelerationRate.normal.rawValue, glide = rate / (1 - rate) / 1000
+                let dx = now.x - start.x + velocity.dx * glide, dy = now.y - start.y + velocity.dy * glide
+                let holder = sequence(first: view as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+                if dy > abs(dx), dy > 120, holder?.transitionCoordinator == nil { back() }
+            }
+
+            override func reset() {
+                start = nil
+                last = nil
+                velocity = .zero
             }
         }
     }

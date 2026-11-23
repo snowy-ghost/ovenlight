@@ -68,6 +68,12 @@ final class PullHomeTests: XCTestCase {
         XCTAssert(handle.waitForExistence(timeout: 5), "a touch on the page didn't tuck the chrome away")
         pullDown(handle)
         XCTAssert(isHome(), "pulling down on the handle didn't go home")
+
+        // A flick goes further by the first move the app sees than the cover's own pull starts on.
+        open(icon)
+        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
+        pullDown(handle, velocity: 3000)
+        XCTAssert(isHome(), "a flick down on the handle didn't go home")
     }
 
     /// A page that has committed but not finished loading sits under the opaque placeholder:
@@ -163,10 +169,10 @@ final class PullHomeTests: XCTestCase {
     }
 
     @MainActor
-    private func pullDown(_ element: XCUIElement) {
+    private func pullDown(_ element: XCUIElement, velocity: XCUIGestureVelocity = .fast) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 400)),
-                    withVelocity: .fast, thenHoldForDuration: 0)
+                    withVelocity: velocity, thenHoldForDuration: 0)
     }
 
     /// Whether the open app's chrome goes, leaving the launcher.
