@@ -1686,7 +1686,9 @@ final class MailboxFetchTests: XCTestCase {
         let (app, node) = try await guestPhone()
         let id = app.dataStoreID
         var closed: [[UUID]] = []
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        // Fetched now, not at the class's `now`: the page below reads the copy by the real
+        // clock (`KeepWarmSession.open`).
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         await KeepWarmSession.wipe([app], in: mailbox, close: { closed.append($0.map(\.id)) },
                                    makeSession: NodeManager.shared.copySession(for:)) {}
         XCTAssertEqual(closed, [], "the live page closed")
@@ -1694,7 +1696,7 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNotNil(KeepWarmSession.fetches[id], "no new copy was asked for")
         await KeepWarmSession.stopFetching(id)
 
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         let started = await node.front.ensureRunning()
         XCTAssertTrue(started)
         defer { node.front.stop() }
