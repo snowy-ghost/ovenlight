@@ -7,8 +7,8 @@ import XCTest
 /// follows the finger: an app in the launcher, served from this test, opens with its chrome
 /// tucked away. Pulling down on the page brings the chrome out and stays in the app, a tap on
 /// the handle brings it out, and pulling down on All Apps or the handle goes back to the
-/// launcher (`PullsDown`). While the placeholder covers a page that hasn't finished loading,
-/// VoiceOver can't reach the page.
+/// launcher (`PullsDown`), a flick included. While the placeholder covers a page that hasn't
+/// finished loading, VoiceOver can't reach the page.
 final class PullHomeTests: XCTestCase {
     private let appName = "Pull Home"
     private var server: NWListener?
@@ -40,6 +40,10 @@ final class PullHomeTests: XCTestCase {
 
     @MainActor
     func testThePageKeepsItsPullsAndTheChromeGoesHome() throws {
+        // The cover's own pull, with nothing to catch one it lets go (`PullsDown.LetGo`). Its
+        // pulls go slowly, so the first move the app sees stays short of a flick's even on a
+        // busy simulator.
+        app.launchArguments = ["-withoutLetGo", "YES"]
         unlock()
         let icon = self.icon, handle = app.buttons["Show App Menu"], allApps = app.buttons["All Apps"]
         let page = app.webViews.firstMatch
@@ -56,7 +60,7 @@ final class PullHomeTests: XCTestCase {
         pullDown(page)
         XCTAssert(allApps.waitForExistence(timeout: 5), "a pull at the top of the page didn't bring the chrome out")
         XCTAssertFalse(icon.isHittable, "a pull on the page went home")
-        pullDown(allApps)
+        pullDown(allApps, velocity: .slow)
         XCTAssert(isHome(), "pulling down on All Apps didn't go home")
 
         open(icon)
@@ -66,10 +70,14 @@ final class PullHomeTests: XCTestCase {
         // A touch below the middle: XCUITest's tap on the web view element doesn't reach the page.
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         XCTAssert(handle.waitForExistence(timeout: 5), "a touch on the page didn't tuck the chrome away")
-        pullDown(handle)
+        pullDown(handle, velocity: .slow)
         XCTAssert(isHome(), "pulling down on the handle didn't go home")
 
-        // A flick goes further by the first move the app sees than the cover's own pull starts on.
+        // A flick goes too far by the first move the app sees for the cover's own pull to start,
+        // and `LetGo` takes it home.
+        app.terminate()
+        app.launchArguments = []
+        unlock()
         open(icon)
         XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
         pullDown(handle, velocity: 3000)
