@@ -2145,6 +2145,27 @@ class KeepWarmTests {
     }
 
     /**
+     * A move by mistake and back, both whoamis heard before the drop the first started has run:
+     * the drop finds Sam's copy, his again, and keeps it, and still makes his fetch due.
+     */
+    @Test
+    fun testADropThatFindsItsOwnPersonsCopyKeepsIt() = runTest {
+        val phone = samsPhone(withCopy = false)
+        val id = phone.app.dataStoreID
+        val node = phone.nodes.node(phone.app)!!
+        val host = Discovery.normalizedHost(phone.app.host)
+        // Fetched an hour ago by the clock the drop reads: young, and not so recent that no fetch is due.
+        saveCopy(recipeBox, shared, id, fetched = Instant.now() - 1.hours.toJavaDuration())
+        node.onPersonID(host, "guest:p-annie", null)
+        node.onPersonID(host, "guest:p-sam", null)
+        // The drops run once the test waits, up to the fetch they make due, which finds nothing on the computer.
+        val asked = phone.asked()
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("the drop took Sam's own copy", "guest:p-sam", shared.stamp(id)?.person)
+        assertTrue("the drop made no fetch due", asked)
+    }
+
+    /**
      * Any order of what this phone hears of whom it is (the whoamis of looks and openings, copies
      * from the computer and its 404s, mailbox copies and `off`s, relaunches) through moves and
      * moves back keeps the person's promises after every step, through the app's own node and

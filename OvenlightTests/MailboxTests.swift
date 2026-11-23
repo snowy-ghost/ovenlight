@@ -1653,7 +1653,8 @@ final class MailboxFetchTests: XCTestCase {
         let (app, node) = try await guestPhone()
         let id = app.dataStoreID
         _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        // Fetched now: the page below opens the copy by the real clock (`KeepWarmSession.open`).
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         let started = await node.front.ensureRunning()
         XCTAssertTrue(started)
         defer { node.front.stop() }
@@ -1686,7 +1687,9 @@ final class MailboxFetchTests: XCTestCase {
         let (app, node) = try await guestPhone()
         let id = app.dataStoreID
         var closed: [[UUID]] = []
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        // Fetched now, not at the class's `now`: the page below reads the copy by the real
+        // clock (`KeepWarmSession.open`).
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         await KeepWarmSession.wipe([app], in: mailbox, close: { closed.append($0.map(\.id)) },
                                    makeSession: NodeManager.shared.copySession(for:)) {}
         XCTAssertEqual(closed, [], "the live page closed")
@@ -1694,7 +1697,7 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNotNil(KeepWarmSession.fetches[id], "no new copy was asked for")
         await KeepWarmSession.stopFetching(id)
 
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id, fetched: .now)
         let started = await node.front.ensureRunning()
         XCTAssertTrue(started)
         defer { node.front.stop() }
@@ -1793,7 +1796,8 @@ final class MailboxFetchTests: XCTestCase {
     func testARegistrationThatFindsItsKeyMakesNoWipe() async throws {
         let (app, _) = try await guestPhone()
         let registry = try XCTUnwrap(GuestManager.shared.registry)
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        // Fetched now, so only a wipe, never the real clock's age, takes these copies.
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID, fetched: .now)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
         let registration = PushRegistration(defaults: defaults)
@@ -1810,7 +1814,7 @@ final class MailboxFetchTests: XCTestCase {
             await registry.remove(starter.id)
             CopyStore.shared.remove(starter.dataStoreID)
         }
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID, fetched: .now)
         XCTAssertNotNil(registration.due(starter), "the starter's registration")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(store.exists(app.dataStoreID), "a registration took the copy")
@@ -1896,6 +1900,21 @@ final class MailboxFetchTests: XCTestCase {
         let fetched = try await commitDirect(made: "2026-10-23T19:05:00Z", into: app.dataStoreID, person: "guest:p-annie")
         XCTAssertEqual(fetched, .updated)
         XCTAssertEqual(store.copy(for: app.dataStoreID, now: now)?.manifest.person, "guest:p-annie")
+    }
+
+    /// A move by mistake and back, both whoamis heard before the drop the first started has
+    /// run: the drop finds Sam's copy, his again, and keeps it, and still makes his fetch due.
+    @MainActor
+    func testADropThatFindsItsOwnPersonsCopyKeepsIt() async throws {
+        let (app, node) = try await guestPhone()
+        let sam = try vectors.person(), host = Discovery.normalizedHost(app.host)
+        // Fetched an hour ago by the real clock, as the drop reads it: young, and not so recent that no fetch is due.
+        try await commitDirect(made: "2026-10-23T19:00:00Z", into: app.dataStoreID, fetched: .now - 3600)
+        node.onPersonID(host, "guest:p-annie", nil)
+        node.onPersonID(host, sam, nil)
+        try await dropRuns(for: app)
+        XCTAssertEqual(store.stamp(for: app.dataStoreID)?.person, sam, "the drop took Sam's own copy")
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the drop made no fetch due")
     }
 
     /// Any order of what this iPhone hears of whom it is (the whoamis of looks and openings,
