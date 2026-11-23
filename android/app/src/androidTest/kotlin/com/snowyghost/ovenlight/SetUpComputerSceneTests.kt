@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +35,12 @@ class SetUpComputerSceneTests {
     /** Unlocks as a fingerprint would. */
     private val fingerprint = object : Authenticator {
         override suspend fun authenticate() = Authenticator.Result.Success
+    }
+
+    /** The rule has launched Ovenlight, which shows nothing until WebView is set up. */
+    @Before
+    fun setUp() {
+        webViewReady()
     }
 
     /** The welcome's two buttons and its link line, top to bottom, each under the one before. */

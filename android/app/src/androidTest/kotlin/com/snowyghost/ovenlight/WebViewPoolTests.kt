@@ -66,7 +66,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
@@ -103,12 +102,7 @@ class WebViewPoolTests {
 
     @Before
     fun setUp() {
-        check(
-        runBlocking {
-            withContext(Dispatchers.Main) { WebViewSetup.start(InstrumentationRegistry.getInstrumentation().targetContext) }
-            withTimeout(30_000) { WebViewSetup.ready() }
-        },
-    )
+        webViewReady()
         onMain {
             nodes = NodeManager(
                 clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),

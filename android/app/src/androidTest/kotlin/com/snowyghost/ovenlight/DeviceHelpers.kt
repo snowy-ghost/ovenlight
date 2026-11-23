@@ -17,6 +17,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.Assert.assertTrue
@@ -38,6 +42,16 @@ fun waitFor(what: String, millis: Long = 15_000, condition: () -> Boolean) {
         Thread.sleep(100)
     }
     throw AssertionError("timed out waiting for $what")
+}
+
+/** Waits for WebView's set-up, starting it if nothing has: every page waits for it, and MainActivity shows nothing until then. */
+fun webViewReady() {
+    check(
+        runBlocking {
+            withContext(Dispatchers.Main) { WebViewSetup.start(InstrumentationRegistry.getInstrumentation().targetContext) }
+            withTimeout(30_000) { WebViewSetup.ready() }
+        },
+    )
 }
 
 /** Runs [script] in [view] and returns its value, a string as itself and anything else as JSON. */
