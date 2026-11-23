@@ -99,6 +99,7 @@ struct SharedWithYouView: View {
             HStack(spacing: 12) {
                 AppIconView(app: app, image: registry.icon(for: app), size: AdminAppIcon.size)
                 Text(app.name)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
             .accessibilityElement(children: .combine)
         }
@@ -112,6 +113,7 @@ struct SharedWithYouView: View {
                         .font(.caption)
                         .foregroundStyle(Color.secondaryText)
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
             .accessibilityElement(children: .combine)
         }
