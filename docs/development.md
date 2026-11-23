@@ -672,9 +672,11 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 - **The open app** starts below a band at the top (`AppChrome.bandBelowSafeArea`), the
   status bar's height under an island or notch, where the handle sits below the cutout.
   The band adds the handle's 20 points (`AppChrome.handleHeight`) under a Home button's
-  status bar, over a copy, on a phone on its side, and on the iPhone Duo below the top 20
-  points iOS keeps for the status bar there though the bar runs down a side
-  (`AppChrome.statusBarTaps`). It is painted in the page's header color: its
+  status bar, over a copy, and on a phone on its side. On the iPhone Duo, whose status
+  bar runs down a side, it is 56 points: the top 20 iOS keeps for the status bar there
+  (`AppChrome.statusBarTaps`), 16 more so a pull on the handle starts clear of the
+  system's own pull from the edge (`AppChrome.handleClearance`), and the handle's 20.
+  The band is painted in the page's header color: its
   `theme-color`, else its background, and before the first load the one remembered from
   the last (`StatusBarTint`). The status bar's text takes the tone that reads on what is
   under it: iOS 26 and later choose it, and before that `StatusBarTone` sets it from the
@@ -781,8 +783,11 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   versions. Settings, Support has Contact Us, the privacy policy
   (`AppLinks` in `Support.swift`) and Acknowledgements, the licenses
   `scripts/build-tailscalekit.sh` puts in the framework.
-- **Leaving.** Settings, Shared with You, Leave (or Leave in a shared app's menu) removes
-  that owner's apps and data. The node logs out once each app's connector has taken its
+- **Leaving.** Settings' Shared with You row names who shared (one name, two, or a count
+  such as "3 People") and opens a page with each person's apps, any invite still joining,
+  and their Leave (`SharedWithYouView`), which asks first. Leave there or in a shared
+  app's menu removes that owner's apps and data. The page closes once no one is left.
+  The node logs out once each app's connector has taken its
   `remove: true` registration, or after 30 days, and until then holds nothing and shows
   nowhere ([protocol.md](protocol.md#post-__ovenlightpush)). An open app closes without
   loading again. The owner's connector still lists the guest until the owner removes
@@ -1008,6 +1013,11 @@ folder, which `e2e.sh` makes, or else a throwaway one.
 - **Invites** open Ovenlight as App Links (the site's `assetlinks.json`), as
   `ovenlight://join` links with the fields in the query or the fragment, pasted, or
   scanned in Ovenlight with CameraX and ZXing.
+- **The open app's band** is the handle's 20 dp or more (`chromeBandHeight`), so the
+  handle's middle sits 8 dp below where Android's own swipe from the top ends: the
+  deepest of the status bar's bottom, 24 dp down, and 12 dp past a top cutout. With
+  Remove animations on, a pull from the band or All apps (`pullsHome`) goes home without
+  the app following the finger.
 - **Pages.** Back goes back in the page, then to the launcher. The page script is
   `assets/page.js`. [app-contract.md](app-contract.md#in-the-android-app) says what it
   and downloads do.
