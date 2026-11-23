@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import java.io.File
+import java.net.URI
 import okhttp3.Request
 
 // Fakes the JVM tests and the device tests share (src/sharedTest is in both source sets).
@@ -126,3 +127,13 @@ class FakeClients : TailnetClients {
 internal fun status(backend: String, authURL: String = "", peers: String = "", self: String = "", suffix: String = "tailabc123.ts.net") =
     """{"BackendState":"$backend","AuthURL":"$authURL",$self"Peer":{$peers},"User":{"1":{"LoginName":"riley@example.com","DisplayName":"Riley"}},""" +
         """"CurrentTailnet":{"Name":"riley@example.com","MagicDNSSuffix":"$suffix"}}"""
+
+/** Someone who shared [apps] with this phone, and [joining] still on its way, as Settings' Shared with you shows them. */
+fun sharedOwner(id: String, owner: String, vararg apps: String, joining: List<Pair<String, String?>> = emptyList()) = SharedOwner(
+    id, owner,
+    apps.map { WebApp(name = it, startURL = URI("https://${it.lowercase().replace(' ', '-')}.tail2.ts.net/"), membershipID = id, sharedBy = owner) },
+    joining.map { (app, stopped) ->
+        val slug = app.lowercase().replace(' ', '-')
+        InviteLink(URI("https://controlplane.tailscale.com"), key = "tskey-x", owner = owner, app = slug, invite = "i-$slug", host = "$slug.tail2.ts.net", name = app, to = "Sam") to stopped
+    },
+)

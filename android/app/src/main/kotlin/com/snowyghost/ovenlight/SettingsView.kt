@@ -54,7 +54,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -100,17 +102,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Someone who shared apps with this phone, as Settings lists them. */
+/** Someone who shared apps with this phone, as Shared with you lists them. */
 data class SharedOwner(
     val membershipID: String,
     val ownerName: String,
-    val appNames: List<String>,
-    /** Invites still joining, before any app is here: each app's name, and why joining stopped (null while it goes on). */
-    val joining: List<Pair<String, String?>> = emptyList(),
+    val apps: List<WebApp>,
+    /** Invites still joining for apps not here yet: each invite, and why joining stopped (null while it goes on). */
+    val joining: List<Pair<InviteLink, String?>> = emptyList(),
 )
 
 /** The owner's own computers, once they chose to use them. */
@@ -147,6 +150,9 @@ data class SettingsState(
     val lockAfterSeconds: Int = LockManager.DEFAULT_LOCK_AFTER,
     val noScreenLock: Boolean = false,
     val shared: List<SharedOwner> = emptyList(),
+    /** The shared apps' icons, as the launcher draws them. */
+    val iconRevisions: Map<UUID, Int> = emptyMap(),
+    val icon: (WebApp) -> Bitmap? = { null },
     /** Null until the owner chose Use my own computers. */
     val owner: OwnerSettings? = null,
     val version: String = "",
@@ -183,6 +189,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val memberships by nodes.memberships.membershipsFlow.collectAsState()
     val phases by model.guests.phases.collectAsState()
     val apps by model.registry.appsFlow.collectAsState()
+    val iconRevisions by model.registry.iconRevisions.collectAsState()
     val ownerEnabled by nodes.ownerEnabled.collectAsState()
     val nodeState by nodes.owner.state.collectAsState()
     val status by nodes.owner.status.collectAsState()
@@ -199,12 +206,16 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         lockAfterSeconds = lockAfter,
         noScreenLock = noScreenLock,
         shared = memberships.map { membership ->
-            // As the launcher's banner says it: a stopped invite shows why.
-            val joining = membership.pendingClaims.map { it.invite }.distinctBy { it.invite }.map { invite ->
-                invite.name to phases[JoinKey(invite.invite, membership)]?.stopReason(invite.owner, invite.name)
+            val theirs = apps.filter { it.membershipID == membership.id }
+            // As the launcher's banner says it: a stopped invite shows why. An app already here,
+            // invited to again, shows once, as itself.
+            val joining = membership.pendingClaims.map { it.invite }.distinctBy { it.invite }.filter { invite -> theirs.none { it.host == invite.host } }.map { invite ->
+                invite to phases[JoinKey(invite.invite, membership)]?.stopReason(invite.owner, invite.name)
             }
-            SharedOwner(membership.id, membership.ownerName, apps.filter { it.membershipID == membership.id }.map { it.name }, joining)
+            SharedOwner(membership.id, membership.ownerName, theirs, joining)
         },
+        iconRevisions = iconRevisions,
+        icon = { IconDecoder.load(model.registry.iconFile(it)) },
         owner = if (!ownerEnabled) null else OwnerSettings.of(
             nodeState,
             status,
@@ -243,8 +254,8 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     SettingsScreen(state, onClose, pages)
 }
 
-/** The pages of Settings: the list, and Acknowledgements or Pilot Light over it. */
-enum class SettingsPage { List, Acknowledgements, PilotLight }
+/** The pages of Settings: the list, and Shared with you, Acknowledgements or Pilot Light over it. */
+enum class SettingsPage { List, Shared, Acknowledgements, PilotLight }
 
 /** Settings, and Acknowledgements over it, which Back returns from. */
 @Composable
@@ -258,6 +269,8 @@ fun SettingsScreen(state: SettingsState, onClose: () -> Unit, pages: SnapshotSta
                 // A quick second tap doesn't push it twice.
                 if (pages.last() == SettingsPage.List) pages += next
             })
+            // Only while it's on top: the last Leave can land after the page was left.
+            SettingsPage.Shared -> SharedWithYouScreen(state, onBack = back, gone = { if (pages.last() == SettingsPage.Shared) back() })
             SettingsPage.Acknowledgements -> AcknowledgementsScreen(state.notices, onBack = back)
             SettingsPage.PilotLight -> state.pilotLight(back)
         }
@@ -278,11 +291,9 @@ private val lockDelays = listOf(
 private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () -> Unit, open: (SettingsPage) -> Unit) {
     var choosingDelay by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var leaving by remember { mutableStateOf<SharedOwner?>(null) }
     /** The row asking first, by its name, which the dialog's button repeats. */
     var confirming by remember { mutableStateOf<Int?>(null) }
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
-    val error = MaterialTheme.colorScheme.error
     val primary = MaterialTheme.colorScheme.primary
     GroupedScreen(stringResource(R.string.settings), onBack = onClose, scroll = scroll) {
         // Most rows here have an icon, so every row's text starts in the same column.
@@ -309,28 +320,13 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                     }
                 }
                 if (state.shared.isNotEmpty()) {
-                    SettingsGroup(
-                        header = stringResource(R.string.settings_shared_with_you),
-                        footer = { Footer(stringResource(R.string.settings_shared_footer)) },
-                    ) {
-                        for (owner in state.shared) {
-                            row(owner.membershipID) { shape ->
-                                val joining = stringResource(R.string.settings_joining)
-                                val supporting = when {
-                                    owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
-                                    owner.joining.isEmpty() -> joining
-                                    else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
-                                }
-                                SettingsRow(shape, owner.ownerName, supporting = supporting)
-                            }
-                            // A destructive row of its own, as Remove and Sign out are, naming whose apps.
-                            row("${owner.membershipID} leave") { shape ->
-                                SettingsRow(
-                                    shape, ConnectionCopy.leaveApps(owner.ownerName), color = error,
-                                    leading = { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) },
-                                    onClick = { leaving = owner },
-                                )
-                            }
+                    SettingsGroup {
+                        row { shape ->
+                            SettingsRow(
+                                shape, stringResource(R.string.settings_shared_with_you), icon = R.drawable.ic_group,
+                                supporting = ConnectionCopy.sharedSummary(LocalContext.current, state.shared.map { it.ownerName }),
+                                onClick = { open(SettingsPage.Shared) },
+                            )
                         }
                     }
                 }
@@ -385,9 +381,6 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
             confirmButton = { TextButton(onClick = { choosingDelay = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    leaving?.let { owner ->
-        LeaveConfirmation(owner.ownerName, onDismiss = { leaving = null }) { state.leave(owner.membershipID) }
-    }
     confirming?.let { row ->
         Confirmation(
             stringResource(if (row == R.string.settings_sign_out) R.string.settings_sign_out_title else R.string.settings_stop_using_title),
@@ -396,6 +389,55 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
         )
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
+}
+
+/**
+ * Shared with you: a group for each person who shared, with their apps, the invites still
+ * joining, and Leave, which takes all of that person's apps at once. When the last person is
+ * left, the page goes ([gone]), and so does its row in Settings.
+ */
+@Composable
+private fun SharedWithYouScreen(state: SettingsState, onBack: () -> Unit, gone: () -> Unit) {
+    var leaving by remember { mutableStateOf<SharedOwner?>(null) }
+    if (state.shared.isEmpty()) LaunchedEffect(Unit) { gone() }
+    val error = MaterialTheme.colorScheme.error
+    val joining = stringResource(R.string.settings_joining)
+    GroupedScreen(stringResource(R.string.settings_shared_with_you), onBack = onBack, scroll = rememberScrollState()) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            for ((index, owner) in state.shared.withIndex()) {
+                key(owner.membershipID) {
+                    SettingsGroup(header = owner.ownerName, footer = if (index == state.shared.lastIndex) ({ Footer(stringResource(R.string.settings_shared_footer)) }) else null) {
+                        for (app in owner.apps) {
+                            row(app.id) { shape ->
+                                SettingsRow(shape, app.name, leading = { AppIconView(app, rememberIcon(app, state.iconRevisions[app.id] ?: 0, state.icon), 40.dp) })
+                            }
+                        }
+                        for ((invite, stopped) in owner.joining) {
+                            row(invite.invite) { shape ->
+                                // As the join screens draw an app not here yet.
+                                val preview = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
+                                SettingsRow(shape, invite.name, supporting = stopped ?: joining, leading = { AppIconView(preview, image = null, size = 40.dp) })
+                            }
+                        }
+                        if (owner.apps.isEmpty() && owner.joining.isEmpty()) {
+                            row("joining") { shape -> SettingsRow(shape, joining, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        // In the apps' column, so every name in the group starts in the same place.
+                        row("leave") { shape ->
+                            SettingsRow(
+                                shape, ConnectionCopy.leaveApps(owner.ownerName), color = error,
+                                leading = { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) } },
+                                onClick = { leaving = owner },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    leaving?.let { owner ->
+        LeaveConfirmation(owner.ownerName, onDismiss = { leaving = null }) { state.leave(owner.membershipID) }
+    }
 }
 
 /**

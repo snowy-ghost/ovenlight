@@ -13,7 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -177,10 +179,25 @@ class FitPassShots {
         shot("settings-owner-end")
     }
 
+    private val riley = sharedOwner("m1", "Riley", "House Guide", "Pantry")
+    private val three = listOf(riley, sharedOwner("m2", "Sam", "Book Club"), sharedOwner("m3", "Kim", joining = listOf("Garden Log" to null)))
+
     @Test
     fun testSettingsGuest() {
-        show { SettingsScreen(SettingsState(shared = listOf(SharedOwner("m1", "Riley", listOf("House Guide", "Pantry"))), version = "1.1.0 (40)"), onClose = {}) }
+        show { SettingsScreen(SettingsState(shared = listOf(riley), version = "1.1.0 (40)"), onClose = {}) }
         shot("settings-guest")
+    }
+
+    @Test
+    fun testSettingsGuestOfThree() {
+        show { SettingsScreen(SettingsState(shared = three, version = "1.1.0 (40)"), onClose = {}) }
+        shot("settings-guest-of-three")
+    }
+
+    @Test
+    fun testSharedWithYou() {
+        show { SettingsScreen(SettingsState(shared = three), onClose = {}, pages = remember { mutableStateListOf(SettingsPage.List, SettingsPage.Shared) }) }
+        shot("shared-with-you")
     }
 
     @Test
