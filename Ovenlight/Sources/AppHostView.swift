@@ -177,6 +177,7 @@ private struct AppPage: View {
                 ),
                 label: label,
                 band: bandBelowSafeArea,
+                belowStatusBarTaps: AppChrome.belowStatusBarTaps(safeArea),
                 teachesHandle: !app.isTrial
             )
             .zIndex(2)

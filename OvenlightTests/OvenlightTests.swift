@@ -2169,17 +2169,22 @@ final class StatusBarSideTests: XCTestCase {
     }
 
     /// The band under the status bar: none under an island, the handle's height where the bar
-    /// has no room for it, and the top the bar keeps as well beside a bar down one side.
+    /// has no room for it, and beside a bar down one side the top the bar keeps as well, with
+    /// the handle as far below that as the launcher's controls are from the side, clear of the
+    /// system's pull from the top edge.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: false), 0, "a live page, whatever its calls' tag says")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: true, voiceOver: false), 20, "a copy's tag, from the moment the copy opens")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), isCopy: false, voiceOver: false), 20,
                        "a Home button's status bar")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, isCopy: false, voiceOver: false), 20)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: false), 40)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: false), 56)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 56)
+        // The handle fills the band's foot, so its touches start 36 from the top.
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: false) - AppChrome.handleHeight,
+                       AppChrome.statusBarTaps + 16)
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: true), 20, "VoiceOver's pill is always out over the page's top")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 56)
     }
 }
 
@@ -2231,7 +2236,7 @@ final class ChromeTipTests: XCTestCase {
     /// at keeps its touches: under an island, beside a Home button's status bar, and on the Duo.
     @MainActor
     func testTheTipSitsBelowTheHandlesReach() {
-        for band: CGFloat in [0, 20, 40] {
+        for band: CGFloat in [0, 20, 56] {
             XCTAssertGreaterThanOrEqual(AppChrome.tipTop(band: band), band + AppChrome.handleReach, "band \(band)")
         }
     }
@@ -2253,7 +2258,7 @@ final class ChromeTipTests: XCTestCase {
         XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
         XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
         XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
-        XCTAssertEqual(mark(darkHeader, covered: true, band: 40, in: light), .white, "the Duo's band holds the handle over a cover")
+        XCTAssertEqual(mark(darkHeader, covered: true, band: 56, in: light), .white, "the Duo's band holds the handle over a cover")
     }
 
     func testTheTipSaysWhatTheHandleDoes() {

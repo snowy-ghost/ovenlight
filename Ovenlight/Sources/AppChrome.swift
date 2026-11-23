@@ -48,6 +48,11 @@ struct AppChrome: View {
     static func belowStatusBarTaps(_ insets: EdgeInsets) -> CGFloat {
         insets.statusBarEdge != nil ? statusBarTaps : 0
     }
+    /// How far below the top the status bar keeps the handle starts beside a bar down one side,
+    /// with no top safe area to keep it from the screen's edge: a pull on the handle starts
+    /// clear of the system's own pull from that edge, and its mark sits level with the
+    /// launcher's corner controls.
+    static let handleClearance: CGFloat = 16
 
     /// How far the band reaches below the top safe area. Under a status bar with an island or
     /// a notch, the handle fits in the bar's area below it, so the page starts right under the
@@ -55,10 +60,11 @@ struct AppChrome: View {
     /// behind the placeholder, so the copy's page loads at its height.
     /// A live page never moves: its calls' tag hangs in the strip the handle reaches into
     /// (`ChromeHandle`). Beside a status bar down one side, the band holds the handle below
-    /// the top the status bar keeps. With VoiceOver on, the pill is always out over the page's
-    /// top, so the band holds the handle's height there too, and the page starts below it.
+    /// the top the status bar keeps and `handleClearance`. With VoiceOver on, the pill is
+    /// always out over the page's top, so the band holds the handle's height there too, and
+    /// the page starts below it.
     static func bandBelowSafeArea(_ insets: EdgeInsets, isCopy: Bool, voiceOver: Bool) -> CGFloat {
-        if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
+        if insets.statusBarEdge != nil { return belowStatusBarTaps(insets) + handleClearance + handleHeight }
         return insets.top > statusBarTaps && !isCopy && !voiceOver ? 0 : handleHeight
     }
 
@@ -76,6 +82,8 @@ struct AppChrome: View {
     var label: CopyLabel?
     /// `bandBelowSafeArea`, for the handle.
     let band: CGFloat
+    /// `belowStatusBarTaps`, for the pill.
+    let belowStatusBarTaps: CGFloat
     /// Whether the one-time tip about the handle may show over this app. Off over a trial
     /// server's, whose page the tip would cover as it opens: the tip stays due for the next app.
     let teachesHandle: Bool
@@ -94,8 +102,8 @@ struct AppChrome: View {
         VStack {
             if isShown || voiceOver {
                 pill
-                    // Below the top the status bar keeps, where there is one (`statusBarTaps`).
-                    .padding(.top, 4 + max(0, band - AppChrome.handleHeight))
+                    // Level with the launcher's corner controls.
+                    .padding(.top, 4 + belowStatusBarTaps)
                     .transition(reduceMotion
                                 ? .opacity
                                 : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.6, anchor: .top)))
