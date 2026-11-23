@@ -832,7 +832,7 @@ class LauncherViewTests {
     /**
      * Once Tailscale's page has closed on a sign-in it took, the welcome's and the Connect card's
      * busy button says Connecting, as a node that is connecting does; past the mark, Couldn't
-     * connect over an app says what the launcher's card does.
+     * connect over an app says what the load error does.
      */
     @Test
     fun testALandedSignInSaysConnecting() {
@@ -853,7 +853,7 @@ class LauncherViewTests {
             assertTrue(place, composeRule.onAllNodes(hasText(ConnectionCopy.connecting) and hasClickAction()).fetchSemanticsNodes().isEmpty())
         }
         cover = true
-        composeRule.onNodeWithText("Your apps show up here once this phone reaches Tailscale.").assertIsDisplayed()
+        composeRule.onNodeWithText("Check that your phone is online, then try again.").assertIsDisplayed()
     }
 
     @Test

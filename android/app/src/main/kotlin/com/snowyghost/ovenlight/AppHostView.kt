@@ -468,10 +468,10 @@ internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, devic
             )
             is NodeActionOverlay.Action.Failed -> {
                 val stuck = NodeState.Failed(action.message).isStuck
-                // Couldn't connect says what the launcher's card does.
+                // Couldn't connect says what the load error does.
                 val body = when {
                     stuck -> ConnectionCopy.stuckBody
-                    action.message == ConnectionCopy.couldNotConnect -> stringResource(R.string.launcher_failed_body)
+                    action.message == ConnectionCopy.couldNotConnect -> ConnectionCopy.couldNotConnectDetail
                     else -> null
                 }
                 LauncherCard(
