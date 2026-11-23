@@ -448,6 +448,7 @@ struct SharingAppRow: View {
                 Text(app.name)
                 Text(Self.summary(app, connected: connected)).font(.caption).foregroundStyle(Color.secondaryText)
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .accessibilityElement(children: .combine)
     }

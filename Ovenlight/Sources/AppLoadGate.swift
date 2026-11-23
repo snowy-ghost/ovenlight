@@ -340,6 +340,10 @@ enum ConnectionCopy {
     static let feedbackNetwork = "Ovenlight couldn’t reach the app’s computer. Try again in a moment."
     static let feedbackOffline = "You’re offline. Your note is kept, so send it again once you’re connected."
     static let reportProblem = "Report a Problem"
+    /// Settings' Shared with You row: who shared, by name for one or two people, then how many.
+    static func sharedSummary(_ owners: [String]) -> String {
+        owners.count > 2 ? "\(owners.count) People" : ListFormatter.localizedString(byJoining: owners)
+    }
     static func leaveApps(_ owner: String) -> String { "Leave \(owner)’s Apps" }
     static func leaveTitle(_ owner: String) -> String { "Leave \(owner)’s Apps?" }
     static func leaveDetail(_ owner: String) -> String {

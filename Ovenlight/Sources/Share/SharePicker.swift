@@ -89,6 +89,7 @@ struct SharePicker: View {
                 Text(row.app.name).foregroundStyle(row.isUnreachable ? .secondary : .primary)
                 Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(Self.detail)
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
             if sending == row.id {
                 ProgressView()

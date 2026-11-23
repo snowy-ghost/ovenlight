@@ -3749,6 +3749,14 @@ final class GuestCopyTests: XCTestCase {
             XCTAssertFalse(text.localizedCaseInsensitiveContains("Snowy Ghost"), text)
         }
     }
+
+    /// Settings' Shared with You row names one or two people, and counts three or more.
+    func testSharedSummaryNamesOneOrTwoPeopleThenCounts() {
+        XCTAssertEqual(ConnectionCopy.sharedSummary(["Riley"]), "Riley")
+        XCTAssertEqual(ConnectionCopy.sharedSummary(["Riley", "Sam"]), "Riley and Sam")
+        XCTAssertEqual(ConnectionCopy.sharedSummary(["Riley", "Sam", "Kim"]), "3 People")
+        XCTAssertEqual(ConnectionCopy.sharedSummary(["Riley", "Sam", "Kim", "Lee"]), "4 People")
+    }
 }
 
 final class SupportMailTests: XCTestCase {
