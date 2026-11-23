@@ -609,7 +609,7 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// `root` in a window `size` big, insets 47 top and 34 bottom, clear of the test phone's own.
+    /// `root` in a window `size` big, insets exactly 47 top and 34 bottom whatever the test phone's own are.
     private func show<Root: View>(_ root: Root, size: CGSize) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -618,11 +618,13 @@ final class FitTests: XCTestCase {
         window.frame = CGRect(origin: .zero, size: size)
         window.makeKeyAndVisible()
         windows.append(window)
-        window.frame.origin.y = window.safeAreaInsets.top
         window.layoutIfNeeded()
-        XCTAssertEqual(window.safeAreaInsets, .zero, "the test phone's screen leaves room for the window")
-        host.additionalSafeAreaInsets = UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0)
+        // The window takes the test phone's insets wherever it sits: the host takes them back out.
+        let insets = UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0), screen = host.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top - screen.top, left: insets.left - screen.left,
+                                                     bottom: insets.bottom - screen.bottom, right: insets.right - screen.right)
         host.view.layoutIfNeeded()
+        XCTAssertEqual(host.view.safeAreaInsets, insets, "the screen's insets are the small phone's")
         return window
     }
 
