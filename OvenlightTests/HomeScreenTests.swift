@@ -396,6 +396,56 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(row.accessibilityValue, "After 5 Minutes")
     }
 
+    /// Shared with You has a section for each person, in order: their apps, an invite still
+    /// joining, and Leave, named for the person whose apps all go with it.
+    func testSharedWithYouListsEachPersonsAppsAndTheirLeave() async throws {
+        func invite(_ owner: String, _ name: String, _ host: String) -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: owner, app: name.lowercased(),
+                       invite: UUID().uuidString, host: host, name: name, to: "Lee")
+        }
+        let riley = Membership(invite: invite("Riley", "Book Club", "book-club.tailr1.ts.net"))
+        var sam = Membership(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))
+        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"), accepted: .now)]
+        let apps = [("Book Club", "book-club.tailr1.ts.net"), ("Budget", "budget.tailr1.ts.net")].map { name, host in
+            var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
+            (app.membershipID, app.sharedBy) = (riley.id, "Riley")
+            return app
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try SavedJSON.encode(apps, keeping: []).write(to: dir.appendingPathComponent("apps.json"))
+        // The manager holds its registry weakly.
+        let guests = GuestManager.shared, launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        guests.registry = registry
+        let nodes = NodeManager.shared
+        for membership in [riley, sam] { nodes.memberships.upsert(membership) }
+        addTeardownBlock { @MainActor in
+            withExtendedLifetime(registry) { guests.registry = launcher }
+            for membership in [riley, sam] { await nodes.removeGuest(membership.id) }
+        }
+
+        let host = try show(NavigationStack { SharedWithYouView() }.environmentObject(nodes).environmentObject(registry))
+        // Each element once, though the walk reaches it more than one way.
+        var found: [(label: String, y: CGFloat)] = []
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ element: NSObject) {
+            guard seen.insert(ObjectIdentifier(element)).inserted else { return }
+            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame.minY)) }
+            let count = element.accessibilityElementCount()
+            let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+            for case let child as NSObject in children { walk(child) }
+            for child in (element as? UIView)?.subviews ?? [] { walk(child) }
+        }
+        walk(host.view)
+        let expected = ["Riley", "Book Club", "Budget", ConnectionCopy.leaveApps("Riley"),
+                        "Sam", "Recipe Box, Joining…", ConnectionCopy.leaveApps("Sam")]
+        let labels = found.sorted { $0.y < $1.y }.map(\.label)
+        XCTAssertEqual(labels.filter(expected.contains), expected, "\(labels)")
+        XCTAssertEqual(labels.filter { $0.hasPrefix("Leave ") }, [ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveApps("Sam")])
+    }
+
     /// Settings' rows meet with no pixel between them under a section's header, which shows
     /// the paper through as a hairline (`WholePoints`). The Pro's width puts Support's header a
     /// fraction of a point tall where it opened that gap.
