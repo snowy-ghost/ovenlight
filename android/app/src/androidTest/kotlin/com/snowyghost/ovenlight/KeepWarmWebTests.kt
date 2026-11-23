@@ -27,8 +27,6 @@ import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,16 +38,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-
-/** Waits for WebView's set-up, as every page does before its first load. */
-private fun webViewReady() {
-    check(
-        runBlocking {
-            withContext(Dispatchers.Main) { WebViewSetup.start(ApplicationProvider.getApplicationContext()) }
-            withTimeout(30_000) { WebViewSetup.ready() }
-        },
-    )
-}
 
 /**
  * A web view as an app's page shows its copy: a profile of its own, every request through the
