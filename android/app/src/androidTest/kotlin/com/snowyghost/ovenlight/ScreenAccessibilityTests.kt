@@ -167,13 +167,21 @@ class ScreenAccessibilityTests {
         SettingsScreen(SettingsState(version = "1.0.0 (12)"), onClose = {})
     }
 
+    @Composable
+    private fun YourComputers(state: NodeState) = SettingsScreen(
+        SettingsState(owner = OwnerSettings(state, TailnetStatus.User("dimitri@example.com", "Dimitri"), "example.com", deviceName = "pixel-9")),
+        onClose = {}, pages = remember { mutableStateListOf(SettingsPage.List, SettingsPage.Computers) },
+    )
+
     @Test
-    fun testTheSignOutConfirmation() = check(open = { composeRule.onNodeWithText("Sign out").performScrollTo().performClick() }) {
-        SettingsScreen(
-            SettingsState(owner = OwnerSettings(NodeState.Ready, TailnetStatus.User("dimitri@example.com", "Dimitri"), "example.com")),
-            onClose = {},
-        )
-    }
+    fun testTheSignOutConfirmation() = check(open = { composeRule.onNodeWithText("Sign out").performScrollTo().performClick() }) { YourComputers(NodeState.Ready) }
+
+    /** The connection's details, Reconnect with its footer, and Sign out. */
+    @Test
+    fun testYourComputers() = check { YourComputers(NodeState.Ready) }
+
+    @Test
+    fun testYourComputersAwaitingApproval() = check { YourComputers(NodeState.AwaitingApproval) }
 
     @Test
     fun testSettingsForAGuest() = check {

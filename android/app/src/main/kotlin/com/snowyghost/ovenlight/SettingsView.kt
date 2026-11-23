@@ -136,6 +136,9 @@ data class OwnerSettings(
         get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
     val summary: String get() = state.summary(lockedOut, signInPending)
 
+    /** Signed in and not at a sign-in: Settings has one row for the computers, which opens their page ([SettingsPage.Computers]). */
+    val hasPage: Boolean get() = !hasNoAccount && state !is NodeState.NeedsLogin
+
     companion object {
         /** As Settings shows the owner's node: its [state], and its account, tailnet and lock from its last [status]. */
         fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false, signInPending: Boolean = false) = OwnerSettings(
@@ -254,8 +257,8 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     SettingsScreen(state, onClose, pages)
 }
 
-/** The pages of Settings: the list, and Shared with you, Acknowledgements or Pilot Light over it. */
-enum class SettingsPage { List, Shared, Acknowledgements, PilotLight }
+/** The pages of Settings: the list, and Shared with you, Your computers, Acknowledgements or Pilot Light over it. */
+enum class SettingsPage { List, Shared, Computers, Acknowledgements, PilotLight }
 
 /** Settings, and Acknowledgements over it, which Back returns from. */
 @Composable
@@ -271,6 +274,7 @@ fun SettingsScreen(state: SettingsState, onClose: () -> Unit, pages: SnapshotSta
             })
             // Only while it's on top: the last Leave can land after the page was left.
             SettingsPage.Shared -> SharedWithYouScreen(state, onBack = back, gone = { if (pages.last() == SettingsPage.Shared) back() })
+            SettingsPage.Computers -> YourComputersScreen(state, onBack = back, gone = { if (pages.last() == SettingsPage.Computers) back() })
             SettingsPage.Acknowledgements -> AcknowledgementsScreen(state.notices, onBack = back)
             SettingsPage.PilotLight -> state.pilotLight(back)
         }
@@ -336,7 +340,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                         row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, leading = { Icon(painterResource(R.drawable.ic_lan), contentDescription = null, tint = primary) }, onClick = state.useMyOwnComputers) }
                     }
                 } else {
-                    OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
+                    OwnerGroups(owner, state, confirm = { confirming = it }, onComputers = { open(SettingsPage.Computers) }, onPilotLight = { open(SettingsPage.PilotLight) })
                 }
                 SettingsGroup(header = stringResource(R.string.settings_support)) {
                     row { shape ->
@@ -441,12 +445,12 @@ private fun SharedWithYouScreen(state: SettingsState, onBack: () -> Unit, gone: 
 }
 
 /**
- * The owner's computers: before signing in, only the way in; then the account or the state
- * with whatever applies to it, and Advanced, the one part of Settings that names Tailscale.
- * A guest never sees either.
+ * The owner's computers: before signing in, only the way in. Signed in, one row with the account
+ * or the state, which opens Your computers ([OwnerSettings.hasPage]). In between, the state with
+ * whatever applies to it. A guest never sees any of it.
  */
 @Composable
-private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (Int) -> Unit, onPilotLight: () -> Unit) {
+private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (Int) -> Unit, onComputers: () -> Unit, onPilotLight: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     // Every row has an icon, so their text lines up.
     @Composable
@@ -460,24 +464,18 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
                 SettingsRow(
                     shape, stringResource(R.string.settings_your_computers), icon = R.drawable.ic_computer,
                     supporting = owner.connectedAs?.let { stringResource(R.string.settings_connected_as, it) } ?: owner.summary,
+                    onClick = if (owner.hasPage) onComputers else null,
                 )
             }
-            if (owner.state == NodeState.AwaitingApproval) {
-                row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
-            }
-            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount, owner.signInPending)) {
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
-            }
-            // Node up or not, so an owner is never left without a way out.
-            if (!owner.hasNoAccount) {
-                row { shape ->
-                    val error = MaterialTheme.colorScheme.error
-                    SettingsRow(
-                        shape, stringResource(R.string.settings_sign_out), color = error,
-                        leading = { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) },
-                        onClick = { confirm(R.string.settings_sign_out) },
-                    )
+            if (!owner.hasPage) {
+                if (owner.state == NodeState.AwaitingApproval) {
+                    row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
                 }
+                if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount, owner.signInPending)) {
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
+                }
+                // An account at a sign-in Tailscale took, so an owner is never left without a way out.
+                if (!owner.hasNoAccount) row { shape -> SignOutRow(shape) { confirm(R.string.settings_sign_out) } }
             }
         }
         // While no account is signed in, Use my own computers can still be taken back.
@@ -496,11 +494,62 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             )
         }
     }
-    SettingsGroup(header = stringResource(R.string.settings_advanced)) {
-        row { shape -> SettingsRow(shape, stringResource(R.string.settings_status), supporting = owner.summary) }
-        owner.account?.let { account -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailscale_account), supporting = account.loginName) } }
-        owner.tailnet?.let { tailnet -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailnet), supporting = tailnet) } }
-        row { shape -> SettingsRow(shape, stringResource(R.string.settings_this_phone), supporting = owner.deviceName) }
+}
+
+@Composable
+private fun SignOutRow(shape: Shape, onClick: () -> Unit) {
+    val error = MaterialTheme.colorScheme.error
+    SettingsRow(
+        shape, stringResource(R.string.settings_sign_out), color = error,
+        leading = { Icon(painterResource(R.drawable.ic_logout), contentDescription = null, tint = error) }, onClick = onClick,
+    )
+}
+
+/**
+ * Your computers, for a signed-in owner: the connection in detail, the one part of Settings that
+ * names Tailscale, then Approve this phone while it waits, Reconnect where it's offered, and Sign
+ * out, which asks first. When the account goes (signed out, or at a sign-in), the page goes ([gone]).
+ */
+@Composable
+private fun YourComputersScreen(state: SettingsState, onBack: () -> Unit, gone: () -> Unit) {
+    val owner = state.owner?.takeIf { it.hasPage }
+    if (owner == null) LaunchedEffect(Unit) { gone() }
+    var signingOut by remember { mutableStateOf(false) }
+    val primary = MaterialTheme.colorScheme.primary
+    @Composable
+    fun icon(drawable: Int) = Icon(painterResource(drawable), contentDescription = null, tint = primary)
+    GroupedScreen(stringResource(R.string.settings_your_computers), onBack = onBack, scroll = rememberScrollState()) {
+        // As on Settings: the action rows' icons put every row's text in one column.
+        if (owner != null) CompositionLocalProvider(LocalIconColumn provides true) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                SettingsGroup {
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_status), supporting = owner.summary) }
+                    owner.account?.let { account -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailscale_account), supporting = account.loginName) } }
+                    owner.tailnet?.let { tailnet -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailnet), supporting = tailnet) } }
+                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_this_phone), supporting = owner.deviceName) }
+                }
+                if (owner.state == NodeState.AwaitingApproval) {
+                    SettingsGroup {
+                        row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
+                    }
+                }
+                // A connection can say Connected and carry nothing, and this restart works then too.
+                if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount, owner.signInPending)) {
+                    SettingsGroup(footer = { Footer(stringResource(R.string.settings_reconnect_footer)) }) {
+                        row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
+                    }
+                }
+                SettingsGroup {
+                    row { shape -> SignOutRow(shape) { signingOut = true } }
+                }
+            }
+        }
+    }
+    if (signingOut) {
+        Confirmation(
+            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            onDismiss = { signingOut = false }, action = state.stopUsingMyOwnComputers,
+        )
     }
 }
 
