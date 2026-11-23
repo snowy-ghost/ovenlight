@@ -276,6 +276,7 @@ struct SharingPersonView: View {
                         HStack(spacing: 12) {
                             AdminAppIcon(app: app)
                             GuestPersonRow(name: app.name, detail: GuestActivity(guests, since: since).caption)
+                                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                         }
                         .swipeActions {
                             Button("Remove") { removing = .app(app) }
