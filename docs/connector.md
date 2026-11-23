@@ -844,11 +844,11 @@ found, or neither finds the problem, look here.
   Code's servers, and `/mcp` in Codex lists its tools.
 - **Your app doesn't appear on your phone.** The phone must be signed in to the same
   Tailscale account as the computer. To check, tap the More button in Ovenlight, then
-  Settings, then Advanced, which shows the phone's account and tailnet. If it's another
-  account, choose Sign Out in Settings and connect again with the right one. With device
-  approval on in your tailnet, the phone and any app that signed in with a login link
-  wait for you to approve them ([Open it on your phone](#open-it-on-your-phone)). An app
-  you removed from the phone stays removed until you add it back
+  Settings, then Your Computers, which shows the phone's account and tailnet. If it's
+  another account, choose Sign Out there and connect again with the right one. With
+  device approval on in your tailnet, the phone and any app that signed in with a login
+  link wait for you to approve them ([Open it on your phone](#open-it-on-your-phone)).
+  An app you removed from the phone stays removed until you add it back
   ([Unpublish](#unpublish)).
 - **Ovenlight says it can't reach one of your apps.** The computer has to be on, awake
   and online ([What the computer needs](#what-the-computer-needs) covers a Mac's login

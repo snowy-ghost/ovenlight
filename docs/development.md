@@ -632,9 +632,11 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   Tailscale's Machines page, in Ovenlight's browser rather than Safari, which stays until
   Done so an app waiting there can be approved too. An "Approve This iPhone" card names
   this iPhone as the tailnet lists it and opens that page again, and an app opened
-  meanwhile shows the same card. Settings shows the account and has Sign Out; while no
-  account is signed in, it has Stop Using My Own Computers in its place. Both undo the
-  choice (`NodeManager.disableOwner`): the node logs out, its state and the remembered
+  meanwhile shows the same card. Settings' Your Computers row opens a page with the
+  account, the tailnet, Reconnect when `NodeState.offersReconnect` allows it, and
+  Sign Out (`YourComputersView`). With no account signed in, Settings has Stop Using My
+  Own Computers instead of Sign Out. Either one undoes the choice
+  (`NodeManager.disableOwner`): the node logs out, its state and the remembered
   tailnet are forgotten, the apps found on the owner's computers go with their data
   (`AppRegistry.removeDiscovered`), and the launcher goes back to its welcome when
   nothing else is saved. Apps added by hand and shared ones stay, and signing in again
@@ -1014,8 +1016,8 @@ folder, which `e2e.sh` makes, or else a throwaway one.
   `ovenlight://join` links with the fields in the query or the fragment, pasted, or
   scanned in Ovenlight with CameraX and ZXing.
 - **The open app's band** is the handle's 20 dp or more (`chromeBandHeight`), so the
-  handle's middle sits 8 dp below where Android's own swipe from the top ends: the
-  deepest of the status bar's bottom, 24 dp down, and 12 dp past a top cutout. With
+  handle's middle sits at least 8 dp below where Android's own swipe from the top ends:
+  the deepest of the status bar's bottom, 24 dp down, and 12 dp past a top cutout. With
   Remove animations on, a pull from the band or All apps (`pullsHome`) goes home without
   the app following the finger.
 - **Pages.** Back goes back in the page, then to the launcher. The page script is
