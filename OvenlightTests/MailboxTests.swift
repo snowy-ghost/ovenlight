@@ -1902,6 +1902,21 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: app.dataStoreID, now: now)?.manifest.person, "guest:p-annie")
     }
 
+    /// A move by mistake and back, both whoamis heard before the drop the first started has
+    /// run: the drop finds Sam's copy, his again, and keeps it, and still makes his fetch due.
+    @MainActor
+    func testADropThatFindsItsOwnPersonsCopyKeepsIt() async throws {
+        let (app, node) = try await guestPhone()
+        let sam = try vectors.person(), host = Discovery.normalizedHost(app.host)
+        // Fetched an hour ago by the real clock, as the drop reads it: young, and not so recent that no fetch is due.
+        try await commitDirect(made: "2026-10-23T19:00:00Z", into: app.dataStoreID, fetched: .now - 3600)
+        node.onPersonID(host, "guest:p-annie", nil)
+        node.onPersonID(host, sam, nil)
+        try await dropRuns(for: app)
+        XCTAssertEqual(store.stamp(for: app.dataStoreID)?.person, sam, "the drop took Sam's own copy")
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the drop made no fetch due")
+    }
+
     /// Any order of what this iPhone hears of whom it is (the whoamis of looks and openings,
     /// copies from the computer and its 404s, mailbox copies and `off`s) through moves and
     /// moves back keeps the person's promises after every step, through the app's own node and
