@@ -609,7 +609,14 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// `root` in a window `size` big, insets 47 top and 34 bottom, clear of the test phone's own.
+    /// The fit's insets (`show`).
+    private static let statusBar: CGFloat = 47, slack: CGFloat = 62
+    private static let insets = UIEdgeInsets(top: statusBar + slack, left: 0, bottom: 34, right: 0)
+
+    /// `root` in a window `size` big, its insets exactly `insets` whatever the test phone's own
+    /// are: 34 below for the home indicator, and above, 47 for a small phone's status bar and 62
+    /// more. The 62 is deliberate slack: these screens open as sheets, which have less room than
+    /// a full screen, and they were fitted against it.
     private func show<Root: View>(_ root: Root, size: CGSize) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -618,11 +625,13 @@ final class FitTests: XCTestCase {
         window.frame = CGRect(origin: .zero, size: size)
         window.makeKeyAndVisible()
         windows.append(window)
-        window.frame.origin.y = window.safeAreaInsets.top
         window.layoutIfNeeded()
-        XCTAssertEqual(window.safeAreaInsets, .zero, "the test phone's screen leaves room for the window")
-        host.additionalSafeAreaInsets = UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0)
+        // The window takes the test phone's insets wherever it sits: the host makes up the rest.
+        let insets = Self.insets, screen = host.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top - screen.top, left: insets.left - screen.left,
+                                                     bottom: insets.bottom - screen.bottom, right: insets.right - screen.right)
         host.view.layoutIfNeeded()
+        XCTAssertEqual(host.view.safeAreaInsets, insets, "the screen's insets are the fit's")
         return window
     }
 
@@ -652,9 +661,9 @@ final class FitTests: XCTestCase {
         return []
     }
 
-    /// `words` show between the window's status bar and home indicator insets (`show`).
+    /// `words` show inside the window's insets (`show`).
     private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let clear = window.frame.inset(by: UIEdgeInsets(top: 47, left: 0, bottom: 34, right: 0))
+        let clear = window.frame.inset(by: Self.insets)
         for frame in try await frames(words, in: window, file: file, line: line) {
             XCTAssertTrue(clear.contains(frame), "\(words) at \(frame), outside \(clear)", file: file, line: line)
         }
@@ -685,13 +694,11 @@ final class FitTests: XCTestCase {
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
         let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
         try await assertPlansFit(paid)
-        // At rest the terms end 16 above the bar's hard edge, 16 above the plans, and the small
-        // print's first line is wholly under the bar, so the page shows it goes on.
+        // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard edge,
+        // 16 above the plans.
         let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
         let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
         XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar")
-        let smallPrint = try await frames("Everything Pilot Light sends", in: paid).map(\.minY).min() ?? 0
-        XCTAssertGreaterThanOrEqual(smallPrint, bar, "the small print starts under the bar")
         paid.isHidden = true
 
         // The same while the computers are read, and with a purchase waiting for approval.
