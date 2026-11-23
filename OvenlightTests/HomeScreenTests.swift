@@ -426,24 +426,146 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
 
         let host = try show(NavigationStack { SharedWithYouView() }.environmentObject(nodes).environmentObject(registry))
-        // Each element once, though the walk reaches it more than one way.
-        var found: [(label: String, y: CGFloat)] = []
+        let expected = ["Riley", "Book Club", "Budget", ConnectionCopy.leaveApps("Riley"),
+                        "Sam", "Recipe Box, Joining…", ConnectionCopy.leaveApps("Sam")]
+        let labels = elements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertEqual(labels.filter(expected.contains), expected, "\(labels)")
+        XCTAssertEqual(labels.filter { $0.hasPrefix("Leave ") }, [ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveApps("Sam")])
+    }
+
+    /// What VoiceOver finds in `view`, top to bottom, each element once though the walk
+    /// reaches it more than one way.
+    private func elements(in view: UIView) -> [NSObject] {
+        var found: [NSObject] = []
         var seen = Set<ObjectIdentifier>()
         func walk(_ element: NSObject) {
             guard seen.insert(ObjectIdentifier(element)).inserted else { return }
-            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame.minY)) }
+            if element.isAccessibilityElement, element.accessibilityLabel != nil { found.append(element) }
             let count = element.accessibilityElementCount()
             let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
                 : (0..<count).compactMap { element.accessibilityElement(at: $0) }
             for case let child as NSObject in children { walk(child) }
             for child in (element as? UIView)?.subviews ?? [] { walk(child) }
         }
-        walk(host.view)
-        let expected = ["Riley", "Book Club", "Budget", ConnectionCopy.leaveApps("Riley"),
-                        "Sam", "Recipe Box, Joining…", ConnectionCopy.leaveApps("Sam")]
-        let labels = found.sorted { $0.y < $1.y }.map(\.label)
-        XCTAssertEqual(labels.filter(expected.contains), expected, "\(labels)")
-        XCTAssertEqual(labels.filter { $0.hasPrefix("Leave ") }, [ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveApps("Sam")])
+        walk(view)
+        return found.sorted { $0.accessibilityFrame.minY < $1.accessibilityFrame.minY }
+    }
+
+    /// Owner mode on with no account (`MembershipNode.pretend(status:)` then signs one in),
+    /// all put back after the test.
+    private func pretendOwner() throws -> MembershipNode {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
+        let enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in
+            nodes.pretend(ownerEnabled: enabled)
+            node.pretend(status: nil)
+            node.pretend(.stop)
+        }
+        nodes.pretend(ownerEnabled: true)
+        return node
+    }
+
+    private static let owen = TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8))
+
+    private func settings(_ dir: URL) -> some View {
+        SettingsView()
+            .environmentObject(NodeManager.shared)
+            .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            .environmentObject(Router())
+            .environmentObject(LockManager())
+    }
+
+    /// The row's words as VoiceOver says them: its name, then its value.
+    private func said(_ element: NSObject) -> String {
+        [element.accessibilityLabel, element.accessibilityValue].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// A signed-in owner's computers are one row on Settings, saying how the connection is in
+    /// a word or two, that opens their page: nothing else of theirs is on Settings itself.
+    func testASignedInOwnersComputersAreOneRow() throws {
+        let node = try pretendOwner()
+        node.pretend(status: Self.owen)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let found = elements(in: try show(settings(dir)).view)
+        let labels = found.compactMap(\.accessibilityLabel)
+        let row = try XCTUnwrap(found.first { $0.accessibilityLabel?.hasPrefix("Your Computers") == true }, "\(labels)")
+        XCTAssertTrue(row.accessibilityTraits.contains(.button), "the row opens the page")
+        XCTAssertEqual(said(row), "Your Computers, Connected")
+        for gone in ["Reconnect", "Sign Out", "Advanced", "Status", "Tailnet", "Stop Using My Own Computers"] {
+            XCTAssertFalse(labels.contains { $0.hasPrefix(gone) }, "\(gone) in \(labels)")
+        }
+        // The longer words wait on the page, where Status says them whole.
+        node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+        XCTAssertEqual(SettingsView.computersSummary(node), "Needs Approval")
+        node.pretend(.error(ConnectionCopy.couldNotStart))
+        XCTAssertEqual(SettingsView.computersSummary(node), "Not Connected")
+    }
+
+    /// The Your Computers page, top to bottom: the connection's details, Approve while the
+    /// iPhone waits for it, Reconnect with what it's for, and Sign Out last. Signed out, it
+    /// goes back by itself.
+    func testTheComputersPageHoldsItsDetailsReconnectAndSignOut() throws {
+        let nodes = NodeManager.shared, node = try pretendOwner()
+        node.pretend(status: Self.owen)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        let footer = "Restarts this \(ConnectionCopy.device)’s connection to your computers. Try it if an app won’t open and its computer is awake and online."
+        func labels(_ host: UIViewController) -> [String] { elements(in: host.view).compactMap(\.accessibilityLabel) }
+        func assertOrder(_ labels: [String], _ expected: [String], line: UInt = #line) {
+            let at = expected.map { name in labels.firstIndex { $0.hasPrefix(name) } }
+            XCTAssertFalse(at.contains(nil), "\(expected) in \(labels)", line: line)
+            XCTAssertEqual(at.compactMap { $0 }, at.compactMap { $0 }.sorted(), "\(labels)", line: line)
+        }
+        let ready = labels(try show(OpenedComputersPage().environmentObject(nodes).environmentObject(Router())))
+        assertOrder(ready, ["Status", "Tailscale Account", "Tailnet", "This \(ConnectionCopy.device)", "Reconnect", footer, "Sign Out"])
+        XCTAssertFalse(ready.contains(ConnectionCopy.approveDevice), "\(ready)")
+
+        node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+        let awaiting = try show(OpenedComputersPage().environmentObject(nodes).environmentObject(Router()))
+        assertOrder(labels(awaiting), ["Status", "This \(ConnectionCopy.device)", ConnectionCopy.approveDevice, "Sign Out"])
+        XCTAssertFalse(labels(awaiting).contains("Reconnect"), "nothing to restart while it waits")
+
+        nodes.pretend(ownerEnabled: false)
+        // The way back takes a moment.
+        for _ in 0..<10 where labels(awaiting).contains("Sign Out") { settle() }
+        XCTAssertFalse(labels(awaiting).contains { $0 == "Sign Out" || $0.hasPrefix("Status") }, "\(labels(awaiting))")
+    }
+
+    /// The page as Settings' row opens it, over a stand-in for Settings.
+    private struct OpenedComputersPage: View {
+        @State private var opened = true
+        var body: some View {
+            NavigationStack {
+                Text("Settings").navigationDestination(isPresented: $opened) { YourComputersView(signOut: {}) }
+            }
+        }
+    }
+
+    /// Before an account is signed in there's no page: Settings shows the computers' state, or
+    /// the way to sign in, with Reconnect while off and Stop Using My Own Computers.
+    func testBeforeAnAccountTheComputersStayOnSettings() throws {
+        let node = try pretendOwner()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let off = elements(in: try show(settings(dir)).view)
+        let labels = off.compactMap(\.accessibilityLabel)
+        let row = try XCTUnwrap(off.first { $0.accessibilityLabel?.hasPrefix("Your Computers") == true }, "\(labels)")
+        XCTAssertFalse(row.accessibilityTraits.contains(.button), "the row opens nothing")
+        XCTAssertEqual(said(row), "Your Computers, Off")
+        XCTAssertTrue(labels.contains("Reconnect"), "\(labels)")
+        XCTAssertTrue(labels.contains("Stop Using My Own Computers"), "\(labels)")
+        XCTAssertFalse(labels.contains("Sign Out"), "\(labels)")
+
+        node.pretend(.backend(state: "NeedsLogin", authURL: URL(string: "https://login.tailscale.com/a/test")))
+        let signIn = elements(in: try show(settings(dir)).view).compactMap(\.accessibilityLabel)
+        XCTAssertTrue(signIn.contains("Sign In to Your Computers"), "\(signIn)")
+        XCTAssertTrue(signIn.contains("Stop Using My Own Computers"), "\(signIn)")
+        XCTAssertFalse(signIn.contains { $0.hasPrefix("Your Computers") || $0 == "Sign Out" }, "\(signIn)")
     }
 
     /// Settings' rows meet with no pixel between them under a section's header, which shows

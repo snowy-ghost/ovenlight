@@ -1045,7 +1045,7 @@ struct SettingsView: View {
     @AppStorage(LockManager.lockAfterKey) private var lockAfterSeconds = LockManager.defaultLockAfter
     @ObservedObject private var pilotLight = PilotLightStore.shared
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Sign Out, or Stop Using My Own Computers with apps to remove, asks first.
+    /// Stop Using My Own Computers with apps to remove asks first.
     @State private var confirming = false
     @State private var mail: MailDraft?
     @State private var showingPrivacyPolicy = false
@@ -1076,15 +1076,21 @@ struct SettingsView: View {
                 SharedSettingsSections()
                 if node.ownerEnabled {
                     Section {
-                        if case .needsLogin(let url) = node.state {
+                        if signedIn {
+                            NavigationLink { YourComputersView(signOut: stopUsingMyOwnComputers) } label: {
+                                LabeledContent {
+                                    Text(computersSummary)
+                                } label: {
+                                    computersLabel
+                                }
+                            }
+                        } else if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else {
                             LabeledContent {
-                                Text(computersSummary)
+                                Text(node.summary)
                             } label: {
-                                Label { Text("Your Computers") } icon: {
-                                    SettingsSymbol(systemName: "desktopcomputer", color: .indigo)
-                                }
+                                computersLabel
                             }
                             if node.state == .awaitingApproval {
                                 Button(ConnectionCopy.approveDevice) { router.present(.approve) }
@@ -1092,12 +1098,9 @@ struct SettingsView: View {
                             if node.state.offersReconnect(signedIn: signedIn) {
                                 Button("Reconnect") { Task { await node.owner.restart() } }
                             }
-                            if signedIn {
-                                Button("Sign Out", role: .destructive) { confirming = true }
-                            }
                         }
                         // While no account is signed in, "Use My Own Computers" can still be taken back.
-                        if node.ownerHasNoAccount {
+                        if !signedIn {
                             Button {
                                 if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
                                     confirming = true
@@ -1112,7 +1115,7 @@ struct SettingsView: View {
                         }
                     }
                     .ovenlightRows()
-                    .ownerRemovalConfirmation($confirming, signedIn: signedIn) { stopUsingMyOwnComputers() }
+                    .ownerRemovalConfirmation($confirming, signedIn: false) { stopUsingMyOwnComputers() }
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
@@ -1121,14 +1124,6 @@ struct SettingsView: View {
                                 Label { Text("Pilot Light") } icon: {
                                     SettingsSymbol(systemName: "flame.fill", color: .orange)
                                 }
-                            }
-                        }
-                    }
-                    .ovenlightRows()
-                    Section {
-                        NavigationLink { AdvancedSettingsView() } label: {
-                            Label { Text("Advanced") } icon: {
-                                SettingsSymbol(systemName: "gearshape.2.fill", color: .gray)
                             }
                         }
                     }
@@ -1223,17 +1218,27 @@ struct SettingsView: View {
         ("Immediately", 0), ("After 1 Minute", 60), ("After 5 Minutes", 300), ("After 15 Minutes", 900), ("Off", LockManager.off),
     ]
 
-    /// Sign Out shows while an account is signed in, node up or not, Stop Using My Own Computers before one.
+    /// Your Computers opens its page while an account is signed in, node up or not, and Stop
+    /// Using My Own Computers shows before one.
     private var signedIn: Bool { !node.ownerHasNoAccount }
 
     private var computersSummary: String { Self.computersSummary(node.owner) }
 
-    /// Your Computers' line: who it's connected as, once it is, or the node's summary.
-    static func computersSummary(_ node: MembershipNode) -> String {
-        if node.state == .ready, !node.isLockedOut, let account = node.status?.account {
-            return "Connected as \(account.displayName.isEmpty ? account.loginName : account.displayName)"
+    private var computersLabel: some View {
+        Label { Text("Your Computers") } icon: {
+            SettingsSymbol(systemName: "desktopcomputer", color: .indigo)
         }
-        return node.summary
+    }
+
+    /// The Your Computers row's value, one line beside its name at the default size on the
+    /// smallest phones: the node's summary in a word or two, the whole of it on the page.
+    static func computersSummary(_ node: MembershipNode) -> String {
+        switch node.state {
+        case .failed: SharingList.notConnected
+        case .awaitingApproval: "Needs Approval"
+        case .ready where node.isLockedOut: "Locked Out"
+        default: node.summary
+        }
     }
 
     /// Sign Out and Stop Using My Own Computers, one action (see `NodeManager.disableOwner`).
@@ -1243,10 +1248,15 @@ struct SettingsView: View {
     }
 }
 
-/// Connection details most people never need, for when something is wrong. The only
-/// place Settings names Tailscale.
-struct AdvancedSettingsView: View {
+/// A signed-in owner's computers: the connection's details, the one restart that works when
+/// it says Connected and carries nothing, and Sign Out. The only place Settings names Tailscale.
+struct YourComputersView: View {
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var router: Router
+    @Environment(\.dismiss) private var dismiss
+    /// Settings' own Sign Out, which closes Settings too.
+    let signOut: () -> Void
+    @State private var confirming = false
 
     var body: some View {
         Form {
@@ -1259,14 +1269,38 @@ struct AdvancedSettingsView: View {
                     LabeledContent("Tailnet", value: tailnet)
                 }
                 LabeledContent("This \(ConnectionCopy.device)", value: node.deviceName)
-            } header: {
-                FormHeader { Text("Details") }
+            }
+            .ovenlightRows()
+            if node.state == .awaitingApproval {
+                Section {
+                    Button(ConnectionCopy.approveDevice) { router.present(.approve) }
+                }
+                .ovenlightRows()
+            }
+            if node.state.offersReconnect(signedIn: true) {
+                Section {
+                    Button("Reconnect") { Task { await node.owner.restart() } }
+                } footer: {
+                    FormFooter {
+                        Text("Restarts this \(ConnectionCopy.device)’s connection to your computers. Try it if an app won’t open and its computer is awake and online.")
+                    }
+                }
+                .ovenlightRows()
+            }
+            Section {
+                Button("Sign Out", role: .destructive) { confirming = true }
             }
             .ovenlightRows()
         }
         .ovenlightGroupedBackground()
-        .navigationTitle("Advanced")
+        .ownerRemovalConfirmation($confirming, signedIn: true) { signOut() }
+        .navigationTitle("Your Computers")
         .navigationBarTitleDisplayMode(.inline)
+        // Signed out, or asked to sign in again, there's no account to show, and Settings'
+        // row has gone back to its sign-in.
+        .onChange(of: node.ownerEnabled && !node.ownerHasNoAccount) { _, signedIn in
+            if !signedIn { dismiss() }
+        }
     }
 }
 
