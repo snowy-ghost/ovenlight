@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.content.Context
 import android.view.View
 import androidx.activity.OnBackPressedDispatcher
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import org.junit.Assert.assertEquals
@@ -186,50 +188,104 @@ class SettingsViewTests {
     }
 
     @Test
+    fun testSharedSummaryNamesOneOrTwoPeopleThenCounts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Riley", ConnectionCopy.sharedSummary(context, listOf("Riley")))
+        assertEquals("Riley and Sam", ConnectionCopy.sharedSummary(context, listOf("Riley", "Sam")))
+        assertEquals("3 people", ConnectionCopy.sharedSummary(context, listOf("Riley", "Sam", "Kim")))
+        assertEquals("5 people", ConnectionCopy.sharedSummary(context, listOf("Riley", "Sam", "Kim", "Lee", "Ann")))
+    }
+
+    @Test
     @Config(qualifiers = "fr-w411dp-h891dp")
-    fun testAppNamesJoinInEnglishOnAPhoneInAnotherLanguage() {
+    fun testSharedNamesJoinInEnglishOnAPhoneInAnotherLanguage() {
         val before = Locale.getDefault()
         Locale.setDefault(Locale.FRANCE)
         try {
-            show { SettingsState(shared = listOf(SharedOwner("riley", "Riley", listOf("Recipe Box", "Garden Log")))) }
-            row("Recipe Box and Garden Log", substring = true).assertIsDisplayed()
+            var shared by mutableStateOf(listOf(sharedOwner("riley", "Riley", "Recipe Box"), sharedOwner("sam", "Sam", "Notes")))
+            show { SettingsState(shared = shared) }
+            row("Riley and Sam").assertIsDisplayed()
+            shared = shared + sharedOwner("kim", "Kim", "Pantry")
+            row("3 people").assertIsDisplayed()
         } finally {
             Locale.setDefault(before)
         }
     }
 
+    /** Settings has one row for everyone who shared, saying who, and it opens Shared with you. */
     @Test
     fun testAGuestSeesEachOwnersApps() {
         show {
             SettingsState(
                 shared = listOf(
-                    SharedOwner("riley", "Riley", listOf("Recipe Box", "Garden Log")),
-                    SharedOwner("sam", "Sam", emptyList()),
+                    sharedOwner("riley", "Riley", "Recipe Box", "Garden Log"),
+                    sharedOwner("sam", "Sam"),
                     // Android only: an invite still joining, or failed, as the launcher's banner says it.
-                    SharedOwner("kim", "Kim", emptyList(), listOf("Notes" to JoinError.Network.title("Kim", "Notes"), "Pantry" to null)),
+                    sharedOwner("kim", "Kim", joining = listOf("Notes" to JoinError.Network.title("Kim", "Notes"), "Pantry" to null)),
                 ),
             )
         }
         inEveryLook {
-            assertShows("Shared with you", "Riley", "Sam", "Joining…", "Leaving removes their apps and everything they stored on this phone.")
-            row("Recipe Box", substring = true).assertIsDisplayed()
-            row("Garden Log", substring = true).assertIsDisplayed()
-            row("Notes · Can’t reach Kim’s Notes\nPantry · Joining…", substring = true).assertIsDisplayed()
-            // Each Leave is a row of its own, saying whose apps it's for.
-            for (owner in listOf("Riley", "Sam", "Kim")) composeRule.onNodeWithText(ConnectionCopy.leaveApps(owner)).assertExists()
+            composeRule.onNode(hasClickAction() and hasText("Shared with you")).performScrollTo().assertIsDisplayed()
+            assertShows("3 people")
+            // Nobody's apps or Leave in Settings itself.
+            assertLacks("Riley", "Recipe Box", ConnectionCopy.leaveApps("Riley"), "Leaving removes their apps and everything they stored on this phone.")
             // Still not set up for their own computers, so nothing names the network.
             assertShows("Use my own computers")
             assertLacks("Advanced")
             shownText().forEach(CopyRules::assertNeutral)
+
+            row("Shared with you").performClick()
+            assertShows("Riley", "Recipe Box", "Garden Log", "Sam", "Kim", "Notes", JoinError.Network.title("Kim", "Notes"), "Pantry")
+            // Sam's invite landed but no app is here yet; Pantry is still joining.
+            assertEquals(2, composeRule.onAllNodesWithText("Joining…").fetchSemanticsNodes().size)
+            assertLacks("Require screen lock")
+            shownText().forEach(CopyRules::assertNeutral)
+            composeRule.checkAccessibility()
+            composeRule.onNodeWithContentDescription("Back").performClick()
+            assertShows("Require screen lock", "3 people")
         }
     }
 
     @Test
+    fun testSharedWithYouListsEachPersonsAppsAndTheirLeave() {
+        show { SettingsState(shared = listOf(sharedOwner("riley", "Riley", "Recipe Box", "Garden Log"), sharedOwner("kim", "Kim", joining = listOf("Pantry" to null)))) }
+        row("Shared with you").performClick()
+        inEveryLook {
+            // Where each sits in the page, scrolled or not.
+            fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+            // Each person's group in order: their name, their apps, then their Leave.
+            val order = listOf("Riley", "Recipe Box", "Garden Log", ConnectionCopy.leaveApps("Riley"), "Kim", "Pantry", ConnectionCopy.leaveApps("Kim"))
+            assertShows(*order.toTypedArray())
+            val tops = order.map(::top)
+            assertEquals(order.toString(), tops.sorted(), tops)
+            // An app is one element, its name alone, with nothing to tap.
+            for (app in listOf("Recipe Box", "Garden Log")) {
+                val node = composeRule.onNode(hasText(app)).fetchSemanticsNode()
+                assertEquals(listOf(app), node.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+                assertFalse(node.config.contains(SemanticsActions.OnClick))
+            }
+            // The invite still joining says so under its app's name.
+            assertEquals(listOf("Pantry", "Joining…"), composeRule.onNode(hasText("Pantry")).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+            for (owner in listOf("Riley", "Kim")) composeRule.onNode(hasClickAction() and hasText(ConnectionCopy.leaveApps(owner))).assertExists()
+            assertShows("Leaving removes their apps and everything they stored on this phone.")
+        }
+    }
+
+    /** Leave asks first, takes that person's group away, and the last one goes back to Settings, whose row goes too. */
+    @Test
     fun testLeavingAsksFirst() {
         val left = mutableListOf<String>()
-        show { SettingsState(shared = listOf(SharedOwner("riley", "Riley", listOf("Recipe Box")), SharedOwner("sam", "Sam", listOf("Notes"))), leave = { left += it }) }
+        var shared by mutableStateOf(listOf(sharedOwner("riley", "Riley", "Recipe Box"), sharedOwner("sam", "Sam", "Notes")))
+        show {
+            SettingsState(shared = shared, leave = { id ->
+                left += id
+                shared = shared.filter { it.membershipID != id }
+            })
+        }
+        row("Shared with you").performClick()
         inEveryLook {
-            composeRule.onNodeWithText(ConnectionCopy.leaveApps("Riley")).performScrollTo().performClick()
+            row(ConnectionCopy.leaveApps("Riley")).performClick()
             inDialog(ConnectionCopy.leaveTitle("Riley")).assertIsDisplayed()
             inDialog(ConnectionCopy.leaveDetail("Riley")).assertIsDisplayed()
             composeRule.checkAccessibility()
@@ -237,11 +293,20 @@ class SettingsViewTests {
             assertTrue(left.isEmpty())
             composeRule.onNode(isDialog()).assertDoesNotExist()
         }
-        composeRule.onNodeWithText(ConnectionCopy.leaveApps("Sam")).performScrollTo().performClick()
+        row(ConnectionCopy.leaveApps("Sam")).performClick()
         inDialog(ConnectionCopy.leaveTitle("Sam")).assertIsDisplayed()
         inDialog("Leave").performClick()
         assertEquals(listOf("sam"), left)
         composeRule.onNode(isDialog()).assertDoesNotExist()
+        // Sam's group goes, and the page stays for Riley.
+        assertLacks("Sam", "Notes", ConnectionCopy.leaveApps("Sam"))
+        assertShows("Riley", "Recipe Box")
+
+        row(ConnectionCopy.leaveApps("Riley")).performClick()
+        inDialog("Leave").performClick()
+        assertEquals(listOf("sam", "riley"), left)
+        assertShows("Require screen lock")
+        assertLacks("Shared with you", "Riley")
     }
 
     /** Stuck, the row's message is the instruction: Reconnect would only queue up behind what's stuck. */

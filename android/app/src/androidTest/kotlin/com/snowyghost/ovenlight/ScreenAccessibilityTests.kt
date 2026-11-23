@@ -5,7 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasAnyDescendant
@@ -176,9 +178,20 @@ class ScreenAccessibilityTests {
     @Test
     fun testSettingsForAGuest() = check {
         SettingsScreen(
-            SettingsState(shared = listOf(SharedOwner("m1", "Riley", listOf("House Guide", "Pantry"))), version = "1.0.0 (12)"),
+            SettingsState(shared = listOf(sharedOwner("m1", "Riley", "House Guide", "Pantry")), version = "1.0.0 (12)"),
             onClose = {},
         )
+    }
+
+    /** Each person's apps, an invite joining and one stopped, a person with nothing here yet, and Leave. */
+    @Test
+    fun testSharedWithYou() = check {
+        val shared = listOf(
+            sharedOwner("m1", "Riley", "House Guide", "Pantry"),
+            sharedOwner("m2", "Kim", joining = listOf("Notes" to JoinError.Network.title("Kim", "Notes"), "Garden Log" to null)),
+            sharedOwner("m3", "Sam"),
+        )
+        SettingsScreen(SettingsState(shared = shared), onClose = {}, pages = remember { mutableStateListOf(SettingsPage.List, SettingsPage.Shared) })
     }
 
     @Test

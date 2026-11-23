@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.content.Context
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -383,4 +384,8 @@ object ConnectionCopy {
         2 -> "${items[0]} and ${items[1]}"
         else -> items.dropLast(1).joinToString(", ") + ", and " + items.last()
     }
+
+    /** Settings' Shared with you row: "Riley", "Riley and Sam", then "3 people". */
+    fun sharedSummary(context: Context, owners: List<String>): String =
+        if (owners.size <= 2) listed(owners) else context.englishQuantity(R.plurals.sharing_people_count, owners.size, owners.size)
 }
