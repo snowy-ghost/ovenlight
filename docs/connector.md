@@ -22,7 +22,8 @@ serving with its lid closed once you change one setting
   checks that the Mac won't sleep.
 - **A Linux computer with systemd**, such as Ubuntu. The connector is a systemd user
   service, and with linger on, it runs from startup with nobody logged in. `install.sh`
-  turns linger on, or prints the `sudo` command for it when it can't.
+  turns linger on, or prints the `sudo` command for it when it can't. The computer must
+  not suspend ([how](#a-laptop-with-its-lid-closed)).
 - **A Windows 11 PC** that never sleeps: in Settings, under System > Power (Power &
   battery on a laptop), set sleep to Never, which `ovenlight doctor` checks. The
   connector runs as you from startup, with nobody signed in. On a work or school account
@@ -55,8 +56,8 @@ put it in a bag while it's on, where it can overheat.
   11 24H2 or later also in Settings, under System > Power & battery. `ovenlight doctor`
   doesn't check this one.
 - **On Linux,** the commands under
-  [A computer you have](always-on.md#a-computer-you-have) keep a laptop awake with its
-  lid closed.
+  [A computer you have](always-on.md#a-computer-you-have) turn suspend off, so the
+  computer stays awake, lid open or closed.
 
 ## Install
 
@@ -311,16 +312,17 @@ and `--run=` or `unpublish` stops running it.
 ### Unpublish
 
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
-it again needs no new login. A shareable app's node is deleted instead
-([Share an app](#share-an-app)). Once your phone next hears from the computer through
-another of its apps, Ovenlight removes the app from the phone, with everything the app
-stored there and its copy, and says so. Publishing it again brings the app back, but not
-what it stored on the phone. If it was the computer's only app, nothing is left to tell
-the phone, so the app stays until you remove it (touch and hold it, then choose Remove
-App). Its copy still goes as [Keep Warm](#keep-warm) says, and with Pilot Light the
-removal reaches the phone through our servers and deletes the copy. An app you added by
-its address also stays until you remove it, and one you removed doesn't come back on its
-own, even when you publish it again: add it with Add App, under the More button.
+it again needs no new login. A shareable app's node is deleted instead, and its guests
+are removed, so each needs a new invite to open it again ([Share an app](#share-an-app)).
+Once your phone next hears from the computer through another of its apps, Ovenlight
+removes the app from the phone, with everything the app stored there and its copy, and
+says so. Publishing it again brings the app back, but not what it stored on the phone. If
+it was the computer's only app, nothing is left to tell the phone, so the app stays until
+you remove it (touch and hold it, then choose Remove App). Its copy still goes as [Keep
+Warm](#keep-warm) says, and with Pilot Light the removal reaches the phone through our
+servers and deletes the copy. An app you added by its address with Ovenlight 1.1.0 or
+later also stays until you remove it, and one you removed doesn't come back on its own,
+even when you publish it again: add it with Add App, under the More button.
 
 ## Connect a coding agent
 
@@ -468,7 +470,7 @@ The other sharing commands:
 - `ovenlight revoke Sam`: removes Sam from every app; add `--app <slug>` to remove just
   one.
 - `ovenlight share --cancel <id>`: withdraws an invite that hasn't been used, or a review
-  or group invite with places left (devices that joined with it keep the app).
+  or group link with places left (devices that joined with it keep the app).
 - `ovenlight share recipe-box --to "App Review" --review`: an invite for an app store's
   review, which lasts 90 days and works on up to 10 devices
   ([development.md](development.md#app-review-invites)).
@@ -489,7 +491,7 @@ The other sharing commands:
   him, and his open invites go to a new Eugene. A phone that joined through a review
   invite can't be moved.
 
-Apart from review and group invites, an invite link works once and expires after 7 days.
+Apart from review invites and group links, an invite works once and expires after 7 days.
 Your friend's phone joins without waiting for your approval, even if your tailnet has
 device approval on ([security.md](security.md#invites) says why). You can also share apps
 and remove guests in Ovenlight on your phone: touch and hold one of your apps, or open
@@ -712,42 +714,49 @@ yourself and staying on an older one.
 ## Move to a new computer
 
 The connector keeps everything in two folders: its config (the app list, the commands it
-runs for apps, and the API credential) and its state (node state, guests and invites). On
-a Mac they are `~/.config/ovenlight` and `~/Library/Application Support/ovenlight`; on
+runs for apps, and the API access token) and its state (node state, guests and invites).
+On a Mac they are `~/.config/ovenlight` and `~/Library/Application Support/ovenlight`; on
 Linux, `~/.config/ovenlight` and `~/.local/state/ovenlight`, or under `$XDG_CONFIG_HOME`
 and `$XDG_STATE_HOME` when those are set; on Windows, one folder holds both:
 `%LOCALAPPDATA%\ovenlight`. Back them up. Time Machine leaves out the Keep Warm copies,
 in the state folder's `copies`, and so does a Linux tool that honors its `CACHEDIR.TAG`,
 such as borg, restic or tar run with `--exclude-caches`. With any other tool, and on
 Windows, leave `copies` out yourself, so no backup keeps a person's pages past their 30
-days. To move, stop the old computer's connector if it still runs (the uninstall script
-stops it and keeps its data, all but the Keep Warm copies), copy the folders to the new
-computer and install the connector there: every app and guest carries over. An app the
-connector runs needs its project folder at the same path on the new computer, and the
-tools its command uses; otherwise publish it again from its new folder with `--dir`.
+days.
+
+To move, if the old computer still has the connector, run its
+[uninstall script](#uninstall) there without `--purge`, which stops it for good and keeps
+its data, all but the Keep Warm copies. Skip that section's first step, which unpublishes
+shareable apps. Then copy the folders to the new computer and install the connector
+there: every app and guest carries over. An app the connector runs needs its project
+folder at the same path on the new computer, and the tools its command uses; otherwise
+publish it again from its new folder with `--dir`. Run
+`ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
+invite you had canceled since the backup. Anyone who joined after it needs a new invite.
+
 Each time it starts, the connector sends a guest's device nothing of an app (its Keep
 Warm copies or notifications) until the tailnet shows the device is still that app's
 guest. So after you restore an older backup, a guest you removed since then gets nothing
 back if the removal deleted their device: within a few minutes the app's node finds the
 device gone ([Revocation](security.md#revocation)). One who is still a guest of another
 of this computer's apps gets the app you removed them from back, at the first guest sync
-with a working API credential. One whose device the removal never deleted keeps the app.
-A phone of yours that you deleted from the tailnet since the backup can get this
+with a working API access token. One whose device the removal never deleted keeps the
+app. A phone of yours that you deleted from the tailnet since the backup can get this
 computer's notifications, alerts and copies again until the connector finds it gone once
-more, within a few minutes of starting. Run `ovenlight guests` after a restore, revoke
-anyone who shouldn't be there, and cancel any invite you had canceled since the backup.
-Anyone who joined after it needs a new invite. With Pilot Light, a phone that hadn't yet
-taken its newest Keep Warm copy keeps the one before until this computer's next copy
-reaches it. While the relay answers and the connector can save to disk, that's usually
-within about 20 minutes of the restore, and longer with many phones waiting or over a
-slow connection. If the relay holds back the push that tells the phone a copy is there,
-the phone can wait until Ovenlight on it next opens. On a day whose writes run low it
-can wait longer ([app-contract.md](app-contract.md#keep-warm-copies)), and once they run
-out, until the relay's next 00:00 UTC. With Pilot Light, if the connector's record of
-your phones is lost and it then restarts while it can't save to disk, your own phone can
-be without its copy for up to 18 hours after Ovenlight on it next reaches this computer,
-and for as long after that as the connector still can't save. On a day whose writes ran
-out, that can last until the relay's next 00:00 UTC.
+more, within a few minutes of starting.
+
+With Pilot Light, a phone that hadn't yet taken its newest Keep Warm copy keeps the one
+before until this computer's next copy reaches it. While the relay answers and the
+connector can save to disk, that's usually within about 20 minutes of the restore, and
+longer with many phones waiting or over a slow connection. If the relay holds back the
+push that tells the phone a copy is there, the phone can wait until Ovenlight on it next
+opens. On a day whose writes run low it can wait longer
+([app-contract.md](app-contract.md#keep-warm-copies)), and once they run out, until the
+relay's next 00:00 UTC. With Pilot Light, if the connector's record of your phones is
+lost and it then restarts while it can't save to disk, your own phone can be without its
+copy for up to 18 hours after Ovenlight on it next reaches this computer, and for as long
+after that as the connector still can't save. On a day whose writes ran out, that can
+last until the relay's next 00:00 UTC.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
@@ -762,7 +771,7 @@ sign in again. Apps shared with you don't move: ask for a new invite.
 Uninstalling changes nothing in your tailnet. So first, with the connector still running,
 run `ovenlight unpublish <slug>` for each shareable app, which
 [takes it out of your tailnet](#share-an-app). Other app nodes stay in your tailnet,
-offline, until you remove them in the admin console, and the API credential works until
+offline, until you remove them in the admin console, and the API access token works until
 you revoke it there.
 
 ```sh
@@ -786,7 +795,7 @@ you ran (`connector/uninstall.sh`, or `connector\uninstall.ps1` on Windows, in a
 since other services of yours may need it: `sudo loginctl disable-linger "$USER"` turns
 it off.
 
-`--purge` deletes node state, the config, the stored API credential, guest records, the
+`--purge` deletes node state, the config, the stored API access token, guest records, the
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
 registrations), the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off
@@ -807,6 +816,11 @@ script runs from. Afterwards, `rm -r ~/ovenlight-connector` deletes it, or on Wi
 `cd ~` and then `Remove-Item -Recurse -Force $HOME\ovenlight-connector`. The `PATH` line
 the one-line installer added stays in the profile it named, since other tools may use
 `~/.local/bin` too.
+
+If you connected a coding agent, remove its `ovenlight` server too, or the agent reports
+it as failed each time it starts. In Claude Code, run
+`/plugin uninstall ovenlight@snowy-ghost`, or `claude mcp remove --scope user ovenlight`
+if you added only the server. In Codex, run `codex mcp remove ovenlight`.
 
 ## Troubleshooting
 
@@ -875,9 +889,9 @@ found, or neither finds the problem, look here.
   For a new icon or color, run `ovenlight publish --slug <slug>` again, then touch and
   hold the app in Ovenlight and choose Refresh Icon
   ([the building guide](building-apps.md#make-it-feel-native) has the details).
-- **Sharing fails with 401 Unauthorized, or `doctor` says the API credential doesn't
-  work.** Access tokens expire. `ovenlight auth status --check` tests the one you stored,
-  and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
+- **Ovenlight says your Tailscale API access token expired or was revoked, or `doctor`
+  says the API credential doesn't work.** `ovenlight auth status --check` tests the one
+  you stored, and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
 - **`status`, `guests` or `doctor` says the tailnet policy lets guest devices reach more
   than their apps.** A rule or setting in your policy, such as a rule whose source is
   `"*"` or `autogroup:tagged`, includes guest devices, so anyone holding an invite link

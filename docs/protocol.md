@@ -695,7 +695,10 @@ one someone shared, when its host is a `ts.net` name:
   only for a load that named a node. On one, the phone does what it does for a new node
   ([An app's node](#an-apps-node-on-the-phone)) and opens the start page without the
   header. So a notification from a stolen computer can't open its path on the owner's new
-  one.
+  one. A tap on a computer's sleep alert or its all-clear opens the Pilot Light screen
+  instead, once Ovenlight is unlocked. Only the sealed `kind` decides that, once one of
+  the owner's own apps' keys opens the message. A tap on the test notification, or on one
+  the phone can't open, opens only Ovenlight.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`,
@@ -779,7 +782,8 @@ On Android:
   Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
   `sleep`) as false at the next registration.
 - **A tap** opens the app at the message's `path`, under the same rules as on iPhone, the
-  60 seconds included, and loads it from the node its push key was made for.
+  60 seconds included, and loads it from the node its push key was made for. A sleep
+  alert or its all-clear opens Settings, Pilot Light.
 
 ### Push grants
 

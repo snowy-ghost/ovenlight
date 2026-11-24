@@ -49,13 +49,14 @@ the phone is online, at home or away.
 Your computer is the server. The app and its data stay on it and off the public internet.
 The one exception is what you send through [Pilot
 Light](https://ovenlight.app/support#pilot-light), which is encrypted on your computer so
-only the phones it's meant for can open it (or, for a starter copy, anyone with its invite
-link). Your apps open live while the computer is on and awake, and as a read-only copy
-while it's asleep or off. It can be your laptop or a computer at home that stays on. If you
-can't keep one at home, [a cloud server you rent](#where-your-apps-run) works too. You
-install Ovenlight's connector on it and sign up for a Tailscale account, which is free for
-personal use. The people you share with only install Ovenlight on their phone. They don't
-need a computer, the connector or a Tailscale account.
+only the phones it's meant for can open it (or, for the starter copy a personal invite
+leaves, anyone with its invite link). Your apps open live while the computer is on and
+awake, and as a read-only copy while it's asleep or off. It can be your laptop or a
+computer at home that stays on. If you can't keep one at home, [a cloud server you
+rent](#where-your-apps-run) works too. You install Ovenlight's connector on it and sign up
+for a Tailscale account, which is free for personal use. The people you share with only
+install Ovenlight on their phone. They don't need a computer, the connector or a Tailscale
+account.
 
 Once your computer is [set up](#get-started) and your agent
 [connected](#with-a-coding-agent), ask it to put the app on your phone:

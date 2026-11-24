@@ -268,7 +268,7 @@ within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
-- A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight),
+- A group link, for a group chat (`share --group "Family chat"`, or from Ovenlight),
   has a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
   chat, or a message forwarded from it, can join until it's full, expires or you cancel
@@ -338,7 +338,7 @@ within 30 days.
   older one and takes one of its places. A review invite never becomes another person's,
   and no invite settles onto a phone whose person the owner took off that app.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
-- `share --cancel <id>` withdraws an unused invite, or a review or group invite with
+- `share --cancel <id>` withdraws an unused invite, or a review invite or group link with
   places left (devices that joined with it keep the app), and deletes its key. If the
   delete fails (an expired API token, say), the connector refuses the invite at once,
   retries the delete on each sync, and `--cancel` says the key still works until then.
@@ -364,7 +364,7 @@ within 30 days.
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
 stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
-up to 10 devices for 90 days, and a group invite, on up to 10 for 3 days), and only for
+up to 10 devices for 90 days, and a group link, on up to 10 for 3 days), and only for
 one app, since the policy lets its guest tag
 reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
@@ -520,7 +520,7 @@ kept as carefully as the app's own:
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
   the owner turns them on, in a terminal. With Pilot Light, a person invited by name also
   gets a starter copy until they join, unless Keep Warm is off (see
-  [Starter copies](#in-the-mailbox)); a group invite gets none.
+  [Starter copies](#in-the-mailbox)); a group link gets none.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query
   has a parameter that may hold a secret, and every redirect to one or to a `#` fragment
   are never kept. No cookie is sent or kept.
@@ -831,7 +831,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   30 days by its clock ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
-  not off, and not a group invite), and only once the relay holds the starter's name for
+  not off, and not a group link), and only once the relay holds the starter's name for
   this computer. The relay gives a name to the first connector that writes there, so
   before the link exists the connector writes an empty starter at it, which a phone opens
   as none. If the relay hasn't taken it about 10 seconds after the connector sends it,
@@ -878,7 +878,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   the link still can, until the owner's computer next reaches the relay or the name's
   hold ends (see Retention). Once the subscription has ended, a claim or cancel no longer
   empties it, and the relay keeps it as Retention says. The connector builds no starter
-  for a group invite: it belongs to no one, so there's no one to build it as.
+  for a group link: it belongs to no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
@@ -1146,7 +1146,7 @@ use too.
   (Desktop, Documents, iCloud Drive) you allowed the connector, wherever they run.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
-  with node state, the config, the stored API credential, guest records, the feedback
+  with node state, the config, the stored API access token, guest records, the feedback
   inbox and the policy backups.
 
 ## What goes to Tailscale

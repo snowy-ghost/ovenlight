@@ -92,7 +92,7 @@ them as the connector's own. No app may send one.
 | --- | --- | --- |
 | `Ovenlight-Role` | `owner` | `guest` |
 | `Ovenlight-User-Id` | the owner's Tailscale login | `guest:<person ID>`, the same on every device of theirs |
-| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group invite (a label) |
+| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group link (a label) |
 | `Tailscale-User-Login` | the owner's login | not sent |
 | `Tailscale-User-Name` | the owner's display name | not sent |
 
@@ -103,7 +103,7 @@ its containers included, gets them too.
 Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, and so is
 any value with `=?` in it, so decoding a value always gives back the name as it is.
 
-Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
+Someone joining with a group link chooses their own `Ovenlight-User`. The connector
 refuses a name that reads the same as another current guest's, one an open invite was
 made out to, the owner's `Ovenlight-User` or the name invites show for the owner, or a
 device, invite or person ID: it compares them composed (Unicode NFC), without case,
@@ -473,13 +473,15 @@ of it ([security.md](security.md#pilot-light)).
   owner's apps and computers together at 100 messages a minute and 2,000 a day, counting
   each phone a message reaches ([security.md](security.md#pilot-light)). Sleep alerts and
   the test notification count against no app.
-- **On the iPhone,** a notification shows under the app's name, and a tap opens the app
-  at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector
-  of each app it has, and a person turns one app's notifications off in its menu.
+- **On the iPhone,** a notification shows the app's name under its title, and a tap opens
+  the app at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the
+  connector of each app it has, and a person turns one app's notifications off in its
+  menu.
 - **On Android,** a notification shows under the app's name, in a channel of that app's
-  own that a person turns off in Android's settings, and a tap opens the app at `path`,
-  behind Ovenlight's lock. Android 13 and later ask the person to allow notifications
-  first, and Ovenlight registers each phone with the connector of each app it has.
+  own, and a tap opens the app at `path`, behind Ovenlight's lock. A person turns an
+  app's notifications off in its menu or in Android's settings. Android 13 and later ask
+  the person to allow notifications first, and Ovenlight registers each phone with the
+  connector of each app it has.
 
 ## Feedback
 
