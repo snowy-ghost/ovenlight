@@ -936,6 +936,8 @@ func publish(args []string, askKeepWarm bool) error {
 			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm == keepWarmOwner {
 				fmt.Println(guestCopiesGoLine)
 			}
+		} else if !res.Replaced {
+			fmt.Println(keepWarmOnLine(res.App.Name, res.App.Slug))
 		}
 		if daysGiven && res.App.KeepWarm != keepWarmOff {
 			fmt.Println(keepWarmDaysLine(res.App.Name, cmp.Or(res.App.KeepWarmDays, keepWarmMaxDays)))

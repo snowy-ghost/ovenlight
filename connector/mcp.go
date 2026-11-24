@@ -684,6 +684,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		if !res.Daemon {
 			notes = append(notes, "The connector isn't running, so nothing is served until it runs. "+startFix(p)+".")
 		}
+		if !res.Replaced {
+			notes = append(notes, keepWarmOnLine(res.App.Name, res.App.Slug))
+		}
 		notes = append(notes, addressNote(res))
 		personFixes(p, res.Problems, app, "The command in note has the connector run it.")
 		res.Note = strings.TrimSpace(strings.Join(notes, " "))

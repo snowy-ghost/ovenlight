@@ -1036,6 +1036,28 @@ func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
 	}
 }
 
+// The publish tool's note for a new app says Keep Warm is on as the CLI does, and an
+// update's says nothing of it.
+func TestMCPFirstPublishSaysKeepWarmIsOn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	note := func(args string) string {
+		t.Helper()
+		out, err := callTool("publish", json.RawMessage(args), p) // nothing listens on port 1
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(*publishResult).Note
+	}
+	if n := note(`{"port": 1, "name": "Coach"}`); strings.Count(n, keepWarmOnLine("Coach", "coach")) != 1 {
+		t.Errorf("a new app: %q", n)
+	}
+	if n := note(`{"name": "Coach", "slug": "coach"}`); strings.Contains(n, "Keep Warm") {
+		t.Errorf("an update: %q", n)
+	}
+}
+
 // lockedBuffer is a strings.Builder that one goroutine writes while another reads.
 type lockedBuffer struct {
 	mu sync.Mutex
