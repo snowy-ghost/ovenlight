@@ -3901,29 +3901,89 @@ func TestCertificateWarmUp(t *testing.T) {
 	}
 }
 
-// A credential the API refuses says how to replace it: in the sync error, and in what
-// the owner's Ovenlight shows when an invite or a removal fails.
+// refusedToken is what the person reads when the API turns down the stored token for the
+// config at configPath.
+func refusedToken(configPath string) string {
+	return "Your Tailscale API access token expired or was revoked. On your computer, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set --config " + shellQuote(configPath) + "`."
+}
+
+// A credential the API refuses says how to replace it, in plain words that stay a 401 for
+// the code: an invite from the phone or a terminal answers with only that sentence, and
+// the sync error, status, a removal, making an app shareable, a first login's key and
+// turning off key expiry say it too. Other failures read as before.
 func TestRefusedTokenSaysHowToReplaceIt(t *testing.T) {
-	d, f := testDaemon(t)
+	d, f := wireDaemon(t)
 	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "ovenlight", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	link, _ := parseInviteLink(res.Link)
 	claim(t, d, samDev, link.Key)
+	if got := withAuthHint(&tsapi.APIError{StatusCode: http.StatusUnauthorized}, defaultConfigPath()).Error(); !strings.HasSuffix(got, " and run `ovenlight auth set`.") {
+		t.Errorf("with the default config: %q", got)
+	}
+	want := refusedToken(d.configPath)
 	f.Mu.Lock()
+	token := f.Token
 	f.Token = "tskey-api-revoked"
 	f.Mu.Unlock()
-	const hint = "run `ovenlight auth set` with a new token"
-	msg := d.syncOnce()
-	if !strings.Contains(msg, "401") || !strings.HasSuffix(msg, hint) || d.guestList().SyncError != msg {
+
+	if msg := d.syncOnce(); msg != want || d.guestList().SyncError != want {
 		t.Errorf("sync error = %q", msg)
 	}
-	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "ovenlight", false); err == nil || !strings.Contains(err.Error(), "401") || !strings.HasSuffix(err.Error(), hint) {
-		t.Errorf("invite error = %v", err)
+	if err := d.cfg.Save(d.configPath); err != nil { // what status reads
+		t.Fatal(err)
 	}
-	if rev, err := d.revoke("Sam", "", false); err != nil || len(rev.Errors) != 1 || !strings.HasSuffix(rev.Errors[0], hint) {
+	state := serveCLI(t, d)
+	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", d.configPath, "--state", state}) })
+	if err != nil || !strings.Contains(out, "  Not synced with the tailnet: "+want+"\n") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+	for _, by := range []string{"ovenlight", "terminal"} {
+		if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", by, false); err == nil || err.Error() != want || !tsapi.IsUnauthorized(err) {
+			t.Errorf("invite from %s: %v", by, err)
+		}
+	}
+	rec := adminCall(d.nodes["coach"], "POST", "/v1/invites", `{"to": "Kim", "app": "coach"}`)
+	var body map[string]string
+	if json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusBadRequest || body["error"] != want {
+		t.Errorf("POST /v1/invites: %d %s", rec.Code, rec.Body)
+	}
+	if rev, err := d.revoke("Sam", "", false); err != nil || len(rev.Errors) != 1 || !strings.HasSuffix(rev.Errors[0], "failed (retried every few minutes): "+want) {
 		t.Errorf("revoke: %+v, %v", rev, err)
+	}
+
+	notes := App{Name: "Notes", Slug: "notes", Port: 4400, Shareable: true}
+	d.mu.Lock()
+	d.cfg.Apps, d.nodes["notes"] = append(d.cfg.Apps, notes), newNode(d, notes) // never logged in
+	d.mu.Unlock()
+	if _, err := d.makeShareable("notes"); err == nil || err.Error() != "couldn't create a tagged key: "+want || !tsapi.IsUnauthorized(err) {
+		t.Errorf("make-shareable: %v", err)
+	}
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	d.firstLoginKey(newNode(d, notes), d.appOwner(d.cfg))
+	d.firstLoginKey(newNode(d, App{Name: "Diary", Slug: "diary", Port: 4401}), d.appOwner(d.cfg))
+	for _, line := range []string{"[notes] no tagged key for the first login", "[diary] no key for the first login"} {
+		if !strings.Contains(logs.String(), line+", so it will ask for an interactive login instead. "+want+"\n") {
+			t.Errorf("log lacks %q:\n%s", line, logs.String())
+		}
+	}
+	n := newNode(d, App{Slug: "diary", Port: 4401})
+	n.selfID = "nDiary"
+	var logged []string
+	n.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	if err := n.disableKeyExpiry(); err == nil || err.Error() != want || !tsapi.IsUnauthorized(err) || len(logged) != 1 || !strings.HasSuffix(logged[0], "): "+want) {
+		t.Errorf("key expiry: %v, logged %q", err, logged)
+	}
+
+	// Any other failure reads as before.
+	f.Mu.Lock()
+	f.Token, f.Policy = token, []byte("{")
+	f.Mu.Unlock()
+	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "ovenlight", false); err == nil || !strings.HasPrefix(err.Error(), "no invite made: couldn't check the tailnet policy: ") || strings.Contains(err.Error(), "auth set") {
+		t.Errorf("an unreadable policy: %v", err)
 	}
 }
 

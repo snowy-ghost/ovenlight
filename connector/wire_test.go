@@ -116,7 +116,7 @@ func wireFixture(t *testing.T) *daemon {
 		User: "tagged-devices", Tags: guest, Authorized: true, Created: "2026-09-29T08:12:44Z", OS: "iOS", Addresses: []string{"100.101.102.104"}}}
 	d.sh.tagged = &taggedDevices{Apps: 1, Guests: 3, Tailnet: 5}
 	d.sh.lastSync = wireT0.Add(3 * day)
-	d.sh.syncErr = "tailscale api: GET /api/v2/tailnet/-/devices: 401 Unauthorized: API token invalid; run `ovenlight auth set` with a new token"
+	d.sh.syncErr = withAuthHint(&tsapi.APIError{Method: "GET", Path: "/api/v2/tailnet/-/devices", StatusCode: http.StatusUnauthorized}, defaultConfigPath()).Error()
 	if err := d.sh.saveLocked(); err != nil { // GET /v1/feedback reads the file
 		t.Fatal(err)
 	}

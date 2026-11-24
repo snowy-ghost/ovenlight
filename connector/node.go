@@ -720,7 +720,7 @@ func (n *appNode) disableKeyExpiry() error {
 	api, err := n.host.api()
 	if err == nil {
 		ctx, cancel := context.WithTimeout(n.ctx, apiTimeout) // closing the node stops it
-		err = api.DisableKeyExpiry(ctx, n.deviceID())
+		err = withAuthHint(api.DisableKeyExpiry(ctx, n.deviceID()), n.host.configPath)
 		cancel()
 	}
 	if err != nil {

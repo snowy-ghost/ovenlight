@@ -83,13 +83,31 @@ func (d *daemon) opContext(timeout time.Duration, also <-chan struct{}) (context
 	return ctx, cancel
 }
 
-// withAuthHint says what to run when the API turned the credential down.
-func withAuthHint(err error) error {
-	if tsapi.IsUnauthorized(err) {
-		return fmt.Errorf("%w; run `ovenlight auth set` with a new token", err)
+// withAuthHint words a credential the API turned down as what to do about it, for the
+// config at configPath (empty for the default). Any other error is returned as it is.
+func withAuthHint(err error, configPath string) error {
+	if !tsapi.IsUnauthorized(err) {
+		return err
 	}
-	return err
+	cmd := "ovenlight auth set"
+	if configPath != "" {
+		cmd += pathFlags(&paths{config: configPath, state: defaultStateDir()})
+	}
+	return tokenRefused{err: err, authSet: cmd}
 }
+
+// tokenRefused reads as what to do about a refused credential, the way a phone shows it
+// too, and unwraps to the API's answer, so tsapi.IsUnauthorized still finds it.
+type tokenRefused struct {
+	err     error
+	authSet string
+}
+
+func (e tokenRefused) Error() string {
+	return "Your Tailscale API access token expired or was revoked. On your computer, make a new one at " + consoleKeys + " and run `" + e.authSet + "`."
+}
+
+func (e tokenRefused) Unwrap() error { return e.err }
 
 // mintAppKey makes a short-lived, single-use key that logs a node in as an app node.
 func (d *daemon) mintAppKey(slug string) (tsapi.Key, error) {
@@ -416,8 +434,10 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	d.sh.mu.Unlock()
 	risks, err := d.checkPolicy(ctx, api, nil, tags)
 	switch {
+	case tsapi.IsUnauthorized(err): // plain words, as for the policy below
+		return shareResult{}, withAuthHint(err, d.configPath)
 	case err != nil:
-		return shareResult{}, fmt.Errorf("no invite made: couldn't check the tailnet policy: %w", withAuthHint(err))
+		return shareResult{}, fmt.Errorf("no invite made: couldn't check the tailnet policy: %w", err)
 	case len(risks) > 0 && inv.RequestedBy == "ovenlight": // a phone shows up to 1000 bytes
 		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
 	case len(risks) > 0:
@@ -430,8 +450,11 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	// clock, which a starter's hold takes as the relay's (see starterHold).
 	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review || inv.Group, Preauthorized: true,
 		Expiry: ttl, Description: desc})
+	if tsapi.IsUnauthorized(err) {
+		return shareResult{}, withAuthHint(err, d.configPath)
+	}
 	if err != nil {
-		return shareResult{}, fmt.Errorf("couldn't create the invite key: %w", withAuthHint(err))
+		return shareResult{}, fmt.Errorf("couldn't create the invite key: %w", err)
 	}
 	inv.State, inv.KeyID, inv.KeyHash, inv.Reusable = inviteSent, key.ID, hashKey(key.Key), key.Reusable
 	inv.Expires = key.Expires
@@ -943,17 +966,17 @@ func (d *daemon) retag(ctx context.Context, api controlAPI, devices []string, fr
 	d.sh.mu.Lock()
 	changes := d.sh.st.changesFor(devices)
 	d.sh.mu.Unlock()
-	return applyDeviceChanges(ctx, api, changes, fromSync)
+	return d.applyDeviceChanges(ctx, api, changes, fromSync)
 }
 
 // applyDeviceChanges retags guest devices, or deletes the ones that hold no app. A device
 // the API doesn't find counts as done only for the sync, as an invite's key does (see
 // deleteInviteKey).
-func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange, fromSync bool) (deleted, retagged, errs []string) {
+func (d *daemon) applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceChange, fromSync bool) (deleted, retagged, errs []string) {
 	for _, c := range changes {
 		if c.delete() {
 			if err := api.DeleteDevice(ctx, c.DeviceID); err != nil && !(fromSync && tsapi.IsNotFound(err)) {
-				errs = append(errs, deviceFailure(c.DeviceID, "deleting device "+c.DeviceID+" from the tailnet", err))
+				errs = append(errs, d.deviceFailure(c.DeviceID, "deleting device "+c.DeviceID+" from the tailnet", err))
 				continue
 			}
 			deleted = append(deleted, c.DeviceID)
@@ -962,7 +985,7 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 		}
 		if err := api.SetDeviceTags(ctx, c.DeviceID, c.Tags); err != nil {
 			if !(fromSync && tsapi.IsNotFound(err)) {
-				errs = append(errs, deviceFailure(c.DeviceID, fmt.Sprintf("tagging device %s %s", c.DeviceID, strings.Join(c.Tags, ", ")), err))
+				errs = append(errs, d.deviceFailure(c.DeviceID, fmt.Sprintf("tagging device %s %s", c.DeviceID, strings.Join(c.Tags, ", ")), err))
 			}
 			continue
 		}
@@ -974,11 +997,11 @@ func applyDeviceChanges(ctx context.Context, api controlAPI, changes []deviceCha
 
 // deviceFailure words a failed change to a guest device. One the API doesn't find may be
 // gone already, or the credential may be another tailnet's.
-func deviceFailure(id, change string, err error) string {
+func (d *daemon) deviceFailure(id, change string, err error) string {
 	if tsapi.IsNotFound(err) {
 		return fmt.Sprintf("device %s isn't in the tailnet your Tailscale API credential reaches. If the admin console still lists it under Machines, run `ovenlight auth set` on your computer with a credential for the tailnet it's in", id)
 	}
-	return fmt.Sprintf("%s failed (retried every few minutes): %v", change, withAuthHint(err))
+	return fmt.Sprintf("%s failed (retried every few minutes): %v", change, withAuthHint(err, d.configPath))
 }
 
 // retireUnpublished ends sharing for the apps the loaded config doesn't list (see
@@ -1051,7 +1074,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 	if err != nil {
-		return "", fmt.Errorf("couldn't create a tagged key: %w", err)
+		return "", fmt.Errorf("couldn't create a tagged key: %w", withAuthHint(err, d.configPath))
 	}
 	if old := n.deviceID(); old != "" {
 		if err := api.DeleteDevice(ctx, old); err != nil && !tsapi.IsNotFound(err) {
@@ -1185,7 +1208,7 @@ func (d *daemon) syncOnce() string {
 	// devices the app nodes' maps let go (see leftMaps).
 	setErr := func(err error) string {
 		d.sweepPush(nil)
-		msg := withAuthHint(err).Error()
+		msg := withAuthHint(err, d.configPath).Error()
 		none, kept := errors.Is(err, tsapi.ErrNoCredentials), msg
 		if none {
 			kept = ""
@@ -1411,7 +1434,7 @@ func (d *daemon) notePolicy(risks []string, err error, fetched time.Time) {
 	}
 	d.sh.policyRead = fetched
 	if err != nil {
-		if msg := withAuthHint(err).Error(); msg != d.sh.policyErr {
+		if msg := withAuthHint(err, d.configPath).Error(); msg != d.sh.policyErr {
 			d.sh.policyErr = msg
 			log.Printf("policy check: couldn't read the tailnet policy: %s", msg)
 		}

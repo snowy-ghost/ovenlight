@@ -21,6 +21,7 @@ import (
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
 
 // daemon runs one node per published app, keeps the sharing records (invites, guests,
@@ -471,14 +472,18 @@ func (d *daemon) firstLoginKey(n *appNode, owner string) {
 		return
 	}
 	if app.Shareable {
-		if key, err := d.mintAppKey(app.Slug); err != nil {
+		if key, err := d.mintAppKey(app.Slug); tsapi.IsUnauthorized(err) {
+			log.Printf("[%s] no tagged key for the first login, so it will ask for an interactive login instead. %v", app.Slug, withAuthHint(err, d.configPath))
+		} else if err != nil {
 			log.Printf("[%s] no tagged key for the first login (%v); it will ask for an interactive login instead", app.Slug, err)
 		} else {
 			n.authKey, n.keyID, n.keyMinted = key.Key, key.ID, time.Now()
 		}
 		return
 	}
-	if key, err := d.mintOwnerKey(app.Slug, owner); err != nil {
+	if key, err := d.mintOwnerKey(app.Slug, owner); tsapi.IsUnauthorized(err) {
+		log.Printf("[%s] no key for the first login, so it will ask for an interactive login instead. %v", app.Slug, withAuthHint(err, d.configPath))
+	} else if err != nil {
 		log.Printf("[%s] no key for the first login (%v); it will ask for an interactive login instead", app.Slug, err)
 	} else if key.Key != "" {
 		n.authKey, n.keyID, n.keyMinted, n.untaggedKey = key.Key, key.ID, time.Now(), true
