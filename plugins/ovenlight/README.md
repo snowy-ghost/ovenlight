@@ -144,12 +144,12 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
   `https://downloads.ovenlight.app/connector/latest.json` once a day and installs a signed
   update on its own, unless you run `ovenlight update off`. The plugin adds nothing to that.
 
-No server of ours carries your apps or their data, except what an app's owner sends
-through Pilot Light, sealed so only the phones it's meant for can open it (or, for a
-starter copy, anyone holding its invite link). Pilot Light's relay is the one server of
-ours the connector reaches besides the downloads. The
-[privacy policy](https://ovenlight.app/privacy) has the details, and
-[Pilot Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
+Your apps and their data never pass through our servers, except what an app's owner sends
+through Pilot Light, which is encrypted on their computer so only the phones it's meant
+for can open it (or, for the starter copy a personal invite leaves, anyone with its invite
+link). Pilot Light's relay is the one server of ours the connector reaches besides the
+downloads. The [privacy policy](https://ovenlight.app/privacy) has the details, and [Pilot
+Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
 
 ## Help
 

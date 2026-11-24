@@ -473,13 +473,15 @@ of it ([security.md](security.md#pilot-light)).
   owner's apps and computers together at 100 messages a minute and 2,000 a day, counting
   each phone a message reaches ([security.md](security.md#pilot-light)). Sleep alerts and
   the test notification count against no app.
-- **On the iPhone,** a notification shows under the app's name, and a tap opens the app
-  at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector
-  of each app it has, and a person turns one app's notifications off in its menu.
+- **On the iPhone,** a notification shows the app's name under its title, and a tap opens
+  the app at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the
+  connector of each app it has, and a person turns one app's notifications off in its
+  menu.
 - **On Android,** a notification shows under the app's name, in a channel of that app's
-  own that a person turns off in Android's settings, and a tap opens the app at `path`,
-  behind Ovenlight's lock. Android 13 and later ask the person to allow notifications
-  first, and Ovenlight registers each phone with the connector of each app it has.
+  own, and a tap opens the app at `path`, behind Ovenlight's lock. A person turns an
+  app's notifications off in its menu or in Android's settings. Android 13 and later ask
+  the person to allow notifications first, and Ovenlight registers each phone with the
+  connector of each app it has.
 
 ## Feedback
 

@@ -34,8 +34,8 @@ internet do. A rented server is the provider's computer: your apps and their dat
 stored on its disk, in its data center, under its terms, and it stays up while you keep
 paying. Ovenlight still reaches it over your tailnet, and your apps and their data never
 pass through our servers. The one exception is what you send through Pilot Light, which
-is encrypted on your server so only the phones it's meant for can open it (or, for a
-starter copy, anyone with its invite link).
+is encrypted on your server so only the phones it's meant for can open it (or, for the
+starter copy a personal invite leaves, anyone with its invite link).
 
 Either way, your laptop needs [Tailscale](https://tailscale.com/download), signed in with
 the account you use for Ovenlight, with MagicDNS on (in the admin console, under
@@ -355,6 +355,9 @@ The connector's other commands work over `ssh` the same way, such as
 `ssh pi@oven '~/.local/bin/ovenlight logs family-list'`.
 
 #### Already published on your laptop
+
+Only one computer in your tailnet can share apps. If your laptop shares other apps that
+stay there, keep this one on the laptop too, or move them all to the server.
 
 Unpublish the app on your laptop before you publish it on the server, or the server's
 copy comes up as `family-list-1`: run `ovenlight unpublish family-list` on your laptop,

@@ -582,7 +582,7 @@ and `--path`, or `--everyone`.
 
 - Notify from something that happened (a chore given to someone, a timer done), only the
   people it concerns, and never on a visit. Each app may send 60 an hour to one person.
-- Keep the title short: the phone already shows the app's name above it.
+- Keep the title short: the phone already shows the app's name with it.
 - To try it, `ovenlight notify <slug> --to <the owner's login> --title Test`. "Sent to no
   phone" means the owner's phone hasn't registered yet: ask them to open the app in
   Ovenlight once. When it says this computer's apps are signed in to two Tailscale

@@ -22,7 +22,8 @@ serving with its lid closed once you change one setting
   checks that the Mac won't sleep.
 - **A Linux computer with systemd**, such as Ubuntu. The connector is a systemd user
   service, and with linger on, it runs from startup with nobody logged in. `install.sh`
-  turns linger on, or prints the `sudo` command for it when it can't.
+  turns linger on, or prints the `sudo` command for it when it can't. The computer must
+  not suspend ([how](#a-laptop-with-its-lid-closed)).
 - **A Windows 11 PC** that never sleeps: in Settings, under System > Power (Power &
   battery on a laptop), set sleep to Never, which `ovenlight doctor` checks. The
   connector runs as you from startup, with nobody signed in. On a work or school account
@@ -55,8 +56,8 @@ put it in a bag while it's on, where it can overheat.
   11 24H2 or later also in Settings, under System > Power & battery. `ovenlight doctor`
   doesn't check this one.
 - **On Linux,** the commands under
-  [A computer you have](always-on.md#a-computer-you-have) keep a laptop awake with its
-  lid closed.
+  [A computer you have](always-on.md#a-computer-you-have) turn suspend off, so the
+  computer stays awake, lid open or closed.
 
 ## Install
 
@@ -311,17 +312,17 @@ and `--run=` or `unpublish` stops running it.
 ### Unpublish
 
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
-it again needs no new login. A shareable app's node is deleted instead
-([Share an app](#share-an-app)). Once your phone next hears from the computer through
-another of its apps, Ovenlight removes the app from the phone, with everything the app
-stored there and its copy, and says so. Publishing it again brings the app back, but not
-what it stored on the phone. If it was the computer's only app, nothing is left to tell
-the phone, so the app stays until you remove it (touch and hold it, then choose Remove
-App). Its copy still goes as [Keep Warm](#keep-warm) says, and with Pilot Light the
-removal reaches the phone through our servers and deletes the copy. An app you added by
-its address with Ovenlight 1.1.0 or later also stays until you remove it, and one you
-removed doesn't come back on its own, even when you publish it again: add it with Add
-App, under the More button.
+it again needs no new login. A shareable app's node is deleted instead, and its guests
+are removed, so each needs a new invite to open it again ([Share an app](#share-an-app)).
+Once your phone next hears from the computer through another of its apps, Ovenlight
+removes the app from the phone, with everything the app stored there and its copy, and
+says so. Publishing it again brings the app back, but not what it stored on the phone. If
+it was the computer's only app, nothing is left to tell the phone, so the app stays until
+you remove it (touch and hold it, then choose Remove App). Its copy still goes as [Keep
+Warm](#keep-warm) says, and with Pilot Light the removal reaches the phone through our
+servers and deletes the copy. An app you added by its address with Ovenlight 1.1.0 or
+later also stays until you remove it, and one you removed doesn't come back on its own,
+even when you publish it again: add it with Add App, under the More button.
 
 ## Connect a coding agent
 
@@ -723,11 +724,13 @@ such as borg, restic or tar run with `--exclude-caches`. With any other tool, an
 Windows, leave `copies` out yourself, so no backup keeps a person's pages past their 30
 days.
 
-To move, stop the old computer's connector if it still runs (the uninstall script stops
-it and keeps its data, all but the Keep Warm copies), copy the folders to the new
-computer and install the connector there: every app and guest carries over. An app the
-connector runs needs its project folder at the same path on the new computer, and the
-tools its command uses; otherwise publish it again from its new folder with `--dir`. Run
+To move, if the old computer still has the connector, run its
+[uninstall script](#uninstall) there without `--purge`, which stops it for good and keeps
+its data, all but the Keep Warm copies. Skip that section's first step, which unpublishes
+shareable apps. Then copy the folders to the new computer and install the connector
+there: every app and guest carries over. An app the connector runs needs its project
+folder at the same path on the new computer, and the tools its command uses; otherwise
+publish it again from its new folder with `--dir`. Run
 `ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
 invite you had canceled since the backup. Anyone who joined after it needs a new invite.
 

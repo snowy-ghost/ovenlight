@@ -69,6 +69,10 @@ The tools appear in a new session. Until then, use the `ovenlight` command.
 
 ## 4. The starter app
 
+If the person asked for an app of their own on their phone rather than the starter, skip
+`ovenlight new`: read `ovenlight guide`, publish their app as it says, and use its name
+and slug wherever Family List and `family-list` appear below.
+
 ```sh
 ovenlight new "Family List" --dir ~/src
 ```
@@ -78,7 +82,7 @@ Run the `ovenlight publish` line it prints, and give the person the login link t
 `ovenlight doctor` gives (step 2). Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
-The installer's last lines also offer `ovenlight welcome`. Skip it: the starter app
+The installer's last lines also offer `ovenlight welcome`. Skip it: the app you published
 shows the same, and it's what the person agreed to.
 
 ## Steps only the person can do
