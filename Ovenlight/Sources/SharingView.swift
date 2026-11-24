@@ -454,7 +454,7 @@ struct SharingAppRow: View {
     }
 
     static func summary(_ app: AdminApp, connected: Bool) -> String {
-        let people = !app.shareable ? "Only you" : app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
+        let people = !app.shareable ? "Only you" : app.guests == 0 ? "No one yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
         guard connected else { return people }
         return "\(app.online ? "Online" : ConnectionCopy.cantBeReached) · \(people)"
     }

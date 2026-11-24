@@ -680,7 +680,7 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(SharingAppRow.summary(off, connected: true), "\(ConnectionCopy.cantBeReached) · 1 person")
         XCTAssertEqual(SharingAppRow.summary(off, connected: false), "1 person")
         off.guests = 0
-        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Not shared yet")
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "No one yet")
         off.shareable = false
         XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Only you")
     }
