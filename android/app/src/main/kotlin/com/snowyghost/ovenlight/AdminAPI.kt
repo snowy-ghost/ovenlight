@@ -547,10 +547,12 @@ data class AdminMoveResult(val errors: List<String>? = null) {
     }
 }
 
-/** An answer's `errors`, shown as the connector's words are; null when there are none it can read. */
+/** An answer's `errors`, shown as the connector's words are but starting with a capital; null when there are none it can read. */
 private fun JsonObject.connectorErrors(): List<String>? = this["errors"]?.let {
     try {
-        ovenlightJSON.decodeFromJsonElement(ListSerializer(String.serializer()), it).map(AdminAPI::connectorText)
+        ovenlightJSON.decodeFromJsonElement(ListSerializer(String.serializer()), it).map { error ->
+            AdminAPI.connectorText(error).replaceFirstChar { it.uppercase() }
+        }
     } catch (_: Exception) {
         null
     }

@@ -87,7 +87,7 @@ class AdminAPITests {
                     val result = AdminAPI.decode(AdminMoveResult.decoder, data)
                     assertEquals(count(data, "errors"), result.errors?.size ?: 0)
                     if (name == "guest-moved-with-errors") {
-                        assertTrue("the retag that failed", result.errors!!.single().startsWith("moved, but tagging device nSamPad"))
+                        assertTrue("the retag that failed", result.errors!!.single().startsWith("Moved, but tagging device nSamPad"))
                     } else {
                         assertNull(result.errors)
                     }
@@ -115,6 +115,15 @@ class AdminAPITests {
                 name == "guest-removed" || name == "guest-removed-with-errors" -> {
                     val result = AdminAPI.decode(AdminRevokeResult.decoder, data)
                     assertEquals(count(data, "removed"), result.removed.size)
+                    if (name == "guest-removed-with-errors") {
+                        assertEquals(
+                            listOf(
+                                "Blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): " +
+                                    "tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error",
+                            ),
+                            result.errors,
+                        )
+                    }
                 }
                 name == "feedback" ->
                     assertEquals(listOf(true, false), AdminAPI.decodeEach(AdminFeedback.decoder, data).elements.map { it.hasScreenshot })
@@ -227,7 +236,7 @@ class AdminAPITests {
         assertNull(AdminAPI.decode(AdminMoveResult.decoder, json.toByteArray()).errors)
         val saving = """{"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"""
         assertEquals(
-            "shown as a removal's are", listOf("moved, but saving that failed; run ovenlight doctor"),
+            "shown as a removal's are", listOf("Moved, but saving that failed; run ovenlight doctor"),
             AdminAPI.decode(AdminMoveResult.decoder, saving.toByteArray()).errors,
         )
     }
@@ -418,8 +427,20 @@ class AdminAPITests {
     fun testConnectorMessagesLoseTheirBackticks() {
         assertEquals("run ovenlight doctor there", AdminAPI.errorMessage("""{"error":"run `ovenlight doctor` there"}""".toByteArray()))
         val result = AdminAPI.decode(AdminRevokeResult.decoder, """{"removed":[],"errors":["run `ovenlight doctor` there"]}""".toByteArray())
-        assertEquals(listOf("run ovenlight doctor there"), result.errors)
+        assertEquals(listOf("Run ovenlight doctor there"), result.errors)
         assertEquals("a guest's feedback upload too", FeedbackResult.Failed("Run ovenlight doctor there."), FeedbackResult.interpret(500, """{"error":"run `ovenlight doctor` there"}""".toByteArray()))
+    }
+
+    /** A connector's warnings read as sentences on the phone, whatever the connector's own first letter. */
+    @Test
+    fun testConnectorWarningsStartWithACapital() {
+        val removal = """{"removed":[],"errors":["removed, but saving that failed","Already a capital"]}"""
+        assertEquals(
+            listOf("Removed, but saving that failed", "Already a capital"),
+            AdminAPI.decode(AdminRevokeResult.decoder, removal.toByteArray()).errors,
+        )
+        val move = """{"errors":["moved, but tagging device nSamPad failed"]}"""
+        assertEquals(listOf("Moved, but tagging device nSamPad failed"), AdminAPI.decode(AdminMoveResult.decoder, move.toByteArray()).errors)
     }
 
     @Test
@@ -491,7 +512,7 @@ class AdminAPITests {
             runCatching { client.guests() }.exceptionOrNull()?.message,
         )
         answer = FetchResponse(200, """{"removed":[],"errors":["couldn't remove one device"]}""".toByteArray())
-        assertEquals(listOf("couldn't remove one device"), client.removeGuest(GuestPerson("p 1", "Sam", emptyList()), "echo").errors)
+        assertEquals(listOf("Couldn't remove one device"), client.removeGuest(GuestPerson("p 1", "Sam", emptyList()), "echo").errors)
         val removal = requests.last()
         assertEquals("DELETE", removal.method)
         assertEquals("https://echo.t.ts.net:8443/v1/guests/p%201?app=echo&by=person", removal.url.toString())
