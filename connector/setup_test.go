@@ -554,6 +554,41 @@ func TestPublishShareableAppliesTheAppsDelta(t *testing.T) {
 	}
 }
 
+// setup-sharing --remove, for an app no longer shared, doesn't go on to suggest an invite.
+func TestSetupSharingRemoveSuggestsNoInvite(t *testing.T) {
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	f, run, _ := setupFixture(t, "yes\n")
+	run.apps = []string{"coach"}
+	if _, err := run.apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	config := filepath.Join(t.TempDir(), "config.json")
+	if err := (&Config{Owner: "alex@example.com", OwnerLabel: "Alex"}).Save(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(config), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	was, wasStdin := fromTerminal, os.Stdin
+	t.Cleanup(func() { fromTerminal, os.Stdin = was, wasStdin })
+	fromTerminal = func() bool { return true }
+	r, w, _ := os.Pipe()
+	w.WriteString("yes\n")
+	w.Close()
+	os.Stdin = r
+	out, errOut, err := captureOutput(t, func() error {
+		return cmdSetupSharing([]string{"--config", config, "--state", state, "--remove", "coach"})
+	})
+	if err != nil || strings.Contains(string(f.Policy), "coach") || strings.Contains(out, "Next: invite someone") {
+		t.Errorf("setup-sharing --remove: %v\n%s%s", err, out, errOut)
+	}
+}
+
 func TestPublishShareableRollsBackWhenAppNodesLoseTheOwner(t *testing.T) {
 	f, run, _ := setupFixture(t, "yes\n")
 	run.apply(t.Context())

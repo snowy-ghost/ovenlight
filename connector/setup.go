@@ -642,7 +642,9 @@ func cmdSetupSharing(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
+	if *remove == "" {
+		fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
+	}
 	return nil
 }
 
