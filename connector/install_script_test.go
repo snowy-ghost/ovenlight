@@ -56,7 +56,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	copyFile(t, "uninstall.sh", filepath.Join(release, "uninstall.sh"))
 	copyFile(t, "launchd/com.snowyghost.ovenlight.connector.plist", filepath.Join(release, "launchd/com.snowyghost.ovenlight.connector.plist"))
 	copyFile(t, "systemd/ovenlight.service", filepath.Join(release, "systemd/ovenlight.service"))
-	writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\nexit 0\n") // the release's binary
+	writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\n[ \"$1\" = version ] && echo 1.2.3\nexit 0\n") // the release's binary
 
 	installed := func(home string) string {
 		if system == "Linux" {
@@ -114,6 +114,11 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	// An installed binary that logs, which a refused uninstall must leave as it is, uncalled.
 	binary := "#!/bin/sh\n" + log + "exit 0\n"
 	writeExec(t, own, binary)
+	// The own install had its updates turned off, which a reinstall keeps.
+	updatesOff := service == "own"
+	if updatesOff {
+		writeExec(t, filepath.Join(filepath.Dir(filepath.Dir(own)), updatesOffFile), "")
+	}
 
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
 	stubID(t, stubs, "1000") // a user's, so the scripts go ahead when the tests run as root
@@ -171,6 +176,10 @@ exit 0
 			cmd := strings.TrimSuffix(strings.TrimPrefix(last[1], "  "), " welcome")
 			if !strings.HasSuffix(cmd, "ovenlight") || !slices.Equal(last, installNext(cmd)) || strings.Contains(string(out), consoleDNS) {
 				t.Errorf("install.sh doesn't end with its next steps:\n%s", out)
+			}
+			said := len(lines) > 4 && lines[len(lines)-5] == "the connector updates itself, at night, and sooner for a security fix. to turn that off: "+cmd+" update off"
+			if said == updatesOff || (!said && strings.Contains(string(out), "updates itself")) {
+				t.Errorf("install.sh says the connector updates itself %v, with updates-off there %v:\n%s", said, updatesOff, out)
 			}
 		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
