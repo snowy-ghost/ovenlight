@@ -2405,6 +2405,7 @@ func TestKeyExpiryNote(t *testing.T) {
 }
 
 // Status counts guests, invites and group links in words: "1 guest", never "1 guests".
+// With no apps, it points to welcome and new.
 func TestStatusCountsSharingInWords(t *testing.T) {
 	dir := t.TempDir()
 	config, state := filepath.Join(dir, "config.json"), filepath.Join(dir, "state")
@@ -2425,5 +2426,8 @@ func TestStatusCountsSharingInWords(t *testing.T) {
 	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", config, "--state", state}) })
 	if want := `Sharing: owner alex@example.com ("Alex"), 1 guest, 1 invite out, 2 group links open.` + "\n"; err != nil || !strings.Contains(out, want) {
 		t.Errorf("status: %v\n%s\nwant %s", err, out, want)
+	}
+	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n"; !strings.Contains(out, want) {
+		t.Errorf("status with no apps:\n%s\nwant %s", out, want)
 	}
 }

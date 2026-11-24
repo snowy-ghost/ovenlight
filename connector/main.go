@@ -1361,7 +1361,7 @@ func cmdStatus(args []string) error {
 		}
 	}
 	if len(out.Apps) == 0 {
-		fmt.Println(`No apps published. Publish one with: ovenlight publish --port <n> --name "<App Name>"`)
+		fmt.Println("No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.")
 	} else {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "\nAPP\tSLUG\tPORT\tNODE\tSHARE\tURL\tOWNER\tUPSTREAM")
