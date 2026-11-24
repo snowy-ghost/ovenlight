@@ -600,6 +600,8 @@ a:hover { text-decoration-thickness: 2px; }
 
 .doc-page { position: relative; isolation: isolate; }
 .doc-page > .lamp { z-index: -1; height: 40rem; }
+/* On a screen too short for the lamp, the not-found page's lamp stops where main does. */
+.short-page .lamp { max-height: calc(100% + 4rem); }
 .doc-head {
   padding-top: clamp(3.5rem, 8vw, 5.5rem);
   padding-bottom: clamp(2rem, 5vw, 3rem);
