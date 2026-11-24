@@ -126,9 +126,9 @@ add_path() {
   *) profile= ;;
   esac
   if [ -n "$profile" ] && grep -qxF "$path_line" "$profile" 2>/dev/null; then
-    echo "$profile puts ~/.local/bin on your PATH: open a new terminal window, then run ovenlight welcome"
+    echo "$profile puts ~/.local/bin on your PATH: open a new terminal window to run ovenlight"
   elif [ -n "$profile" ] && printf '\n%s\n' "$path_line" 2>/dev/null >>"$profile"; then
-    echo "added ~/.local/bin to your PATH in $profile: open a new terminal window, then run ovenlight welcome"
+    echo "added ~/.local/bin to your PATH in $profile: open a new terminal window to run ovenlight"
   else
     echo "~/.local/bin isn't on your PATH. Add this line to your shell's profile, then open a new terminal window to run ovenlight (until then, run it as ~/.local/bin/ovenlight):"
     echo "  $path_line"
