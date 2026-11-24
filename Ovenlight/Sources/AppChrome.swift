@@ -214,14 +214,18 @@ struct AppChrome: View {
                         .disabled(true)
                     }
                     if let notifications = actions.notifications {
-                        // Off for all of Ovenlight in iOS Settings: off here, and only Settings turns it on.
-                        Toggle(isOn: Binding(get: { notifications.isOn && !notifications.offInSettings }, set: notifications.set)) {
-                            Label {
-                                Text("Notifications")
-                                if notifications.offInSettings { Text(PilotLightCopy.offInSettings) }
-                            } icon: { Image(systemName: "bell") }
+                        if notifications.offInSettings {
+                            // Off for all of Ovenlight in iOS Settings, which alone turns it on: the row opens them.
+                            Button {
+                                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                            } label: {
+                                Label { Text("Notifications"); Text(PilotLightCopy.offInSettings) } icon: { Image(systemName: "bell") }
+                            }
+                        } else {
+                            Toggle(isOn: Binding(get: { notifications.isOn }, set: notifications.set)) {
+                                Label("Notifications", systemImage: "bell")
+                            }
                         }
-                        .disabled(notifications.offInSettings)
                     }
                     Button(action: actions.reportProblem) { Label(ConnectionCopy.reportProblem, systemImage: "flag") }
                     if let leave = actions.leave {

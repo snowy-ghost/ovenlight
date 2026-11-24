@@ -1605,6 +1605,7 @@ final class SafariPathsTests: XCTestCase {
         "WebViewPool.swift: if settings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
         "JoinViews.swift: if let settings = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(settings) }": "Settings",
         "PilotLightStore.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
+        "AppChrome.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
         "WebViewPool.swift: let answer = pageAnswer(fallback: false) { open in if open { UIApplication.shared.open(url) } }": "another app: http and https go to SafariController",
         "WebViewPool.swift: if isOnTop { UIApplication.shared.open(url) }": "a call: http and https go to SafariController",
         "WebViewPool.swift: UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }":
