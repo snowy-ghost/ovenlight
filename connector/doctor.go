@@ -1131,7 +1131,7 @@ func keyExpiryCheck(slug, name string, expiry time.Time) Check {
 // with expiry set, or one waiting for its sign-in, else "". It's a note, not a check:
 // nothing needs doing yet, and doctor's keyExpiryCheck is the warning.
 func keyExpiryNote(slug, name string, expiry *time.Time, awaitingLogin bool) string {
-	const keep = "To keep it signed in for good, choose Disable key expiry for %s in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	const keep = "To keep it signed in for good, choose Disable key expiry for %s in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
 	switch {
 	case expiry != nil:
 		return slug + "'s node stays signed in until " + expiry.Local().Format("2 Jan 2006") +
@@ -1144,7 +1144,7 @@ func keyExpiryNote(slug, name string, expiry *time.Time, awaitingLogin bool) str
 
 // keyExpiryFix keeps the node called name signed in for good.
 func keyExpiryFix(name string) string {
-	return "In the Tailscale admin console, Machines, choose Disable key expiry for " + orDash(name) + ", or store an API credential (ovenlight auth set) and the connector does it"
+	return "In the Tailscale admin console, Machines, choose Disable key expiry for " + orDash(name) + ", or store an API access token (ovenlight auth set) and the connector does it"
 }
 
 // noLinkCheck says why the node has had no login link for loginLinkWait, or is nil: it

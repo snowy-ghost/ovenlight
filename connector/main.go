@@ -40,7 +40,7 @@ Usage:
   ovenlight publish --slug <slug> --keep-warm-days <2-30>   how many days phones keep its copy without a new one (default 30)
   ovenlight logs <slug> [-n <lines>] [-f]         output of an app published with --run
   ovenlight restart <slug>                        stop an app published with --run and start it again
-  ovenlight unpublish <slug>
+  ovenlight unpublish <slug>                      stop serving an app (a shareable one's guests are removed)
   ovenlight status [--json]
   ovenlight doctor [--json]
   ovenlight check <slug> [--json]                 how one app will look and work in Ovenlight
@@ -867,6 +867,8 @@ func publish(args []string, askKeepWarm bool) error {
 			msg += " (" + hint + ")"
 		}
 		return errors.New(msg)
+	} else if strings.TrimSpace(*name) == "" {
+		return errors.New(`--name is required for a new app, such as --name "Brand New". To change an existing app, pass its --slug`)
 	}
 	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm, KeepWarmDays: *keepWarmDays}
 	// For what the owner is shown; publishApp applies --run and --dir again, under the lock.
@@ -971,6 +973,7 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
 	case res.State == "needs-approval":
 		fmt.Printf("\nApprove this app's node, %s, in the Tailscale admin console: %s\n", res.App.Slug, consoleMachines)
+		fmt.Println("Once you have, run `ovenlight status` to see what comes next.")
 	case res.State == "serving":
 		waitCertificate(p, res, func() {
 			fmt.Printf("\nGetting the HTTPS certificate for %s, which can take up to a minute the first time...\n", res.URL)
@@ -981,7 +984,7 @@ func publish(args []string, askKeepWarm bool) error {
 		} else {
 			fmt.Printf("\nServing at %s\n", res.URL)
 			if !res.Replaced {
-				fmt.Println("Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, choose to use your own computers, then tap Connect).")
+				fmt.Println("Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in).")
 			}
 			fmt.Println("This address opens in a browser only on a device running the Tailscale app signed in to your own Tailscale account. A browser on this computer can't open it unless the Tailscale app runs here too.")
 		}
@@ -989,8 +992,9 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Println("\nThe node is still starting; run `ovenlight status` in a moment.")
 	}
 	// Without a credential the connector can't turn off a new node's key expiry, and
-	// only doctor warns, a month before it runs out.
-	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil {
+	// only doctor warns, a month before it runs out. Not for the welcome app, a demo whose
+	// last line says how to remove it.
+	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil && app.Slug != welcomeSlug {
 		if note := keyExpiryNote(app.Slug, res.node.DNSName, res.node.KeyExpiry, res.LoginURL != ""); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}
@@ -1103,14 +1107,17 @@ func unpublishedOnPhone(name string, others bool) string {
 		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there, since no other app on this computer is left to tell it.", name)
 	}
 	return fmt.Sprintf("Ovenlight on your phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer. "+
-		"Publishing it again brings the app back, not what it stored.", name)
+		"Published again, it comes back without what it stored on the phone.", name)
 }
 
 // forgetAppNode deletes an unpublished shareable app's node from the tailnet, and its
 // state here, and says what became of it. Its guests and invites are retired already;
 // left there, the node would keep publish --shareable from making another app shareable.
 func forgetAppNode(p *paths, slug string) string {
-	if err := deleteAppNode(p, slug); err != nil {
+	if err := deleteAppNode(p, slug); tsapi.IsUnauthorized(err) {
+		return "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), since no other app can be made shareable while it's there. " +
+			withAuthHint(err, p.config).Error()
+	} else if err != nil {
 		return fmt.Sprintf("Its node stays in your tailnet, offline, as Ovenlight couldn't delete it (%v): delete it in the Tailscale admin console (Machines), "+
 			"since no other app can be made shareable while it's there.", err)
 	}
@@ -1355,7 +1362,7 @@ func cmdStatus(args []string) error {
 		}
 	}
 	if len(out.Apps) == 0 {
-		fmt.Println(`No apps published. Publish one with: ovenlight publish --port <n> --name "<App Name>"`)
+		fmt.Println("No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.")
 	} else {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "\nAPP\tSLUG\tPORT\tNODE\tSHARE\tURL\tOWNER\tUPSTREAM")
@@ -1437,18 +1444,18 @@ func cmdStatus(args []string) error {
 	if s.Owner == "" {
 		fmt.Println("Sharing: not set up (ovenlight share <app> sets it up).")
 	} else {
-		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
+		fmt.Printf("Sharing: owner %s (%q), %s, %s out", s.Owner, s.OwnerLabel, plural(s.Guests, "guest"), plural(s.Invites, "invite"))
 		if s.ReviewInvites > 0 {
 			fmt.Printf(" (%d for an app store's review; revoke after the review)", s.ReviewInvites)
 		}
 		if s.GroupInvites > 0 {
-			fmt.Printf(", %d group links open", s.GroupInvites)
+			fmt.Printf(", %s open", plural(s.GroupInvites, "group link"))
 		}
 		fmt.Println(".")
 		switch {
 		case s.CredentialErr != "": // said below, as without sharing
 		case s.Credential == "":
-			fmt.Println("  No Tailscale API credential: invites and revoking need one (ovenlight auth set).")
+			fmt.Println("  No Tailscale API access token: invites and removing guests need one (ovenlight auth set).")
 		case s.SyncError != "":
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
 		}

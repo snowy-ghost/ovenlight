@@ -1311,8 +1311,8 @@ func TestUpdateOffAndOn(t *testing.T) {
 	if _, err := os.Stat(off); err == nil {
 		t.Error("updates-off is still there")
 	}
-	if err := cmdUpdate([]string{"now", "--state", state}); err == nil {
-		t.Error("update now without --index")
+	if err := cmdUpdate([]string{"now", "--state", state}); err == nil || !strings.HasSuffix(err.Error(), "To install the latest release now, run the install command again: https://ovenlight.app/docs/connector#install") {
+		t.Errorf("update now without --index: %v", err)
 	}
 }
 

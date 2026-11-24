@@ -554,6 +554,41 @@ func TestPublishShareableAppliesTheAppsDelta(t *testing.T) {
 	}
 }
 
+// setup-sharing --remove, for an app no longer shared, doesn't go on to suggest an invite.
+func TestSetupSharingRemoveSuggestsNoInvite(t *testing.T) {
+	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	f, run, _ := setupFixture(t, "yes\n")
+	run.apps = []string{"coach"}
+	if _, err := run.apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	config := filepath.Join(t.TempDir(), "config.json")
+	if err := (&Config{Owner: "alex@example.com", OwnerLabel: "Alex"}).Save(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(config), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	was, wasStdin := fromTerminal, os.Stdin
+	t.Cleanup(func() { fromTerminal, os.Stdin = was, wasStdin })
+	fromTerminal = func() bool { return true }
+	r, w, _ := os.Pipe()
+	w.WriteString("yes\n")
+	w.Close()
+	os.Stdin = r
+	out, errOut, err := captureOutput(t, func() error {
+		return cmdSetupSharing([]string{"--config", config, "--state", state, "--remove", "coach"})
+	})
+	if err != nil || strings.Contains(string(f.Policy), "coach") || strings.Contains(out, "Next: invite someone") {
+		t.Errorf("setup-sharing --remove: %v\n%s%s", err, out, errOut)
+	}
+}
+
 func TestPublishShareableRollsBackWhenAppNodesLoseTheOwner(t *testing.T) {
 	f, run, _ := setupFixture(t, "yes\n")
 	run.apply(t.Context())
@@ -617,13 +652,16 @@ func TestPublishShareableRecordsTheFirstOwner(t *testing.T) {
 		}, errRefused},
 		"invalid": {"yes\nyes\n", func(f *tsapitest.Fake) { f.Validate = func([]byte) string { return "tests failed" } }, nil},
 	} {
-		f, run, p, _ := first(tc.answers)
+		f, run, p, out := first(tc.answers)
 		if tc.tweak != nil {
 			tc.tweak(f)
 		}
 		err := run.applyRecordingOwner(t.Context(), p, &Config{}, "", "", reply, false)
 		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || len(f.PolicyWrites) != 0 || recorded(p).Owner != "" {
 			t.Errorf("%s: err = %v, writes %d, owner %q", name, err, len(f.PolicyWrites), recorded(p).Owner)
+		}
+		if hint := strings.Contains(out.String(), `run it again with --owner-label "Name".`); hint != (name == "no to the owner") {
+			t.Errorf("%s: names --owner-label %v\n%s", name, hint, out)
 		}
 	}
 
@@ -670,7 +708,7 @@ func TestOwnerNeedsADevice(t *testing.T) {
 	run.owner = ""
 	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: run.stateDir}
 	err := run.applyRecordingOwner(t.Context(), p, &Config{}, "alx@example.com", "", nil, false)
-	if err == nil || !strings.Contains(err.Error(), "no device in this tailnet belongs to alx@example.com") || !strings.Contains(err.Error(), "choose to use your own computers") {
+	if err == nil || !strings.Contains(err.Error(), "no device in this tailnet belongs to alx@example.com") || !strings.Contains(err.Error(), "tap Connect My Computer") {
 		t.Fatalf("mistyped owner: err = %v", err)
 	}
 	if cfg, _ := LoadConfig(p.config); len(f.PolicyWrites) != 0 || cfg.Owner != "" {
@@ -782,6 +820,13 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 	}
 
 	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	if err := tsapi.SaveCredentials(credentialsPath(p.config), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-revoked", BaseURL: f.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, want := forgetAppNode(p, "coach"), "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
+		"since no other app can be made shareable while it's there. "+refusedToken(p.config); msg != want || len(devices()) != 3 {
+		t.Errorf("with a refused credential: %s", msg)
+	}
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}

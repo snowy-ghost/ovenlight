@@ -218,7 +218,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	// A mistyped owner would be refused on every app, and the real one with them.
 	if s.newOwner && !ownsADevice(devices, s.owner) {
 		return false, fmt.Errorf("no device in this tailnet belongs to %s, so nothing changed. Check the spelling, or, if that login has no device here yet, "+
-			"sign in with it to Ovenlight on your phone first (choose to use your own computers, then tap Connect) and run this again", s.owner)
+			"sign in with it to Ovenlight on your phone first (tap Connect My Computer) and run this again", s.owner)
 	}
 	cfg := policy.Config{Owner: s.owner, Apps: s.apps, Remove: s.remove}
 	proposed, diff, report, err := policy.Plan(pol.Body, policyDevices(devices), cfg)
@@ -642,7 +642,9 @@ func cmdSetupSharing(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
+	if *remove == "" {
+		fmt.Printf("\nNext: invite someone, which makes the app shareable first:\n  ovenlight share <app> --to \"Name\"\n")
+	}
 	return nil
 }
 
@@ -804,7 +806,7 @@ func (s *setupRun) applyRecordingOwner(ctx context.Context, p *paths, cfg *Confi
 			return err
 		}
 		if !s.confirm(fmt.Sprintf("Owner: %s, guests see you as %q. Type yes to record: ", s.owner, label)) {
-			s.printf("Nothing changed.\n")
+			s.printf("Nothing changed. For guests to see another name, run it again with --owner-label \"Name\".\n")
 			return errNotConfirmed
 		}
 		s.newOwner = true

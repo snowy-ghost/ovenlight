@@ -39,14 +39,15 @@ func parseInterspersed(fs *flag.FlagSet, args []string) (pos []string, at []int)
 func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 	pos, at := parseInterspersed(fs, args)
 	if len(pos) > n {
-		return nil, strayArgument(fs, args, at[n])
+		return nil, strayArgument(fs, args, at[n], n, pos)
 	}
 	return pos, nil
 }
 
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
-// is one.
-func strayArgument(fs *flag.FlagSet, args []string, i int) error {
+// is one. n is how many positional arguments the command takes, and words are the ones
+// typed, which a command with no --name quotes as its example (nil keeps the flags').
+func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) error {
 	word, name, value := args[i], "", ""
 	switch {
 	case i >= 1 && strings.HasPrefix(args[i-1], "-") && strings.Contains(args[i-1], "="):
@@ -57,6 +58,12 @@ func strayArgument(fs *flag.FlagSet, args []string, i int) error {
 	if stringFlag(fs, name) {
 		// Values as typed, in plain quotes: %q would double a Windows path's backslashes.
 		return fmt.Errorf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word)
+	}
+	if n == 0 && fs.Lookup("name") == nil {
+		return fmt.Errorf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n"))
+	}
+	if len(words) > 0 && fs.Lookup("name") == nil {
+		return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as ovenlight %s "%s"`, word, fs.Name(), strings.Join(words, " "))
 	}
 	return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word)
 }
@@ -104,7 +111,7 @@ func cmdShare(args []string) error {
 	person := fs.String("person", "", "the invite is for someone you already share with, by person `ID` (see ovenlight guests)")
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
-	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining as whoever types their name")
+	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining under the name its person types")
 	owner := fs.String("owner", "", "with no owner recorded: your Tailscale login (default: the user who owns the app nodes)")
 	label := fs.String("owner-label", "", `with no owner recorded: how guests see you, for example "Sam"`)
 	pos, err := parseArgs(fs, args, 1)
@@ -330,7 +337,7 @@ func printInvite(res *shareResult) {
 	fence := newFence(othersChose) // as share --cancel fences them
 	defer fence.noticeTo(os.Stderr)
 	if inv.Group {
-		fmt.Printf("Group invite %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
+		fmt.Printf("Group link %s (%s): up to %d phones can open %s, each under the name its person types. Expires %s.\n", inv.ID, inv.To,
 			inv.places(), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 		fmt.Printf("To stop more people joining: ovenlight share --cancel %s (those who joined keep the app).\n", inv.ID)
 	} else {
@@ -466,7 +473,7 @@ func cmdGuests(args []string) error {
 	if len(list.GroupInvites) > 0 {
 		fmt.Println()
 		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "GROUP INVITE\tLABEL\tAPP\tJOINED\tSTATE\tEXPIRES\tASKED BY")
+		fmt.Fprintln(w, "GROUP LINK\tLABEL\tAPP\tJOINED\tSTATE\tEXPIRES\tASKED BY")
 		for _, inv := range list.GroupInvites {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d of %d\t%s\t%s\t%s\n", inv.ID, inv.To, inv.App, inv.Joined, inv.places(), inv.State,
 				inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
@@ -474,7 +481,7 @@ func cmdGuests(args []string) error {
 		w.Flush()
 		for _, inv := range list.GroupInvites {
 			if inv.CanceledWhy != "" {
-				fmt.Printf("Ovenlight canceled group invite %s (%s): %s.\n", inv.ID, inv.To, inv.CanceledWhy)
+				fmt.Printf("Ovenlight canceled group link %s (%s): %s.\n", inv.ID, inv.To, inv.CanceledWhy)
 			}
 		}
 	}

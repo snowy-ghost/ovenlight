@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -83,9 +84,11 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 
 // Not at a terminal, as a coding agent runs it, welcome prints the login link and returns,
 // as before publish waited for a person: nothing waits or opens, and the line on removing
-// it follows the link.
+// it follows the link, with nothing on key expiry between them though no API credential
+// is stored.
 func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	_, p := welcomeDaemon(t, false)
+	os.Remove(credentialsPath(p.config))
 	shortWaits(t, 30*time.Second) // a wait for the owner would show in took
 	opened := personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
@@ -96,6 +99,24 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 		welcomeRemove(p)
 	if err != nil || took > 15*time.Second || len(*opened) != 0 || !strings.HasSuffix(out, end) || strings.Count(out, welcomeLogin) != 1 || strings.Contains(out, "Waiting") {
 		t.Errorf("welcome: %v after %v, opened %q\n%s%s", err, took, *opened, out, stderr)
+	}
+}
+
+// On a tailnet with device approval on, welcome's node waits for approval, and welcome
+// says what to do after approving it.
+func TestWelcomeAwaitingApprovalSaysWhatComesNext(t *testing.T) {
+	n, p := welcomeDaemon(t, false)
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsMachineAuth", ""
+	n.mu.Unlock()
+	shortWaits(t, 30*time.Second)
+	personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	out, stderr, err := welcome(t, p)
+	want := "\nApprove this app's node, ovenlight-welcome, in the Tailscale admin console: " + consoleMachines +
+		"\nOnce you have, run `ovenlight status` to see what comes next.\n" + welcomeRemove(p)
+	if err != nil || !strings.HasSuffix(out, want) {
+		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
 	}
 }
 
