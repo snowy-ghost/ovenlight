@@ -492,17 +492,22 @@ extension ConnectionCopy {
 
     static let copyTitle = "This Is a Saved Copy"
 
-    /// `appDown` when the computer answers and the app on it is what doesn't.
-    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
+    /// `appDown` when the computer answers and the app on it is what doesn't. `ownSlug`, only
+    /// for the person's own app, adds the command that stops keeping a copy.
+    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false,
+                           ownSlug: String? = nil) -> String {
         let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes won’t save until"
+        let detail: String
         if offline {
-            return "This \(device) is offline, so \(seeing) you’re back online."
+            detail = "This \(device) is offline, so \(seeing) you’re back online."
+        } else if appDown {
+            detail = "\(app) isn’t responding on \(computer(of: owner)), so \(seeing) it’s back."
+        } else {
+            let whose = owner == nil ? "Your computer" : computer(of: owner)
+            detail = "\(whose) can’t be reached, so \(seeing) it’s back."
         }
-        if appDown {
-            return "\(app) isn’t responding on \(computer(of: owner)), so \(seeing) it’s back."
-        }
-        let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) can’t be reached, so \(seeing) it’s back."
+        guard let ownSlug else { return detail }
+        return detail + "\n\nTo stop keeping a copy, run ovenlight publish --slug \(ownSlug) --keep-warm off on your computer."
     }
 }
 
