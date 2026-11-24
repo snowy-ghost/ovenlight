@@ -520,7 +520,7 @@ class SettingsViewTests {
         inEveryLook {
             row("Sign out").performClick()
             inDialog("Sign out of your computers?").assertIsDisplayed()
-            inDialog("This removes the apps found on your computers and everything they stored on this phone.").assertIsDisplayed()
+            inDialog("This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here.").assertIsDisplayed()
             composeRule.checkAccessibility()
             inDialog("Cancel").performClick()
             assertEquals(0, signedOut)
@@ -543,7 +543,7 @@ class SettingsViewTests {
         inEveryLook {
             row("Stop using my own computers").performClick()
             inDialog("Stop using your own computers?").assertIsDisplayed()
-            inDialog("This removes the apps found on your computers and everything they stored on this phone.").assertIsDisplayed()
+            inDialog("This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here.").assertIsDisplayed()
             composeRule.checkAccessibility()
             inDialog("Cancel").performClick()
             assertEquals(0, stopped)

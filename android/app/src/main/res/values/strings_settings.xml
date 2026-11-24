@@ -27,7 +27,7 @@
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_sign_out_title">Sign out of your computers?</string>
     <string name="settings_stop_using_title">Stop using your own computers?</string>
-    <string name="settings_sign_out_detail">This removes the apps found on your computers and everything they stored on this phone.</string>
+    <string name="settings_sign_out_detail">This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here.</string>
     <string name="settings_stop_using_my_own_computers">Stop using my own computers</string>
 
     <string name="settings_pilot_light">Pilot Light</string>
