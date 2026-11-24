@@ -186,7 +186,7 @@ private struct AppPage: View {
                 Button("OK", role: .cancel) {}
             } message: { made in
                 Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: !network.isSatisfied,
-                                               appDown: !coordinator.copyLooksForLive))
+                                               appDown: !coordinator.copyLooksForLive, ownSlug: app.isShared ? nil : app.slug))
             }
             .alert(ConnectionCopy.cantReach(app.name), isPresented: $aboutCalls) {
                 Button("Try Again") { coordinator.tryCallsAgain() }

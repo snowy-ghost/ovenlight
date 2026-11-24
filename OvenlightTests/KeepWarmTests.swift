@@ -1159,6 +1159,30 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertFalse(ConnectionCopy.copyTime(now.addingTimeInterval(-2 * 86_400), now: now).contains("yesterday"))
     }
 
+    func testASavedCopyOfYourOwnAppSaysHowToStopKeepingOne() {
+        let now = Date(timeIntervalSince1970: 1_791_727_327)
+        let stop = "\n\nTo stop keeping a copy, run ovenlight publish --slug recipe-box --keep-warm off on your computer."
+        for (offline, appDown) in [(false, false), (true, false), (false, true)] {
+            let own = ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now, offline: offline, appDown: appDown,
+                                                ownSlug: "recipe-box")
+            XCTAssertEqual(own, ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now, offline: offline,
+                                                          appDown: appDown) + stop)
+        }
+        func shared(_ sharedBy: String?) -> WebApp {
+            var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://recipe-box.example.ts.net/")!)
+            app.slug = "recipe-box"
+            app.sharedBy = sharedBy
+            app.membershipID = "membership"
+            return app
+        }
+        for app in [shared("Riley"), shared(nil)] {
+            XCTAssertTrue(app.isShared)
+            let detail = ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: now, now: now,
+                                                   ownSlug: app.isShared ? nil : app.slug)
+            XCTAssertFalse(detail.contains("--keep-warm"), detail)
+        }
+    }
+
     func testTheLabelSaysWhen() {
         let now = Date(timeIntervalSince1970: 1_791_727_327)
         XCTAssertEqual(ConnectionCopy.copyFrom(now.addingTimeInterval(-60), now: now),
