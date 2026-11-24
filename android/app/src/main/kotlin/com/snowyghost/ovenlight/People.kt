@@ -532,7 +532,7 @@ private fun MoveDeviceSheet(
                             )
                             else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests))
                         },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                         onKeyboardAction = { move() },
                         modifier = Modifier.fillMaxWidth(),
                     )
