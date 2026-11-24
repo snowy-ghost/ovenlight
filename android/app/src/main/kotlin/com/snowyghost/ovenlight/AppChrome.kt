@@ -941,12 +941,12 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
     AppMenuItem(close, stringResource(R.string.lock_ovenlight), R.drawable.ic_lock, action = actions.lock)
 }
 
-/** What tapping a copy's label shows. Try again is what it offers to do, so it takes the confirming place, and OK dismisses. */
+/** What tapping a copy's or a Can't reach label shows. Try again is what it offers to do, so it takes the confirming place, and OK dismisses. */
 @Composable
-internal fun AboutCopyDialog(detail: String, tryAgain: () -> Unit, close: () -> Unit) {
+internal fun TryAgainDialog(title: String, detail: String, tryAgain: () -> Unit, close: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(ConnectionCopy.copyTitle) },
+        title = { Text(title) },
         text = { DialogText(detail) },
         confirmButton = { TextButton(onClick = tryAgain) { Text(stringResource(R.string.try_again)) } },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.ok)) } },
@@ -1236,7 +1236,8 @@ fun AppChromeHost(
     val made = copyMade
     if (aboutCopy && made != null) {
         CoversPage()
-        AboutCopyDialog(
+        TryAgainDialog(
+            ConnectionCopy.copyTitle,
             ConnectionCopy.copyDetail(
                 app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive,
                 ownSlug = app.slug.takeUnless { app.isShared },
@@ -1250,17 +1251,14 @@ fun AppChromeHost(
     }
     if (aboutCalls) {
         CoversPage()
-        AlertDialog(
-            onDismissRequest = { aboutCalls = false },
-            title = { Text(ConnectionCopy.cantReach(app.name)) },
-            text = { DialogText(ConnectionCopy.callsDetail(app.name, app.sharedBy, offline = !online)) },
-            confirmButton = { TextButton(onClick = { aboutCalls = false }) { Text(stringResource(R.string.ok)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    aboutCalls = false
-                    page.tryCallsAgain()
-                }) { Text(stringResource(R.string.try_again)) }
+        TryAgainDialog(
+            ConnectionCopy.cantReach(app.name),
+            ConnectionCopy.callsDetail(app.name, app.sharedBy, offline = !online),
+            tryAgain = {
+                aboutCalls = false
+                page.tryCallsAgain()
             },
+            close = { aboutCalls = false },
         )
     }
 
