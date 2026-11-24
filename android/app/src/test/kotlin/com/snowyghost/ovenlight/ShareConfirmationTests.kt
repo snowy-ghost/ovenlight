@@ -1,7 +1,12 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,7 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 
-/** The question before a share goes to someone else's app, which whatever app sent the share can time an overlay over. */
+/** The question before a share goes to someone else's app, which whatever app sent the share can time an overlay over, and the picker's rows. */
 @RunWith(AndroidJUnit4::class)
 class ShareConfirmationTests {
     @get:Rule
@@ -41,6 +46,26 @@ class ShareConfirmationTests {
 
     @Test
     fun testTheConfirmationGuardsItsWindowFromOverlays() = assertTrue(guarded())
+
+    /** While the phone is offline, a row out of reach and a send that fails say so rather than blame the computer. */
+    @Test
+    fun testTheSharePickerSaysOfflineWhenThePhoneIs() {
+        val app = WebApp("Recipe Box", URI("https://recipebox.tail1.ts.net/"), membershipID = "m-Riley", sharedBy = "Riley")
+        var phoneOffline by mutableStateOf(true)
+        composeRule.setContent {
+            OvenlightTheme { ShareAppRow(RectangleShape, ShareRow(app, isUnreachable = true), null, isSending = false, phoneOffline = phoneOffline, onClick = null) }
+        }
+        composeRule.onNodeWithText("Offline").assertIsDisplayed()
+        composeRule.runOnIdle { phoneOffline = false }
+        composeRule.onNodeWithText("Can’t be reached").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline").assertDoesNotExist()
+        assertEquals("This phone is offline, so nothing was sent. Share it again once it’s back online.", ShareCopy.cantReach(app, phoneOffline = true))
+        assertEquals("Riley’s computer can’t be reached, so nothing was sent. Share it again when it’s back.", ShareCopy.cantReach(app, phoneOffline = false))
+        // A page's share that never went says the same, and one that went may have arrived wherever the phone is.
+        assertEquals(ShareCopy.cantReach(app, phoneOffline = true), ShareCopy.notSent(app, started = false, phoneOffline = true))
+        assertEquals(ShareCopy.cantReach(app, phoneOffline = false), ShareCopy.notSent(app, started = false, phoneOffline = false))
+        assertEquals(ShareCopy.noAnswer(app), ShareCopy.notSent(app, started = true, phoneOffline = true))
+    }
 
     /** Below 12, where the window takes taps through another app's overlay, Send alone drops one, and Don't send takes it. */
     @Test

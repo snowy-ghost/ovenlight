@@ -530,7 +530,7 @@ class AppPage(
         if (pendingShare == null) return
         pendingShare = null
         OvenlightLog.i("${app.host}: a share wasn't sent")
-        pool.shareFailure.value = if (shareStarted) ShareCopy.noAnswer(app) else ShareCopy.cantReach(app)
+        pool.shareFailure.value = ShareCopy.notSent(app, shareStarted, phoneOffline = !TailnetCore.online.value)
     }
 
     /** The share's own load failed, or the connector said the app is down. */

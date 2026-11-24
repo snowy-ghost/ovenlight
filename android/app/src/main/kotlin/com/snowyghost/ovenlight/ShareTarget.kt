@@ -143,7 +143,16 @@ object ShareCopy {
     fun confirmMessage(app: WebApp) =
         app.sharedBy?.let { "$it runs ${app.name} and can read what you send." } ?: "The person who runs ${app.name} can read what you send."
 
-    fun cantReach(app: WebApp) = "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
+    /** A send that found [app]'s computer out of reach, or the phone with no network ([TailnetCore.online]). */
+    fun cantReach(app: WebApp, phoneOffline: Boolean = false) =
+        if (phoneOffline) {
+            "This phone is offline, so nothing was sent. Share it again once it’s back online."
+        } else {
+            "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
+        }
+
+    /** What a page's share that went no further says: before it went nothing was sent, and once it went the app may have it. */
+    fun notSent(app: WebApp, started: Boolean, phoneOffline: Boolean) = if (started) noAnswer(app) else cantReach(app, phoneOffline)
 
     /** The share failed once its request had gone, so the app may have it. */
     fun noAnswer(app: WebApp) = "Ovenlight couldn’t tell whether ${app.name} got what you shared. Check ${app.name} before you share it again."
