@@ -88,7 +88,7 @@ struct SharePicker: View {
         HStack(spacing: 12) {
             AppIconView(app: row.app, image: registry.icon(for: row.app), size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.app.name).foregroundStyle(row.isUnreachable ? .secondary : .primary)
+                Text(row.app.name).foregroundStyle(row.isUnreachable ? Self.detail : Color.primary)
                 Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(Self.detail)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
