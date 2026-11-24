@@ -291,6 +291,9 @@ a:hover { text-decoration-thickness: 2px; }
 .store img { width: 9.375rem; height: auto; }
 .store img.play { width: 12.125rem; }
 .store-note { margin-top: 0.85rem; color: var(--ink-soft); font-size: var(--step--1); text-wrap: balance; }
+.store-codes { display: flex; flex-wrap: wrap; gap: 1.5rem; margin-top: 1rem; }
+.store-code { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; }
+.store-code img { width: 9rem; height: 9rem; padding: 0.5rem; border-radius: 0.5rem; background: #fff; }
 
 /* The launch clip: dark in either theme, since it plays in the oven's own light. Its
    controls let a visitor pause it, since the page runs no script. */
