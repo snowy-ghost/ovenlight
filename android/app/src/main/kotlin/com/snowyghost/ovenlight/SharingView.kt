@@ -1123,7 +1123,7 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
             isError = error != null || namesake != null,
             // A failed Create is announced, and so is a name someone has. The rest is guidance that changes as they type.
             supportingText = { if (error != null || namesake != null) FieldWarning(error ?: supporting) else Text(supporting) },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             onKeyboardAction = { onDone() },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
