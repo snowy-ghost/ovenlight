@@ -1454,7 +1454,7 @@ func cmdStatus(args []string) error {
 		switch {
 		case s.CredentialErr != "": // said below, as without sharing
 		case s.Credential == "":
-			fmt.Println("  No Tailscale API credential: invites and revoking need one (ovenlight auth set).")
+			fmt.Println("  No Tailscale API access token: invites and revoking need one (ovenlight auth set).")
 		case s.SyncError != "":
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
 		}
