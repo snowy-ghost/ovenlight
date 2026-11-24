@@ -12,7 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -69,6 +73,7 @@ class PageSheetsTests {
         val chosen = mutableListOf<String>()
         show { DownloadSheetContent("Recipes export.csv", "2.1 kB", canOpen = true, { chosen += "save" }, { chosen += "share" }, { chosen += "open" }) }
         inEveryLook { assertShows("Recipes export.csv", "2.1 kB", "Save", "Share", "Open") }
+        for (row in listOf("Save", "Share", "Open")) composeRule.onNode(hasText(row) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).assertExists()
         composeRule.onNodeWithText("Save").performClick()
         composeRule.onNodeWithText("Share").performClick()
         composeRule.onNodeWithText("Open").performClick()
