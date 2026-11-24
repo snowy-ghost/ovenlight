@@ -1112,7 +1112,10 @@ func unpublishedOnPhone(name string, others bool) string {
 // state here, and says what became of it. Its guests and invites are retired already;
 // left there, the node would keep publish --shareable from making another app shareable.
 func forgetAppNode(p *paths, slug string) string {
-	if err := deleteAppNode(p, slug); err != nil {
+	if err := deleteAppNode(p, slug); tsapi.IsUnauthorized(err) {
+		return "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), since no other app can be made shareable while it's there. " +
+			withAuthHint(err, p.config).Error()
+	} else if err != nil {
 		return fmt.Sprintf("Its node stays in your tailnet, offline, as Ovenlight couldn't delete it (%v): delete it in the Tailscale admin console (Machines), "+
 			"since no other app can be made shareable while it's there.", err)
 	}

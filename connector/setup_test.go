@@ -820,6 +820,13 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 	}
 
 	t.Setenv("OVENLIGHT_DEV", "1") // the fake API is plain http
+	if err := tsapi.SaveCredentials(credentialsPath(p.config), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-revoked", BaseURL: f.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, want := forgetAppNode(p, "coach"), "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
+		"since no other app can be made shareable while it's there. "+refusedToken(p.config); msg != want || len(devices()) != 3 {
+		t.Errorf("with a refused credential: %s", msg)
+	}
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
