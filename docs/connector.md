@@ -470,7 +470,7 @@ The other sharing commands:
 - `ovenlight revoke Sam`: removes Sam from every app; add `--app <slug>` to remove just
   one.
 - `ovenlight share --cancel <id>`: withdraws an invite that hasn't been used, or a review
-  or group invite with places left (devices that joined with it keep the app).
+  or group link with places left (devices that joined with it keep the app).
 - `ovenlight share recipe-box --to "App Review" --review`: an invite for an app store's
   review, which lasts 90 days and works on up to 10 devices
   ([development.md](development.md#app-review-invites)).
@@ -491,7 +491,7 @@ The other sharing commands:
   him, and his open invites go to a new Eugene. A phone that joined through a review
   invite can't be moved.
 
-Apart from review and group invites, an invite link works once and expires after 7 days.
+Apart from review invites and group links, an invite works once and expires after 7 days.
 Your friend's phone joins without waiting for your approval, even if your tailnet has
 device approval on ([security.md](security.md#invites) says why). You can also share apps
 and remove guests in Ovenlight on your phone: touch and hold one of your apps, or open
@@ -714,8 +714,8 @@ yourself and staying on an older one.
 ## Move to a new computer
 
 The connector keeps everything in two folders: its config (the app list, the commands it
-runs for apps, and the API credential) and its state (node state, guests and invites). On
-a Mac they are `~/.config/ovenlight` and `~/Library/Application Support/ovenlight`; on
+runs for apps, and the API access token) and its state (node state, guests and invites).
+On a Mac they are `~/.config/ovenlight` and `~/Library/Application Support/ovenlight`; on
 Linux, `~/.config/ovenlight` and `~/.local/state/ovenlight`, or under `$XDG_CONFIG_HOME`
 and `$XDG_STATE_HOME` when those are set; on Windows, one folder holds both:
 `%LOCALAPPDATA%\ovenlight`. Back them up. Time Machine leaves out the Keep Warm copies,
@@ -740,8 +740,8 @@ guest. So after you restore an older backup, a guest you removed since then gets
 back if the removal deleted their device: within a few minutes the app's node finds the
 device gone ([Revocation](security.md#revocation)). One who is still a guest of another
 of this computer's apps gets the app you removed them from back, at the first guest sync
-with a working API credential. One whose device the removal never deleted keeps the app.
-A phone of yours that you deleted from the tailnet since the backup can get this
+with a working API access token. One whose device the removal never deleted keeps the
+app. A phone of yours that you deleted from the tailnet since the backup can get this
 computer's notifications, alerts and copies again until the connector finds it gone once
 more, within a few minutes of starting.
 
@@ -771,7 +771,7 @@ sign in again. Apps shared with you don't move: ask for a new invite.
 Uninstalling changes nothing in your tailnet. So first, with the connector still running,
 run `ovenlight unpublish <slug>` for each shareable app, which
 [takes it out of your tailnet](#share-an-app). Other app nodes stay in your tailnet,
-offline, until you remove them in the admin console, and the API credential works until
+offline, until you remove them in the admin console, and the API access token works until
 you revoke it there.
 
 ```sh
@@ -795,7 +795,7 @@ you ran (`connector/uninstall.sh`, or `connector\uninstall.ps1` on Windows, in a
 since other services of yours may need it: `sudo loginctl disable-linger "$USER"` turns
 it off.
 
-`--purge` deletes node state, the config, the stored API credential, guest records, the
+`--purge` deletes node state, the config, the stored API access token, guest records, the
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
 registrations), the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off

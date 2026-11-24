@@ -92,7 +92,7 @@ them as the connector's own. No app may send one.
 | --- | --- | --- |
 | `Ovenlight-Role` | `owner` | `guest` |
 | `Ovenlight-User-Id` | the owner's Tailscale login | `guest:<person ID>`, the same on every device of theirs |
-| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group invite (a label) |
+| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group link (a label) |
 | `Tailscale-User-Login` | the owner's login | not sent |
 | `Tailscale-User-Name` | the owner's display name | not sent |
 
@@ -103,7 +103,7 @@ its containers included, gets them too.
 Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, and so is
 any value with `=?` in it, so decoding a value always gives back the name as it is.
 
-Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
+Someone joining with a group link chooses their own `Ovenlight-User`. The connector
 refuses a name that reads the same as another current guest's, one an open invite was
 made out to, the owner's `Ovenlight-User` or the name invites show for the owner, or a
 device, invite or person ID: it compares them composed (Unicode NFC), without case,
