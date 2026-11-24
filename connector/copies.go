@@ -85,6 +85,13 @@ func keepWarmLine(name, setting string) string {
 	return fmt.Sprintf("Keep Warm: your phone keeps a copy of %s for when this computer can't be reached.", name)
 }
 
+// keepWarmOnLine tells a first publish on the default setting that the owner's phone keeps
+// a copy, and that off, the command that publishes the app again with Keep Warm off,
+// keeps none.
+func keepWarmOnLine(name, off string) string {
+	return keepWarmLine(name, keepWarmOwner) + " To keep none, run: " + off
+}
+
 // keepWarmDaysLine says how long phones keep a copy of the app, for publish, status and
 // doctor.
 func keepWarmDaysLine(name string, days int) string {

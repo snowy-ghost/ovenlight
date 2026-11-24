@@ -90,8 +90,8 @@ func cmdWelcome(args []string) error {
 		}
 		port = starterPort(welcomeSlug, taken)
 	}
-	err = cmdPublish([]string{"--config", p.config, "--state", p.state, "--name", welcomeName, "--slug", welcomeSlug,
-		"--port", strconv.Itoa(port), "--run", run, "--dir", state})
+	err = publish([]string{"--config", p.config, "--state", p.state, "--name", welcomeName, "--slug", welcomeSlug,
+		"--port", strconv.Itoa(port), "--run", run, "--dir", state}, false) // no Keep Warm line in the person's first minute
 	if cfg, cfgErr := LoadConfig(p.config); cfgErr == nil {
 		if _, ok := cfg.Find(welcomeSlug); ok {
 			fmt.Print(welcomeRemove(p))
