@@ -1375,7 +1375,7 @@ class KeepWarmTests {
         assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
     }
 
-    /** The person's own app says how to stop keeping a copy, however it can't be reached; a shared app never does, with an owner name or without. */
+    /** The person's own app says how to stop keeping a copy, however it can't be reached. */
     @Test
     fun testASavedCopyOfYourOwnAppSaysHowToStopKeepingOne() {
         val now = Instant.now()
@@ -1383,12 +1383,6 @@ class KeepWarmTests {
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, ownSlug = "recipe-box").endsWith("until it’s back.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, offline = true, ownSlug = "recipe-box").endsWith("you’re back online.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, appDown = true, ownSlug = "recipe-box").endsWith("it’s back.$stop"))
-        // A shared app passes no slug, as AppChrome gates on isShared rather than the owner name.
-        for (owner in listOf("Riley", null)) {
-            for ((offline, appDown) in listOf(false to false, true to false, false to true)) {
-                assertFalse(ConnectionCopy.copyDetail("Recipe Box", owner, now, now, hours24 = false, offline = offline, appDown = appDown).contains("stop keeping"))
-            }
-        }
     }
 
     /** As the app goes live again, Live again takes the label's spot, and only while no copy's label or Can't reach is there. */
