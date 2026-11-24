@@ -2267,7 +2267,7 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	coach, notes := App{Name: "Coach", Slug: "coach", Port: 4317}, App{Name: "Interview Notes", Slug: "notes", Port: 4318}
 	save(coach, notes)
 	if out, want := unpublish("notes"), "Unpublished notes. Ovenlight on your phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer. Published again, it comes back without what it stored.\n"; out != want {
+		"once it next hears from another app on this computer. Published again, it comes back without what it stored on the phone.\n"; out != want {
 		t.Errorf("with another app:\n%s\nwant\n%s", out, want)
 	}
 	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there, since no other app on this computer is left to tell it.\n"; out != want {
@@ -2281,7 +2281,7 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	save(coach, notes)
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p)
 	if got, _ := out.(map[string]string); err != nil || got["note"] != "Tell the person Ovenlight on their phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer, and that if it's published again, it comes back without what it stored." {
+		"once it next hears from another app on this computer, and that if it's published again, it comes back without what it stored on the phone." {
 		t.Errorf("MCP: %v, %v", out, err)
 	}
 }

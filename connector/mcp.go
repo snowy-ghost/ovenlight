@@ -251,7 +251,7 @@ func phoneNote(name string, others bool) string {
 		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there, since no other app on this computer is left to tell it.", name)
 	}
 	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, "+
-		"and that if it's published again, it comes back without what it stored.", name)
+		"and that if it's published again, it comes back without what it stored on the phone.", name)
 }
 
 // republish is the start of a command to paste that publishes the app again.
