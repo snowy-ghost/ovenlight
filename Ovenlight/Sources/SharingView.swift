@@ -128,7 +128,7 @@ enum SharingCopy {
     static func inviteDetail(_ invite: AdminInvite, now: Date = .now) -> String {
         if let why = invite.canceledWhy { return "Canceled: \(why)." }
         let kind = invite.group ? "Group, \(invite.joined) of \(invite.places) joined" : invite.review == true ? "Review invite" : "Unused"
-        return "\(kind), expires \(invite.expiresIn(now: now))"
+        return "\(kind), \(invite.expires > now ? "expires" : "expired") \(invite.expiresIn(now: now))"
     }
 
     /// Whether a removal of these guest records leaves copies on their phones: one of their

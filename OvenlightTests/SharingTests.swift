@@ -4218,6 +4218,13 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expires in 3 days")
     }
 
+    /// The hour or so the connector still lists an unused invite after it runs out, its row
+    /// says it expired, in the past tense.
+    func testAnInvitePastItsExpirySaysExpired() {
+        let person = AdminInvite(id: "i", to: "Kim", person: "pKim", app: "coach", state: AdminInvite.sent, expires: now.addingTimeInterval(-25 * 60))
+        XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expired 25 minutes ago")
+    }
+
     func testACanceledGroupLinkSaysWhy() {
         var link = AdminInvite(id: "g", to: "Family chat", person: "", app: "coach", state: "canceled", expires: now)
         link.group = true
