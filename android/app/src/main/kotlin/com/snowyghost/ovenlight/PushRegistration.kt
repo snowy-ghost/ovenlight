@@ -903,11 +903,21 @@ class PushRegistration(
      * it was posted for ([node], the host's pin then), still the host's pin, with no change of the
      * host's node under way, and once the message still opens ([target], with the keys of that
      * moment). Its page then loads only from that node (AppPage.open). Else at its start page, and
-     * not at all once a later tap came.
+     * not at all once a later tap came. A sleep alert or its all-clear opens [pilotLight] instead.
      */
-    suspend fun openTap(target: suspend () -> Pair<String, String?>?, node: String?, opening: (host: String, path: String?, node: String?) -> Unit) {
+    suspend fun openTap(
+        target: suspend () -> PushRendering.TapTarget?,
+        node: String?,
+        pilotLight: () -> Unit = {},
+        opening: (host: String, path: String?, node: String?) -> Unit,
+    ) {
         val tap = ++latestTap
-        val (host, path) = target() ?: return
+        val found = target() ?: return
+        if (found !is PushRendering.TapTarget.App) {
+            if (tap == latestTap) pilotLight()
+            return
+        }
+        val (host, path) = found
         val pinned = node?.takeIf { it == pinnedNode(host) && Discovery.normalizedHost(host) !in following }
         if (tap == latestTap) opening(host, path.takeIf { pinned != null }, pinned)
     }

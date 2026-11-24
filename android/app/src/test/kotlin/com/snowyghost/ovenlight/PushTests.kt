@@ -1618,8 +1618,12 @@ class PushTests {
         val shown = PushPresentation("Bins tonight", "Chores", "Green bin out by 8.", host, quiet = false)
         assertEquals(listOf(FakeNotices.Posted(PushChannels.app(host), "$host a", shown, sealed)), notices.posted)
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"id":"d","at":1760300000}"""
-        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
-        assertEquals("the sleep alert, on its own channel, opening no app", PushChannels.COMPUTERS to null, notices.posted.last().let { it.channel to it.tap })
+        val sealedDown = sealing.sealPush(down, key)
+        delivery.receive(mapOf("s" to sealedDown), now)
+        assertEquals(
+            "the sleep alert, on its own channel, its tap opening Pilot Light from no app node", Triple(PushChannels.COMPUTERS, sealedDown, null),
+            notices.posted.last().let { Triple(it.channel, it.tap, it.node) },
+        )
         assertEquals(emptyList<String?>(), woken)
 
         notices.posted.clear()
@@ -2226,7 +2230,7 @@ class PushTests {
         val push = pinning(clock)
         val message = tapMessage(chores.host)
         val sealed = sealing.sealPush(message, keys.key(chores.host, owner = true, create = true)!!)
-        assertEquals(chores.host to "/today", PushRendering.target(sealed, keys.all(), sealing))
+        assertEquals(PushRendering.TapTarget.App(chores.host, "/today"), PushRendering.target(sealed, keys.all(), sealing))
         push.followNodes(pinStatus("chores" to "n1"), listOf(chores), clock.wipe)
         push.followNodes(pinStatus("chores" to "n2"), listOf(chores), clock.wipe)
         assertNull("renewed", PushRendering.target(sealed, keys.all(), sealing))
@@ -2236,13 +2240,37 @@ class PushTests {
         assertEquals("taken off the shade each time", listOf(chores.host, chores.host), notices.removed)
     }
 
-    private fun tapMessage(host: String) = """{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"""
+    /**
+     * A tap on a sleep alert or its all-clear opens Pilot Light's screen, where its switch and
+     * quiet hours are, only once one of the owner's own apps' keys opens it: one sealed to a key
+     * this phone doesn't hold, or to a guest's, opens nothing. An app's message still opens its app.
+     */
+    @Test
+    fun testATapOnASleepAlertOpensPilotLight() = runTest {
+        val owner = keys.key(chores.host, owner = true, create = true)!!
+        val guest = keys.key(guide.host, owner = false, create = true)!!
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"k1","id":"d","at":1760300000}"""
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"k1","id":"u","at":1760300600}"""
+        for (plain in listOf(down, up)) {
+            assertEquals(plain, PushRendering.TapTarget.PilotLight, PushRendering.target(sealing.sealPush(plain, owner), keys.all(), sealing))
+            assertNull("no key held", PushRendering.target(sealing.sealPush(plain, sealing.newPushKey()), keys.all(), sealing))
+            assertNull("a guest's key", PushRendering.target(sealing.sealPush(plain, guest), keys.all(), sealing))
+        }
+        assertEquals(PushRendering.TapTarget.App(chores.host, "/today"), PushRendering.target(sealedTap(chores.host), keys.all(), sealing))
+
+        val push = pinning(PinClock())
+        var pilotLight = 0
+        push.openTap(tapOf(sealing.sealPush(down, owner)), "n1", pilotLight = { pilotLight++ }) { _, _, _ -> fail("an app opened") }
+        assertEquals(1, pilotLight)
+    }
+
+    private fun tapMessage(host: String) ="""{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins","body":"Out by 8.","path":"/today","id":"a","at":1760300000}"""
 
     /** The sealed message a tap carries, to [host]'s key now. */
     private fun sealedTap(host: String) = sealing.sealPush(tapMessage(host), keys.key(host, owner = true, create = true)!!)
 
     /** What the tap of [sealed] opens, with the keys of the moment. */
-    private fun tapOf(sealed: String): suspend () -> Pair<String, String?>? = { PushRendering.target(sealed, keys.all(), sealing) }
+    private fun tapOf(sealed: String): suspend () -> PushRendering.TapTarget? = { PushRendering.target(sealed, keys.all(), sealing) }
 
     /**
      * A tap racing a change of its host's node: one posted for the old node after the change
@@ -4188,7 +4216,7 @@ class PushMessageTests {
         val shown = notices.posted.single()
         assertEquals(PushPresentation("Bins tonight", "Chores", "Green bin out by 8. Thanks!", "chores.tailabc123.ts.net", quiet = false), shown.shown)
         assertEquals("only the sealed form stays, for a tap", sealed, shown.tap)
-        assertEquals("chores.tailabc123.ts.net" to "/today", PushRendering.target(shown.tap, keys, sealing))
+        assertEquals(PushRendering.TapTarget.App("chores.tailabc123.ts.net", "/today"), PushRendering.target(shown.tap, keys, sealing))
 
         delivery.receive(mapOf("s" to sealed), now.plusSeconds(5))
         val again = notices.posted.last()
@@ -4201,14 +4229,14 @@ class PushMessageTests {
         assertEquals("without the key, or with a message it can't open, nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
     }
 
-    /** A tap opens only what a key opens, and the sleep alert opens no app. Android's tap carries only the sealed message. */
+    /** A tap opens only what a key opens, and the sleep alert opens Pilot Light, not an app. Android's tap carries only the sealed message. */
     @Test
     fun testATapOpensOnlyWhatAKeyOpens() {
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
         assertNull(PushRendering.target(null, keys, sealing))
         assertNull(PushRendering.target("AAAA", keys, sealing))
-        assertNull("the sleep alert opens Ovenlight, not an app", PushRendering.target(sealing.sealPush(downPlain, key), keys, sealing))
-        assertEquals("/today", PushRendering.target(sealing.sealPush(appPlain, key), keys, sealing)?.second)
+        assertEquals("the sleep alert opens Pilot Light, not an app", PushRendering.TapTarget.PilotLight, PushRendering.target(sealing.sealPush(downPlain, key), keys, sealing))
+        assertEquals("/today", (PushRendering.target(sealing.sealPush(appPlain, key), keys, sealing) as PushRendering.TapTarget.App).path)
     }
 
     /** A connector holds only its own apps' keys: a message that opens with one app's key but names another app's host is refused, as is a sleep alert from a shared app's. */
@@ -4282,7 +4310,7 @@ class PushMessageTests {
             PushPresentation("Riley’s Mac is back", "", "Your apps on it are live again.", "computers", quiet = true),
             notices.posted.last().shown,
         )
-        assertNull("opening no app", notices.posted.last().tap)
+        assertEquals("opening Pilot Light, with no app node", PushRendering.TapTarget.PilotLight to null, notices.posted.last().let { PushRendering.target(it.tap, keys, sealing) to it.node })
 
         notices.posted.clear()
         delivery.receive(mapOf("s" to sealing.sealPush("""{"v":1,"kind":"up","computer":"Riley’s Mac","id":"u2","at":1760301200}""", key)), now)
@@ -4383,7 +4411,8 @@ class PushMessageTests {
         fun keys(owner: Boolean) = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner, key))
         assertEquals("up", PushRendering.open(up, keys(owner = true), sealing)?.kind)
         assertNull("a shared app's key", PushRendering.open(up, keys(owner = false), sealing))
-        assertNull("a tap on it opens no app", PushRendering.target(up, keys(owner = true), sealing))
+        assertEquals("a tap on it opens Pilot Light, not an app", PushRendering.TapTarget.PilotLight, PushRendering.target(up, keys(owner = true), sealing))
+        assertNull("nor under a shared app's key", PushRendering.target(up, keys(owner = false), sealing))
     }
 
     /**

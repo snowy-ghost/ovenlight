@@ -365,11 +365,13 @@ class AppModel(context: Context) {
 
     /**
      * A tapped notification: the app its sealed message names, at its page from the app node [node]
-     * it was posted for, once a key opens it, and as a link waits for Send feedback.
+     * it was posted for, once a key opens it, and as a link waits for Send feedback. A sleep alert
+     * or its all-clear: Pilot Light's screen.
      */
     fun openNotification(sealed: String, node: String?) {
         scope.launch {
-            push.openTap({ withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }, node) { host, path, pinned ->
+            val target = suspend { withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } }
+            push.openTap(target, node, pilotLight = { afterFeedback(router::openPilotLight) }) { host, path, pinned ->
                 afterFeedback(router.notification(host, path, pinned))
             }
         }
@@ -965,6 +967,16 @@ class Router(
         pendingPage = TappedPage(host, path, node)
         waitingSince = now()
         appsChanged(apps)
+    }
+
+    /**
+     * A tapped sleep alert or all-clear: Pilot Light's screen, shown once Ovenlight is unlocked,
+     * as the lock covers every sheet. A tapped app still waiting opens no longer: the newest tap wins.
+     */
+    fun openPilotLight() {
+        pending = null
+        pendingPage = null
+        present(RootSheet.Settings(SettingsPage.PilotLight))
     }
 
     companion object {
