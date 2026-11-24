@@ -77,7 +77,7 @@ func cmdNew(args []string) error {
 	}
 	for i := 1; i < len(at); i++ {
 		if at[i] != at[i-1]+1 {
-			return strayArgument(flags, args, at[i], 1)
+			return strayArgument(flags, args, at[i], 1, nil)
 		}
 	}
 	app := starterApp{Name: strings.TrimSpace(strings.Join(pos, " "))}
