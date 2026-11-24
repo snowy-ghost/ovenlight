@@ -111,7 +111,7 @@ func cmdShare(args []string) error {
 	person := fs.String("person", "", "the invite is for someone you already share with, by person `ID` (see ovenlight guests)")
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
-	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining as whoever types their name")
+	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining under the name its person types")
 	owner := fs.String("owner", "", "with no owner recorded: your Tailscale login (default: the user who owns the app nodes)")
 	label := fs.String("owner-label", "", `with no owner recorded: how guests see you, for example "Sam"`)
 	pos, err := parseArgs(fs, args, 1)
