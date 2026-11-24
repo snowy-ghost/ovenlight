@@ -83,7 +83,7 @@ describe("_headers", () => {
   });
 
   test("each page's meta policy is its header's, less frame-ancestors", async () => {
-    for (const page of ["connect", "join"]) {
+    for (const page of ["connect", "join", "404"]) {
       const html = await readFile(join(SITE, `${page}.html`), "utf8");
       const meta = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
       assert.equal(meta, headersFor(rules, `/${page}`)["Content-Security-Policy"].replace("; frame-ancestors 'none'", ""), page);

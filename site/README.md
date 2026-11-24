@@ -1,8 +1,9 @@
 # ovenlight.app
 
-The Ovenlight website: the home, support, privacy, invite (`/join`) and docs (`/docs`)
-pages, as a static site served by Cloudflare (Workers static assets, configured in the
-repo root's `wrangler.jsonc`, which also attaches the ovenlight.app domain).
+The Ovenlight website: the home, support, privacy, invite (`/join`), docs (`/docs`)
+and not-found (`404.html`, served for any path with no file) pages, as a static site
+served by Cloudflare (Workers static assets, configured in the repo root's
+`wrangler.jsonc`, which also attaches the ovenlight.app domain).
 
 `.assetsignore` keeps this README off the site. `llms.txt` tells coding agents what
 Ovenlight is and how to use it, served as `text/plain`; it points to `ovenlight guide`
@@ -14,7 +15,7 @@ writes `sitemap.xml`, all of which git ignores. Wrangler runs it before each dep
 `wrangler.jsonc`), so it needs Go. It also fails on a link or `#anchor` in the docs that
 goes nowhere, and CI runs it on every push. `docs.js` adds the Copy buttons on code.
 
-The home, support, privacy and docs pages share `style.css`; the join page keeps its styles
+The home, support, privacy, not-found and docs pages share `style.css`; the join page keeps its styles
 inline, since its Content-Security-Policy loads nothing but `join.js` and images from
 ovenlight.app. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide.
 The repo's README uses the 480 px JPEGs, and `launcher-480.jpg` and `join-house-guide-480.jpg`
