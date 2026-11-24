@@ -238,7 +238,7 @@ struct SetUpComputerSheet: View {
     static func offersReconnect(_ node: NodeManager) -> Bool { node.state.offersReconnect(signedIn: !node.ownerHasNoAccount) }
 
     /// One step: its number, or a check once the phone sees it done, then its words and what
-    /// they lead to, read by VoiceOver as one element.
+    /// they lead to, each its own element inside the step, so its buttons can be reached and named.
     private func row(_ number: Int, done: Bool, @ViewBuilder content: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Group {
@@ -258,7 +258,7 @@ struct SetUpComputerSheet: View {
             VStack(alignment: .leading, spacing: 12) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
