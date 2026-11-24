@@ -875,9 +875,9 @@ found, or neither finds the problem, look here.
   For a new icon or color, run `ovenlight publish --slug <slug>` again, then touch and
   hold the app in Ovenlight and choose Refresh Icon
   ([the building guide](building-apps.md#make-it-feel-native) has the details).
-- **Sharing fails with 401 Unauthorized, or `doctor` says the API credential doesn't
-  work.** Access tokens expire. `ovenlight auth status --check` tests the one you stored,
-  and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
+- **Ovenlight says your Tailscale API access token expired or was revoked, or `doctor`
+  says the API credential doesn't work.** `ovenlight auth status --check` tests the one
+  you stored, and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
 - **`status`, `guests` or `doctor` says the tailnet policy lets guest devices reach more
   than their apps.** A rule or setting in your policy, such as a rule whose source is
   `"*"` or `autogroup:tagged`, includes guest devices, so anyone holding an invite link
