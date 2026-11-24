@@ -898,7 +898,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard pendingShare != nil else { return nil }
         pendingShare = nil
         Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): a share wasn't sent")
-        return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
+        return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app, offline: !NetworkPath.shared.isSatisfied)
     }
 
     private func sayShareFailed(_ words: String) {
