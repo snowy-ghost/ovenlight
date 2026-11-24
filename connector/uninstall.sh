@@ -114,3 +114,4 @@ if [ "${1:-}" = "--purge" ]; then
 else
   echo "kept on this computer, so a reinstall needs no new logins: your apps' Tailscale logins, the app list, the stored API credential, guest records, Pilot Light's records, the feedback inbox, policy backups, the updater's record and settings, and logs. to delete them too, run this again with --purge"
 fi
+echo "your tailnet is unchanged: your apps' nodes and any guests' devices stay there until you remove them in the Tailscale admin console (Machines)"
