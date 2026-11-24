@@ -868,7 +868,7 @@ func publish(args []string, askKeepWarm bool) error {
 		}
 		return errors.New(msg)
 	} else if strings.TrimSpace(*name) == "" {
-		return errors.New(`--name is required for a new app, such as --name "Brand New"; to change an existing one, pass its --slug`)
+		return errors.New(`--name is required for a new app, such as --name "Brand New". To change an existing app, pass its --slug`)
 	}
 	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm, KeepWarmDays: *keepWarmDays}
 	// For what the owner is shown; publishApp applies --run and --dir again, under the lock.

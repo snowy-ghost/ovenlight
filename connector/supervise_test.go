@@ -2126,7 +2126,7 @@ func TestCLIPublishFailures(t *testing.T) {
 		t.Errorf("no port: %v", err)
 	}
 	err = cmdPublish(append([]string{"--port", port}, flags...))
-	if err == nil || err.Error() != `--name is required for a new app, such as --name "Brand New"; to change an existing one, pass its --slug` {
+	if err == nil || err.Error() != `--name is required for a new app, such as --name "Brand New". To change an existing app, pass its --slug` {
 		t.Errorf("no name: %v", err)
 	}
 	err = cmdPublish(append([]string{"--name", "dinner vote", "--slug", "vote"}, flags...))
