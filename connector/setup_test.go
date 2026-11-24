@@ -617,13 +617,16 @@ func TestPublishShareableRecordsTheFirstOwner(t *testing.T) {
 		}, errRefused},
 		"invalid": {"yes\nyes\n", func(f *tsapitest.Fake) { f.Validate = func([]byte) string { return "tests failed" } }, nil},
 	} {
-		f, run, p, _ := first(tc.answers)
+		f, run, p, out := first(tc.answers)
 		if tc.tweak != nil {
 			tc.tweak(f)
 		}
 		err := run.applyRecordingOwner(t.Context(), p, &Config{}, "", "", reply, false)
 		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || len(f.PolicyWrites) != 0 || recorded(p).Owner != "" {
 			t.Errorf("%s: err = %v, writes %d, owner %q", name, err, len(f.PolicyWrites), recorded(p).Owner)
+		}
+		if hint := strings.Contains(out.String(), `run it again with --owner-label "Name".`); hint != (name == "no to the owner") {
+			t.Errorf("%s: names --owner-label %v\n%s", name, hint, out)
 		}
 	}
 

@@ -804,7 +804,7 @@ func (s *setupRun) applyRecordingOwner(ctx context.Context, p *paths, cfg *Confi
 			return err
 		}
 		if !s.confirm(fmt.Sprintf("Owner: %s, guests see you as %q. Type yes to record: ", s.owner, label)) {
-			s.printf("Nothing changed.\n")
+			s.printf("Nothing changed. For guests to see another name, run it again with --owner-label \"Name\".\n")
 			return errNotConfirmed
 		}
 		s.newOwner = true
