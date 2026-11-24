@@ -50,7 +50,7 @@ func cmdUpdate(args []string) error {
 		fmt.Println(msg)
 	case "now":
 		if *index == "" {
-			return errors.New("usage: ovenlight update now --index <file>")
+			return errors.New("usage: ovenlight update now --index <file>, for testing a release. To install the latest release now, run the install command again: https://ovenlight.app/docs/connector#install")
 		}
 		data, err := os.ReadFile(*index)
 		if err != nil {
