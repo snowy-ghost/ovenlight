@@ -743,8 +743,12 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   such as one from a tailnet the owner was signed in to before, keeps its tile but is
   refused (`Routing.route`): it shows Can't Reach and nothing goes out. Until then a
   `*.ts.net` app waits behind Sign In, and any other address is refused. One tile per
-  host either way, and a removed app stays removed until Sign Out. Discovery only adds:
-  an app unpublished on its computer keeps its tile until the owner removes it.
+  host either way, and a removed app stays removed until Sign Out. When a computer that
+  answers in full stops listing one of its apps, the app goes with everything it stored,
+  and the owner is told once (`OwnerSharing.unpublished`). Unlike one the owner
+  removes, it comes back when published again. A computer's last app stays, since
+  nothing is left there to answer, and so does an app shared with this iPhone or added
+  by its address.
 - **Copy.** Everything a guest can see (connection states, joining, errors,
   "No Longer Shared with You", feedback) is in `ConnectionCopy` and never says Tailscale
   or tailnet; a unit test checks. Only the owner's sign-in card, status pill and Settings
