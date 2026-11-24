@@ -4930,7 +4930,7 @@ final class LauncherWelcomeTests: XCTestCase {
     func testTheWelcomeScreenPointsToTheSetup() {
         XCTAssertEqual(LauncherWelcome.ownerLead, "Make your own apps?")
         XCTAssertEqual(LauncherWelcome.howLead + LauncherWelcome.howLink, "Not set up yet? Here’s How")
-        XCTAssertEqual(LauncherWelcome.howLabel, "How to set up your computer")
+        XCTAssertEqual(LauncherWelcome.howLabel, "Here’s how to set up your computer")
         XCTAssertEqual(SignInCopy.connect, "Connect My Computer")
     }
 }

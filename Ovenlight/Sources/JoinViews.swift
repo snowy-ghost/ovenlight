@@ -695,7 +695,8 @@ struct LauncherWelcome: View {
     static let ownerLead = "Make your own apps?"
     static let howLead = "Not set up yet? "
     static let howLink = "Here’s How"
-    static let howLabel = "How to set up your computer"
+    /// Starts with the link's own words, so Voice Control finds it by what it shows.
+    static let howLabel = "Here’s how to set up your computer"
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
@@ -748,6 +749,7 @@ struct LauncherWelcome: View {
                     }
                     .foregroundStyle(Color.overLight)
                     .accessibilityLabel(Self.howLabel)
+                    .accessibilityInputLabels([Self.howLink, Self.howLabel])
                 } else {
                     Button(action: node.cancelSignIn) { Text(SignInCopy.cancel).minimumHitArea() }
                         .fontWeight(.semibold)
