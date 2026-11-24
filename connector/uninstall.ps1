@@ -69,8 +69,8 @@ Write-Output "removed $task and the Keep Warm copies"
 if ($args -contains '--purge') {
   # The log names guests, devices and your login.
   Remove-Item -Recurse -Force $support
-  Write-Output 'deleted node state, config, the stored API credential, guest records, Pilot Light''s records (your phones'' notification registrations), the feedback inbox, policy backups, the updater''s record and settings, and logs'
+  Write-Output 'deleted node state, config, the stored API access token, guest records, Pilot Light''s records (your phones'' notification registrations), the feedback inbox, policy backups, the updater''s record and settings, and logs'
 } else {
-  Write-Output 'kept on this computer, so a reinstall needs no new logins: your apps'' Tailscale logins, the app list, the stored API credential, guest records, Pilot Light''s records, the feedback inbox, policy backups, the updater''s record and settings, and the log. to delete them too, run this again with --purge'
+  Write-Output 'kept on this computer, so a reinstall needs no new logins: your apps'' Tailscale logins, the app list, the stored API access token, guest records, Pilot Light''s records, the feedback inbox, policy backups, the updater''s record and settings, and the log. to delete them too, run this again with --purge'
 }
 Write-Output 'your tailnet is unchanged: your apps'' nodes and any guests'' devices stay there until you remove them in the Tailscale admin console (Machines)'
