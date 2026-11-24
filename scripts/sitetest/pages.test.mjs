@@ -1,6 +1,6 @@
-// The trial's /connect page in Playwright's own headless Chromium (never an installed
-// Chrome). Every request the page makes is answered here with the site's files and the
-// headers site/_headers gives them. Nothing reaches the network.
+// The join page and the trial's /connect page in Playwright's own headless Chromium (never
+// an installed Chrome). Every request a page makes is answered here with the site's files
+// and the headers site/_headers gives them. Nothing reaches the network.
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -83,7 +83,7 @@ describe("_headers", () => {
   });
 
   test("each page's meta policy is its header's, less frame-ancestors", async () => {
-    for (const page of ["connect", "join"]) {
+    for (const page of ["connect", "join", "404"]) {
       const html = await readFile(join(SITE, `${page}.html`), "utf8");
       const meta = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
       assert.equal(meta, headersFor(rules, `/${page}`)["Content-Security-Policy"].replace("; frame-ancestors 'none'", ""), page);
@@ -322,5 +322,41 @@ describe("/connect", () => {
     const href = await page.locator("#open-claude").getAttribute("href");
     assert.equal(decodeURIComponent(href.split("?q=")[1]), "Read the Ovenlight guide first. My Ovenlight app Notes isn't working right. Run status and read the app's logs, then find the problem and fix it. Here's what I see: ");
     await context.close();
+  });
+});
+
+describe("/join", () => {
+  // An invite link is a credential, so this one is plainly fake.
+  const fake = { v: "1", control: "https://control.example.invalid", key: "fake-key-not-real", owner: "Test Owner", app: "test-app",
+    name: "Test App", invite: "fake-invite-not-real", host: "test-host", to: "Sam" };
+  const fragment = "#" + new URLSearchParams(fake);
+  const files = ["join", "join.js", "icon.svg", "images/app-store-badge-black.svg", "images/google-play-badge.png"].map((f) => "https://ovenlight.app/" + f);
+
+  // Another app's WebView on Android, which puts "; wv)" in the user agent.
+  const WEBVIEW = { ...ANDROID, userAgent: ANDROID.userAgent.replace("Pixel 7)", "Pixel 7; wv)").replace(") Chrome/", ") Version/4.0 Chrome/") };
+  const intent = "intent://join" + fragment + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end";
+
+  test("Open in Ovenlight and Copy Invite show, and nothing leaves the page", async () => {
+    for (const [device, href, copies, browser] of [[IPHONE, "https://open.ovenlight.app/join" + fragment, true, false],
+      [ANDROID, intent, false, false], [WEBVIEW, intent, false, true]]) {
+      const { page, context, seen } = await open(device, "https://ovenlight.app/join" + fragment);
+      assert.equal(await page.locator("#title").textContent(), "Test Owner invited you to Test App");
+      assert.ok(await visible(page, "#open"));
+      assert.equal(await page.locator("#open").getAttribute("href"), href);
+      assert.equal(await visible(page, "#copy"), copies);
+      // Only in a WebView, which may ignore the intent: link, does the page say to open it in the browser.
+      assert.equal(await visible(page, "#browser"), browser, device.userAgent);
+      if (copies) await page.locator("#copy").click();
+      // The policy refuses a fetch and a beacon, and the page's own requests are its files only.
+      const fetched = await page.evaluate(async () => {
+        navigator.sendBeacon("/x", "y");
+        try { await fetch("/x"); return "fetch allowed"; } catch { return "fetch refused"; }
+      });
+      assert.equal(fetched, "fetch refused");
+      await page.waitForTimeout(100);
+      for (const r of seen.requests) assert.ok(files.includes(r), r);
+      assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0, 0, ""]);
+      await context.close();
+    }
   });
 });

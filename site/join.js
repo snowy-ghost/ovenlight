@@ -100,6 +100,9 @@
     document.getElementById("have").hidden = document.getElementById("open").hidden;
     document.getElementById("copy").textContent = "Copy Invite";
     document.getElementById("paste").hidden = !onIPhone;
+    // Inside another app's WebView ("; wv)" in its user agent, which Chrome and Custom Tabs
+    // leave out), the app may ignore the intent: link, so the page says how to get to Chrome.
+    document.getElementById("browser").hidden = !(onAndroid && /; wv\)/.test(navigator.userAgent));
     document.getElementById("title").textContent = title;
     document.getElementById("about").textContent = aboutText;
     document.title = isInvite ? title + " · Ovenlight" : title;

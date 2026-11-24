@@ -469,7 +469,7 @@ jobs:
         working-directory: .
         run: node --test scripts/siteworker/*.test.js
 
-  # /connect in Playwright's own headless Chromium.
+  # /join and /connect in Playwright's own headless Chromium.
   site-pages:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

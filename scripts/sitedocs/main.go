@@ -1,7 +1,8 @@
 // Command sitedocs renders the Markdown docs in docs/ as pages of ovenlight.app, and is
 // their link checker: it fails on any relative link or #anchor in them that doesn't
-// resolve. wrangler.jsonc runs it before each deploy, and CI on each push. It also fails a
-// month before site/.well-known/security.txt expires.
+// resolve. wrangler.jsonc runs it before each deploy, and CI on each push. It also fails on
+// a link in the site's own pages that goes nowhere, on a page the phone apps or the connector
+// link to that the site lacks, and a month before site/.well-known/security.txt expires.
 //
 // Run it from this directory. It writes site/docs.html, site/docs/ with each doc's page
 // and its Markdown, and site/sitemap.xml, all of which git ignores.
@@ -13,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -127,6 +130,11 @@ func run() error {
 			problems = append(problems, fmt.Sprintf("scripts/sitedocs/main.go: the index's shortcut to %s#%s goes nowhere", s.Doc, s.Heading))
 		}
 	}
+	more, err := siteLinks(byName)
+	if err != nil {
+		return err
+	}
+	problems = append(problems, more...)
 	if len(problems) > 0 {
 		for _, s := range problems {
 			fmt.Fprintln(os.Stderr, s)
@@ -167,7 +175,7 @@ func run() error {
 	// Every page for search engines, the docs included. The join page isn't one: it's an invite's.
 	var sitemap strings.Builder
 	sitemap.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
-	pages := []string{"/", "/docs", "/support", "/privacy", "/privacy/android"}
+	pages := []string{"/", "/start", "/docs", "/support", "/privacy", "/privacy/android"}
 	for _, p := range all {
 		pages = append(pages, "/docs/"+p.Name)
 	}
@@ -329,17 +337,8 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 		// off the site, is checked like a link to its file: the page, its Markdown copy, or
 		// the .html or trailing-slash form the site redirects to the page.
 		if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok && u.Host == "ovenlight.app" {
-			for _, suffix := range []string{".md", ".html", "/"} {
-				if n, ok := strings.CutSuffix(name, suffix); ok {
-					name = n
-					break
-				}
-			}
-			if byName[name] == nil {
-				return "", errors.New("no such page")
-			}
-			if u.Fragment != "" && !byName[name].ids[u.Fragment] {
-				return "", errors.New("no such heading")
+			if err := docPage(name, u.Fragment, byName); err != nil {
+				return "", err
 			}
 		}
 		return dest, nil
@@ -382,6 +381,141 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 		kind = "tree"
 	}
 	return repo + "/" + kind + "/master/" + (&url.URL{Path: target}).EscapedPath() + fragment, nil
+}
+
+var (
+	// A link in one of the site's own pages to another page or file on the site.
+	pageLink = regexp.MustCompile(`href="(/[^"]*)"`)
+	// A link to the site in the phone apps or the connector, on either of its hosts, up to
+	// its query or fragment, which on the join page carries an invite's fields.
+	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\?#]*)?")
+)
+
+// siteLinks lists the links in the site's own pages that go nowhere, and the pages the phone
+// apps and the connector link to that the site lacks, so a deploy can't take one away.
+func siteLinks(byName map[string]*doc) ([]string, error) {
+	pages, err := filepath.Glob(filepath.Join(root, "site", "*.html"))
+	if err != nil {
+		return nil, err
+	}
+	privacy, err := filepath.Glob(filepath.Join(root, "site", "privacy", "*.html"))
+	if err != nil {
+		return nil, err
+	}
+	var sources []string
+	for _, dir := range []string{"Ovenlight/Sources", "android/app/src/main"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(f string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				sources = append(sources, f)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	connector, err := filepath.Glob(filepath.Join(root, "connector", "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range connector {
+		if !strings.HasSuffix(f, "_test.go") {
+			sources = append(sources, f)
+		}
+	}
+
+	var problems []string
+	check := func(f string, re *regexp.Regexp) error {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		for _, m := range re.FindAllSubmatchIndex(src, -1) {
+			link := "/"
+			if m[2] >= 0 {
+				link = string(src[m[2]:m[3]])
+			}
+			if err := onSite(link, byName); err != nil {
+				name, _ := filepath.Rel(root, f)
+				line := bytes.Count(src[:m[0]], []byte("\n")) + 1
+				problems = append(problems, fmt.Sprintf("%s:%d: %s: %v", filepath.ToSlash(name), line, src[m[0]:m[1]], err))
+			}
+		}
+		return nil
+	}
+	for _, f := range append(pages, privacy...) {
+		// The docs index is this command's own, written from what it checks.
+		if filepath.Base(f) == "docs.html" {
+			continue
+		}
+		if err := check(f, pageLink); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range sources {
+		if err := check(f, appLink); err != nil {
+			return nil, err
+		}
+	}
+	return problems, nil
+}
+
+// docPage checks a link to a docs page, by its name after /docs/ on the site: the page, its
+// Markdown copy, or the .html or trailing-slash form the site redirects to the page, and with
+// a #fragment, one of its headings.
+func docPage(name, fragment string, byName map[string]*doc) error {
+	for _, suffix := range []string{".md", ".html", "/"} {
+		if n, ok := strings.CutSuffix(name, suffix); ok {
+			name = n
+			break
+		}
+	}
+	if byName[name] == nil {
+		return errors.New("no such page")
+	}
+	if fragment != "" && !byName[name].ids[fragment] {
+		return errors.New("no such heading")
+	}
+	return nil
+}
+
+// onSite says why a path on ovenlight.app goes nowhere: a docs page as docPage takes it, or
+// else a file in site/, named in full, without .html or with a trailing slash, and with a
+// #fragment, an element of that id in it.
+func onSite(link string, byName map[string]*doc) error {
+	u, err := url.Parse(link)
+	if err != nil {
+		return err
+	}
+	if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok {
+		return docPage(name, u.Fragment, byName)
+	}
+	file := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/")
+	switch file {
+	case "":
+		file = "index.html"
+	case "docs":
+		return nil // the index, written below
+	}
+	for _, f := range []string{file, file + ".html"} {
+		f = filepath.Join(root, "site", filepath.FromSlash(f))
+		if info, err := os.Stat(f); err != nil || info.IsDir() {
+			continue
+		}
+		if u.Fragment == "" {
+			return nil
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(src, []byte(`id="`+u.Fragment+`"`)) {
+			name, _ := filepath.Rel(root, f)
+			return fmt.Errorf("%s has no id=%q", filepath.ToSlash(name), u.Fragment)
+		}
+		return nil
+	}
+	return errors.New("no such page")
 }
 
 // headingIDs reads the heading IDs of another Markdown file in the repository, such as

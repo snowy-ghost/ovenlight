@@ -1,8 +1,9 @@
 # ovenlight.app
 
-The Ovenlight website: the home, support, privacy, invite (`/join`) and docs (`/docs`)
-pages, as a static site served by Cloudflare (Workers static assets, configured in the
-repo root's `wrangler.jsonc`, which also attaches the ovenlight.app domain).
+The Ovenlight website: the home, support, privacy, invite (`/join`), docs (`/docs`)
+and not-found (`404.html`, served for any path with no file) pages, as a static site
+served by Cloudflare (Workers static assets, configured in the repo root's
+`wrangler.jsonc`, which also attaches the ovenlight.app domain).
 
 `.assetsignore` keeps this README off the site. `llms.txt` tells coding agents what
 Ovenlight is and how to use it, served as `text/plain`; it points to `ovenlight guide`
@@ -14,7 +15,7 @@ writes `sitemap.xml`, all of which git ignores. Wrangler runs it before each dep
 `wrangler.jsonc`), so it needs Go. It also fails on a link or `#anchor` in the docs that
 goes nowhere, and CI runs it on every push. `docs.js` adds the Copy buttons on code.
 
-The home, support, privacy and docs pages share `style.css`; the join page keeps its styles
+The home, support, privacy, not-found and docs pages share `style.css`; the join page keeps its styles
 inline, since its Content-Security-Policy loads nothing but `join.js` and images from
 ovenlight.app. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide.
 The repo's README uses the 480 px JPEGs, and `launcher-480.jpg` and `join-house-guide-480.jpg`
@@ -39,7 +40,8 @@ for a tapped link only to another domain than the page's own. The Worker
 (`scripts/siteworker`) marks them `X-Robots-Tag: noindex` and redirects every other path
 there to the same path on `ovenlight.app`, so the join page names its images by full URL.
 Every request runs the Worker (`run_worker_first`).
-`node --test scripts/siteworker/*.test.js` tests it and the join page.
+`node --test scripts/siteworker/*.test.js` tests it and the join page, and `scripts/sitetest`
+runs the join and connect pages in Playwright's own headless Chromium.
 `.well-known/assetlinks.json` does the same on Android, for builds signed with Google
 Play's app signing key only (Play Console, Test and release, App integrity), never the upload
 key, which a sideloaded build could carry. Android 14 and earlier read it only when the app is
@@ -59,6 +61,7 @@ editing. Use the pinned wrangler, which `npm ci` installs from the lockfile (sig
     cd /tmp/ovenlight-site
     npm ci
     node --test scripts/siteworker/*.test.js
+    (cd scripts/sitetest && npm ci && npx playwright-core install --only-shell chromium && npm test)
     node_modules/.bin/wrangler deploy --message "$(git rev-parse HEAD)"
 
 Then fetch every file back and compare it with the commit and the docs pages the deploy

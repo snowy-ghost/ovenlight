@@ -29,7 +29,7 @@
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex
 
-# The home, support and privacy pages run no script and fetch nothing from elsewhere,
+# The home, support, privacy and not-found pages run no script and fetch nothing from elsewhere,
 # so nothing injected into them (Cloudflare's analytics beacon, say) can run either:
 # the site promises no analytics code or tracking. The home page also plays the launch clip.
 /
@@ -40,6 +40,15 @@
   Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 /privacy/android
   Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+# Served for any path with no file. Only /* matches such a path, so the page also carries
+# this policy, less frame-ancestors, in a meta tag.
+/404
+  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+# The setup page runs docs.js too, for the Copy button on its prompt, and nothing else.
+/start
+  Content-Security-Policy: default-src 'none'; script-src https://ovenlight.app/docs.js; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 
 # The docs pages likewise, except that docs.js runs, named by URL as on the join page.
 # The rule also matches docs.js and the Markdown copies, where the policy does nothing.
