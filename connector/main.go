@@ -1106,7 +1106,7 @@ func unpublishedOnPhone(name string, others bool) string {
 		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there, since no other app on this computer is left to tell it.", name)
 	}
 	return fmt.Sprintf("Ovenlight on your phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer. "+
-		"Publishing it again brings the app back, not what it stored.", name)
+		"Published again, it comes back without what it stored.", name)
 }
 
 // forgetAppNode deletes an unpublished shareable app's node from the tailnet, and its
