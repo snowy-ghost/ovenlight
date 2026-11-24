@@ -49,7 +49,7 @@ struct ShareSetUpSheet: View {
                     Text("Sharing starts on your computer. Run this there. It asks who the app is for and gives you an invite link to send them. After that, you can share \(appName) from here too.")
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ComputerHandoff(text: SharingCopy.shareCommand(slug))
-                    Text("The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes.")
+                    Text("The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes. Only one computer in your Tailscale network can share apps.")
                         .font(.footnote)
                         .foregroundStyle(Color.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
