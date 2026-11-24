@@ -271,7 +271,7 @@ class GuestCleanupTests {
         val full = """{"error":"this invite was already used by another device","code":"used_elsewhere"}""".toByteArray()
         assertEquals(Claim.Step.Failed(JoinError.GroupFull), Claim.interpret(403, body = full, group = true))
         assertEquals("a person's invite keeps its words", Claim.Step.Failed(JoinError.UsedOnAnotherDevice), Claim.interpret(403, body = full))
-        assertEquals("This group invite is full or has ended", JoinError.GroupFull.title("Riley", "Notes"))
+        assertEquals("This group link is full or has ended", JoinError.GroupFull.title("Riley", "Notes"))
         assertEquals("Ask Riley for an invite of your own.", JoinError.GroupFull.message("Riley", "Notes"))
         // The connector deletes a group's key at its last place, so registering with it fails.
         for (error in listOf(JoinError.KeyRefused, JoinError.Expired, JoinError.KeyUsed)) {

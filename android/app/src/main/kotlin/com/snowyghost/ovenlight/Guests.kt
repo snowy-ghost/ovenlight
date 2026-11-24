@@ -85,7 +85,7 @@ enum class JoinError {
         Canceled -> "Joining canceled"
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
-        GroupFull -> "This group invite is full or has ended"
+        GroupFull -> "This group link is full or has ended"
         Stuck -> "Can’t finish joining $owner’s $app"
     }
 
