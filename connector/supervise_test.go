@@ -1053,7 +1053,7 @@ func TestMCPFirstPublishSaysKeepWarmIsOn(t *testing.T) {
 	exe, _ := os.Executable() // not the ovenlight on PATH, so the note names it in full, with the paths that aren't the default
 	want := "Tell the person their phone keeps a copy of Coach for when this computer can't be reached (Keep Warm). To keep none: " +
 		shellQuote(exe) + " publish --config " + shellQuote(p.config) + " --state " + shellQuote(p.state) + " --slug coach --keep-warm off"
-	if n := note(`{"port": 1, "name": "Coach"}`); strings.Count(n, want) != 1 {
+	if n := note(`{"port": 1, "name": "Coach"}`); strings.Count(n, want) != 1 || !strings.HasSuffix(n, want) { // last, so nothing runs on after the command
 		t.Errorf("a new app: %q", n)
 	}
 	if n := note(`{"name": "Coach", "slug": "coach"}`); strings.Contains(n, "Keep Warm") {

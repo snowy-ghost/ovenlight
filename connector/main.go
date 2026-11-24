@@ -1057,16 +1057,17 @@ func cmdUnpublish(args []string) error {
 		return err
 	}
 	stuck := reloadErr != nil && !errors.Is(reloadErr, errDaemonDown)
+	phone := unpublishedOnPhone(app.Name, len(cfg.Apps) > 1)
 	if !app.Shareable {
 		if stuck {
-			fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts.\n", slug, reloadErr)
+			fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. %s\n", slug, reloadErr, phone)
 			return nil
 		}
 		if !nodeLoggedIn(nodeDir(p.state, slug)) {
-			fmt.Printf("Unpublished %s.\n", slug)
+			fmt.Printf("Unpublished %s. %s\n", slug, phone)
 			return nil
 		}
-		fmt.Printf("Unpublished %s. Its node stays in your tailnet, offline, so publishing it again needs no new login; remove it in the Tailscale admin console to forget it.\n", slug)
+		fmt.Printf("Unpublished %s. Its node stays in your tailnet, offline, so publishing it again needs no new login; remove it in the Tailscale admin console to forget it. %s\n", slug, phone)
 		return nil
 	}
 	later := fmt.Sprintf("Its tags and guest rule stay in your tailnet policy; `ovenlight setup-sharing --remove %s` takes them out later.", slug)
@@ -1074,13 +1075,13 @@ func cmdUnpublish(args []string) error {
 	switch {
 	case stuck:
 		// The policy change would wait on the connector too, so it's left for later.
-		fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); its guests are removed once it does, or when it next starts. %s\n%s\n",
-			slug, reloadErr, forgetAppNode(p, slug), later)
+		fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); its guests are removed once it does, or when it next starts. %s %s\n%s\n",
+			slug, reloadErr, forgetAppNode(p, slug), phone, later)
 		return nil
 	case reloadErr != nil:
 		guests = "Its guests are removed when the connector next starts."
 	}
-	fmt.Printf("Unpublished %s. %s %s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, forgetAppNode(p, slug))
+	fmt.Printf("Unpublished %s. %s %s %s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, forgetAppNode(p, slug), phone)
 	cfg.Remove(slug)
 	// Stopping sharing never records an owner, so with none recorded it leaves this for later.
 	if cfg.Owner == "" {
@@ -1093,6 +1094,16 @@ func cmdUnpublish(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// unpublishedOnPhone says what Ovenlight on the owner's phone does with an unpublished app.
+// The phone learns of it from this computer's other apps, so with none left it keeps it.
+func unpublishedOnPhone(name string, others bool) string {
+	if !others {
+		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there, since no other app on this computer is left to tell it.", name)
+	}
+	return fmt.Sprintf("Ovenlight on your phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer. "+
+		"Publishing it again brings the app back, not what it stored.", name)
 }
 
 // forgetAppNode deletes an unpublished shareable app's node from the tailnet, and its

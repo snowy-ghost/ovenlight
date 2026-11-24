@@ -2229,11 +2229,60 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 	}()
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	got, _ := out.(map[string]string)
-	if err != nil || got["unpublished"] != "coach" || !strings.Contains(got["note"], "a node is still starting") {
+	if err != nil || got["unpublished"] != "coach" || !strings.Contains(got["note"], "a node is still starting") || !strings.HasSuffix(got["note"], " "+phoneNote("Coach", false)) {
 		t.Errorf("unpublish: %v, %v", out, err)
 	}
 	if cfg, _ := LoadConfig(p.config); len(cfg.Apps) != 0 {
 		t.Error("the app is still in the config")
+	}
+}
+
+// unpublish says what Ovenlight on the owner's phone does with the app: removes it and what
+// it stored once another app here tells it, or, with none left, keeps it.
+func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
+	was := fromTerminal
+	t.Cleanup(func() { fromTerminal = was })
+	fromTerminal = func() bool { return true }
+	save := func(apps ...App) {
+		t.Helper()
+		if err := (&Config{Apps: apps}).Save(p.config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unpublish := func(slug string) string {
+		t.Helper()
+		out, stderr, err := captureOutput(t, func() error { return cmdUnpublish([]string{"--config", p.config, "--state", p.state, slug}) })
+		if err != nil {
+			t.Fatalf("unpublish %s: %v\n%s%s", slug, err, out, stderr)
+		}
+		return out
+	}
+	coach, notes := App{Name: "Coach", Slug: "coach", Port: 4317}, App{Name: "Interview Notes", Slug: "notes", Port: 4318}
+	save(coach, notes)
+	if out, want := unpublish("notes"), "Unpublished notes. Ovenlight on your phone removes Interview Notes and everything it stored there, its copy included, "+
+		"once it next hears from another app on this computer. Publishing it again brings the app back, not what it stored.\n"; out != want {
+		t.Errorf("with another app:\n%s\nwant\n%s", out, want)
+	}
+	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there, since no other app on this computer is left to tell it.\n"; out != want {
+		t.Errorf("the only app:\n%s\nwant\n%s", out, want)
+	}
+	coach.Shareable = true
+	save(coach, notes)
+	if out := unpublish("coach"); !strings.Contains(out, "Its node is deleted from your tailnet; publishing it again logs in a new one. "+unpublishedOnPhone("Coach", true)+"\nIts tags") {
+		t.Errorf("a shareable app:\n%s", out)
+	}
+	save(coach, notes)
+	out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p)
+	if got, _ := out.(map[string]string); err != nil || got["note"] != "Tell the person Ovenlight on their phone removes Interview Notes and everything it stored there, its copy included, "+
+		"once it next hears from another app on this computer, and that publishing it again brings the app back, not what it stored." {
+		t.Errorf("MCP: %v, %v", out, err)
 	}
 }
 
