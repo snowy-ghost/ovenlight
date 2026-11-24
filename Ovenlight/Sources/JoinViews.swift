@@ -404,6 +404,7 @@ private struct JoinInviteView: View {
                 // Once a name is typed, VoiceOver would read only the name.
                 .accessibilityLabel(ConnectionCopy.yourName)
                 .textContentType(.name)
+                .textInputAutocapitalization(.words)
                 .submitLabel(.join)
                 .onSubmit(join)
                 .padding(.horizontal, 16)

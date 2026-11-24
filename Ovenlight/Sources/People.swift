@@ -533,6 +533,7 @@ struct MoveDeviceSheet: View {
                         // Once a name is typed, VoiceOver would read only the name.
                         .accessibilityLabel("Name")
                         .textContentType(.name)
+                        .textInputAutocapitalization(.words)
                         .submitLabel(.done)
                         .onChange(of: name) {
                             if !name.isEmpty { chosen = nil }

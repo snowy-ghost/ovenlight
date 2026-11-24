@@ -847,6 +847,7 @@ struct InviteComposer: View {
                 // Once a name is typed, VoiceOver would read only the name.
                 .accessibilityLabel("Name")
                 .textContentType(.name)
+                .textInputAutocapitalization(.words)
                 .submitLabel(.done)
                 .focused($focused)
                 .onChange(of: name) { if failure?.group == false { failure = nil } }
