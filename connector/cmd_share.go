@@ -46,8 +46,8 @@ func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
 // is one. n is how many positional arguments the command takes, and words are the ones
-// typed, which a command with no --name quotes as its example (nil keeps the flags'). A
-// command that takes no argument, or a slug, which never holds a space, shows its usage.
+// typed, which a command with no --name quotes as its example. A command that takes no
+// argument, or a slug, which never holds a space, shows its usage.
 func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) error {
 	word, name, value := args[i], "", ""
 	switch {

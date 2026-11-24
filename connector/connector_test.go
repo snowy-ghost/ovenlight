@@ -2151,6 +2151,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{slices.Concat([]string{"--dir", my, "Projects", "Todo"}, paths), `unexpected argument "Projects" after --dir "` + my + `": give the name first: ovenlight new "<App Name>" --dir <parent>, ` +
 			`and put a value with spaces in quotes, such as --dir "` + my + ` Projects"`},
 		{slices.Concat(paths, []string{"Coach"}), `unexpected argument "Coach" after --state`},
+		{slices.Concat([]string{"Brand", "--port", "3000", "New"}, paths), `unexpected argument "New": put a value with spaces in quotes, such as ovenlight new "Brand New"`},
 	} {
 		if err := cmdNew(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("new %q: %v, want %s", tc.args, err, tc.want)
