@@ -64,8 +64,8 @@ enum NodeState: Equatable {
         switch self {
         case .idle: return "Off"
         case .starting, .connecting, .retrying: return "Connecting"
-        case .needsLogin: return "Not signed in"
-        case .awaitingApproval: return "Waiting for approval"
+        case .needsLogin: return "Not Signed In"
+        case .awaitingApproval: return "Needs Approval"
         case .ready: return lockedOut ? ConnectionCopy.lockedOut : "Connected"
         case .failed(let message): return message
         }

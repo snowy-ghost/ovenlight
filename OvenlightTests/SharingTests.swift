@@ -3826,7 +3826,7 @@ final class SupportMailTests: XCTestCase {
 
     func testProblemReportSaysWhereTheConnectionAndOpeningAre() {
         let login = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/secret")!)
-        XCTAssertEqual(MailDraft.connection(login, lockedOut: false, listedOffline: false), "Not signed in (needsLogin)", "never the sign-in link")
+        XCTAssertEqual(MailDraft.connection(login, lockedOut: false, listedOffline: false), "Not Signed In (needsLogin)", "never the sign-in link")
         let connection = MailDraft.connection(.retrying(attempt: 2), lockedOut: false, listedOffline: true)
         XCTAssertEqual(connection, "Connecting (retrying(attempt: 2), computer listed offline)")
         let draft = MailDraft.problemReport(appName: "Echo", host: "echo.taildef456.ts.net", sharedBy: "Riley", connection: connection,

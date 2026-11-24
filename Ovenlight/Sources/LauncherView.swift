@@ -1232,11 +1232,11 @@ struct SettingsView: View {
     }
 
     /// The Your Computers row's value, one line beside its name at the default size on the
-    /// smallest phones: the node's summary in a word or two, the whole of it on the page.
+    /// smallest phones: the node's summary, or a word or two for an error or a lockout the page
+    /// says whole.
     static func computersSummary(_ node: MembershipNode) -> String {
         switch node.state {
         case .failed: SharingList.notConnected
-        case .awaitingApproval: "Needs Approval"
         case .ready where node.isLockedOut: "Locked Out"
         default: node.summary
         }
