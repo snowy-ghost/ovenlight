@@ -47,6 +47,7 @@ type setupRun struct {
 	in       *bufio.Reader
 	out      io.Writer
 	stateDir string
+	config   string // the config file, for the line that replaces a refused credential
 	owner    string
 	apps     []string // shareable apps: the policy gets their tags and rules
 	remove   []string // apps no longer shared: their tags and rules go
@@ -203,7 +204,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	defer cancel()
 	pol, err := s.api.GetPolicy(ctx)
 	if err != nil {
-		return false, withAuthHint(err) // the first call with the stored credential, which may have expired
+		return false, withAuthHint(err, s.config) // the first call with the stored credential, which may have expired
 	}
 	devices, err := s.api.Devices(ctx)
 	if err != nil {
@@ -736,7 +737,7 @@ func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	run := &setupRun{api: client, in: bufio.NewReader(os.Stdin), out: os.Stdout, stateDir: p.state, owner: owner,
+	run := &setupRun{api: client, in: bufio.NewReader(os.Stdin), out: os.Stdout, stateDir: p.state, config: p.config, owner: owner,
 		settleMin: 10 * time.Second, settleMax: 60 * time.Second, poll: 3 * time.Second}
 	reply, daemonErr := callDaemon(p.state, "status", 10*time.Second)
 	if daemonErr == nil {

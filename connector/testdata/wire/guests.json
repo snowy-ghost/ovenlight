@@ -128,5 +128,5 @@
     "tailnet": 5
   },
   "lastSync": "2026-10-01T12:04:05.123456789-07:00",
-  "syncError": "tailscale api: GET /api/v2/tailnet/-/devices: 401 Unauthorized: API token invalid; run `ovenlight auth set` with a new token"
+  "syncError": "Your Tailscale API access token expired or was revoked. On your computer, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set`."
 }

@@ -380,8 +380,8 @@ func TestShareTakesTheFirstOwner(t *testing.T) {
 	}
 }
 
-// An expired stored token, met as the app is made shareable, ends in what to run, without
-// the token, and changes nothing.
+// An expired stored token, met as the app is made shareable or as the invite is made,
+// reads as only what to do about it, without the token, and changes nothing.
 func TestShareSaysWhenTheTokenExpired(t *testing.T) {
 	const expired = "tskey-api-kWrong1-NOTTHETOKEN" // gitleaks:allow (a made-up test value)
 	d, f, state, _ := shareFixture(t, true, "")
@@ -392,11 +392,22 @@ func TestShareSaysWhenTheTokenExpired(t *testing.T) {
 	}
 	shareSteps.shareable = wasShareSteps.shareable
 	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
-	if err == nil || !tsapi.IsUnauthorized(err) || !strings.Contains(err.Error(), "run `ovenlight auth set` with a new token") {
+	if err == nil || !tsapi.IsUnauthorized(err) || err.Error() != refusedToken(d.configPath) {
 		t.Errorf("share: %v", err)
 	}
 	if err != nil && strings.Contains(out+errOut+err.Error(), "NOTTHETOKEN") || len(f.PolicyWrites) != 0 || len(f.Keys) != 0 {
 		t.Error("quoted the token, or changed something")
+	}
+
+	d.mu.Lock()
+	d.cfg.Apps[0].Shareable = true
+	d.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err = shareCLI(t, d, state, "--to", "Sam")
+	if err == nil || err.Error() != refusedToken(d.configPath) || strings.Contains(out+errOut, "NOTTHETOKEN") || len(f.Keys) != 0 {
+		t.Errorf("share of a shareable app: %v\n%s%s", err, out, errOut)
 	}
 }
 
