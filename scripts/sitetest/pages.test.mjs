@@ -332,14 +332,20 @@ describe("/join", () => {
   const fragment = "#" + new URLSearchParams(fake);
   const files = ["join", "join.js", "icon.svg", "images/app-store-badge-black.svg", "images/google-play-badge.png"].map((f) => "https://ovenlight.app/" + f);
 
+  // Another app's WebView on Android, which puts "; wv)" in the user agent.
+  const WEBVIEW = { ...ANDROID, userAgent: ANDROID.userAgent.replace("Pixel 7)", "Pixel 7; wv)").replace(") Chrome/", ") Version/4.0 Chrome/") };
+  const intent = "intent://join" + fragment + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end";
+
   test("Open in Ovenlight and Copy Invite show, and nothing leaves the page", async () => {
-    for (const [device, href, copies] of [[IPHONE, "https://open.ovenlight.app/join" + fragment, true],
-      [ANDROID, "intent://join" + fragment + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end", false]]) {
+    for (const [device, href, copies, browser] of [[IPHONE, "https://open.ovenlight.app/join" + fragment, true, false],
+      [ANDROID, intent, false, false], [WEBVIEW, intent, false, true]]) {
       const { page, context, seen } = await open(device, "https://ovenlight.app/join" + fragment);
       assert.equal(await page.locator("#title").textContent(), "Test Owner invited you to Test App");
       assert.ok(await visible(page, "#open"));
       assert.equal(await page.locator("#open").getAttribute("href"), href);
       assert.equal(await visible(page, "#copy"), copies);
+      // Only in a WebView, which may ignore the intent: link, does the page say to open it in the browser.
+      assert.equal(await visible(page, "#browser"), browser, device.userAgent);
       if (copies) await page.locator("#copy").click();
       // The policy refuses a fetch and a beacon, and the page's own requests are its files only.
       const fetched = await page.evaluate(async () => {
