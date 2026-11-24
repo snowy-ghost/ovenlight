@@ -333,7 +333,7 @@ func printInvite(res *shareResult) {
 	fence := newFence(othersChose) // as share --cancel fences them
 	defer fence.noticeTo(os.Stderr)
 	if inv.Group {
-		fmt.Printf("Group invite %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
+		fmt.Printf("Group link %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
 			inv.places(), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 		fmt.Printf("To stop more people joining: ovenlight share --cancel %s (those who joined keep the app).\n", inv.ID)
 	} else {
@@ -469,7 +469,7 @@ func cmdGuests(args []string) error {
 	if len(list.GroupInvites) > 0 {
 		fmt.Println()
 		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "GROUP INVITE\tLABEL\tAPP\tJOINED\tSTATE\tEXPIRES\tASKED BY")
+		fmt.Fprintln(w, "GROUP LINK\tLABEL\tAPP\tJOINED\tSTATE\tEXPIRES\tASKED BY")
 		for _, inv := range list.GroupInvites {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d of %d\t%s\t%s\t%s\n", inv.ID, inv.To, inv.App, inv.Joined, inv.places(), inv.State,
 				inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
@@ -477,7 +477,7 @@ func cmdGuests(args []string) error {
 		w.Flush()
 		for _, inv := range list.GroupInvites {
 			if inv.CanceledWhy != "" {
-				fmt.Printf("Ovenlight canceled group invite %s (%s): %s.\n", inv.ID, inv.To, inv.CanceledWhy)
+				fmt.Printf("Ovenlight canceled group link %s (%s): %s.\n", inv.ID, inv.To, inv.CanceledWhy)
 			}
 		}
 	}

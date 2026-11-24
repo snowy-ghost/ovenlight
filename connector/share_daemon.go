@@ -423,7 +423,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	case inv.Review:
 		ttl, desc = reviewInviteTTL, "ovenlight review invite "+inv.ID
 	case inv.Group:
-		ttl, desc = groupInviteTTL, "ovenlight group invite "+inv.ID
+		ttl, desc = groupInviteTTL, "ovenlight group link "+inv.ID
 	}
 	// Whoever holds the key could join with a stock client and reach whatever the policy
 	// lets guest devices reach, so no key is made while it lets them reach more than their
@@ -1309,7 +1309,7 @@ func (d *daemon) syncOnce() string {
 		log.Printf("guest sync: invite %s expired unused", e)
 	}
 	for _, e := range res.Leaked {
-		log.Printf("guest sync: canceled group invite %s", e)
+		log.Printf("guest sync: canceled group link %s", e)
 	}
 	d.dropRemovedGuests()
 	// A device the list doesn't hold no longer reaches the apps whose node it holds, as an
@@ -1485,7 +1485,7 @@ func policyFix(st *sharingState, risks []string, invitee func(Invite) string) st
 	for _, inv := range open {
 		kind := "review invite"
 		if inv.Group {
-			kind = "group invite"
+			kind = "group link"
 		}
 		links = append(links, fmt.Sprintf("%s %s (%s)", kind, inv.ID, invitee(inv)))
 	}

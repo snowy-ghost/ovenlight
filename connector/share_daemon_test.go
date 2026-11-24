@@ -3256,7 +3256,7 @@ func TestPolicyFixFencesJoinerNames(t *testing.T) {
 		return &fence{tag: "untrusted-" + m[1]}
 	}
 	links := func(f *fence) string {
-		return "Anyone holding these open links can still join: review invite iRev (" + f.wrap(name) + "), group invite gFam (" + label + ")."
+		return "Anyone holding these open links can still join: review invite iRev (" + f.wrap(name) + "), group link gFam (" + label + ")."
 	}
 	out, notice, err := captureOutput(t, func() error { return cmdDoctor([]string{"--config", d.configPath, "--state", state}) })
 	if err != nil {
@@ -4268,10 +4268,10 @@ func TestRevokeClosesGroupLink(t *testing.T) {
 	inv := *d.sh.st.invite(res.Invite.ID)
 	d.sh.mu.Unlock()
 	f.Mu.Lock()
-	deleted := f.Keys[0].Deleted
+	deleted, desc := f.Keys[0].Deleted, f.Keys[0].Description
 	f.Mu.Unlock()
-	if inv.State != inviteCanceled || inv.CanceledWhy != why || inv.KeyID != "" || !deleted {
-		t.Errorf("the link after: %+v, key deleted %v", inv, deleted)
+	if inv.State != inviteCanceled || inv.CanceledWhy != why || inv.KeyID != "" || !deleted || desc != "ovenlight group link "+res.Invite.ID {
+		t.Errorf("the link after: %+v, key deleted %v, described %q", inv, deleted, desc)
 	}
 	// Sam on a reset phone, under another name, is someone new.
 	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nStranger", DeviceName: "iphone"},
@@ -4285,6 +4285,14 @@ func TestRevokeClosesGroupLink(t *testing.T) {
 	if rec := adminCall(n, "GET", "/v1/guests", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.GroupInvites) != 1 ||
 		list.GroupInvites[0].ID != res.Invite.ID || list.GroupInvites[0].State != inviteCanceled || list.GroupInvites[0].CanceledWhy != why {
 		t.Errorf("GET /v1/guests: %s", rec.Body)
+	}
+	state := serveCLI(t, d)
+	out, _, err := captureOutput(t, func() error { return cmdGuests([]string{"--config", d.configPath, "--state", state}) })
+	if err != nil || !strings.Contains(out, "\nGROUP LINK  ") || !strings.Contains(out, "\nOvenlight canceled group link "+res.Invite.ID+" (Family chat): "+why+".\n") {
+		t.Errorf("guests: %v\n%s", err, out)
+	}
+	if out, _, _ := captureOutput(t, func() error { printInvite(&shareResult{Invite: inv, AppName: "Interview Coach"}); return nil }); !strings.HasPrefix(out, "Group link "+res.Invite.ID+" (Family chat): up to ") {
+		t.Errorf("the link as share prints it:\n%s", out)
 	}
 
 	// The crash: sharing.json's save landed and groups.json's didn't, so the link and its
