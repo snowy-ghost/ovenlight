@@ -42,7 +42,7 @@ final class PushRegistration: NSObject, ObservableObject {
     private var pendingTap: Tap?
 
     /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
-    /// trial's reminder.
+    /// trial's reminder and for a computer's sleep alert and all-clear.
     enum Tap: Equatable {
         /// `sealed`: the message, opened again as it's tapped, and `node` the app node it was
         /// shown for (`open(host:path:sealed:node:opening:)`).
@@ -51,12 +51,16 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Only Ovenlight's own reminder, never a remote push, carries the trial's marker: a remote
-    /// one opens only what an app's key opens, as every other push.
+    /// one opens only what an app's key opens, as every other push. A sleep alert or its
+    /// all-clear, once an owner's key opens it, opens the Pilot Light screen, whose row for the
+    /// computer leads to its Sleep Alert switch and quiet hours. Only the sealed kind counts.
     nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
         if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
-        return PushRendering.target(of: userInfo, keys: keys).map {
-            .app(host: $0.host, path: $0.path, sealed: userInfo["s"] as? String ?? "", node: userInfo["n"] as? String)
+        if let target = PushRendering.target(of: userInfo, keys: keys) {
+            return .app(host: target.host, path: target.path, sealed: userInfo["s"] as? String ?? "", node: userInfo["n"] as? String)
         }
+        guard let sealed = userInfo["s"] as? String, let kind = PushRendering.open(sealed, keys: keys)?.kind else { return nil }
+        return kind == "down" || kind == "up" ? .pilotLight : nil
     }
 
     func open(_ tap: Tap, with router: Router) {
