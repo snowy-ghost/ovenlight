@@ -2403,3 +2403,27 @@ func TestKeyExpiryNote(t *testing.T) {
 		t.Errorf("neither: %q", got)
 	}
 }
+
+// Status counts guests, invites and group links in words: "1 guest", never "1 guests".
+func TestStatusCountsSharingInWords(t *testing.T) {
+	dir := t.TempDir()
+	config, state := filepath.Join(dir, "config.json"), filepath.Join(dir, "state")
+	if err := (&Config{Owner: "alex@example.com", OwnerLabel: "Alex"}).Save(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		sharingFileName: `{"invites": [{"id": "i1", "state": "sent"}], "guests": [{"person": "p1"}]}`,
+		groupsFileName:  `{"groups": [{"id": "g1", "state": "sent"}, {"id": "g2", "state": "sent"}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", config, "--state", state}) })
+	if want := `Sharing: owner alex@example.com ("Alex"), 1 guest, 1 invite out, 2 group links open.` + "\n"; err != nil || !strings.Contains(out, want) {
+		t.Errorf("status: %v\n%s\nwant %s", err, out, want)
+	}
+}

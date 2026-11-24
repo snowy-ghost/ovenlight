@@ -1437,12 +1437,12 @@ func cmdStatus(args []string) error {
 	if s.Owner == "" {
 		fmt.Println("Sharing: not set up (ovenlight share <app> sets it up).")
 	} else {
-		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
+		fmt.Printf("Sharing: owner %s (%q), %s, %s out", s.Owner, s.OwnerLabel, plural(s.Guests, "guest"), plural(s.Invites, "invite"))
 		if s.ReviewInvites > 0 {
 			fmt.Printf(" (%d for an app store's review; revoke after the review)", s.ReviewInvites)
 		}
 		if s.GroupInvites > 0 {
-			fmt.Printf(", %d group links open", s.GroupInvites)
+			fmt.Printf(", %s open", plural(s.GroupInvites, "group link"))
 		}
 		fmt.Println(".")
 		switch {
