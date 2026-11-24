@@ -805,7 +805,9 @@ func checkRetired(p *paths, slug string) error {
 func cmdPublish(args []string) error { return publish(args, true) }
 
 // publish is the publish command. askKeepWarm asks, as an app becomes shareable, whether
-// guests' phones may keep a copy; share leaves that to the line after its invite.
+// guests' phones may keep a copy, and says on a new app's first publish that the owner's
+// phone keeps one. share passes false, leaving guests' copies to the line after its invite,
+// and so does welcome, whose first minute needs neither.
 func publish(args []string, askKeepWarm bool) error {
 	fs, p := newFlags("publish")
 	port := fs.Int("port", 0, "local port the app listens on (127.0.0.1)")
@@ -936,8 +938,8 @@ func publish(args []string, askKeepWarm bool) error {
 			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm == keepWarmOwner {
 				fmt.Println(guestCopiesGoLine)
 			}
-		} else if !res.Replaced {
-			fmt.Println(keepWarmOnLine(res.App.Name, res.App.Slug))
+		} else if !res.Replaced && askKeepWarm {
+			fmt.Println(keepWarmOnLine(res.App.Name, republish(p, res.App.Slug)+" --keep-warm off"))
 		}
 		if daysGiven && res.App.KeepWarm != keepWarmOff {
 			fmt.Println(keepWarmDaysLine(res.App.Name, cmp.Or(res.App.KeepWarmDays, keepWarmMaxDays)))

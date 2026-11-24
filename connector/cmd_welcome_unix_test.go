@@ -73,6 +73,9 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 		}
 		at = max(at, i)
 	}
+	if strings.Contains(out, "Keep Warm") {
+		t.Errorf("a Keep Warm line in the person's first minute:\n%s", out)
+	}
 	if !strings.HasSuffix(out, remove) {
 		t.Errorf("the line on removing it isn't last:\n%s", out)
 	}

@@ -86,9 +86,10 @@ func keepWarmLine(name, setting string) string {
 }
 
 // keepWarmOnLine tells a first publish on the default setting that the owner's phone keeps
-// a copy, and how to keep none.
-func keepWarmOnLine(name, slug string) string {
-	return keepWarmLine(name, keepWarmOwner) + " To keep none, run: ovenlight publish --slug " + slug + " --keep-warm off"
+// a copy, and that off, the command that publishes the app again with Keep Warm off,
+// keeps none.
+func keepWarmOnLine(name, off string) string {
+	return keepWarmLine(name, keepWarmOwner) + " To keep none, run: " + off
 }
 
 // keepWarmDaysLine says how long phones keep a copy of the app, for publish, status and

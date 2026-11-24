@@ -238,6 +238,13 @@ func addressNote(res *publishResult) string {
 	return note
 }
 
+// keepWarmNote tells the agent, for a new app, to pass on that the person's phone keeps a
+// copy, and that off, the command that publishes the app again with Keep Warm off, keeps
+// none.
+func keepWarmNote(name, off string) string {
+	return fmt.Sprintf("Tell the person their phone keeps a copy of %s for when this computer can't be reached (Keep Warm). To keep none: %s", name, off)
+}
+
 // republish is the start of a command to paste that publishes the app again.
 func republish(p *paths, slug string) string {
 	return ovenlightCommand() + " publish" + pathFlags(p) + " --slug " + slug
@@ -685,7 +692,7 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 			notes = append(notes, "The connector isn't running, so nothing is served until it runs. "+startFix(p)+".")
 		}
 		if !res.Replaced {
-			notes = append(notes, keepWarmOnLine(res.App.Name, res.App.Slug))
+			notes = append(notes, keepWarmNote(res.App.Name, republish(p, slug)+" --keep-warm off"))
 		}
 		notes = append(notes, addressNote(res))
 		personFixes(p, res.Problems, app, "The command in note has the connector run it.")

@@ -1007,7 +1007,9 @@ func TestFirstPublishSaysKeepWarmIsOn(t *testing.T) {
 		out, _, _ := captureOutput(t, func() error { return cmdPublish(append(args, flags...)) }) // fails its checks, with nothing on ports 1 and 2
 		return out
 	}
-	line := "Keep Warm: your phone keeps a copy of Coach for when this computer can't be reached. To keep none, run: ovenlight publish --slug coach --keep-warm off\n"
+	exe, _ := os.Executable() // not the ovenlight on PATH, so the line names it in full, with the paths that aren't the default
+	line := "Keep Warm: your phone keeps a copy of Coach for when this computer can't be reached. To keep none, run: " +
+		shellQuote(exe) + " publish --config " + shellQuote(flags[1]) + " --state " + shellQuote(flags[3]) + " --slug coach --keep-warm off\n"
 	if out := publish("--name", "Coach", "--port", "1"); strings.Count(out, line) != 1 || strings.Count(out, "Keep Warm") != 1 {
 		t.Errorf("first publish:\n%s", out)
 	}

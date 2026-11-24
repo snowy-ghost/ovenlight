@@ -1036,8 +1036,8 @@ func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
 	}
 }
 
-// The publish tool's note for a new app says Keep Warm is on as the CLI does, and an
-// update's says nothing of it.
+// The publish tool's note for a new app has the agent tell the person Keep Warm is on, and
+// an update's says nothing of it.
 func TestMCPFirstPublishSaysKeepWarmIsOn(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
@@ -1050,7 +1050,10 @@ func TestMCPFirstPublishSaysKeepWarmIsOn(t *testing.T) {
 		}
 		return out.(*publishResult).Note
 	}
-	if n := note(`{"port": 1, "name": "Coach"}`); strings.Count(n, keepWarmOnLine("Coach", "coach")) != 1 {
+	exe, _ := os.Executable() // not the ovenlight on PATH, so the note names it in full, with the paths that aren't the default
+	want := "Tell the person their phone keeps a copy of Coach for when this computer can't be reached (Keep Warm). To keep none: " +
+		shellQuote(exe) + " publish --config " + shellQuote(p.config) + " --state " + shellQuote(p.state) + " --slug coach --keep-warm off"
+	if n := note(`{"port": 1, "name": "Coach"}`); strings.Count(n, want) != 1 {
 		t.Errorf("a new app: %q", n)
 	}
 	if n := note(`{"name": "Coach", "slug": "coach"}`); strings.Contains(n, "Keep Warm") {
