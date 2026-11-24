@@ -521,14 +521,15 @@ await_matching() {
 # emulator's keyboard now and then garbles a letter of injected text: up to 3 tries, clearing the
 # field between them. The keyboard corrects a word once a space follows it (on Android 10 "Bo "
 # becomes "Boo "), so a cursor move ends each word before its space, and the clear sends its DELs
-# one at a time, since the keyboard drops those in a burst that reach back into an earlier word.
+# one at a time, since the keyboard drops those in a burst that reach back into an earlier word,
+# each with a forward DEL, since MOVE_END stops before trailing spaces in a Compose field.
 type_words() {
   local want=$1 dump held= try i w words
   read -ra words <<< "$want"
   for try in 1 2 3; do
     if (( try > 1 )); then
       a shell input keyevent KEYCODE_MOVE_END
-      for i in $(seq 1 $((${#held} + 5))); do a shell input keyevent KEYCODE_DEL; done
+      for i in $(seq 1 $((${#held} + 5))); do a shell input keyevent KEYCODE_DEL; a shell input keyevent KEYCODE_FORWARD_DEL; done
     fi
     a shell input text "${words[0]}"
     for w in "${words[@]:1}"; do a shell input keyevent KEYCODE_MOVE_HOME KEYCODE_MOVE_END; a shell input text "%s$w"; done
