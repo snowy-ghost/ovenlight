@@ -973,6 +973,7 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
 	case res.State == "needs-approval":
 		fmt.Printf("\nApprove this app's node, %s, in the Tailscale admin console: %s\n", res.App.Slug, consoleMachines)
+		fmt.Println("Once you have, run `ovenlight status` to see what comes next.")
 	case res.State == "serving":
 		waitCertificate(p, res, func() {
 			fmt.Printf("\nGetting the HTTPS certificate for %s, which can take up to a minute the first time...\n", res.URL)

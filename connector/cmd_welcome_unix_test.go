@@ -102,6 +102,24 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	}
 }
 
+// On a tailnet with device approval on, welcome's node waits for approval, and welcome
+// says what to do after approving it.
+func TestWelcomeAwaitingApprovalSaysWhatComesNext(t *testing.T) {
+	n, p := welcomeDaemon(t, false)
+	n.mu.Lock()
+	n.backend, n.authURL = "NeedsMachineAuth", ""
+	n.mu.Unlock()
+	shortWaits(t, 30*time.Second)
+	personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	out, stderr, err := welcome(t, p)
+	want := "\nApprove this app's node, ovenlight-welcome, in the Tailscale admin console: " + consoleMachines +
+		"\nOnce you have, run `ovenlight status` to see what comes next.\n" + welcomeRemove(p)
+	if err != nil || !strings.HasSuffix(out, want) {
+		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
+	}
+}
+
 // The line on removing the welcome app, run as printed with the test's own paths, unpublishes
 // it: the paths come after the subcommand, where every command takes them.
 func TestWelcomeRemoveLineUnpublishes(t *testing.T) {
