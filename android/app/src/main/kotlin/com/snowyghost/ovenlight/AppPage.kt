@@ -1701,8 +1701,12 @@ class PageNavigations(private val clock: TimeSource = TimeSource.Monotonic) {
 internal class DownloadNotice(private val context: Context) {
     private var shown: Toast? = null
 
-    fun say(name: String?) {
-        val text = name?.let { context.getString(R.string.download_failed, it) } ?: context.getString(R.string.download_failed_file)
+    fun say(name: String?, full: Boolean) {
+        val text = if (name == null) {
+            context.getString(if (full) R.string.download_failed_file_space else R.string.download_failed_file)
+        } else {
+            context.getString(if (full) R.string.download_failed_space else R.string.download_failed, name)
+        }
         shown?.cancel()
         shown = Toast.makeText(context, text, Toast.LENGTH_LONG).apply { show() }
     }

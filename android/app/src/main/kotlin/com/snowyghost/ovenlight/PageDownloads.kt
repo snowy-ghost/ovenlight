@@ -96,8 +96,8 @@ class PageDownloads(
     private val freeBytes: () -> Long,
     /** Downloads are under way; the pool keeps such a page (see [AppPage.isDownloading]). */
     private val busy: (Boolean) -> Unit = {},
-    /** A download the person started on the page didn't make a file: says so, with its name. */
-    private val failed: (String?) -> Unit = {},
+    /** A download the person started on the page didn't make a file: says so, with its name, and whether the phone's space ran out. */
+    private val failed: (name: String?, full: Boolean) -> Unit = { _, _ -> },
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : DownloadListener {
     private class Started(val type: String, val at: Long)
@@ -197,7 +197,7 @@ class PageDownloads(
      * One the person is still waiting on as the page goes says so ([saying]).
      */
     fun cancel(saying: Boolean = false) {
-        if (saying) underWay().forEach { failed(it()) }
+        if (saying) underWay().forEach { failed(it(), false) }
         jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
@@ -216,7 +216,7 @@ class PageDownloads(
 
     /** The page is on screen again: each download Ovenlight's leaving ended says so. */
     fun returned() {
-        endedAway.forEach(failed)
+        endedAway.forEach { failed(it, false) }
         endedAway.clear()
     }
 
@@ -316,7 +316,7 @@ class PageDownloads(
     private fun track(name: () -> String?, first: suspend () -> Boolean = { true }, work: suspend () -> File?) {
         if (jobs.size >= CONCURRENT) {
             log("refused a download: $CONCURRENT already under way")
-            return failed(name())
+            return failed(name(), false)
         }
         val job = scope.launch {
             val self = coroutineContext.job
@@ -338,7 +338,7 @@ class PageDownloads(
                 log("a download failed: ${e.message}")
                 // Not one its page ended as it went (see cancel), whose call fails as it stops, nor
                 // over the lock or another app.
-                if (isActive && mayStart()) failed(name())
+                if (isActive && mayStart()) failed(name(), e is NoRoom)
             }
         }
         jobs[job] = name
@@ -352,6 +352,9 @@ class PageDownloads(
         }
     }
 
+    /** A download stopped at the floor of the phone's free space ([write]). */
+    private class NoRoom : IOException("the phone is nearly full")
+
     /**
      * Writes a file in a folder of its own, keeping the page's name; an empty one is no file. It
      * stops, and the partial file goes, before the phone's free space would fall under the floor.
@@ -361,7 +364,7 @@ class PageDownloads(
         if (!directory.mkdirs()) throw IOException("no folder for the download")
         val file = File(directory, DownloadPolicy.fileName(name))
         try {
-            if (expected > 0 && freeBytes() - expected < FREE_SPACE_FLOOR) throw IOException("not enough free space")
+            if (expected > 0 && freeBytes() - expected < FREE_SPACE_FLOOR) throw NoRoom()
             file.outputStream().use { out ->
                 val buffer = ByteArray(64 * 1024)
                 var sinceCheck = 0L
@@ -373,11 +376,11 @@ class PageDownloads(
                     sinceCheck += read
                     if (sinceCheck >= SPACE_CHECK_BYTES) {
                         sinceCheck = 0
-                        if (freeBytes() < FREE_SPACE_FLOOR) throw IOException("the phone is nearly full")
+                        if (freeBytes() < FREE_SPACE_FLOOR) throw NoRoom()
                     }
                 }
             }
-            if (freeBytes() < FREE_SPACE_FLOOR) throw IOException("the phone is nearly full")
+            if (freeBytes() < FREE_SPACE_FLOOR) throw NoRoom()
         } catch (e: Throwable) {
             directory.deleteRecursively()
             throw e
