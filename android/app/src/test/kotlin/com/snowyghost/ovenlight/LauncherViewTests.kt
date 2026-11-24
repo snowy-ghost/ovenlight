@@ -782,7 +782,7 @@ class LauncherViewTests {
     }
 
     /**
-     * Waiting for approval under the wrong account, the card signs out back to the Connect card,
+     * Needing approval under the wrong account, the card signs out back to the Connect card,
      * asking first when it would take the apps found on the owner's computers, as Sign out does.
      * Apps added by hand and shared apps stay.
      */

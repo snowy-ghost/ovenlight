@@ -107,7 +107,7 @@ sealed class NodeState {
         Idle -> "Off"
         Starting, Connecting, is Retrying -> "Connecting"
         is NeedsLogin -> if (url != null) "Not signed in" else if (signInPending) "Connecting" else ConnectionCopy.couldNotConnect
-        AwaitingApproval -> "Waiting for approval"
+        AwaitingApproval -> "Needs approval"
         Ready -> if (lockedOut) ConnectionCopy.lockedOut else "Connected"
         is Failed -> message
     }
