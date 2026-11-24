@@ -181,7 +181,7 @@ extension View {
                            isPresented: isPresented, titleVisibility: .visible) {
             Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
         } message: {
-            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device).")
+            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device). The apps stay on your computers, and signing in again with this account brings them back, without what they stored here.")
         }
     }
 
