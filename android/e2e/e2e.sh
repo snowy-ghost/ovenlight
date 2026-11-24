@@ -517,6 +517,45 @@ await_matching() {
   for i in $(seq 1 $1); do screen_text | grep -E -- "$2" >/dev/null && return 0; sleep 1; done
   return 1
 }
+# Types the words $1 into the focused field and checks the field then holds exactly them, since the
+# emulator's keyboard now and then garbles a letter of injected text: up to 3 tries, clearing the
+# field between them. The keyboard corrects a word once a space follows it (on Android 10 "Bo "
+# becomes "Boo "), so a cursor move ends each word before its space, and the clear sends its DELs
+# one at a time, since the keyboard drops those in a burst that reach back into an earlier word.
+type_words() {
+  local want=$1 dump held= try i w words
+  read -ra words <<< "$want"
+  for try in 1 2 3; do
+    if (( try > 1 )); then
+      a shell input keyevent KEYCODE_MOVE_END
+      for i in $(seq 1 $((${#held} + 5))); do a shell input keyevent KEYCODE_DEL; done
+    fi
+    a shell input text "${words[0]}"
+    for w in "${words[@]:1}"; do a shell input keyevent KEYCODE_MOVE_HOME KEYCODE_MOVE_END; a shell input text "%s$w"; done
+    sleep 1
+    # uiautomator's dump now and then comes back empty while the screen animates.
+    for i in 1 2 3 4 5; do
+      dump=$(a exec-out uiautomator dump /dev/tty 2>/dev/null) || dump=
+      [[ -n $dump ]] && break
+      sleep 1
+    done
+    # The focused text field's text, or the first text field's when none says it's focused.
+    held=$(python3 -c '
+import html, re, sys
+first = None
+for line in sys.stdin.read().split(">"):
+    if "class=\"android.widget.EditText\"" not in line: continue
+    m = re.search(r"(?<![\w-])text=(?:\"([^\"]*)\"|\x27([^\x27]*)\x27)", line)
+    text = html.unescape(m.group(1) if m.group(1) is not None else m.group(2)) if m else ""
+    if "focused=\"true\"" in line: print(text); sys.exit(0)
+    if first is None: first = text
+if first is None: sys.exit(1)
+print(first)
+' <<< "$dump") || fail "no text field on screen to type \"$want\" into: $(screen_text | tr '\n' '|')"
+    [[ $held == "$want" ]] && return 0
+  done
+  fail "the field holds \"$held\" after typing \"$want\" 3 times"
+}
 
 night() { a shell cmd uimode night $1 >/dev/null; sleep 3; }
 nav() { a shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$1 >/dev/null; sleep 3; }
@@ -1528,8 +1567,7 @@ if [[ $SCENARIO == chrome ]]; then
   await_text 10 "Include screenshot" "Screenshot of Recipes" || { shot chrome-failed; fail "Send feedback has no screenshot: $(screen_text | tr '\n' '|')"; }
   tap_class android.widget.EditText || fail "no note field"
   sleep 1
-  # input text takes %s for a space.
-  a shell input text 'e2e%snote%sfrom%sthe%sapp%smenu'
+  type_words "e2e note from the app menu"
   sleep 1
   shot chrome-feedback
   # The lock takes the screen apart; the note waits with the app's page and comes back with it.
@@ -2020,7 +2058,7 @@ if [[ $SCENARIO == sharing ]]; then
     tap_text "Share" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
     await_text 10 "Share Recipes" "Their name, like Sam" || fail "no composer: $(screen_text | tr '\n' '|')"
     tap_class android.widget.EditText
-    a shell input text "$1"; sleep 1
+    type_words "$1"; sleep 1
     tap_text Create || fail "no Create"
   }
   owner_launcher
@@ -2222,8 +2260,8 @@ print(g["name"], g["person"], g["deviceId"])' "$1"; }
   shot groups-composer
   tap_text "Invite a group"
   await_text 10 "Group name" || fail "Invite a group opened no form: $(screen_text | tr '\n' '|')"
-  # The field takes focus by itself; input text writes a space as %s.
-  a shell input text "Family%schat"; sleep 1
+  # The field takes focus by itself.
+  type_words "Family chat"; sleep 1
   tap_text Create || fail "no Create: $(screen_text | tr '\n' '|')"
   confirm_with_finger "Share Recipes with Family chat"
   await_text 20 "Invite for Family chat" "Copy link" || { shot groups-failed; fail "no group invite on the phone: $(screen_text | tr '\n' '|')"; }
@@ -2262,7 +2300,7 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
   await_matching 5 '^Owen shared Recipes with a group\.' || fail "the join screen doesn't say it's a group link: $(screen_text | tr '\n' '|')"
   shot groups-question
   tap_class android.widget.EditText
-  a shell input text Owen; sleep 1
+  type_words Owen; sleep 1
   hide_keyboard
   tap_text Join || fail "no Join: $(screen_text | tr '\n' '|')"
   start=$SECONDS
@@ -2287,7 +2325,7 @@ sys.exit(0 if found else 1)
   tap_class android.widget.EditText
   a shell input keyevent KEYCODE_MOVE_END
   for i in 1 2 3 4 5 6; do a shell input keyevent KEYCODE_DEL; done
-  a shell input text Ann; sleep 1
+  type_words Ann; sleep 1
   hide_keyboard
   tap_text Join || fail "no Join after the name was taken: $(screen_text | tr '\n' '|')"
   start=$SECONDS
@@ -2581,7 +2619,7 @@ if [[ $SCENARIO == shortcuts ]]; then
   tap_text Rename
   await_text 5 "Rename app" || fail "no Rename app dialog"
   a shell input keyevent KEYCODE_MOVE_END $(printf 'KEYCODE_DEL %.0s' 1 2 3 4 5 6 7 8 9 10)
-  a shell input text Cookbook
+  type_words Cookbook
   tap_text Save
   until_ok 15 sh -c "adb -s $S shell dumpsys shortcut | grep -q 'shortLabel=Cookbook'" || fail "the shortcut kept its name: $(shortcut $id | head -5)"
   note "the shortcut is called Cookbook too"
