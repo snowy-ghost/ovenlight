@@ -46,7 +46,8 @@ func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
 // is one. n is how many positional arguments the command takes, and words are the ones
-// typed, which a command with no --name quotes as its example (nil keeps the flags').
+// typed, which a command with no --name quotes as its example. A command that takes no
+// argument, or a slug, which never holds a space, shows its usage.
 func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) error {
 	word, name, value := args[i], "", ""
 	switch {
@@ -59,7 +60,7 @@ func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) er
 		// Values as typed, in plain quotes: %q would double a Windows path's backslashes.
 		return fmt.Errorf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word)
 	}
-	if n == 0 && fs.Lookup("name") == nil {
+	if n == 0 && fs.Lookup("name") == nil || n == 1 && strings.Contains(commandUsage(fs.Name()), "ovenlight "+fs.Name()+" <slug>") {
 		return fmt.Errorf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n"))
 	}
 	if len(words) > 0 && fs.Lookup("name") == nil {

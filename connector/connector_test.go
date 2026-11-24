@@ -2118,6 +2118,8 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdSetupSharing, []string{"--owner-label", "Sam", "Smith"}, `unexpected argument "Smith" after --owner-label "Sam"`},
 		{cmdShare, []string{"coach", "--to", "Sam", "Smith"}, `unexpected argument "Smith" after --to "Sam"`},
 		{cmdGuests, []string{"--all", "extra"}, `unexpected argument "extra"`},
+		{cmdUnpublish, []string{"Interview", "Coach"}, "unexpected argument \"Coach\", which \"ovenlight unpublish\" doesn't take. Usage:\n  ovenlight unpublish <slug>  "},
+		{cmdShare, []string{"coach", "Sam"}, "unexpected argument \"Sam\", which \"ovenlight share\" doesn't take. Usage:\n  ovenlight share <slug> [--to \"<Name>\"]  "},
 		{cmdRevoke, []string{"Sam", "Smith"}, `unexpected argument "Smith": put a value with spaces in quotes, such as ovenlight revoke "Sam Smith"`},
 		{cmdFeedback, []string{"--app", "coach", "extra"}, `unexpected argument "extra" after --app "coach"`},
 		{cmdMCP, []string{"extra"}, `unexpected argument "extra"`},
@@ -2149,6 +2151,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{slices.Concat([]string{"--dir", my, "Projects", "Todo"}, paths), `unexpected argument "Projects" after --dir "` + my + `": give the name first: ovenlight new "<App Name>" --dir <parent>, ` +
 			`and put a value with spaces in quotes, such as --dir "` + my + ` Projects"`},
 		{slices.Concat(paths, []string{"Coach"}), `unexpected argument "Coach" after --state`},
+		{slices.Concat([]string{"Brand", "--port", "3000", "New"}, paths), `unexpected argument "New": put a value with spaces in quotes, such as ovenlight new "Brand New"`},
 	} {
 		if err := cmdNew(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("new %q: %v, want %s", tc.args, err, tc.want)
