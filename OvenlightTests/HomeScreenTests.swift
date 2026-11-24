@@ -647,6 +647,8 @@ final class TapAndVoiceOverTests: XCTestCase {
         let banner = TailnetBanner(card: .lockedOut, signedInBefore: true, connect: { _ in }, approve: {}, retry: { retried += 1 })
         let card = try frame(of: ConnectionCopy.lockedOutDetail, in: banner)
         XCTAssertGreaterThan(card.height, 0, "the empty launcher's card says it")
+        XCTAssertTrue(try element(ConnectionCopy.lockedOut, in: banner).accessibilityTraits.contains(.header),
+                      "under a heading, as every other card is")
         // Its words end "then try again", and the card has the button for it.
         let tryAgain = try element(TailnetBanner.couldNotConnect.button, in: banner)
         XCTAssertTrue(tryAgain.accessibilityActivate())

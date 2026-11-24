@@ -456,6 +456,7 @@ struct TailnetBanner: View {
         case .lockedOut:
             panel {
                 VStack(alignment: .leading, spacing: 12) {
+                    title(ConnectionCopy.lockedOut, symbol: "exclamationmark.triangle")
                     Text(ConnectionCopy.lockedOutDetail)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
