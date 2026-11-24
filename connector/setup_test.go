@@ -844,6 +844,41 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 	}
 }
 
+// Unpublishing a shareable app with a refused token says how to replace it once, whether
+// or not its node had logged in, ends by saying setup-sharing --remove takes its tags out
+// later, and succeeds, as the app is unpublished.
+func TestUnpublishWithARefusedTokenSaysItOnce(t *testing.T) {
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	f.Devices = []tsapi.Device{{NodeID: "nCoach", Hostname: "coach", Tags: []string{policy.AppTag("coach")}}}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OVENLIGHT_DEV", "1")       // the fake API is plain http
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
+	writeNodeID(t, p.state, "coach", "nCoach")
+	if err := (&Config{Owner: "alex@example.com", Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true},
+		{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(p.config), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-revoked", BaseURL: f.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	was := fromTerminal
+	t.Cleanup(func() { fromTerminal = was })
+	fromTerminal = func() bool { return true }
+	for _, slug := range []string{"coach", "notes"} { // notes never logged in
+		out, stderr, err := captureOutput(t, func() error { return cmdUnpublish([]string{"--config", p.config, "--state", p.state, slug}) })
+		if err != nil || strings.Count(out+stderr, refusedToken(p.config)) != 1 ||
+			!strings.HasSuffix(out, "\nIts tags and guest rule stay in your tailnet policy; `ovenlight setup-sharing --remove "+slug+"` takes them out later.\n") {
+			t.Errorf("unpublish %s: %v\n%s%s", slug, err, out, stderr)
+		}
+	}
+}
+
 // writeNodeID saves app node state for slug that has logged in as the device id, as tsnet
 // keeps it.
 func writeNodeID(t *testing.T, stateDir, slug, id string) {

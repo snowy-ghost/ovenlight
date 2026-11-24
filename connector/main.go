@@ -1085,7 +1085,8 @@ func cmdUnpublish(args []string) error {
 	case reloadErr != nil:
 		guests = "Its guests are removed when the connector next starts."
 	}
-	fmt.Printf("Unpublished %s. %s %s %s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, forgetAppNode(p, slug), phone)
+	node := forgetAppNode(p, slug)
+	fmt.Printf("Unpublished %s. %s %s %s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, node, phone)
 	cfg.Remove(slug)
 	// Stopping sharing never records an owner, so with none recorded it leaves this for later.
 	if cfg.Owner == "" {
@@ -1093,7 +1094,12 @@ func cmdUnpublish(args []string) error {
 		return nil
 	}
 	err = changeAppPolicy(p, cfg, "removing its tags", shareableSlugs(cfg), []string{slug}, "", "")
-	if errors.Is(err, errNotConfirmed) {
+	// The app is unpublished either way. A refused token is said once, as the node's
+	// deletion may have said it already.
+	if hint := withAuthHint(err, p.config); tsapi.IsUnauthorized(err) && !strings.Contains(node, hint.Error()) {
+		fmt.Println(hint)
+	}
+	if errors.Is(err, errNotConfirmed) || tsapi.IsUnauthorized(err) {
 		fmt.Println(later)
 		return nil
 	}
