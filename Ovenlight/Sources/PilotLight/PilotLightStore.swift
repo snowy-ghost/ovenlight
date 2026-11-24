@@ -1028,6 +1028,9 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
+                } else if store.isLapsing, store.coverage == .none, !store.looking {
+                    // Billing retry, and no computer covers: off, once the computers have been read.
+                    Text(PilotLightCopy.lapsing)
                 } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
                     Text(line)
                 }
@@ -1576,6 +1579,7 @@ enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
+    static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
