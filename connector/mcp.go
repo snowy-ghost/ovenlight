@@ -233,7 +233,7 @@ func addressNote(res *publishResult) string {
 	}
 	note := "The app's address opens in a browser only on a device running the Tailscale app signed in to the person's own Tailscale account, so say so whenever you give it to them."
 	if !res.Replaced {
-		note = "Tell the person the app opens in Ovenlight on their phone, signed in to their own Tailscale account (the first time, they choose to use their own computers, then tap Connect). " + note
+		note = "Tell the person the app opens in Ovenlight on their phone, signed in to their own Tailscale account (the first time, they tap Connect My Computer and sign in). " + note
 	}
 	return note
 }
