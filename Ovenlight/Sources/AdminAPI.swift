@@ -408,7 +408,7 @@ struct AdminMoveResult: Decodable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
+        errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.warning)
     }
 
     private enum CodingKeys: String, CodingKey { case errors }
@@ -421,7 +421,7 @@ struct AdminRevokeResult: Decodable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         removed = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .removed))?.elements ?? []
-        errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
+        errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.warning)
     }
 
     private enum CodingKeys: String, CodingKey { case removed, errors }
@@ -535,6 +535,13 @@ enum AdminAPI {
     /// commands with backticks, which the phone would show as they are.
     static func shown(_ message: String) -> String {
         message.replacingOccurrences(of: "`", with: "")
+    }
+
+    /// One of an answer's `errors` as the phone shows it: a sentence of its own, so it starts
+    /// with a capital, as `AdminError.message` does.
+    static func warning(_ message: String) -> String {
+        let text = shown(message)
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     fileprivate struct ErrorBody: Decodable {

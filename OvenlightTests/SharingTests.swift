@@ -3152,7 +3152,7 @@ final class AdminAPITests: XCTestCase {
                     XCTAssertNil(result.errors)
                 } else {
                     XCTAssertEqual(result.errors?.count, 1)
-                    XCTAssertEqual(result.errors?.first?.hasPrefix("moved, but tagging device nSamPad"), true)
+                    XCTAssertEqual(result.errors?.first?.hasPrefix("Moved, but tagging device nSamPad"), true)
                 }
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
@@ -3284,7 +3284,7 @@ final class AdminAPITests: XCTestCase {
         XCTAssertNil(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8)).errors)
         let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
-                       ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
+                       ["Moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
     }
 
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
@@ -3639,7 +3639,15 @@ final class AdminAPITests: XCTestCase {
     func testConnectorMessagesLoseTheirBackticks() throws {
         XCTAssertEqual(AdminAPI.errorMessage(Data(#"{"error":"run `ovenlight doctor` there"}"#.utf8)), "run ovenlight doctor there")
         let result = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[],"errors":["run `ovenlight doctor` there"]}"#.utf8))
-        XCTAssertEqual(result.errors, ["run ovenlight doctor there"])
+        XCTAssertEqual(result.errors, ["Run ovenlight doctor there"])
+    }
+
+    /// A connector's `errors` are lowercase clauses ("blocked on your computer, but ..."), which
+    /// the phone shows as sentences of their own.
+    func testConnectorWarningsStartWithACapital() throws {
+        let json = #"{"removed":[],"errors":["blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"]}"#
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(json.utf8)).errors,
+                       ["Blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"])
     }
 
     func testAnOverlongConnectorMessageIsDropped() {
