@@ -500,9 +500,9 @@ class PageDownloadsTests {
 
         val notice = DownloadNotice(ApplicationProvider.getApplicationContext())
         notice.say("export.csv", full = true)
-        assertEquals("Couldn’t download export.csv. Your phone is almost out of storage.", ShadowToast.getTextOfLatestToast())
+        assertEquals("Your phone is almost out of storage. Couldn’t download export.csv.", ShadowToast.getTextOfLatestToast())
         notice.say(null, full = true)
-        assertEquals("Couldn’t download the file. Your phone is almost out of storage.", ShadowToast.getTextOfLatestToast())
+        assertEquals("Your phone is almost out of storage. Couldn’t download the file.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

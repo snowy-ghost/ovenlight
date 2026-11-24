@@ -28,7 +28,7 @@
     <!-- A download the person started made no file. -->
     <string name="download_failed">Couldn’t download %1$s</string>
     <string name="download_failed_file">Couldn’t download the file</string>
-    <!-- As above, stopped before the phone's free space ran too low. -->
-    <string name="download_failed_space">Couldn’t download %1$s. Your phone is almost out of storage.</string>
-    <string name="download_failed_file_space">Couldn’t download the file. Your phone is almost out of storage.</string>
+    <!-- As above, stopped before the phone's free space ran too low. The reason comes first, since a toast shows two lines and a long name is what they cut. -->
+    <string name="download_failed_space">Your phone is almost out of storage. Couldn’t download %1$s.</string>
+    <string name="download_failed_file_space">Your phone is almost out of storage. Couldn’t download the file.</string>
 </resources>
