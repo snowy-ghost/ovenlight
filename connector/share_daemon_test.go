@@ -1788,7 +1788,7 @@ func TestShareCancelSaysWhatTheTailnetKeeps(t *testing.T) {
 	go d.serveControl(ln)
 	out, _, err := captureOutput(t, func() error { return cmdShare([]string{"--cancel", sam.Invite.ID, "--state", state}) })
 	if err != nil || !strings.Contains(out, "the key stays usable") ||
-		!strings.Contains(out, "Warning: blocked here, but can't change the devices in the tailnet: "+want) {
+		!strings.Contains(out, "Warning: blocked on your computer, but can't change the devices in the tailnet: "+want) {
 		t.Errorf("share --cancel (%v) said:\n%s", err, out)
 	}
 	if n := f.RequestCount("DELETE"); n != 0 {

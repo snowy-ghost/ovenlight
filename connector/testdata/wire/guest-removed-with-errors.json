@@ -15,6 +15,6 @@
   ],
   "deletedDevices": [],
   "errors": [
-    "blocked here, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"
+    "blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"
   ]
 }

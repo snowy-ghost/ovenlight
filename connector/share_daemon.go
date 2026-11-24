@@ -859,7 +859,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 func (d *daemon) followInTailnet(invs []Invite, devices []string) (deleted, retagged, errs []string) {
 	api, err := d.api()
 	if err != nil {
-		return nil, nil, []string{"blocked here, but can't change the devices in the tailnet: " + err.Error()}
+		return nil, nil, []string{"blocked on your computer, but can't change the devices in the tailnet: " + err.Error()}
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
@@ -870,7 +870,7 @@ func (d *daemon) followInTailnet(invs []Invite, devices []string) (deleted, reta
 	}
 	deleted, retagged, errs = d.retag(ctx, api, devices, false)
 	for i, e := range errs {
-		errs[i] = "blocked here, but " + e
+		errs[i] = "blocked on your computer, but " + e
 	}
 	return deleted, retagged, errs
 }
