@@ -1237,7 +1237,10 @@ fun AppChromeHost(
     if (aboutCopy && made != null) {
         CoversPage()
         AboutCopyDialog(
-            ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive),
+            ConnectionCopy.copyDetail(
+                app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive,
+                ownSlug = app.slug.takeUnless { app.isShared },
+            ),
             tryAgain = {
                 aboutCopy = false
                 page.reload()

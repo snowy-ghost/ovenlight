@@ -585,14 +585,18 @@ fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24
     else -> day(made, "yMMMd")
 }
 
-/** [appDown] when the computer answers and the app on it is what doesn't. */
-fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false): String {
+/**
+ * [appDown] when the computer answers and the app on it is what doesn't. [ownSlug] is the slug of the
+ * person's own app, null for a shared one: it adds how to stop keeping a copy.
+ */
+fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false, ownSlug: String? = null): String {
     val copy = "you’re seeing a saved copy of $app from ${copyTime(made, now, hours24)}. You can look around, but changes won’t save until"
-    return when {
+    val detail = when {
         offline -> "This phone is offline, so $copy you’re back online."
         appDown -> "$app isn’t responding on ${computer(owner)}, so $copy it’s back."
         else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy it’s back."
     }
+    return ownSlug?.let { "$detail\n\nTo stop keeping a copy, run ovenlight publish --slug $it --keep-warm off on your computer." } ?: detail
 }
 
 private fun sameDay(a: Instant, b: Instant) = a.atZone(ZoneId.systemDefault()).toLocalDate() == b.atZone(ZoneId.systemDefault()).toLocalDate()
