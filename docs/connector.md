@@ -319,8 +319,9 @@ what it stored on the phone. If it was the computer's only app, nothing is left 
 the phone, so the app stays until you remove it (touch and hold it, then choose Remove
 App). Its copy still goes as [Keep Warm](#keep-warm) says, and with Pilot Light the
 removal reaches the phone through our servers and deletes the copy. An app you added by
-its address also stays until you remove it, and one you removed doesn't come back on its
-own, even when you publish it again: add it with Add App, under the More button.
+its address with Ovenlight 1.1.0 or later also stays until you remove it, and one you
+removed doesn't come back on its own, even when you publish it again: add it with Add
+App, under the More button.
 
 ## Connect a coding agent
 
@@ -720,11 +721,16 @@ and `$XDG_STATE_HOME` when those are set; on Windows, one folder holds both:
 in the state folder's `copies`, and so does a Linux tool that honors its `CACHEDIR.TAG`,
 such as borg, restic or tar run with `--exclude-caches`. With any other tool, and on
 Windows, leave `copies` out yourself, so no backup keeps a person's pages past their 30
-days. To move, stop the old computer's connector if it still runs (the uninstall script
-stops it and keeps its data, all but the Keep Warm copies), copy the folders to the new
+days.
+
+To move, stop the old computer's connector if it still runs (the uninstall script stops
+it and keeps its data, all but the Keep Warm copies), copy the folders to the new
 computer and install the connector there: every app and guest carries over. An app the
 connector runs needs its project folder at the same path on the new computer, and the
-tools its command uses; otherwise publish it again from its new folder with `--dir`.
+tools its command uses; otherwise publish it again from its new folder with `--dir`. Run
+`ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
+invite you had canceled since the backup. Anyone who joined after it needs a new invite.
+
 Each time it starts, the connector sends a guest's device nothing of an app (its Keep
 Warm copies or notifications) until the tailnet shows the device is still that app's
 guest. So after you restore an older backup, a guest you removed since then gets nothing
@@ -734,20 +740,20 @@ of this computer's apps gets the app you removed them from back, at the first gu
 with a working API credential. One whose device the removal never deleted keeps the app.
 A phone of yours that you deleted from the tailnet since the backup can get this
 computer's notifications, alerts and copies again until the connector finds it gone once
-more, within a few minutes of starting. Run `ovenlight guests` after a restore, revoke
-anyone who shouldn't be there, and cancel any invite you had canceled since the backup.
-Anyone who joined after it needs a new invite. With Pilot Light, a phone that hadn't yet
-taken its newest Keep Warm copy keeps the one before until this computer's next copy
-reaches it. While the relay answers and the connector can save to disk, that's usually
-within about 20 minutes of the restore, and longer with many phones waiting or over a
-slow connection. If the relay holds back the push that tells the phone a copy is there,
-the phone can wait until Ovenlight on it next opens. On a day whose writes run low it
-can wait longer ([app-contract.md](app-contract.md#keep-warm-copies)), and once they run
-out, until the relay's next 00:00 UTC. With Pilot Light, if the connector's record of
-your phones is lost and it then restarts while it can't save to disk, your own phone can
-be without its copy for up to 18 hours after Ovenlight on it next reaches this computer,
-and for as long after that as the connector still can't save. On a day whose writes ran
-out, that can last until the relay's next 00:00 UTC.
+more, within a few minutes of starting.
+
+With Pilot Light, a phone that hadn't yet taken its newest Keep Warm copy keeps the one
+before until this computer's next copy reaches it. While the relay answers and the
+connector can save to disk, that's usually within about 20 minutes of the restore, and
+longer with many phones waiting or over a slow connection. If the relay holds back the
+push that tells the phone a copy is there, the phone can wait until Ovenlight on it next
+opens. On a day whose writes run low it can wait longer
+([app-contract.md](app-contract.md#keep-warm-copies)), and once they run out, until the
+relay's next 00:00 UTC. With Pilot Light, if the connector's record of your phones is
+lost and it then restarts while it can't save to disk, your own phone can be without its
+copy for up to 18 hours after Ovenlight on it next reaches this computer, and for as long
+after that as the connector still can't save. On a day whose writes ran out, that can
+last until the relay's next 00:00 UTC.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
@@ -807,6 +813,11 @@ script runs from. Afterwards, `rm -r ~/ovenlight-connector` deletes it, or on Wi
 `cd ~` and then `Remove-Item -Recurse -Force $HOME\ovenlight-connector`. The `PATH` line
 the one-line installer added stays in the profile it named, since other tools may use
 `~/.local/bin` too.
+
+If you connected a coding agent, remove its `ovenlight` server too, or the agent reports
+it as failed each time it starts. In Claude Code, run
+`/plugin uninstall ovenlight@snowy-ghost`, or `claude mcp remove --scope user ovenlight`
+if you added only the server. In Codex, run `codex mcp remove ovenlight`.
 
 ## Troubleshooting
 
