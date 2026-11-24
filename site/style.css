@@ -182,6 +182,10 @@ a:hover { text-decoration-thickness: 2px; }
   .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
+/* A page too short to fill the screen, the not-found page, keeps its footer at the bottom. */
+.short-page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.short-page > main { flex: 1; }
+
 .site-footer {
   border-top: 1px solid var(--line);
   color: var(--ink-soft);
