@@ -108,7 +108,7 @@ object SetUpComputer {
         "Sharing starts on your computer. Run this there. It asks who the app is for and gives you an invite link to send them. After that, you can share $app from here too."
 
     const val shareFoot =
-        "The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes."
+        "The first time on a computer, it asks for an API access token from Tailscale. Before it changes your Tailscale settings, it shows the change and waits for your yes. Only one computer in your Tailscale network can share apps."
 
     /** The address's subject, where the share target has one, as an email. */
     const val subject = "Set up Ovenlight"
