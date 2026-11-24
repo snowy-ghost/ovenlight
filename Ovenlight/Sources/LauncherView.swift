@@ -127,7 +127,7 @@ struct LauncherView: View {
             Button("Cancel", role: .cancel) {}
             Button("Clear App Data", role: .destructive) { Task { await registry.clearData(app.id) } }
         } message: { _ in
-            Text("This deletes the app’s cookies and storage on this \(ConnectionCopy.device).")
+            Text("This deletes everything the app stored on this \(ConnectionCopy.device), including any sign-in. The app stays.")
         }
         .alert(removing.map { "Remove \($0.name)?" } ?? "", isPresented: isPresent($removing),
                presenting: removing) { app in
