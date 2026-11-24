@@ -880,6 +880,7 @@ class Router(
      */
     fun handle(url: URI) {
         if (InviteLink.isInvite(url)) {
+            dropWaitingApp()
             present(RootSheet.Join(JoinRequest(url)))
             return
         }
@@ -971,12 +972,17 @@ class Router(
 
     /**
      * A tapped sleep alert or all-clear: Pilot Light's screen, shown once Ovenlight is unlocked,
-     * as the lock covers every sheet. A tapped app still waiting opens no longer: the newest tap wins.
+     * as the lock covers every sheet.
      */
     fun openPilotLight() {
+        dropWaitingApp()
+        present(RootSheet.Settings(SettingsPage.PilotLight))
+    }
+
+    /** A tapped or linked app still waiting opens no longer, for a later tap or link: the newest wins. */
+    private fun dropWaitingApp() {
         pending = null
         pendingPage = null
-        present(RootSheet.Settings(SettingsPage.PilotLight))
     }
 
     companion object {

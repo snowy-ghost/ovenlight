@@ -228,6 +228,30 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
     }
 
+    /** A later tap or link wins over an app tap waiting for the unlock: Pilot Light's screen or the join sheet stays up, and the app doesn't open. */
+    @Test
+    fun testALaterTapWinsOverAnEarlierAppTap() {
+        var locked = true
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
+        val router = Router(isLocked = { locked }, apps = { listOf(app) }, now = { 0L })
+        router.openNotification(app.host, "/today", null)
+        router.openPilotLight()
+        locked = false
+        router.appsChanged(listOf(app))
+        assertNull("the app doesn't open after Pilot Light's tap", router.openApp.value)
+        assertEquals(SettingsPage.PilotLight, (router.sheet.value as? RootSheet.Settings)?.pages?.last())
+
+        router.sheet.value = null
+        router.sheetDismissed()
+        locked = true
+        router.openNotification(app.host, "/today", null)
+        router.handle(URI(universalLink))
+        locked = false
+        router.appsChanged(listOf(app))
+        assertNull("nor after an invite", router.openApp.value)
+        assertTrue("the join sheet stays", join(router) != null)
+    }
+
     /** Android only: a home screen shortcut opens its app by ID, which a rename doesn't change. */
     @Test
     fun testAShortcutOpensItsAppByID() {
