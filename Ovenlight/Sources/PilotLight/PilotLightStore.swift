@@ -1598,9 +1598,9 @@ enum PilotLightCopy {
     static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
-    static let testTitle = isOn
+    static let testTitle = "Pilot Light is on"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
+    static let trialEndsTitle = "Your Pilot Light trial ends in 2 days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
     static let sleepAlert = "Sleep Alert"
