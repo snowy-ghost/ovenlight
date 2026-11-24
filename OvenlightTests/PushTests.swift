@@ -582,6 +582,30 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(PushRegistration.tap(of: [:], remote: false, keys: []))
     }
 
+    /// A sleep alert or its all-clear opens the Pilot Light screen, where the computer's row
+    /// leads to the switch that turns the alert off, once an owner's key opens it. Only the
+    /// sealed kind counts: nothing in the clear, and nothing a held key doesn't open.
+    func testATapOnASleepAlertOpensPilotLight() throws {
+        let vectors = try PushVectors.load()
+        let down = vectors.vectors[1].sealed, up = vectors.vectors[4].sealed, app = vectors.vectors[0].sealed
+        let host = "chores.tailabc123.ts.net"
+        func keys(_ key: Curve25519.KeyAgreement.PrivateKey, owner: Bool = true) -> [PushKeys.AppKey] {
+            [PushKeys.AppKey(account: PushKeys.account(host), owner: owner, key: key)]
+        }
+        let held = keys(try vectors.key()), other = keys(Curve25519.KeyAgreement.PrivateKey())
+        XCTAssertEqual(PushRegistration.tap(of: ["s": down], remote: true, keys: held), .pilotLight)
+        XCTAssertEqual(PushRegistration.tap(of: ["s": up], remote: true, keys: held), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: ["s": down], remote: true, keys: other), "no held key opens it")
+        XCTAssertNil(PushRegistration.tap(of: ["s": up], remote: true, keys: other), "no held key opens it")
+        XCTAssertNil(PushRegistration.tap(of: ["s": down], remote: true, keys: keys(try vectors.key(), owner: false)),
+                     "a shared app's computer sends no sleep alert")
+        XCTAssertNil(PushRegistration.tap(of: ["kind": "down", "key": "k"], remote: true, keys: held), "a kind in the clear")
+        XCTAssertNil(PushRegistration.tap(of: ["kind": "down", "s": "AAAA"], remote: true, keys: held), "a kind in the clear")
+        XCTAssertNil(PushRegistration.tap(of: ["kind": "down", "s": down], remote: true, keys: other), "a kind in the clear")
+        XCTAssertEqual(PushRegistration.tap(of: ["s": app, "kind": "down"], remote: true, keys: held),
+                       .app(host: host, path: "/today", sealed: app, node: nil), "an app's message opens its app")
+    }
+
     /// The reminder's tap waits, like an app's, while an unsent invite link or a feedback
     /// draft holds the screen.
     func testTheTrialRemindersTapWaitsForAHold() {
