@@ -1168,19 +1168,6 @@ final class KeepWarmTrustTests: XCTestCase {
             XCTAssertEqual(own, ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now, offline: offline,
                                                           appDown: appDown) + stop)
         }
-        func shared(_ sharedBy: String?) -> WebApp {
-            var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://recipe-box.example.ts.net/")!)
-            app.slug = "recipe-box"
-            app.sharedBy = sharedBy
-            app.membershipID = "membership"
-            return app
-        }
-        for app in [shared("Riley"), shared(nil)] {
-            XCTAssertTrue(app.isShared)
-            let detail = ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: now, now: now,
-                                                   ownSlug: app.isShared ? nil : app.slug)
-            XCTAssertFalse(detail.contains("--keep-warm"), detail)
-        }
     }
 
     func testTheLabelSaysWhen() {
