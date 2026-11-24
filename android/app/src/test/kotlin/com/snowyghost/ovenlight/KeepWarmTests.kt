@@ -1351,6 +1351,10 @@ class KeepWarmTests {
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
             assertEquals("Saved copy from 3:15\u00A0PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+            // And an older copy's day is English in the order of the phone's region, never "8 oct.".
+            java.util.Locale.setDefault(java.util.Locale.FRANCE)
+            val older = ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now, hours24 = false)
+            assertTrue(older, older.contains("Oct") && !older.contains("oct."))
         } finally {
             java.util.Locale.setDefault(before)
         }
