@@ -2108,6 +2108,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdUnpublish, []string{"coach", "extra"}, `unexpected argument "extra"`},
 		{cmdStatus, []string{"--json", "extra"}, `unexpected argument "extra"`},
 		{cmdDoctor, []string{"extra"}, `unexpected argument "extra"`},
+		{cmdDoctor, []string{"--json", "family-list"}, "unexpected argument \"family-list\", which \"ovenlight doctor\" doesn't take. Usage:\n  ovenlight doctor [--json]"},
 		{cmdCheck, []string{"coach", "extra", "--json"}, `unexpected argument "extra"`},
 		{cmdLogs, []string{"coach", "-n", "5", "extra"}, `unexpected argument "extra"`},
 		{cmdRestart, []string{"coach", "extra"}, `unexpected argument "extra"`},
@@ -2117,7 +2118,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdSetupSharing, []string{"--owner-label", "Sam", "Smith"}, `unexpected argument "Smith" after --owner-label "Sam"`},
 		{cmdShare, []string{"coach", "--to", "Sam", "Smith"}, `unexpected argument "Smith" after --to "Sam"`},
 		{cmdGuests, []string{"--all", "extra"}, `unexpected argument "extra"`},
-		{cmdRevoke, []string{"Sam", "Smith"}, `unexpected argument "Smith"`},
+		{cmdRevoke, []string{"Sam", "Smith"}, `unexpected argument "Smith": put a value with spaces in quotes, such as ovenlight revoke "Sam Smith"`},
 		{cmdFeedback, []string{"--app", "coach", "extra"}, `unexpected argument "extra" after --app "coach"`},
 		{cmdMCP, []string{"extra"}, `unexpected argument "extra"`},
 		{cmdGuide, []string{"extra"}, `unexpected argument "extra"`},
@@ -2390,15 +2391,44 @@ func TestUpstreamErrorLogsABoundedMethod(t *testing.T) {
 // nothing needs doing now.
 func TestKeyExpiryNote(t *testing.T) {
 	expiry := time.Date(2027, 5, 5, 12, 0, 0, 0, time.Local)
-	want := "family-list's node stays signed in until 5 May 2027, then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. To keep it signed in for good, choose Disable key expiry for family-list.demo.ts.net in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	want := "family-list's node stays signed in until 5 May 2027, then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. To keep it signed in for good, choose Disable key expiry for family-list.demo.ts.net in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
 	if got := keyExpiryNote("family-list", "family-list.demo.ts.net", &expiry, false); got != want {
 		t.Errorf("signed in:\n%s\nwant\n%s", got, want)
 	}
-	want = "Once family-list's node signs in, it stays signed in for as long as your tailnet's key expiry allows (180 days by default), then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before it runs out. To keep it signed in for good, choose Disable key expiry for family-list in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	want = "Once family-list's node signs in, it stays signed in for as long as your tailnet's key expiry allows (180 days by default), then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before it runs out. To keep it signed in for good, choose Disable key expiry for family-list in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
 	if got := keyExpiryNote("family-list", "", nil, true); got != want {
 		t.Errorf("awaiting login:\n%s\nwant\n%s", got, want)
 	}
 	if got := keyExpiryNote("family-list", "", nil, false); got != "" {
 		t.Errorf("neither: %q", got)
+	}
+}
+
+// Status counts guests, invites and group links in words: "1 guest", never "1 guests".
+// With no apps, it points to welcome and new.
+func TestStatusCountsSharingInWords(t *testing.T) {
+	dir := t.TempDir()
+	config, state := filepath.Join(dir, "config.json"), filepath.Join(dir, "state")
+	if err := (&Config{Owner: "alex@example.com", OwnerLabel: "Alex"}).Save(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		sharingFileName: `{"invites": [{"id": "i1", "state": "sent"}], "guests": [{"person": "p1"}]}`,
+		groupsFileName:  `{"groups": [{"id": "g1", "state": "sent"}, {"id": "g2", "state": "sent"}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", config, "--state", state}) })
+	if want := `Sharing: owner alex@example.com ("Alex"), 1 guest, 1 invite out, 2 group links open.` + "\n" +
+		"  No Tailscale API access token: invites and removing guests need one (ovenlight auth set).\n"; err != nil || !strings.Contains(out, want) {
+		t.Errorf("status: %v\n%s\nwant %s", err, out, want)
+	}
+	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n"; !strings.Contains(out, want) {
+		t.Errorf("status with no apps:\n%s\nwant %s", out, want)
 	}
 }

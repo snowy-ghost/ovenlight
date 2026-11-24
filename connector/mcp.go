@@ -233,7 +233,7 @@ func addressNote(res *publishResult) string {
 	}
 	note := "The app's address opens in a browser only on a device running the Tailscale app signed in to the person's own Tailscale account, so say so whenever you give it to them."
 	if !res.Replaced {
-		note = "Tell the person the app opens in Ovenlight on their phone, signed in to their own Tailscale account (the first time, they choose to use their own computers, then tap Connect). " + note
+		note = "Tell the person the app opens in Ovenlight on their phone, signed in to their own Tailscale account (the first time, they tap Connect My Computer and sign in). " + note
 	}
 	return note
 }
@@ -251,7 +251,7 @@ func phoneNote(name string, others bool) string {
 		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there, since no other app on this computer is left to tell it.", name)
 	}
 	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, "+
-		"and that publishing it again brings the app back, not what it stored.", name)
+		"and that if it's published again, it comes back without what it stored on the phone.", name)
 }
 
 // republish is the start of a command to paste that publishes the app again.

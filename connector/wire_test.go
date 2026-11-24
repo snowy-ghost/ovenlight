@@ -164,7 +164,7 @@ func TestWireFiles(t *testing.T) {
 	got["guest-removed"] = encoded(revokeResult{Removed: removed, Deleted: []string{"nSamPhone"}, Retagged: []string{"nSamPad"},
 		Canceled: []Invite{canceled, group}}.view())
 	got["guest-removed-with-errors"] = encoded(revokeResult{Removed: removed[:1], Errors: []string{
-		"blocked here, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"}}.view())
+		"blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"}}.view())
 
 	whoami := func(who Identity) *httptest.ResponseRecorder {
 		whoIsAs(n, who)

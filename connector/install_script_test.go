@@ -185,6 +185,12 @@ exit 0
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
 		}
+		if script == "uninstall.sh" && !strings.Contains(string(out), "\ndeleted node state, config, the stored API access token, guest records, ") {
+			t.Errorf("uninstall.sh --purge doesn't name the stored API access token among what it deleted:\n%s", out)
+		}
+		if script == "uninstall.sh" && !strings.HasSuffix(string(out), "\nyour tailnet is unchanged: your apps' nodes and any guests' devices stay there until you remove them in the Tailscale admin console (Machines)\n") {
+			t.Errorf("uninstall.sh doesn't end by saying the tailnet is unchanged:\n%s", out)
+		}
 		if _, err := os.Stat(unitConfig); script == "uninstall.sh" && system == "Linux" && service == "own" && err == nil {
 			t.Errorf("uninstall.sh --purge left the unit's config folder %s", unitConfig)
 		}
