@@ -1322,7 +1322,7 @@ object PilotLightCopy {
 
     /** This phone's purchase and another store's both cover the owner (see [PilotLightStore.twoSubscriptions]). */
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
-    const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]). */
     const val ON_HOLD = "Your subscription is paused or on hold in Google Play, so Pilot Light is off. Tap Manage subscription to resume it or fix the payment."
