@@ -2118,6 +2118,8 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdSetupSharing, []string{"--owner-label", "Sam", "Smith"}, `unexpected argument "Smith" after --owner-label "Sam"`},
 		{cmdShare, []string{"coach", "--to", "Sam", "Smith"}, `unexpected argument "Smith" after --to "Sam"`},
 		{cmdGuests, []string{"--all", "extra"}, `unexpected argument "extra"`},
+		{cmdUnpublish, []string{"Interview", "Coach"}, "unexpected argument \"Coach\", which \"ovenlight unpublish\" doesn't take. Usage:\n  ovenlight unpublish <slug>  "},
+		{cmdShare, []string{"coach", "Sam"}, "unexpected argument \"Sam\", which \"ovenlight share\" doesn't take. Usage:\n  ovenlight share <slug> [--to \"<Name>\"]  "},
 		{cmdRevoke, []string{"Sam", "Smith"}, `unexpected argument "Smith": put a value with spaces in quotes, such as ovenlight revoke "Sam Smith"`},
 		{cmdFeedback, []string{"--app", "coach", "extra"}, `unexpected argument "extra" after --app "coach"`},
 		{cmdMCP, []string{"extra"}, `unexpected argument "extra"`},
