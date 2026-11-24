@@ -991,8 +991,9 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Println("\nThe node is still starting; run `ovenlight status` in a moment.")
 	}
 	// Without a credential the connector can't turn off a new node's key expiry, and
-	// only doctor warns, a month before it runs out.
-	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil {
+	// only doctor warns, a month before it runs out. Not for the welcome app, a demo whose
+	// last line says how to remove it.
+	if _, err := loadCredentials(p.config); err != nil && !res.Replaced && res.node != nil && app.Slug != welcomeSlug {
 		if note := keyExpiryNote(app.Slug, res.node.DNSName, res.node.KeyExpiry, res.LoginURL != ""); note != "" {
 			fmt.Printf("\n%s\n", note)
 		}

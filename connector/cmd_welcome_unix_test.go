@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -83,9 +84,11 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 
 // Not at a terminal, as a coding agent runs it, welcome prints the login link and returns,
 // as before publish waited for a person: nothing waits or opens, and the line on removing
-// it follows the link.
+// it follows the link, with nothing on key expiry between them though no API credential
+// is stored.
 func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	_, p := welcomeDaemon(t, false)
+	os.Remove(credentialsPath(p.config))
 	shortWaits(t, 30*time.Second) // a wait for the owner would show in took
 	opened := personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
