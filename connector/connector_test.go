@@ -2424,7 +2424,8 @@ func TestStatusCountsSharingInWords(t *testing.T) {
 		}
 	}
 	out, _, err := captureOutput(t, func() error { return cmdStatus([]string{"--config", config, "--state", state}) })
-	if want := `Sharing: owner alex@example.com ("Alex"), 1 guest, 1 invite out, 2 group links open.` + "\n"; err != nil || !strings.Contains(out, want) {
+	if want := `Sharing: owner alex@example.com ("Alex"), 1 guest, 1 invite out, 2 group links open.` + "\n" +
+		"  No Tailscale API access token: invites and removing guests need one (ovenlight auth set).\n"; err != nil || !strings.Contains(out, want) {
 		t.Errorf("status: %v\n%s\nwant %s", err, out, want)
 	}
 	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n"; !strings.Contains(out, want) {
