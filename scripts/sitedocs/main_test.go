@@ -35,7 +35,13 @@ func TestOnSite(t *testing.T) {
 		"/":                               true,
 		"/support":                        true,
 		"/install.sh":                     true,
-		"/join#v=1&key=k":                 true,
+		"/join":                           true,
+		"/support.html":                   true,
+		"/privacy/":                       true,
+		"/support#contact":                true,
+		"/docs/connector.md":              true,
+		"/docs/connector.html":            true,
+		"/docs/connector/":                true,
 		"/docs":                           true,
 		"/docs/connector#install-by-hand": true,
 		"/docs/connector#nope":            false,
@@ -47,5 +53,8 @@ func TestOnSite(t *testing.T) {
 		if err := onSite(link, byName); (err == nil) != resolves {
 			t.Errorf("%s: %v", link, err)
 		}
+	}
+	if err := onSite("/support#nope", byName); err == nil || err.Error() != `site/support.html has no id="nope"` {
+		t.Errorf("/support#nope: %v", err)
 	}
 }

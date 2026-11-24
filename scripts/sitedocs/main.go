@@ -337,17 +337,8 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 		// off the site, is checked like a link to its file: the page, its Markdown copy, or
 		// the .html or trailing-slash form the site redirects to the page.
 		if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok && u.Host == "ovenlight.app" {
-			for _, suffix := range []string{".md", ".html", "/"} {
-				if n, ok := strings.CutSuffix(name, suffix); ok {
-					name = n
-					break
-				}
-			}
-			if byName[name] == nil {
-				return "", errors.New("no such page")
-			}
-			if u.Fragment != "" && !byName[name].ids[u.Fragment] {
-				return "", errors.New("no such heading")
+			if err := docPage(name, u.Fragment, byName); err != nil {
+				return "", err
 			}
 		}
 		return dest, nil
@@ -395,8 +386,9 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 var (
 	// A link in one of the site's own pages to another page or file on the site.
 	pageLink = regexp.MustCompile(`href="(/[^"]*)"`)
-	// A link to the site in the phone apps or the connector, on either of its hosts.
-	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\]*)?")
+	// A link to the site in the phone apps or the connector, on either of its hosts, up to
+	// its query or fragment, which on the join page carries an invite's fields.
+	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\?#]*)?")
 )
 
 // siteLinks lists the links in the site's own pages that go nowhere, and the pages the phone
@@ -468,33 +460,60 @@ func siteLinks(byName map[string]*doc) ([]string, error) {
 	return problems, nil
 }
 
-// onSite says why a path on ovenlight.app goes nowhere: a docs page and, with a #fragment,
-// one of its headings, or else a file in site/, named in full or without .html.
+// docPage checks a link to a docs page, by its name after /docs/ on the site: the page, its
+// Markdown copy, or the .html or trailing-slash form the site redirects to the page, and with
+// a #fragment, one of its headings.
+func docPage(name, fragment string, byName map[string]*doc) error {
+	for _, suffix := range []string{".md", ".html", "/"} {
+		if n, ok := strings.CutSuffix(name, suffix); ok {
+			name = n
+			break
+		}
+	}
+	if byName[name] == nil {
+		return errors.New("no such page")
+	}
+	if fragment != "" && !byName[name].ids[fragment] {
+		return errors.New("no such heading")
+	}
+	return nil
+}
+
+// onSite says why a path on ovenlight.app goes nowhere: a docs page as docPage takes it, or
+// else a file in site/, named in full, without .html or with a trailing slash, and with a
+// #fragment, an element of that id in it.
 func onSite(link string, byName map[string]*doc) error {
 	u, err := url.Parse(link)
 	if err != nil {
 		return err
 	}
 	if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok {
-		if byName[name] == nil {
-			return errors.New("no such page")
-		}
-		if u.Fragment != "" && !byName[name].ids[u.Fragment] {
-			return errors.New("no such heading")
-		}
-		return nil
+		return docPage(name, u.Fragment, byName)
 	}
-	file := strings.TrimPrefix(u.Path, "/")
-	switch u.Path {
-	case "", "/":
+	file := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/")
+	switch file {
+	case "":
 		file = "index.html"
-	case "/docs":
+	case "docs":
 		return nil // the index, written below
 	}
 	for _, f := range []string{file, file + ".html"} {
-		if info, err := os.Stat(filepath.Join(root, "site", filepath.FromSlash(f))); err == nil && !info.IsDir() {
+		f = filepath.Join(root, "site", filepath.FromSlash(f))
+		if info, err := os.Stat(f); err != nil || info.IsDir() {
+			continue
+		}
+		if u.Fragment == "" {
 			return nil
 		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(src, []byte(`id="`+u.Fragment+`"`)) {
+			name, _ := filepath.Rel(root, f)
+			return fmt.Errorf("%s has no id=%q", filepath.ToSlash(name), u.Fragment)
+		}
+		return nil
 	}
 	return errors.New("no such page")
 }
