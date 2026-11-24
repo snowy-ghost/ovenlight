@@ -111,4 +111,6 @@ if [ "${1:-}" = "--purge" ]; then
   # The logs name guests, devices and your login.
   rm -rf "${data[@]}"
   echo "deleted node state, config, the stored API credential, guest records, Pilot Light's records (your phones' notification registrations), the feedback inbox, policy backups, the updater's record and settings, and logs"
+else
+  echo "kept on this computer, so a reinstall needs no new logins: your apps' Tailscale logins, the app list, the stored API credential, guest records, Pilot Light's records, the feedback inbox, policy backups, the updater's record and settings, and logs. to delete them too, run this again with --purge"
 fi

@@ -228,6 +228,12 @@ if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || ours "$(readlink "$link")"; then
 else
   echo "left $link alone (it isn't this install's link); run this one as $cmd"
 fi
+# Only a release updates itself, not a pre-release or a build from source (semver in
+# update.go), and not while updates-off, which a reinstall keeps, is there.
+if [[ "$("$bin" version 2>/dev/null || true)" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
+  [ ! -e "$support/updates-off" ] && [ ! -L "$support/updates-off" ]; then
+  echo "the connector updates itself, at night, and sooner for a security fix. to turn that off: $cmd update off"
+fi
 echo "next, try a welcome app on your phone (it adds one device to your Tailscale network):"
 echo "  $cmd welcome"
 echo "or start your own app:"

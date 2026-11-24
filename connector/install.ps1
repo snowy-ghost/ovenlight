@@ -159,6 +159,12 @@ if (($path -split ';') -notcontains $binDir) {
   $cmd = "& '$bin'"
 }
 $envKey.Close()
+# Only a release updates itself, not a pre-release or a build from source (semver in
+# update.go), and not while updates-off, which a reinstall keeps, is there.
+$version = try { [string](& $bin version) } catch { '' }
+if ($version -match '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -and -not (Test-Path (Join-Path $support 'updates-off'))) {
+  Write-Output "the connector updates itself, at night, and sooner for a security fix. to turn that off: $cmd update off"
+}
 Write-Output 'next, try a welcome app on your phone (it adds one device to your Tailscale network):'
 Write-Output "  $cmd welcome"
 Write-Output 'or start your own app:'
