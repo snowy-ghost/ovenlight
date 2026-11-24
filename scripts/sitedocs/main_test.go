@@ -27,3 +27,25 @@ func TestResolveFullAddresses(t *testing.T) {
 		}
 	}
 }
+
+// A path on the site is a docs page and its heading, or a file in site/, with or without .html.
+func TestOnSite(t *testing.T) {
+	byName := map[string]*doc{"connector": {Name: "connector", ids: map[string]bool{"install-by-hand": true}}}
+	for link, resolves := range map[string]bool{
+		"/":                               true,
+		"/support":                        true,
+		"/install.sh":                     true,
+		"/join#v=1&key=k":                 true,
+		"/docs":                           true,
+		"/docs/connector#install-by-hand": true,
+		"/docs/connector#nope":            false,
+		"/docs/nope":                      false,
+		"/nope":                           false,
+		"/privacy/nope":                   false,
+		"/images":                         false,
+	} {
+		if err := onSite(link, byName); (err == nil) != resolves {
+			t.Errorf("%s: %v", link, err)
+		}
+	}
+}
