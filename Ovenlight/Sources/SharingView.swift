@@ -616,8 +616,11 @@ struct SharingAppView: View {
                         } header: {
                             FormHeader { Text("Active Invites") }
                         } footer: {
-                            FormFooter {
-                                Text("Swipe to cancel an invite no one has used.")
+                            // Only sent invites swipe; a canceled group link stays listed until it expires.
+                            if invites.contains(where: { $0.state == AdminInvite.sent }) {
+                                FormFooter {
+                                    Text("Swipe an invite to cancel it.")
+                                }
                             }
                         }
                         .ovenlightRows()
