@@ -40,7 +40,7 @@ Usage:
   ovenlight publish --slug <slug> --keep-warm-days <2-30>   how many days phones keep its copy without a new one (default 30)
   ovenlight logs <slug> [-n <lines>] [-f]         output of an app published with --run
   ovenlight restart <slug>                        stop an app published with --run and start it again
-  ovenlight unpublish <slug>
+  ovenlight unpublish <slug>                      stop serving an app (a shareable one's guests are removed)
   ovenlight status [--json]
   ovenlight doctor [--json]
   ovenlight check <slug> [--json]                 how one app will look and work in Ovenlight
