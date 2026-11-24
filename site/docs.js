@@ -6,6 +6,7 @@ for (const pre of document.querySelectorAll(".prose pre")) {
   pre.replaceWith(wrap);
   const button = document.createElement("button");
   button.type = "button";
+  button.setAttribute("aria-live", "polite");
   button.textContent = "Copy";
   let timer;
   button.addEventListener("click", async () => {
