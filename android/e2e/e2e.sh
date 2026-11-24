@@ -519,12 +519,20 @@ await_matching() {
 }
 # Types the words $1 into the focused field and checks the field then holds exactly them, since the
 # emulator's keyboard now and then garbles a letter of injected text: up to 3 tries, clearing the
-# field between them as Rename does.
+# field between them. The keyboard corrects a word once a space follows it (on Android 10 "Bo "
+# becomes "Boo "), so a cursor move ends each word before its space, and the clear sends its DELs
+# one at a time, since the keyboard drops those in a burst that reach back into an earlier word.
 type_words() {
-  local want=$1 dump held= try i
+  local want=$1 dump held= try i w words
+  read -ra words <<< "$want"
   for try in 1 2 3; do
-    (( try == 1 )) || a shell input keyevent KEYCODE_MOVE_END $(printf 'KEYCODE_DEL %.0s' $(seq 1 $((${#held} + 5))))
-    a shell input text "${want// /%s}"; sleep 1
+    if (( try > 1 )); then
+      a shell input keyevent KEYCODE_MOVE_END
+      for i in $(seq 1 $((${#held} + 5))); do a shell input keyevent KEYCODE_DEL; done
+    fi
+    a shell input text "${words[0]}"
+    for w in "${words[@]:1}"; do a shell input keyevent KEYCODE_MOVE_HOME KEYCODE_MOVE_END; a shell input text "%s$w"; done
+    sleep 1
     # uiautomator's dump now and then comes back empty while the screen animates.
     for i in 1 2 3 4 5; do
       dump=$(a exec-out uiautomator dump /dev/tty 2>/dev/null) || dump=
