@@ -337,7 +337,7 @@ func printInvite(res *shareResult) {
 	fence := newFence(othersChose) // as share --cancel fences them
 	defer fence.noticeTo(os.Stderr)
 	if inv.Group {
-		fmt.Printf("Group link %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
+		fmt.Printf("Group link %s (%s): up to %d phones can open %s, each under the name its person types. Expires %s.\n", inv.ID, inv.To,
 			inv.places(), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 		fmt.Printf("To stop more people joining: ovenlight share --cancel %s (those who joined keep the app).\n", inv.ID)
 	} else {

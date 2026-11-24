@@ -4291,7 +4291,7 @@ func TestRevokeClosesGroupLink(t *testing.T) {
 	if err != nil || !strings.Contains(out, "\nGROUP LINK  ") || !strings.Contains(out, "\nOvenlight canceled group link "+res.Invite.ID+" (Family chat): "+why+".\n") {
 		t.Errorf("guests: %v\n%s", err, out)
 	}
-	if out, _, _ := captureOutput(t, func() error { printInvite(&shareResult{Invite: inv, AppName: "Interview Coach"}); return nil }); !strings.HasPrefix(out, "Group link "+res.Invite.ID+" (Family chat): up to ") {
+	if out, _, _ := captureOutput(t, func() error { printInvite(&shareResult{Invite: inv, AppName: "Interview Coach"}); return nil }); !strings.HasPrefix(out, "Group link "+res.Invite.ID+" (Family chat): up to 10 phones can open Interview Coach, each under the name its person types. Expires ") {
 		t.Errorf("the link as share prints it:\n%s", out)
 	}
 
