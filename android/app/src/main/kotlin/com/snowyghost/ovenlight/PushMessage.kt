@@ -191,12 +191,26 @@ object PushRendering {
 
     /**
      * Where a tap on a notification opens: the app and page its sealed message names, once that
-     * app's own key opens it. A host or path the relay could add in the clear counts for nothing,
-     * so a relay can't choose what a tap opens.
+     * app's own key opens it, or for the sleep alert and its all-clear, once one of the owner's
+     * own apps' keys opens it, Pilot Light's screen, where its switch and quiet hours are. A
+     * host, path or kind the relay could add in the clear counts for nothing, so a relay can't
+     * choose what a tap opens.
      */
-    fun target(sealed: String?, keys: List<PushKeys.AppKey>, sealing: Sealing): Pair<String, String?>? {
-        val message = sealed?.let { open(it, keys, sealing) }?.takeIf { it.kind == "app" } ?: return null
-        return (message.host ?: return null) to message.path
+    fun target(sealed: String?, keys: List<PushKeys.AppKey>, sealing: Sealing): TapTarget? {
+        val message = sealed?.let { open(it, keys, sealing) } ?: return null
+        return when (message.kind) {
+            "app" -> TapTarget.App(message.host ?: return null, message.path)
+            "down", "up" -> TapTarget.PilotLight
+            else -> null
+        }
+    }
+
+    /** What a tapped notification opens ([target]). */
+    sealed interface TapTarget {
+        data class App(val host: String, val path: String?) : TapTarget
+
+        /** Settings, Pilot Light, and nothing past it: it loads no page and buys nothing. */
+        data object PilotLight : TapTarget
     }
 }
 
@@ -364,7 +378,8 @@ class PushDelivery(
         val id = "${message.host?.let(Discovery::normalizedHost) ?: message.kind} ${message.id}"
         val shown = PushPresentation.of(message, now, seen.note(id, message.at, message.until, now)) ?: return
         val app = message.kind == "app"
-        notices.post(channel, key ?: id, shown, sealed.takeIf { app }, message.host?.takeIf { app }?.let(node))
+        // The test notification's tap opens Ovenlight alone.
+        notices.post(channel, key ?: id, shown, sealed.takeIf { message.kind != "test" }, message.host?.takeIf { app }?.let(node))
         key?.let { seen.shown(it, message.at, now) }
     }
 }
