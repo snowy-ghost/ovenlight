@@ -381,8 +381,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// private, for tests.
     var gateTask: Task<Void, Never>?
     /// Each download under way, the file it's written to once WebKit asks where, whether the
-    /// person started it (see `isTap`), who then hears if it fails, and what watches its size.
-    private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool, watch: NSKeyValueObservation?)] = [:]
+    /// person started it (see `isTap`), who then hears if it fails, what watches its size, and
+    /// whether it was refused for the phone's free space, which that person hears too.
+    private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool, watch: NSKeyValueObservation?, full: Bool)] = [:]
     /// Downloads agreed to that WebKit hasn't made yet, each holding its place under the cap.
     private var agreed = AgreedDownloads()
     /// The newest `<a download>` waiting for the page's script to finish (see `decidePolicyFor`),
@@ -502,7 +503,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        for (download, file, _, _) in downloads.values {
+        for (download, file, _, _, _) in downloads.values {
             download.cancel { _ in
                 if let file { DownloadPolicy.removeFolder(of: file) }
             }
@@ -897,7 +898,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard pendingShare != nil else { return nil }
         pendingShare = nil
         Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): a share wasn't sent")
-        return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
+        return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app, offline: !NetworkPath.shared.isSatisfied)
     }
 
     private func sayShareFailed(_ words: String) {
@@ -2101,7 +2102,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func track(_ download: WKDownload, tapped: Bool) {
         agreed.became()
         download.delegate = self
-        downloads[ObjectIdentifier(download)] = (download, nil, tapped, nil)
+        downloads[ObjectIdentifier(download)] = (download, nil, tapped, nil, false)
     }
 
     /// Each download gets a folder of its own, so the file keeps the name the page gave it.
@@ -2110,7 +2111,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// checked at each megabyte it writes, and its file goes with it (`cancel`).
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
-        guard !stopped, DownloadPolicy.leavesRoom(expected: response.expectedContentLength) else { return completionHandler(nil) }
+        guard !stopped else { return completionHandler(nil) }
+        guard DownloadPolicy.leavesRoom(expected: response.expectedContentLength) else {
+            downloads[ObjectIdentifier(download)]?.full = true
+            return completionHandler(nil)
+        }
         let folder = DownloadPolicy.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
             return completionHandler(nil)
@@ -2142,7 +2147,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let room = DownloadPolicy.leavesRoom()
         if dialogs.stopped || !room || (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 {
             DownloadPolicy.removeFolder(of: file)
-            if !room, finished.tapped { downloadFailed(file.lastPathComponent) }
+            if !room, finished.tapped { downloadFailed(file.lastPathComponent, full: true) }
             return
         }
         WebViewPool.shared.waitingDownloads[app.id, default: []].append(file)
@@ -2156,21 +2161,22 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // None after `stop()`, which cancelled them all.
         guard let failed = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let file = failed.file { DownloadPolicy.removeFolder(of: file) }
-        if failed.tapped { downloadFailed(failed.file?.lastPathComponent ?? DownloadPolicy.name(in: download.originalRequest?.url)) }
+        if failed.tapped { downloadFailed(failed.file?.lastPathComponent ?? DownloadPolicy.name(in: download.originalRequest?.url), full: failed.full) }
     }
 
-    /// Stops a download under way, and its file goes: WebKit tells the delegate nothing more
-    /// of one it was asked to cancel.
+    /// Stops a download under way at the floor, and its file goes: WebKit tells the delegate
+    /// nothing more of one it was asked to cancel.
     private func cancel(_ download: WKDownload) {
         guard let cancelled = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         download.cancel { _ in if let file = cancelled.file { DownloadPolicy.removeFolder(of: file) } }
-        if cancelled.tapped { downloadFailed(cancelled.file?.lastPathComponent) }
+        if cancelled.tapped { downloadFailed(cancelled.file?.lastPathComponent, full: true) }
     }
 
-    /// Says a download the person started didn't make it, while the page is on screen.
-    private func downloadFailed(_ name: String?) {
+    /// Says a download the person started didn't make it, and why when it's the phone's free
+    /// space, while the page is on screen.
+    private func downloadFailed(_ name: String?, full: Bool = false) {
         guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
-        show(notice: DownloadPolicy.failedNotice(name))
+        show(notice: DownloadPolicy.failedNotice(name, full: full))
     }
 
     private func show(notice text: String) {
@@ -2791,8 +2797,10 @@ enum DownloadPolicy {
         return fileName(url.lastPathComponent)
     }
 
-    static func failedNotice(_ name: String?) -> String {
-        name.map { "Couldn’t download \($0)" } ?? "Couldn’t download the file"
+    /// `full`: stopped at `freeSpaceFloor`, so a retry would fail the same way.
+    static func failedNotice(_ name: String?, full: Bool = false) -> String {
+        let failed = name.map { "Couldn’t download \($0)" } ?? "Couldn’t download the file"
+        return full ? failed + ". Your \(ConnectionCopy.device) is almost out of storage." : failed
     }
 }
 

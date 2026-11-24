@@ -169,9 +169,14 @@ enum ShareCopy {
         app.sharedBy.map { "\($0) runs \(app.name) and can read what you send." } ?? "The person who runs \(app.name) can read what you send."
     }
 
-    static func cantReach(_ app: WebApp) -> String {
-        "\(whose(app)) can’t be reached, so nothing was sent. Share it again when it’s back."
+    /// `offline`: the phone has no network, which says nothing about the computer.
+    static func cantReach(_ app: WebApp, offline: Bool = false) -> String {
+        if offline { return "This \(ConnectionCopy.device) is offline, so nothing was sent. Share it again once it’s back online." }
+        return "\(whose(app)) can’t be reached, so nothing was sent. Share it again when it’s back."
     }
+
+    /// A row whose computer didn't answer, as a tile says it: the phone's own lack of a network is "Offline".
+    static func unreachable(offline: Bool) -> String { offline ? ConnectionCopy.offlineStatus : ConnectionCopy.cantBeReached }
 
     /// The share failed once its request had gone, so the app may have it, and a second could add it twice.
     static func noAnswer(_ app: WebApp) -> String {

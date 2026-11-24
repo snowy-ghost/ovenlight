@@ -680,7 +680,7 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(SharingAppRow.summary(off, connected: true), "\(ConnectionCopy.cantBeReached) · 1 person")
         XCTAssertEqual(SharingAppRow.summary(off, connected: false), "1 person")
         off.guests = 0
-        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Not shared yet")
+        XCTAssertEqual(SharingAppRow.summary(off, connected: false), "No one yet")
         off.shareable = false
         XCTAssertEqual(SharingAppRow.summary(off, connected: false), "Only you")
     }
@@ -1533,7 +1533,7 @@ final class GuestCleanupTests: XCTestCase {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
         XCTAssertEqual(Claim.interpret(status: 403, body: full), .failed(.usedOnAnotherDevice), "a person's invite keeps its words")
-        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full or Has Ended")
+        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Link Is Full or Has Ended")
         XCTAssertEqual(JoinError.groupFull.message(owner: "Riley", app: "Notes"), "Ask Riley for an invite of your own.")
         // The connector deletes a group's key at its last place, so registering with it fails.
         for error in [JoinError.keyRefused, .expired, .keyUsed] {
@@ -3152,7 +3152,7 @@ final class AdminAPITests: XCTestCase {
                     XCTAssertNil(result.errors)
                 } else {
                     XCTAssertEqual(result.errors?.count, 1)
-                    XCTAssertEqual(result.errors?.first?.hasPrefix("moved, but tagging device nSamPad"), true)
+                    XCTAssertEqual(result.errors?.first?.hasPrefix("Moved, but tagging device nSamPad"), true)
                 }
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
@@ -3284,7 +3284,7 @@ final class AdminAPITests: XCTestCase {
         XCTAssertNil(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8)).errors)
         let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
-                       ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
+                       ["Moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
     }
 
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
@@ -3639,7 +3639,15 @@ final class AdminAPITests: XCTestCase {
     func testConnectorMessagesLoseTheirBackticks() throws {
         XCTAssertEqual(AdminAPI.errorMessage(Data(#"{"error":"run `ovenlight doctor` there"}"#.utf8)), "run ovenlight doctor there")
         let result = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[],"errors":["run `ovenlight doctor` there"]}"#.utf8))
-        XCTAssertEqual(result.errors, ["run ovenlight doctor there"])
+        XCTAssertEqual(result.errors, ["Run ovenlight doctor there"])
+    }
+
+    /// A connector's `errors` are lowercase clauses ("blocked on your computer, but ..."), which
+    /// the phone shows as sentences of their own.
+    func testConnectorWarningsStartWithACapital() throws {
+        let json = #"{"removed":[],"errors":["blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"]}"#
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(json.utf8)).errors,
+                       ["Blocked on your computer, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"])
     }
 
     func testAnOverlongConnectorMessageIsDropped() {
@@ -3818,7 +3826,7 @@ final class SupportMailTests: XCTestCase {
 
     func testProblemReportSaysWhereTheConnectionAndOpeningAre() {
         let login = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/secret")!)
-        XCTAssertEqual(MailDraft.connection(login, lockedOut: false, listedOffline: false), "Not signed in (needsLogin)", "never the sign-in link")
+        XCTAssertEqual(MailDraft.connection(login, lockedOut: false, listedOffline: false), "Not Signed In (needsLogin)", "never the sign-in link")
         let connection = MailDraft.connection(.retrying(attempt: 2), lockedOut: false, listedOffline: true)
         XCTAssertEqual(connection, "Connecting (retrying(attempt: 2), computer listed offline)")
         let draft = MailDraft.problemReport(appName: "Echo", host: "echo.taildef456.ts.net", sharedBy: "Riley", connection: connection,
@@ -4208,6 +4216,13 @@ final class GuestActivityTests: XCTestCase {
         let person = AdminInvite(id: "i", to: "Kim", person: "pKim", app: "coach", state: AdminInvite.sent, expires: expires)
         XCTAssertEqual(SharingCopy.inviteTitle(person), "For Kim")
         XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expires in 3 days")
+    }
+
+    /// The hour or so the connector still lists an unused invite after it runs out, its row
+    /// says it expired, in the past tense.
+    func testAnInvitePastItsExpirySaysExpired() {
+        let person = AdminInvite(id: "i", to: "Kim", person: "pKim", app: "coach", state: AdminInvite.sent, expires: now.addingTimeInterval(-25 * 60))
+        XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expired 25 minutes ago")
     }
 
     func testACanceledGroupLinkSaysWhy() {

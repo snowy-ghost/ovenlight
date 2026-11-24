@@ -128,7 +128,7 @@ enum SharingCopy {
     static func inviteDetail(_ invite: AdminInvite, now: Date = .now) -> String {
         if let why = invite.canceledWhy { return "Canceled: \(why)." }
         let kind = invite.group ? "Group, \(invite.joined) of \(invite.places) joined" : invite.review == true ? "Review invite" : "Unused"
-        return "\(kind), expires \(invite.expiresIn(now: now))"
+        return "\(kind), \(invite.expires > now ? "expires" : "expired") \(invite.expiresIn(now: now))"
     }
 
     /// Whether a removal of these guest records leaves copies on their phones: one of their
@@ -454,7 +454,7 @@ struct SharingAppRow: View {
     }
 
     static func summary(_ app: AdminApp, connected: Bool) -> String {
-        let people = !app.shareable ? "Only you" : app.guests == 0 ? "Not shared yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
+        let people = !app.shareable ? "Only you" : app.guests == 0 ? "No one yet" : app.guests == 1 ? "1 person" : "\(app.guests) people"
         guard connected else { return people }
         return "\(app.online ? "Online" : ConnectionCopy.cantBeReached) · \(people)"
     }
@@ -616,8 +616,11 @@ struct SharingAppView: View {
                         } header: {
                             FormHeader { Text("Active Invites") }
                         } footer: {
-                            FormFooter {
-                                Text("Swipe to cancel an invite no one has used.")
+                            // Only sent invites swipe; a canceled group link stays listed until it expires.
+                            if invites.contains(where: { $0.state == AdminInvite.sent }) {
+                                FormFooter {
+                                    Text("Swipe an invite to cancel it.")
+                                }
                             }
                         }
                         .ovenlightRows()

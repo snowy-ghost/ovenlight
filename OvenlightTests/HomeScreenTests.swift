@@ -647,6 +647,8 @@ final class TapAndVoiceOverTests: XCTestCase {
         let banner = TailnetBanner(card: .lockedOut, signedInBefore: true, connect: { _ in }, approve: {}, retry: { retried += 1 })
         let card = try frame(of: ConnectionCopy.lockedOutDetail, in: banner)
         XCTAssertGreaterThan(card.height, 0, "the empty launcher's card says it")
+        XCTAssertTrue(try element(ConnectionCopy.lockedOut, in: banner).accessibilityTraits.contains(.header),
+                      "under a heading, as every other card is")
         // Its words end "then try again", and the card has the button for it.
         let tryAgain = try element(TailnetBanner.couldNotConnect.button, in: banner)
         XCTAssertTrue(tryAgain.accessibilityActivate())
@@ -799,6 +801,27 @@ final class FitTests: XCTestCase {
         let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
         let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
         XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+    }
+
+    /// This iPhone's subscription in billing retry, with no computer covering: the line that
+    /// Pilot Light is off and how to fix the payment, beside Manage Subscription, in place of
+    /// the plans.
+    func testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let store = PilotLightStore.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
+        let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+                            size: CGSize(width: 390, height: 844))
+        // Once the screen's own look is over, so the read doesn't put the plans back.
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        store.pretend(purchase: nil, lapsing: true)
+        _ = try await frames(PilotLightCopy.lapsing, in: held)
+        _ = try await frames(PilotLightCopy.manage, in: held)
+        let words = elements(in: held).map(\.label)
+        XCTAssertFalse(words.contains { $0.contains("Try It Free") || $0.contains(PilotLightCopy.isOn) }, "\(words)")
     }
 
     func testEachScreensActionFitsASmallPhone() async throws {

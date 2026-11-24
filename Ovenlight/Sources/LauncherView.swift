@@ -127,7 +127,7 @@ struct LauncherView: View {
             Button("Cancel", role: .cancel) {}
             Button("Clear App Data", role: .destructive) { Task { await registry.clearData(app.id) } }
         } message: { _ in
-            Text("This deletes the app’s cookies and storage on this \(ConnectionCopy.device).")
+            Text("This deletes everything the app stored on this \(ConnectionCopy.device), including any sign-in. The app stays.")
         }
         .alert(removing.map { "Remove \($0.name)?" } ?? "", isPresented: isPresent($removing),
                presenting: removing) { app in
@@ -456,6 +456,7 @@ struct TailnetBanner: View {
         case .lockedOut:
             panel {
                 VStack(alignment: .leading, spacing: 12) {
+                    title(ConnectionCopy.lockedOut, symbol: "exclamationmark.triangle")
                     Text(ConnectionCopy.lockedOutDetail)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1231,11 +1232,11 @@ struct SettingsView: View {
     }
 
     /// The Your Computers row's value, one line beside its name at the default size on the
-    /// smallest phones: the node's summary in a word or two, the whole of it on the page.
+    /// smallest phones: the node's summary, or a word or two for an error or a lockout the page
+    /// says whole.
     static func computersSummary(_ node: MembershipNode) -> String {
         switch node.state {
         case .failed: SharingList.notConnected
-        case .awaitingApproval: "Needs Approval"
         case .ready where node.isLockedOut: "Locked Out"
         default: node.summary
         }

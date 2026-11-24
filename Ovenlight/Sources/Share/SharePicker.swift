@@ -11,6 +11,8 @@ struct SharePicker: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var lock: LockManager
+    /// The phone's own network, so a row or a failure while it's offline doesn't blame the computer.
+    @ObservedObject private var network = NetworkPath.shared
     /// Computers that didn't answer. A row looks fine until then, and a tap checks for itself.
     @State private var unreachable: Set<UUID> = []
     @State private var sending: UUID?
@@ -94,7 +96,7 @@ struct SharePicker: View {
             if sending == row.id {
                 ProgressView()
             } else if row.isUnreachable {
-                Text("Can’t be reached").font(.footnote).foregroundStyle(Self.detail)
+                Text(ShareCopy.unreachable(offline: !network.isSatisfied)).font(.footnote).foregroundStyle(Self.detail)
             }
         }
     }
@@ -123,7 +125,7 @@ struct SharePicker: View {
         // A failed one keeps the item until its alert's OK closes the picker, so a return to
         // Ovenlight meanwhile finds the same share and leaves the alert up.
         guard reach == .reached else {
-            failure = ShareCopy.cantReach(app)
+            failure = ShareCopy.cantReach(app, offline: !network.isSatisfied)
             return
         }
         ShareHandoff().delete()

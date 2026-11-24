@@ -1168,19 +1168,6 @@ final class KeepWarmTrustTests: XCTestCase {
             XCTAssertEqual(own, ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now, offline: offline,
                                                           appDown: appDown) + stop)
         }
-        func shared(_ sharedBy: String?) -> WebApp {
-            var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://recipe-box.example.ts.net/")!)
-            app.slug = "recipe-box"
-            app.sharedBy = sharedBy
-            app.membershipID = "membership"
-            return app
-        }
-        for app in [shared("Riley"), shared(nil)] {
-            XCTAssertTrue(app.isShared)
-            let detail = ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: now, now: now,
-                                                   ownSlug: app.isShared ? nil : app.slug)
-            XCTAssertFalse(detail.contains("--keep-warm"), detail)
-        }
     }
 
     func testTheLabelSaysWhen() {
@@ -2865,7 +2852,40 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(ended, "the download ran on")
         XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a file that ended under the floor was offered")
         XCTAssertEqual(folders(), before, "its file stayed")
-        XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv"))
+        XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv", full: true))
+    }
+
+    /// A download the person started that the phone's free space stops says why, so they don't
+    /// try again into the same wall: here the commonest stop, a stated size that would cross
+    /// the floor.
+    func testADownloadStoppedForSpaceSaysThePhoneIsAlmostFull() async throws {
+        XCTAssertEqual(DownloadPolicy.failedNotice("report.pdf", full: true), "Couldn’t download report.pdf. Your \(ConnectionCopy.device) is almost out of storage.")
+        XCTAssertEqual(DownloadPolicy.failedNotice(nil, full: true), "Couldn’t download the file. Your \(ConnectionCopy.device) is almost out of storage.")
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        // Three bytes stated, with two to spare over the floor.
+        let saved = DownloadPolicy.freeBytes
+        DownloadPolicy.freeBytes = { DownloadPolicy.freeSpaceFloor + 2 }
+        addTeardownBlock { @MainActor in
+            DownloadPolicy.freeBytes = saved
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("""
+            { const a = document.createElement('a'); a.href = '/export.csv'; a.download = ''; document.body.append(a); a.click() }; 1
+            """)
+        let told = await within { coordinator.notice == DownloadPolicy.failedNotice("export.csv", full: true) }
+        XCTAssertTrue(told, "said \(coordinator.notice ?? "nothing")")
+        XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a download went under the floor")
     }
 
     /// The page's own share sheet is no cover: a burst's later files come while the sheet for

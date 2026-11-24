@@ -417,6 +417,32 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(ShareCopy.tooLong("Recipe Box"), "This is too long for Recipe Box.")
     }
 
+    /// With the phone offline the picker says so, on its rows and when a send fails, rather
+    /// than blaming a computer it couldn't have reached, and so does a share whose page went
+    /// before it was sent.
+    func testTheSharePickerSaysOfflineWhenThePhoneIs() async throws {
+        XCTAssertEqual(ShareCopy.unreachable(offline: true), "Offline")
+        XCTAssertEqual(ShareCopy.unreachable(offline: false), "Can’t be reached")
+        for shared in [app(), app(sharedBy: "Riley")] {
+            XCTAssertEqual(ShareCopy.cantReach(shared, offline: true),
+                           "This \(ConnectionCopy.device) is offline, so nothing was sent. Share it again once it’s back online.")
+        }
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let probe = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        addTeardownBlock { @MainActor in
+            NetworkPath.shared.pretend(satisfied: true)
+            pool.discard(probe.id)
+        }
+        _ = pool.webView(for: probe)
+        pool.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))), to: probe)
+        pool.discard(probe.id)
+        let (_, next) = pool.webView(for: probe)
+        XCTAssertEqual(next.shareFailureOwed, ShareCopy.cantReach(probe, offline: true))
+    }
+
     // MARK: The hand-off
 
     private func handoff() -> ShareHandoff {

@@ -1028,6 +1028,9 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
+                } else if store.isLapsing, store.coverage == .none, !store.looking {
+                    // Billing retry, and no computer covers: off, once the computers have been read.
+                    Text(PilotLightCopy.lapsing)
                 } else if let plan = store.plan, let line = PilotLightCopy.plan(plan.id, price: plan.displayPrice) {
                     Text(line)
                 }
@@ -1576,6 +1579,7 @@ enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
+    static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
@@ -1589,14 +1593,14 @@ enum PilotLightCopy {
         default: nil
         }
     }
-    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or the sleep alert."
     static let openSettings = "Open Settings"
     static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
-    static let testTitle = isOn
+    static let testTitle = "Pilot Light is on"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
+    static let trialEndsTitle = "Your Pilot Light trial ends in 2 days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
     static let sleepAlert = "Sleep Alert"

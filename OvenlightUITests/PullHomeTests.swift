@@ -324,7 +324,7 @@ final class SetUpComputerUITests: XCTestCase {
     func testSetUpMyComputerOpensFromTheWelcomeAndCloses() throws {
         let title = app.staticTexts["Welcome to Ovenlight"]
         try launch(["-ownTailnetEnabled", "NO"], until: title)
-        let join = app.buttons["Join with Invite"], setUp = app.buttons["How to set up your computer"]
+        let join = app.buttons["Join with Invite"], setUp = app.buttons["Here’s how to set up your computer"]
         XCTAssertLessThan(join.frame.minY, app.buttons["Connect My Computer"].frame.minY)
         XCTAssertLessThan(app.buttons["Connect My Computer"].frame.minY, setUp.frame.minY, "Join with Invite isn't first")
         XCTAssertFalse(app.buttons["Use My Own Computers"].exists, "the welcome names the step, not the mode")
@@ -346,7 +346,7 @@ final class SetUpComputerUITests: XCTestCase {
     func testConnectMyComputerWorksInPlaceAndCancelGoesBack() throws {
         let title = app.staticTexts["Welcome to Ovenlight"]
         try launch(["-ownTailnetEnabled", "NO", "-controlURL", "http://127.0.0.1:9"], until: title)
-        let connect = app.buttons["Connect My Computer"], join = app.buttons["Join with Invite"], how = app.buttons["How to set up your computer"]
+        let connect = app.buttons["Connect My Computer"], join = app.buttons["Join with Invite"], how = app.buttons["Here’s how to set up your computer"]
         let working = app.buttons["Opening Tailscale…"], tryAgain = app.buttons["Try Again"], cancel = app.buttons["Cancel"]
         connect.tap()
         XCTAssert(working.waitForExistence(timeout: 3) || tryAgain.exists, "the button didn't start working")
@@ -370,10 +370,8 @@ final class SetUpComputerUITests: XCTestCase {
     func testSetUpMyComputerShowsTheAppThatArrived() throws {
         let sheet = app.staticTexts["Set Up Your Computer"]
         try launch(ownerOn + ["-setUpComputer", "YES", "-arriveApp", "Chores"], until: sheet)
-        // Words only: Open Chores sits below the steps, so the row holds no button.
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Step 3, done",
-                                                                       "Chores is on your phone")).firstMatch
-        XCTAssert(row.waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
+        XCTAssert(app.descendants(matching: .any)["Step 3, done"].waitForExistence(timeout: 10), "row 3 didn't turn to the app that arrived")
+        XCTAssert(app.staticTexts["Chores is on your phone"].exists, "row 3 doesn't name the app that arrived")
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Step 1, done")).firstMatch.exists,
                   "row 1 doesn't read as done")
         app.buttons["Open Chores"].tap()
