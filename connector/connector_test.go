@@ -2108,6 +2108,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdUnpublish, []string{"coach", "extra"}, `unexpected argument "extra"`},
 		{cmdStatus, []string{"--json", "extra"}, `unexpected argument "extra"`},
 		{cmdDoctor, []string{"extra"}, `unexpected argument "extra"`},
+		{cmdDoctor, []string{"--json", "family-list"}, "unexpected argument \"family-list\", which \"ovenlight doctor\" doesn't take. Usage:\n  ovenlight doctor [--json]"},
 		{cmdCheck, []string{"coach", "extra", "--json"}, `unexpected argument "extra"`},
 		{cmdLogs, []string{"coach", "-n", "5", "extra"}, `unexpected argument "extra"`},
 		{cmdRestart, []string{"coach", "extra"}, `unexpected argument "extra"`},

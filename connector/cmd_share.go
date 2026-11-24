@@ -39,14 +39,14 @@ func parseInterspersed(fs *flag.FlagSet, args []string) (pos []string, at []int)
 func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 	pos, at := parseInterspersed(fs, args)
 	if len(pos) > n {
-		return nil, strayArgument(fs, args, at[n])
+		return nil, strayArgument(fs, args, at[n], n)
 	}
 	return pos, nil
 }
 
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
-// is one.
-func strayArgument(fs *flag.FlagSet, args []string, i int) error {
+// is one. n is how many positional arguments the command takes.
+func strayArgument(fs *flag.FlagSet, args []string, i, n int) error {
 	word, name, value := args[i], "", ""
 	switch {
 	case i >= 1 && strings.HasPrefix(args[i-1], "-") && strings.Contains(args[i-1], "="):
@@ -57,6 +57,9 @@ func strayArgument(fs *flag.FlagSet, args []string, i int) error {
 	if stringFlag(fs, name) {
 		// Values as typed, in plain quotes: %q would double a Windows path's backslashes.
 		return fmt.Errorf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word)
+	}
+	if n == 0 && fs.Lookup("name") == nil {
+		return fmt.Errorf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n"))
 	}
 	return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word)
 }
