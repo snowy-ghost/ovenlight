@@ -156,7 +156,7 @@ object SharingCopy {
             invite.review == true -> "Review invite"
             else -> "Unused"
         }
-        return "$kind, expires ${invite.expiresIn(now, zone)}"
+        return "$kind, ${if (invite.expires.isAfter(now)) "expires" else "expired"} ${invite.expiresIn(now, zone)}"
     }
 
     /**
