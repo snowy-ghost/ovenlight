@@ -97,7 +97,7 @@ enum JoinError: Error, Equatable {
         case .expired: "Invites expire, and each works only once. Ask \(owner) for a new one."
         case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
-        case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
+        case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment, or let \(owner) know."
         case .lockedOut: ConnectionCopy.signThis(owner: owner)
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
