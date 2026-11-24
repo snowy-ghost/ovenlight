@@ -853,7 +853,8 @@ found, or neither finds the problem, look here.
 - **Ovenlight says it can't reach one of your apps.** The computer has to be on, awake
   and online ([What the computer needs](#what-the-computer-needs) covers a Mac's login
   and a laptop's lid). Once it is, `ovenlight status` says whether the connector is
-  running.
+  running. If it's running and `doctor` finds nothing wrong, tap the More button in
+  Ovenlight on the phone, then Settings, then Your Computers, and tap Reconnect.
 - **The phone shows an error page from the app, such as 400, 403 or Vite's "Blocked
   request", though it works at `127.0.0.1`.** Usually the app turns away its tailnet
   name, which the phone sends as `Host` with every request and as `Origin` with a form.
