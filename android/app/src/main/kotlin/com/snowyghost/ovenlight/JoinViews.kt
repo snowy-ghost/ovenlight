@@ -751,8 +751,8 @@ object LauncherWelcome {
     /** Under Connect my computer, for someone who hasn't set the computer up: [setUpLeadIn], then [setUpLink], which opens Set up my computer. */
     const val setUpLeadIn = "Not set up yet? "
     const val setUpLink = "Here’s how"
-    /** What TalkBack reads for the whole line. */
-    const val setUpSpoken = "How to set up your computer"
+    /** What TalkBack reads for the whole line, starting with [setUpLink] so Voice Access finds it by the words it shows. */
+    const val setUpSpoken = "Here’s how to set up your computer"
     /** The launcher's own way to the same screen. */
     const val setUp = "Set up my computer"
 

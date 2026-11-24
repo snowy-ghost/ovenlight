@@ -157,7 +157,7 @@ class LauncherViewTests {
         val join = composeRule.onNodeWithText("Join with invite").getUnclippedBoundsInRoot()
         val owner = composeRule.onNodeWithText("Make your own apps?").assertIsDisplayed().getUnclippedBoundsInRoot()
         val connect = composeRule.onNodeWithText("Connect my computer").getUnclippedBoundsInRoot()
-        val setUp = composeRule.onNodeWithContentDescription("How to set up your computer").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val setUp = composeRule.onNodeWithContentDescription("Here’s how to set up your computer").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(title.bottom <= invite.top && invite.bottom <= join.top && join.bottom <= owner.top && owner.bottom <= connect.top && connect.bottom <= setUp.top)
         assertTrue("the groups sit further apart than a lead-in from its button", owner.top - join.bottom > connect.top - owner.bottom + 20.dp)
         assertTrue("both buttons are 56 high", join.bottom - join.top >= 56.dp && connect.bottom - connect.top >= 56.dp)
@@ -180,7 +180,7 @@ class LauncherViewTests {
         val presented = mutableListOf<RootSheet>()
         var signIns = 0
         show(LauncherState(present = { presented += it }, signIn = { signIns++ }))
-        composeRule.onNodeWithContentDescription("How to set up your computer").performClick()
+        composeRule.onNodeWithContentDescription("Here’s how to set up your computer").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
         assertEquals(0, signIns)
     }
@@ -210,7 +210,7 @@ class LauncherViewTests {
         busy.performClick()
         composeRule.runOnIdle { busy.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() }
         assertEquals("a busy button takes no second activation, TalkBack's included", 0, signIns)
-        composeRule.onNodeWithContentDescription("How to set up your computer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Here’s how to set up your computer").assertDoesNotExist()
         composeRule.onNodeWithText(LauncherWelcome.slow).assertDoesNotExist()
         // The line under the button has its slot while empty, so nothing moves when it shows.
         fun cancelTop() = composeRule.onNodeWithText("Cancel").getUnclippedBoundsInRoot().top
@@ -238,7 +238,7 @@ class LauncherViewTests {
         composeRule.onNodeWithText(LauncherWelcome.title).assertDoesNotExist()
         state = state.copy(signInStage = NodeManager.SignInStage.None, ownerEnabled = false)
         composeRule.onNodeWithText("Connect my computer").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("How to set up your computer").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Here’s how to set up your computer").assertIsDisplayed()
     }
 
     /** At the largest font size the welcome scrolls, and every label wraps rather than being cut. */
@@ -248,7 +248,7 @@ class LauncherViewTests {
         show(LauncherState(), fontScale = 2f)
         composeRule.onNode(hasScrollAction()).assertExists()
         composeRule.onNodeWithText("Connect my computer").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("How to set up your computer").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Here’s how to set up your computer").performScrollTo().assertIsDisplayed()
     }
 
     @Test
