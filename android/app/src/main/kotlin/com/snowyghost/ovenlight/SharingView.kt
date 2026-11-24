@@ -156,7 +156,7 @@ object SharingCopy {
             invite.review == true -> "Review invite"
             else -> "Unused"
         }
-        return "$kind, expires ${invite.expiresIn(now, zone)}"
+        return "$kind, ${if (invite.expires.isAfter(now)) "expires" else "expired"} ${invite.expiresIn(now, zone)}"
     }
 
     /**
@@ -591,7 +591,7 @@ internal fun withCommand(text: String, command: String) = buildAnnotatedString {
 private fun appSummary(app: AdminApp, connected: Boolean): String {
     val people = when {
         !app.shareable -> stringResource(R.string.sharing_only_you)
-        app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet)
+        app.guests == 0L -> stringResource(R.string.sharing_no_one_yet)
         else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), app.guests)
     }
     if (!connected) return people

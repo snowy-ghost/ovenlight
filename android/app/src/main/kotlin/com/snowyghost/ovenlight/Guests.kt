@@ -85,7 +85,7 @@ enum class JoinError {
         Canceled -> "Joining canceled"
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
-        GroupFull -> "This group invite is full or has ended"
+        GroupFull -> "This group link is full or has ended"
         Stuck -> "Can’t finish joining $owner’s $app"
     }
 
@@ -94,7 +94,7 @@ enum class JoinError {
         Expired -> "Invites expire, and each works only once. Ask $owner for a new one."
         KeyRefused, NotInvited -> "$owner may have canceled it. Ask $owner for a new one."
         SomeoneElses -> "This phone already joined $owner’s apps under another name. Ask $owner to invite that name instead."
-        Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment."
+        Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment, or let $owner know."
         LockedOut -> ConnectionCopy.signThis(owner)
         Canceled -> "Nothing was added to Ovenlight."
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."

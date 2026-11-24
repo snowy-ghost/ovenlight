@@ -992,7 +992,7 @@ class SharingViewTests {
         composeRule.waitForIdle()
         assertEquals("the refresh took Kim off the list", listOf(moved), machines.value)
         inDialog("Who uses Kim’s device?").assertIsDisplayed()
-        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        inDialog("Moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
         composeRule.onNodeWithText("Move").assertDoesNotExist()
         inDialog("Done").assertIsDisplayed()
         composeRule.onNodeWithText("Not shared anymore").assertDoesNotExist()
@@ -1057,7 +1057,7 @@ class SharingViewTests {
         inDialog("Done").assertIsDisplayed()
         composeRule.runOnIdle { locked = true }
         composeRule.runOnIdle { locked = false }
-        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        inDialog("Moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
         inDialog("Done").assertIsDisplayed()
         composeRule.onNodeWithText("Move").assertDoesNotExist()
         assertEquals("moved once", 1, requests.count { it.url.encodedPath == "/v1/guests/n2/move" })

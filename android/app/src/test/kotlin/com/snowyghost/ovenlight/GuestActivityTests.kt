@@ -150,6 +150,13 @@ class GuestActivityTests {
         assertEquals("Review invite, expires in 3 days", SharingCopy.inviteDetail(person.copy(review = true), now, zone))
     }
 
+    /** The connector lists an invite as sent for up to an hour past its expiry, and it no longer lets anyone join. */
+    @Test
+    fun testAnInvitePastItsExpirySaysExpired() {
+        val person = AdminInvite(id = "i", to = "Kim", person = "pKim", app = "coach", state = AdminInvite.sent, expires = now.minusSeconds(25 * 60))
+        assertEquals("Unused, expired 25 minutes ago", SharingCopy.inviteDetail(person, now, zone))
+    }
+
     @Test
     fun testACanceledGroupLinkSaysWhy() {
         val link = AdminInvite(

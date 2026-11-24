@@ -50,6 +50,7 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
     val counts = rememberGoAhead(item)
     val apps by model.registry.appsFlow.collectAsState()
     val iconRevisions by model.registry.iconRevisions.collectAsState()
+    val online by TailnetCore.online.collectAsState()
     val scope = rememberCoroutineScope()
     // Computers that didn't answer. A row looks fine until then, and a tap checks for itself.
     var unreachable by remember { mutableStateOf(emptySet<UUID>()) }
@@ -73,7 +74,7 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
             // A failed one keeps the item until its alert's OK closes the picker, so a return
             // to Ovenlight meanwhile finds the same share and leaves the alert up.
             if (reach != Reach.Reached) {
-                failure = ShareCopy.cantReach(app)
+                failure = ShareCopy.cantReach(app, phoneOffline = !TailnetCore.online.value)
                 return@launch
             }
             val request = (app.shareTarget?.send(item, app) as? ShareTarget.Send.Request)?.request ?: return@launch
@@ -102,7 +103,7 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
                 row(row.app.id) { shape ->
                     val icon = rememberIcon(row.app, iconRevisions[row.app.id] ?: 0) { IconDecoder.load(model.registry.iconFile(it)) }
                     Box(guard.modifier) {
-                        ShareAppRow(shape, row, icon, isSending = sending == row.app.id, onClick = if (row.isUnreachable || sending != null) null else guard.tap { if (counts()) tapped(row.app) })
+                        ShareAppRow(shape, row, icon, isSending = sending == row.app.id, phoneOffline = !online, onClick = if (row.isUnreachable || sending != null) null else guard.tap { if (counts()) tapped(row.app) })
                     }
                 }
             }
@@ -207,8 +208,9 @@ private suspend fun reach(model: AppModel, app: WebApp): Reach {
     return if (node.isListedOffline(app.host)) Reach.Unreachable else node.canReach(app)
 }
 
+/** A row out of reach says why: the phone's own network while it has none, as the launcher's tiles do. */
 @Composable
-private fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: Boolean, onClick: (() -> Unit)?) {
+internal fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: Boolean, phoneOffline: Boolean, onClick: (() -> Unit)?) {
     SettingsRow(
         shape,
         headline = row.app.name,
@@ -217,7 +219,9 @@ private fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: B
         leading = { AppIconView(row.app, icon, 36.dp) },
         trailing = when {
             isSending -> ({ LabeledProgress(stringResource(R.string.feedback_sending)) })
-            row.isUnreachable -> ({ Text(stringResource(R.string.share_cant_be_reached), style = MaterialTheme.typography.bodySmall) })
+            row.isUnreachable -> ({
+                Text(if (phoneOffline) ConnectionCopy.offlineStatus else stringResource(R.string.share_cant_be_reached), style = MaterialTheme.typography.bodySmall)
+            })
             else -> null
         },
         onClick = onClick,

@@ -47,7 +47,7 @@
     <string name="launcher_rename_title">Rename app</string>
     <string name="launcher_name">Name</string>
     <string name="launcher_clear_data_title">Clear %1$s’s data?</string>
-    <string name="launcher_clear_data_message">This deletes the app’s cookies and storage on this phone.</string>
+    <string name="launcher_clear_data_message">This deletes everything the app stored on this phone, including any sign-in. The app stays.</string>
     <string name="launcher_remove_message">This removes the app from Ovenlight and deletes everything it stored on this phone.</string>
     <string name="launcher_remove_discovered_message">This removes the app from Ovenlight and deletes everything it stored on this phone. It won’t come back on its own. Add it again with Add app.</string>
     <!-- A removed app's home screen shortcut, when tapped. -->

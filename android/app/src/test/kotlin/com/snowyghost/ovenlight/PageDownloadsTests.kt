@@ -74,13 +74,18 @@ class PageDownloadsTests {
         override fun timeout() = okio.Timeout.NONE
         override fun close() = Unit
     }.buffer().asResponseBody(null, -1)
-    /** The names of downloads that said they failed. */
+    /** The names of downloads that said they failed, and of those among them that said the phone was full. */
     private val failures = java.util.concurrent.CopyOnWriteArrayList<String?>()
+    private val full = java.util.concurrent.CopyOnWriteArrayList<String?>()
+    private val failed: (String?, Boolean) -> Unit = { name, space ->
+        failures += name
+        if (space) full += name
+    }
     // Made in the test, once the folder is.
     private val downloads by lazy {
         PageDownloads(
             app, URI("https://$host/"), folder, scope, mayStart = { onScreen && !locked },
-            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+            client = { server }, freeBytes = { free }, failed = failed, now = { clock },
         )
     }
 
@@ -246,11 +251,12 @@ class PageDownloadsTests {
             app, URI("https://$host/"), folder, scope, mayStart = { true }, client = { server },
             // Room as its head comes, none once its last bytes are in.
             freeBytes = { if (checks++ == 0) Long.MAX_VALUE / 2 else PageDownloads.FREE_SPACE_FLOOR - 1 },
-            failed = { failures += it }, now = { clock },
+            failed = failed, now = { clock },
         )
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
         repeat(200) { if (failures.isEmpty()) Thread.sleep(10) }
         assertEquals("the person didn't hear it", listOf("export.csv"), failures)
+        assertEquals("or didn't hear why", listOf("export.csv"), full)
         assertEquals("both checks ran", 2, checks)
         assertTrue("a file that ended under the floor was offered", shelf().isEmpty())
         assertEquals("its file stayed", 0, folder.listFiles()!!.size)
@@ -362,7 +368,7 @@ class PageDownloadsTests {
     fun testADownloadThatJustFinishedDoesntSayItStopped() {
         val downloads = PageDownloads(
             app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
-            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+            client = { server }, freeBytes = { free }, failed = failed, now = { clock },
         )
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
         runUntil { DownloadShelf.waiting.value[app].orEmpty().isNotEmpty() }
@@ -384,7 +390,7 @@ class PageDownloadsTests {
     fun testADownloadOnTheShelfDoesntSayItStopped() {
         val downloads = PageDownloads(
             app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
-            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+            client = { server }, freeBytes = { free }, failed = failed, now = { clock },
         )
         held = java.util.concurrent.CountDownLatch(1)
         // Named already, so the job's first turn goes straight to the file's work.
@@ -461,11 +467,42 @@ class PageDownloadsTests {
     @Test
     fun testDownloadFailuresShowTheNewestOneAtATime() {
         val notice = DownloadNotice(ApplicationProvider.getApplicationContext())
-        val toasts = (0 until 20).map { "more-$it.csv" }.plus("later.csv").map { notice.say(it); ShadowToast.getLatestToast() }
+        val toasts = (0 until 20).map { "more-$it.csv" }.plus("later.csv").map { notice.say(it, full = false); ShadowToast.getLatestToast() }
         assertEquals(21, ShadowToast.shownToastCount())
         assertTrue("every toast but the newest is gone", toasts.dropLast(1).all { shadowOf(it).isCancelled })
         assertFalse(shadowOf(toasts.last()).isCancelled)
         assertEquals("Couldn’t download later.csv", ShadowToast.getTextOfLatestToast())
+    }
+
+    /** A download stopped at the floor, by its stated size or as it ran, says the phone is almost full; one that failed otherwise doesn't. */
+    @Test
+    fun testADownloadStoppedForSpaceSaysThePhoneIsAlmostFull() {
+        answer = 302 to "elsewhere"
+        start("https://$host/export.csv")
+        repeat(200) { if (failures.isEmpty()) Thread.sleep(10) }
+        assertEquals(listOf("export.csv"), failures)
+        assertTrue("a redirect is no lack of space", full.isEmpty())
+
+        free = PageDownloads.FREE_SPACE_FLOOR + 4
+        downloads.clicked("data:text/plain,hello", "a.txt")
+        start("data:text/plain,hello")
+        repeat(200) { if (full.isEmpty()) Thread.sleep(10) }
+        assertEquals("by its stated size", listOf("a.txt"), full)
+
+        free = Long.MAX_VALUE / 2
+        answer = 200 to ""
+        endless = true
+        start("https://$host/endless.csv")
+        repeat(300) { if (folder.walkTopDown().none { it.isFile && it.length() > 0 }) Thread.sleep(10) }
+        free = PageDownloads.FREE_SPACE_FLOOR - 1
+        repeat(300) { if (full.size < 2) Thread.sleep(10) }
+        assertEquals("as it ran", 2, full.size)
+
+        val notice = DownloadNotice(ApplicationProvider.getApplicationContext())
+        notice.say("export.csv", full = true)
+        assertEquals("Couldn’t download export.csv. Your phone is almost out of storage.", ShadowToast.getTextOfLatestToast())
+        notice.say(null, full = true)
+        assertEquals("Couldn’t download the file. Your phone is almost out of storage.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

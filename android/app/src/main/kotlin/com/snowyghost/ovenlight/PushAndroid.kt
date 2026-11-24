@@ -81,8 +81,26 @@ class AndroidNotices(private val context: Context) : Notices {
             return
         }
         // Allowed a moment ago: one taken back since posts nothing.
-        runCatching { manager.notify(id, 0, notification) }
+        runCatching {
+            manager.notify(id, 0, notification)
+            if (shown.thread != PushChannels.COMPUTERS && shown.thread != PushChannels.PILOT_LIGHT) manager.notify(SUMMARY + shown.thread, 0, summary(channel, shown))
+        }
     }
+
+    /**
+     * What stacks an app's notifications, as the iPhone stacks a thread: Android bundles a group
+     * only once it has a summary, which sounds nothing itself and goes with its last one.
+     */
+    private fun summary(channel: String, shown: PushPresentation) = NotificationCompat.Builder(context, channel)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setColor(lightOven.ember.toArgb())
+        .apply { if (shown.subtitle.isNotEmpty()) setSubText(shown.subtitle) }
+        .setGroup(shown.thread)
+        .setGroupSummary(true)
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        .setSilent(true)
+        .setAutoCancel(true)
+        .build()
 
     override fun removeShown(thread: String) {
         manager.activeNotifications.filter { it.notification.group == thread }.forEach { manager.cancel(it.tag, it.id) }
@@ -93,6 +111,8 @@ class AndroidNotices(private val context: Context) : Notices {
         const val OPEN_NOTIFICATION = "com.snowyghost.ovenlight.OPEN_NOTIFICATION"
         const val SEALED = "s"
         const val NODE = "n"
+        /** The tag of an app's summary, before its thread. */
+        private const val SUMMARY = "summary:"
 
         /** A tap's sealed message, null when [intent]'s extras don't unparcel, as another app's can be made not to. */
         fun sealed(intent: Intent): String? = runCatching { intent.getStringExtra(SEALED) }.getOrNull()

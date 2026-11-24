@@ -747,10 +747,10 @@ class AppChromeTests {
         composeRule.checkAccessibility()
     }
 
-    /** The copy's dialog: Try again is its confirming button, on the end side, and OK dismisses. */
+    /** The copy's dialog and Can't reach's: Try again is their confirming button, on the end side, and OK dismisses. */
     @Test
     fun testTheCopysDialogConfirmsWithTryAgain() {
-        composeRule.setContent { Looked(look.value) { AboutCopyDialog("Detail", tryAgain = { done += "try again" }, close = { done += "close" }) } }
+        composeRule.setContent { Looked(look.value) { TryAgainDialog("Title", "Detail", tryAgain = { done += "try again" }, close = { done += "close" }) } }
         val tryAgain = composeRule.onNodeWithText("Try again").getUnclippedBoundsInRoot()
         val ok = composeRule.onNodeWithText("OK").getUnclippedBoundsInRoot()
         assertTrue("Try again sits after OK", tryAgain.left > ok.left)

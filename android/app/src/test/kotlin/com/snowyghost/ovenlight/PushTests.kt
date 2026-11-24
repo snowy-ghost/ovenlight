@@ -4140,8 +4140,25 @@ class NotificationTapTests {
         assertEquals("When a computer you leave on can’t be reached, and when it’s back", channel.description)
         assertEquals(PushChannels.OVENLIGHT_GROUP, channel.group)
         assertEquals("Ovenlight", manager.getNotificationChannelGroup(PushChannels.OVENLIGHT_GROUP).name)
-        notices.post(PushChannels.COMPUTERS, "down 1", PushPresentation("Mac mini can’t be reached", "", "It may be asleep.", "h", quiet = false), null, null)
+        notices.post(PushChannels.COMPUTERS, "down 1", PushPresentation("Mac mini can’t be reached", "", "It may be asleep.", PushChannels.COMPUTERS, quiet = false), null, null)
         assertEquals(0xFFA8400C.toInt(), manager.activeNotifications.single().notification.color)
+    }
+
+    /** Android only: an app's notifications stack under one summary, as the iPhone stacks a thread, which sounds nothing itself and goes with them. */
+    @Test
+    fun testAnAppsNotificationsStackUnderOneSummary() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notices = AndroidNotices(context)
+        for (tag in listOf("a", "b")) notices.post("app", tag, PushPresentation("Bins", "Chores", "Tonight", "chores.t.ts.net", quiet = false), "sealed $tag", null)
+        notices.post(PushChannels.COMPUTERS, "down 1", PushPresentation("Mac mini can’t be reached", "", "It may be asleep.", PushChannels.COMPUTERS, quiet = false), null, null)
+        val summaries = { manager.activeNotifications.filter { it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 } }
+        val summary = summaries().single().notification
+        assertEquals("one, for the app and not the sleep alert", "chores.t.ts.net", summary.group)
+        assertEquals("it sounds nothing itself", android.app.Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        notices.removeShown("chores.t.ts.net")
+        assertEquals("the app's go, the sleep alert stays", listOf("down 1"), manager.activeNotifications.map { it.tag })
     }
 
     /** Another app's intent whose extras don't unparcel, as Android 10 to 12 read them all at once, opens nothing and doesn't crash Ovenlight. */

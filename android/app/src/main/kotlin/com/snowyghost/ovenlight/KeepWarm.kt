@@ -616,6 +616,11 @@ fun clockTime(time: LocalTime, hours24: Boolean): String =
 @Composable
 fun hours24(): Boolean = DateFormat.is24HourFormat(LocalContext.current)
 
-/** The day in the locale's own order for [skeleton], such as "Oct 20" for MMMd. */
-private fun day(at: Instant, skeleton: String): String =
-    DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)).withZone(ZoneId.systemDefault()).format(at)
+/**
+ * The day in the order of the phone's region for [skeleton], such as "Oct 20" for MMMd, in English
+ * like the words around it, and so with Western digits.
+ */
+private fun day(at: Instant, skeleton: String): String {
+    val locale = Locale.Builder().setLanguage("en").setRegion(Locale.getDefault().country).build()
+    return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale).withZone(ZoneId.systemDefault()).format(at)
+}
