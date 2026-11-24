@@ -301,14 +301,15 @@ final class Router: ObservableObject {
         }
         let scheme = url.scheme?.lowercased() ?? ""
         if InviteLink.isInvite(url) {
+            dropWaitingApps()
             present(.join(JoinRequest(url: url)))
             return
         }
         guard Self.opensAppsByName, scheme == InviteLink.scheme, url.host?.lowercased() == "open",
               let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
+        dropWaitingApps()
         pendingName = name
-        pendingSince = nil
         appsChanged(apps())
     }
 
@@ -319,7 +320,16 @@ final class Router: ObservableObject {
             held = { [weak self] in self?.openPilotLight() }
             return
         }
+        dropWaitingApps()
         present(.pilotLight)
+    }
+
+    /// A later tap or link takes the place of an app's still waiting, for the unlock or to be
+    /// listed, which would open over what the later one shows: the last one asked for wins.
+    private func dropWaitingApps() {
+        pendingPage = nil
+        pendingName = nil
+        pendingSince = nil
     }
 
     /// A share waiting for the person to choose where it goes (see `SharePicker`).
@@ -350,8 +360,8 @@ final class Router: ObservableObject {
         let host = Discovery.normalizedHost(host)
         let apps = self.apps()
         guard apps.contains(where: { Discovery.normalizedHost($0.host) == host }) else { return }
+        dropWaitingApps()
         pendingPage = (host, path, node, now())
-        pendingName = nil
         appsChanged(apps)
     }
 

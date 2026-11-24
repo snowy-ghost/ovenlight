@@ -4037,6 +4037,32 @@ final class RouterTests: XCTestCase {
         XCTAssertFalse(router.appsChanged([app]), "already open: the unlock shows its files")
     }
 
+    /// A later tap or link takes the place of an app's still waiting for the unlock: after a
+    /// tap on an app's notification under the lock screen, a sleep alert's or the trial
+    /// reminder's tap keeps the Pilot Light screen, and an invite link its join sheet, with
+    /// nothing opening over them as Ovenlight unlocks.
+    func testALaterTapWinsOverAnEarlierAppTap() throws {
+        var locked = true
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
+        let router = Router(isLocked: { locked }, apps: { [app] }, openPage: { _, _, _ in XCTFail("the earlier tap's page opened") })
+        router.openNotification(host: app.host, path: "/today", node: "n1")
+        router.openPilotLight()
+        locked = false
+        XCTAssertFalse(router.appsChanged([app]))
+        XCTAssertNil(router.openApp, "the earlier app tap opened over Pilot Light")
+        guard case .pilotLight = router.sheet else { return XCTFail("the Pilot Light screen didn't show") }
+
+        router.sheet = nil
+        router.sheetDismissed()
+        locked = true
+        router.openNotification(host: app.host, path: "/today", node: "n1")
+        router.handle(URL(string: universalLink)!)
+        locked = false
+        XCTAssertFalse(router.appsChanged([app]))
+        XCTAssertNil(router.openApp, "the earlier app tap opened over the join sheet")
+        XCTAssertEqual(try join(router)?.invite?.get().invite, "3f9a1c2b7e", "the invite's join sheet stays")
+    }
+
     /// Discovery may list the app a link names a moment later, but not whenever it turns up:
     /// the wait counts from when the link could first open, so a long unlock doesn't use it up.
     func testALinkedAppNotListedStopsWaitingAfterDiscovery() {
