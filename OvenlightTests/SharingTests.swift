@@ -1533,7 +1533,7 @@ final class GuestCleanupTests: XCTestCase {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
         XCTAssertEqual(Claim.interpret(status: 403, body: full), .failed(.usedOnAnotherDevice), "a person's invite keeps its words")
-        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full or Has Ended")
+        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Link Is Full or Has Ended")
         XCTAssertEqual(JoinError.groupFull.message(owner: "Riley", app: "Notes"), "Ask Riley for an invite of your own.")
         // The connector deletes a group's key at its last place, so registering with it fails.
         for error in [JoinError.keyRefused, .expired, .keyUsed] {

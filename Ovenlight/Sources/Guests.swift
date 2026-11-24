@@ -87,7 +87,7 @@ enum JoinError: Error, Equatable {
         case .canceled: "Joining Canceled"
         case .ownApp: "\(app) Is Already Yours"
         case .wrongNetwork: "This Invite Leads Somewhere Else"
-        case .groupFull: "This Group Invite Is Full or Has Ended"
+        case .groupFull: "This Group Link Is Full or Has Ended"
         }
     }
 
