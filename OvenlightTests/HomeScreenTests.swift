@@ -499,7 +499,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         for gone in ["Reconnect", "Sign Out", "Advanced", "Status", "Tailnet", "Stop Using My Own Computers"] {
             XCTAssertFalse(labels.contains { $0.hasPrefix(gone) }, "\(gone) in \(labels)")
         }
-        // The longer words wait on the page, where Status says them whole.
+        // Only for an error and a lockout do the longer words wait on the page, where Status says them whole.
         node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
         XCTAssertEqual(SettingsView.computersSummary(node), "Needs Approval")
         node.pretend(.error(ConnectionCopy.couldNotStart))
