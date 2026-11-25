@@ -2269,8 +2269,8 @@ final class ChromeTipTests: XCTestCase {
 /// The band above the page and the side a status bar runs down.
 final class BandTests: XCTestCase {
     /// Until the page shows, the placeholder or Can't Reach is over it, opaque; a load error's
-    /// screen is, before and after a page showed. The node's screen is a card the page shows
-    /// around, so the band and the side take the page's colors under it.
+    /// screen is, before and after a page showed. The node's screen is a card with the band and
+    /// the side around it.
     func testOnlyThePlaceholderAndTheErrorScreensAreOpaque() {
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder or Can't Reach")
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
@@ -2280,6 +2280,14 @@ final class BandTests: XCTestCase {
         XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .ownerApproval, pageShows: true, loadError: nil), "the node's screen over a page")
         XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: true), Color(.systemBackground), "the status bar sits on the cover")
         XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: false), .black, "and on the band otherwise")
+    }
+
+    /// The band and the side are the page's colors once the page shows, and the system background
+    /// before, which is what the blank page under the node's card shows.
+    func testTheBandTakesThePagesColorsOnlyOnceThePageShows() {
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: false), Color(uiColor: .systemBackground), "no page yet")
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: true), Color(uiColor: .black), "the page's color")
+        XCTAssertEqual(AppChrome.bandColor(page: nil, pageShows: true), Color(uiColor: .systemBackground), "a page that reports none")
     }
 
     /// The header colors 1.0.2 remembered for each app's next launch go at launch, and nothing else does.

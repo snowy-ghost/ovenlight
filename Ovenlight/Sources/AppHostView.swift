@@ -81,11 +81,12 @@ private struct AppPage: View {
 
     var body: some View {
         let icon = registry.icon(for: app)
-        // The page's own header, which the band is in before the screen over it fades.
-        let band = coordinator.headerColor.map(Color.init) ?? Color(.systemBackground)
+        // The page's own header, which the band switches to under the screen over it, before that
+        // screen fades.
+        let band = AppChrome.bandColor(page: coordinator.headerColor, pageShows: coordinator.pageShows)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
-        let side = statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band
+        let side = statusBarEdge == nil ? AppChrome.bandColor(page: coordinator.underPageColor, pageShows: coordinator.pageShows) : band
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
         let underBar = AppChrome.underBar(band: band, opaqueCover: NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows,
                                                                                              loadError: coordinator.loadError))

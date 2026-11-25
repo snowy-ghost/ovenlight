@@ -173,6 +173,12 @@ struct AppChrome: View {
         opaqueCover ? Color(.systemBackground) : band
     }
 
+    /// The band's or the side's color: the page's once the page shows, and before that the system
+    /// background, the blank web view's own, whatever WebKit reports for a view with no page yet.
+    static func bandColor(page: UIColor?, pageShows: Bool) -> Color {
+        Color(uiColor: (pageShows ? page : nil) ?? .systemBackground)
+    }
+
     /// The handle's mark on what it sits on (`underBar`).
     static func mark(on color: Color, in environment: EnvironmentValues) -> Color {
         color.isLight(in: environment) ? .black : .white
