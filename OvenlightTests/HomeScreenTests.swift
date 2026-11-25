@@ -655,6 +655,29 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(retried, 1)
     }
 
+    /// The Connect card with no sign-in page yet shows its tap taken, as the welcome does: the
+    /// starting words beside a spinner, the slow line under them, and Try Again with why once
+    /// it gives up. With a page, Connect opens it at once, so it stays a plain button.
+    func testTheConnectCardShowsASignInInProgress() throws {
+        func said(_ url: URL?, _ signIn: SignInShown) throws -> [String] {
+            let card = TailnetBanner(card: .connect(url), signedInBefore: false, connect: { _ in }, approve: {}, signIn: signIn)
+            return elements(in: try show(card).view).compactMap(\.accessibilityLabel)
+        }
+        let connect = TailnetBanner.signIn(before: false).button
+        XCTAssertTrue(try said(nil, .idle).contains(connect))
+        let starting = try said(nil, .starting)
+        XCTAssertTrue(starting.contains { $0.contains(SignInCopy.starting) }, "\(starting)")
+        XCTAssertFalse(starting.contains(connect), "\(starting)")
+        let slow = try said(nil, .slow)
+        XCTAssertTrue(slow.contains { $0.contains(SignInCopy.slow) }, "\(slow)")
+        let failed = try said(nil, .failed)
+        XCTAssertTrue(failed.contains(SignInCopy.tryAgain), "\(failed)")
+        XCTAssertTrue(failed.contains { $0.contains(SignInCopy.failed) }, "\(failed)")
+        let page = try said(URL(string: "https://login.tailscale.com/a/test"), .starting)
+        XCTAssertTrue(page.contains(connect), "\(page)")
+        XCTAssertFalse(page.contains { $0.contains(SignInCopy.starting) }, "\(page)")
+    }
+
     /// With no network the pill says the phone is offline, though the node still reads ready, a
     /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
     func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {

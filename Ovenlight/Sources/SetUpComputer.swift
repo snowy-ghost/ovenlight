@@ -418,11 +418,13 @@ struct SignInButton: View {
     let title: String
     let shown: SignInShown
     var fullWidth = true
+    /// Filled in ember, as a card's one action is.
+    var prominent = false
     let action: () -> Void
     @State private var taps = 0
 
     var body: some View {
-        Button {
+        styled(Button {
             taps += 1
             action()
         } label: {
@@ -430,21 +432,32 @@ struct SignInButton: View {
                 // Small, so the button keeps its height. Above the words once they don't fit
                 // beside it on one line, which would break them mid-word.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(shown.working).fixedSize() }
-                    VStack(spacing: 8) { ProgressView().controlSize(.small); WholeWords(shown.working) }
+                    HStack(spacing: 8) { spinner; Text(shown.working).fixedSize() }
+                    VStack(spacing: 8) { spinner; WholeWords(shown.working) }
                 }
                 .frame(maxWidth: fullWidth ? .infinity : nil)
             } else {
                 Text(shown == .failed ? SignInCopy.tryAgain : title).frame(maxWidth: fullWidth ? .infinity : nil)
             }
-        }
-        .buttonStyle(.bordered)
+        })
         .buttonBorderShape(.capsule)
-        .tint(Color.overLightLink)
         // Working, it reads as working, not dimmed: the tap just can't come again.
         .allowsHitTesting(!shown.isWorking)
         .accessibilityAddTraits(shown.isWorking ? .updatesFrequently : [])
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
+    }
+
+    /// In the words' color: on the ember fill, the tint's would vanish.
+    private var spinner: some View {
+        ProgressView().controlSize(.small).tint(prominent ? Color.onEmber : Color.overLightLink)
+    }
+
+    @ViewBuilder private func styled(_ button: some View) -> some View {
+        if prominent {
+            button.buttonStyle(.ovenlightProminent)
+        } else {
+            button.buttonStyle(.bordered).tint(Color.overLightLink)
+        }
     }
 }
 

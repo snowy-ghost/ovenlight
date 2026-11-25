@@ -76,7 +76,8 @@ struct LauncherView: View {
                                   connect: { url in if let url { router.present(.login(url)) } else { node.signIn() } },
                                   approve: { router.present(.approve) },
                                   setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack,
-                                  retry: { Task { await node.owner.restart() } })
+                                  retry: { Task { await node.owner.restart() } },
+                                  signIn: SignInShown.of(node.signInIntent, offline: !network.isSatisfied))
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -353,6 +354,8 @@ struct TailnetBanner: View {
     var wayBack: (label: String, action: () -> Void)?
     /// Locked out's Try Again.
     var retry: () -> Void = {}
+    /// Where a Connect with no sign-in page yet has got to, as the welcome shows it.
+    var signIn: SignInShown = .idle
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Half a headline capital: a badge's middle sits that far above the title's first baseline.
     @ScaledMetric(relativeTo: .headline) private var halfCap = 6.0
@@ -387,7 +390,15 @@ struct TailnetBanner: View {
                     Text(copy.message)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    prominent(copy.button) { connect(url) }
+                    if url == nil {
+                        // The tap starts the sign-in, which takes a moment to open Tailscale's page.
+                        SignInButton(title: copy.button, shown: signIn, prominent: true) { connect(nil) }
+                            .font(.body.weight(.semibold))
+                            .controlSize(.large)
+                        if let line = signIn.line { SignInLine(line: line, shown: signIn) }
+                    } else {
+                        prominent(copy.button) { connect(url) }
+                    }
                     if let wayBack {
                         Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
                             .buttonStyle(.borderless)
