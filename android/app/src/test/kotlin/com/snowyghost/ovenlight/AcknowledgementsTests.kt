@@ -70,6 +70,8 @@ class AcknowledgementsTests {
         assertEquals(listOf(listOf(0 to "One line.")), Acknowledgements.stops("One line."))
         val section = "   1. Definitions.\n      \"License\" shall mean the terms"
         assertEquals("an indented section is prose", listOf(listOf(3 to "1. Definitions. \"License\" shall mean the terms")), Acknowledgements.stops(section))
+        val clause = "1. Redistributions of source code must retain the above copyright notice, this\n   list of conditions and the following disclaimer."
+        assertEquals("a hanging indent is prose", listOf(listOf(0 to "1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.")), Acknowledgements.stops(clause))
     }
 
     /** Android only: lines wrapped for 80 columns run on, so they wrap to the screen, as reflow does on the iPhone. */
