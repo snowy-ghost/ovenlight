@@ -3782,6 +3782,14 @@ final class SupportMailTests: XCTestCase {
         XCTAssertEqual(MailDraft.connection(.ready, lockedOut: false, listedOffline: false), "\(NodeState.ready.summary(lockedOut: false)) (ready)")
     }
 
+    /// Settings' Version row gives the version alone until five taps ask for the build, which
+    /// the mails always carry.
+    func testVersionRowLeavesOutTheBuildUntilAsked() {
+        let info = ["CFBundleShortVersionString": "1.1.0", "CFBundleVersion": "50"]
+        XCTAssertEqual(Bundle.versionString(info, build: false), "1.1.0")
+        XCTAssertEqual(Bundle.versionString(info, build: true), "1.1.0 (50)")
+    }
+
     /// Opening says what failed after the gate opened: an error's domain and code, never its
     /// address or words.
     @MainActor
