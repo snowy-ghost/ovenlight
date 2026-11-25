@@ -120,6 +120,14 @@ class AppPage(
     private val mutableCopyMade = MutableStateFlow<Instant?>(null)
     val copyMade: StateFlow<Instant?> = mutableCopyMade
 
+    /**
+     * A copy's page just showed: for [CopyLabel.SPELLED_OUT_MILLIS] the handle spells out when the
+     * copy was saved ([CopyLabel.spelledOut]), then shortens to its tag, as Live again does.
+     */
+    private val mutableSpellsOutCopy = MutableStateFlow(false)
+    val spellsOutCopy: StateFlow<Boolean> = mutableSpellsOutCopy
+    private var spellOut: Job? = null
+
     /** The app's own page shows, live, with nothing wrong over it: a moment of success for the rating prompt. */
     val opened: Boolean
         get() = opened(loaded.value, mutableCopyMade.value, error.value, cantReachAlert.value, mutableCalls.value.failing)
@@ -1047,6 +1055,16 @@ class AppPage(
             Core.clearRoute(routeKey)
             OvenlightLog.i("${app.host}: showing its copy")
             mutableCopyMade.value = made
+            spellOut?.cancel()
+            spellOut = scope.launch {
+                try {
+                    loaded.first { it }
+                    mutableSpellsOutCopy.value = true
+                    delay(CopyLabel.SPELLED_OUT_MILLIS)
+                } finally {
+                    mutableSpellsOutCopy.value = false
+                }
+            }
             // Only a page the copy stands in for: anything else, such as a blob: document the live
             // page made, is gone once the copy replaces it, so the live app starts over.
             returnTo = returnTo ?: replaced?.takeIf { url -> keepWarm.server?.let { copyStandsIn(it, url) } == true }
@@ -1114,6 +1132,7 @@ class AppPage(
             keepWarm.close()
             Core.setRoute(routeKey, node.id)
             mutableCopyMade.value = null
+            spellOut?.cancel()
             mutableLookingForLive.value = false
             copyLanding = null
             unload()

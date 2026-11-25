@@ -1008,7 +1008,7 @@ val chromeTop: WindowInsets
 @Composable
 private fun ChromeHandle(header: Color, tag: CopyLabel?, pull: AppPull, home: () -> Unit, reveal: () -> Unit) {
     val menu = stringResource(R.string.chrome_show_menu)
-    val label = tag?.let { "${it.tag}. $menu" } ?: menu
+    val label = tag?.let { "${it.handleTag}. $menu" } ?: menu
     val band = chromeBand
     val above = band - ChromeHandleHeight
     Box(Modifier.fillMaxWidth()) {
@@ -1025,7 +1025,7 @@ private fun ChromeHandle(header: Color, tag: CopyLabel?, pull: AppPull, home: ()
         ) {
             // With a label, the handle is its tag.
             if (tag != null) {
-                CopyTag(tag.tag, icon = tag.icon)
+                CopyTag(tag.handleTag, icon = tag.icon)
             } else {
                 // At 80 percent the mark keeps 3:1 against any band (3.2 at worst, a saturated red).
                 val mark = if (header.isLight()) Color.Black else Color.White
@@ -1158,6 +1158,7 @@ fun AppChromeHost(
     LaunchedEffect(page) { announcer.sayLiveAgain(page.backLive, model.lock.isLocked, app.name) }
     // And the reader sees it: "Live again" where the copy's label was, for a few seconds.
     val liveAgain = liveAgainShown(page.backLive)
+    val spellsOut by page.spellsOutCopy.collectAsState()
     // And as calls stop reaching the computer, and again after each Try again that still can't,
     // unless the Can't Reach alert over the page just said so.
     LaunchedEffect(page) {
@@ -1225,7 +1226,10 @@ fun AppChromeHost(
         label = CopyLabel.shown(
             copyMade?.takeIf { loaded }?.let { made ->
                 // An offline phone's Try again looks at nothing: the label stays as it was.
-                CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
+                CopyLabel.of(
+                    made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24,
+                    spelledOut = spellsOut,
+                )
             },
             CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
             liveAgain,

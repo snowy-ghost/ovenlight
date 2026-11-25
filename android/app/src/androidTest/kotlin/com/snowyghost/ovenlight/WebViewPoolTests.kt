@@ -1743,6 +1743,27 @@ class WebViewPoolTests {
         assertTrue(asked.any { it.endsWith(OvenlightManifest.path) })
     }
 
+    /**
+     * As a copy's page first shows, the handle spells out when the copy was saved for 4 seconds,
+     * then says its short tag. Looking and Not saved keep their own tags.
+     */
+    @Test
+    fun testACopysTagSpellsItselfOutAtFirst() {
+        val app = recipes()
+        goneQuiet(app)
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy's page", millis = 8_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("spelled out as it shows", onMain { page.spellsOutCopy.value })
+        val shown = SystemClock.elapsedRealtime()
+        waitFor("the short tag", millis = 6_000) { onMain { !page.spellsOutCopy.value } }
+        assertTrue("for its 4 seconds", SystemClock.elapsedRealtime() - shown >= CopyLabel.SPELLED_OUT_MILLIS - 500)
+        val made = onMain { page.copyMade.value!! }
+        val spelled = CopyLabel.of(made, owner = null, looking = false, notSaved = false, hours24 = false, spelledOut = true)
+        assertEquals(spelled.text, spelled.handleTag)
+        assertEquals(ConnectionCopy.lookingTag, CopyLabel.of(made, null, looking = true, notSaved = false, hours24 = false, spelledOut = true).handleTag)
+        assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(made, null, looking = false, notSaved = true, hours24 = false, spelledOut = true).handleTag)
+    }
+
     /** An app without a copy probes on to the reach limit, then says it can't reach the computer. */
     @Test
     fun testAnAppWithoutACopyKeepsProbingToItsLimit() {

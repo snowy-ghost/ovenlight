@@ -77,6 +77,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
 import org.robolectric.annotation.GraphicsMode
 
 /** The open app's chrome in each state: tucked, shown, with its tip, and its menu for an owner's app and a shared one. */
@@ -698,6 +700,32 @@ class AppChromeTests {
             assertTrue(tag, bounds.width <= 120.dp)
             assertTrue(tag, bounds.height <= ChromeHandleHeight)
         }
+    }
+
+    /**
+     * Spelled out, the longest copy label, from yesterday at a two-digit hour on the 12-hour
+     * clock, fits the handle whole on a 360 dp phone at the default text size.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun testASpelledOutTagFitsANarrowPhone() {
+        val zone = ZoneId.systemDefault()
+        val made = LocalDate.now().minusDays(1).atTime(12, 55).atZone(zone).toInstant()
+        val now = LocalDate.now().atTime(9, 0).atZone(zone).toInstant()
+        val label = CopyLabel.of(made, owner = null, looking = false, notSaved = false, now = now, hours24 = false, spelledOut = true)
+        composeRule.setContent {
+            Looked(look.value) {
+                AppChrome(
+                    recipes, icon = null, isLoaded = true, actions = actions(), controller = controller(), header = MaterialTheme.colorScheme.background,
+                    label = label, touchExploration = false,
+                )
+            }
+        }
+        node("${label.text}. Show app menu").assertIsDisplayed()
+        val text = composeRule.onNodeWithText(label.text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val width = text.right - text.left
+        // Clipped, the text would take every point it was given and end at the screen's edge.
+        assertTrue("${label.text}: ${width.value} dp wide, ends at ${text.right.value} dp", text.right < 360.dp - 16.dp)
     }
 
     /** Beside a label the pill shows the app's icon alone, and the label in full where it fits, else as its tag. */
