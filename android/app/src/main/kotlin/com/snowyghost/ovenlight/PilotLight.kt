@@ -636,11 +636,13 @@ class PilotLightStore(
         val since = restoreAnswers
         openedAt = now()
         lookingChanged()
+        // The computers are read while Play is asked: neither waits for the other.
+        val reads = scope.launch { look(apps) }
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore(asking = false, since = since)
-        look(apps)
+        reads.join()
     }
 
     /**
@@ -694,7 +696,9 @@ class PilotLightStore(
                 is PlayPurchases.Found -> {
                     // Play's listener spoke while the question was out: its answer is the newer.
                     if (updates == heard) take(purchases.purchases)
-                    forward()
+                    // Asked for by the person, what Play found shows at once and the computers hear
+                    // after. A turn of the background job waits for them, so it ends with them told.
+                    if (asking) scope.launch { forward() } else forward()
                     testPurchase(asking)
                     null
                 }

@@ -998,6 +998,37 @@ class PilotLightTests {
         assertFalse(store.unsettled)
     }
 
+    /**
+     * Restore says what Play found once Play answers, as the screen's opening does: a computer
+     * owed the purchase hears of it after, however long it takes, and the screen's read of the
+     * computers doesn't wait for Play.
+     */
+    @Test
+    fun testRestoreDoesNotWaitForHandOffs() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        owned = listOf(purchase("t1", acknowledged = true))
+        val handOff = CompletableDeferred<Unit>().also { computers.putGate = it }
+        val found = async { store.restoreStarted() }
+        runCurrent()
+        assertTrue("answered with the hand-off out", found.isCompleted)
+        assertNull("the screen says it's on", found.await())
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        handOff.complete(Unit)
+        runCurrent()
+        assertTrue("the hand-off still lands", (store.computerStates.value["a.ts.net"] as PilotLightComputer.Status).status.active)
+
+        val reads = computers.reads
+        val plans = CompletableDeferred<Unit>()
+        billing!!.plansGate = plans
+        val opening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertEquals("read while Play is asked", reads + 1, computers.reads)
+        plans.complete(Unit)
+        opening.join()
+    }
+
     /** Restore subscription finds the account's subscription and hands it on; one acknowledged already isn't again. */
     @Test
     fun testRestoreHandsOnTheAccountsPurchase() = runTest {
@@ -1006,6 +1037,7 @@ class PilotLightTests {
         store.computersAnswered(emptyList())
         owned = listOf(purchase("t1", acknowledged = true))
         store.restore(asking = true)
+        runCurrent()
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // The test goes once a purchase, however it was found (testTheTestOpensOnlyWithTheSelfKey).
@@ -1151,6 +1183,7 @@ class PilotLightTests {
         held.refusedProofs -= "play:t1"
         clock += 600_000
         launch.restore(asking = true)
+        runCurrent()
         assertEquals("handed again at once", 2, held.puts.size)
         assertTrue((launch.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
     }
