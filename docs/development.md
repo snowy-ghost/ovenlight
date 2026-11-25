@@ -661,16 +661,22 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 - **Opening an app** shows its icon and "Connecting…" at once, but the page loads only
   after the node is ready and the app's host answers a probe through the current proxy
   (`AppLoadGate`). When the computer can't be reached, the app shows its Keep Warm copy
-  if it has one ([protocol.md](protocol.md#keep-warm-on-the-phone)), and otherwise, after
-  about 10 seconds, "Can't Reach \<App>" with Try Again. When the network lists the app's
+  if it has one ([protocol.md](protocol.md#keep-warm-on-the-phone)): at once when the
+  computer missed a look or a tap in the last 90 seconds (`missedLately`), and otherwise
+  after the first probe it misses. Without a copy, it shows "Can't Reach \<App>" with Try
+  Again after about 10 seconds. An open carrying a share waits those 10 seconds for its
+  copy too, since the copy would drop the share. When the network lists the app's
   computer as offline (believed by a guest's node only once its network has listed a peer
   online), it shows that at once, keeps trying quietly while it's on screen, and opens as
-  soon as the computer answers. Launcher tiles dim with a badge while their computer
-  isn't answering, or is listed offline, which the launcher doesn't probe, or keep their
-  look with the copy's clock when they have a copy to open. When the connector answers
-  but the app itself isn't running (a 502 with the code `unavailable`), the first page is
-  tried a few more times, then Ovenlight says the app isn't responding rather than
-  showing the connector's text.
+  soon as the computer answers. A launcher tile changes while its computer isn't
+  answering, or is listed offline, which the launcher doesn't probe: it dims, with no
+  badge, or keeps its look with the copy's clock when it has a copy to open. A look asks
+  a connector's port, so its silence counts only for apps a connector serves. An app
+  added by address on a computer without one dims only when the phone is offline or the
+  network lists that computer offline (`NodeManager.isOffline`). When the connector
+  answers but the app itself isn't running (a 502 with the code `unavailable`), the first
+  page is tried a few more times, then Ovenlight says the app isn't responding rather
+  than showing the connector's text.
 - **The open app** starts below a band at the top (`AppChrome.bandBelowSafeArea`), the
   status bar's height under an island or notch, where the handle sits below the cutout.
   The band adds the handle's 20 points (`AppChrome.handleHeight`) under a Home button's
