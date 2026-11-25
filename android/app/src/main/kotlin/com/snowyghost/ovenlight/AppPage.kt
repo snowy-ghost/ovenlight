@@ -609,6 +609,13 @@ class AppPage(
                     giveUp()
                     return retryQuietly()
                 }
+                // Its computer missed a look or a check lately: its copy shows at once, and goes live
+                // as soon as the computer answers. Asked before the gate's own first probe, whose miss
+                // would count. Not with a share on its way, which the copy would drop.
+                if (!loaded.value && probingSince == null && pendingShare == null && keepWarm?.hasCopy == true && node.missedLately(app.host) && showCopy()) {
+                    OvenlightLog.i("${app.host}: unreachable")
+                    return retryQuietly()
+                }
                 val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                 when (node.canReach(app)) {
                     Reach.Reached -> {

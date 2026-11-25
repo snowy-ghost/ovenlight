@@ -55,6 +55,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
@@ -63,6 +64,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -100,13 +102,16 @@ class WebViewPoolTests {
     private lateinit var pool: WebViewPool
     private val locked = MutableStateFlow(false)
 
+    /** How far ahead of the wall the nodes' clock runs, so a test can age what they heard. */
+    private val clockAhead = AtomicLong()
+
     @Before
     fun setUp() {
         webViewReady()
         onMain {
             nodes = NodeManager(
                 clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
-                scope, Dispatchers.IO, System::currentTimeMillis, {},
+                scope, Dispatchers.IO, { System.currentTimeMillis() + clockAhead.get() }, {},
             )
             pool = WebViewPool(context, nodes, scope, isLocked = locked)
             // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
@@ -1577,6 +1582,15 @@ class WebViewPoolTests {
         then: AppPage.() -> Unit = {},
         answers: AppPage.(WebResourceRequest) -> WebResourceResponse?,
     ): AppPage = onMain {
+        connect(app, online, reachable, appIsUp)
+        pool.page(app).apply {
+            testAnswers = { answers(this, it) }
+            then()
+        }
+    }
+
+    /** The owner's node, as [open] has it, before any page opens. */
+    private fun connect(app: WebApp, online: Boolean = true, reachable: () -> Boolean = { true }, appIsUp: () -> Boolean = { true }) = onMain {
         clients.status[Membership.ownerID] = status(
             "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
             peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":$online,"UserID":1}""",
@@ -1593,10 +1607,6 @@ class WebViewPoolTests {
         }
         nodes.rememberOwnerSuffix("tailabc123.ts.net")
         nodes.enableOwner()
-        pool.page(app).apply {
-            testAnswers = { answers(this, it) }
-            then()
-        }
     }
 
     private fun live() = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1>".byteInputStream())
@@ -1648,6 +1658,55 @@ class WebViewPoolTests {
         }
         answering.set(true)
         waitFor("the live page", millis = 20_000) { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * [app]'s computer, answering until the node is ready, then silent, with every request taking
+     * the 8 seconds a call through the node may: an app's check has just missed it. Returns the
+     * addresses asked from then on.
+     */
+    private fun justMissed(app: WebApp): MutableList<String> {
+        val reachable = AtomicBoolean(true)
+        connect(app, reachable = reachable::get)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        reachable.set(false)
+        assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+        val asked = CopyOnWriteArrayList<String>()
+        clients.answering = { request ->
+            asked += request.url.toString()
+            delay(8_000)
+            null
+        }
+        return asked
+    }
+
+    /** An app whose computer missed under 90 seconds ago opens its copy without a probe first. */
+    @Test
+    fun testAnAppWhoseComputerJustMissedOpensItsCopyAtOnce() {
+        val app = recipes()
+        justMissed(app)
+        assertTrue(onMain { nodes.owner.missedLately(app.host) })
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy", millis = 7_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("before a probe could miss", SystemClock.elapsedRealtime() - opened < 8_000)
+        assertEquals(AppLoadGate.Copy, onMain { page.gate.value })
+    }
+
+    /** A miss from longer ago than 90 seconds tells nothing: the gate probes before the copy opens. */
+    @Test
+    fun testAnOldMissStillProbesFirst() {
+        val app = recipes()
+        val asked = justMissed(app)
+        clockAhead.set(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+        assertFalse(onMain { nodes.owner.missedLately(app.host) })
+        asked.clear()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the gate's probe") { asked.any { it.endsWith(OvenlightManifest.path) } }
+        Thread.sleep(5_000)
+        assertNull("no copy while the probe is out", onMain { page.copyMade.value })
+        assertEquals(AppLoadGate.Probing, onMain { page.gate.value })
+        waitFor("the copy once it misses", millis = 30_000) { onMain { page.copyMade.value != null } }
     }
 
     /**
