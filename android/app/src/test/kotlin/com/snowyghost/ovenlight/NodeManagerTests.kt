@@ -1463,39 +1463,44 @@ class NodeManagerTests {
     }
 
     /**
-     * A node that comes up to find none of its computers answering, through all its retries,
-     * marks each that serves a connector's apps as not answering, so its tile says so, until a
-     * look hears from one. Every miss counts as fresh.
+     * A guest's node that comes up to find none of its apps' computers answering, through all
+     * its retries, marks every one it probed as not answering, so its tile says so, until a look
+     * hears from one. Every miss counts as fresh.
      */
     @Test
     fun testALookNobodyAnsweredMarksEveryComputerAway() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
-        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
-        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        val board = "echo-board.taildef456.ts.net"
+        guest.guestHosts = { listOf(board) }
+        clients.status[membership.id] = status("Running")
         clients.respond = { null }
-        nodes.enableOwner()
+        guest.start()
         advanceTimeBy(2_000)
-        assertTrue(nodes.owner.state.value is NodeState.Retrying)
-        assertNull("nothing said while it retries", nodes.owner.answers.value)
-        advanceTimeBy(15_000)
-        assertEquals(NodeState.Ready, nodes.owner.state.value)
-        assertEquals("only the app node", mapOf("desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
-        for (host in listOf("laptop.tailabc123.ts.net", "desk.tailabc123.ts.net")) {
-            assertTrue(NodeManager.isOffline(host, nodes.owner.state.value, nodes.owner.answers.value))
-            assertTrue(nodes.owner.missedLately(host))
-        }
-
-        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
-        clients.respond = null
-        nodes.owner.rediscover()
-        assertEquals(mapOf("laptop.tailabc123.ts.net" to true, "desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        assertTrue(guest.state.value is NodeState.Retrying)
+        assertNull("nothing said while it retries", guest.answers.value)
+        advanceTimeBy(18_000)
+        assertEquals(NodeState.Ready, guest.state.value)
+        assertEquals(mapOf(board to false), guest.answers.value)
+        assertTrue(NodeManager.isOffline(board, guest.state.value, guest.answers.value))
+        assertTrue(guest.missedLately(board))
     }
 
     /**
-     * When none of the computers that didn't answer serves a connector's apps, the answers stay
-     * none, so an app added by its address, which a probe never reaches, isn't marked away. Its
-     * computer's miss still counts as fresh, and a stop forgets it.
+     * An owner's node that hears nothing marks away only the computers known to serve a
+     * connector's apps. With none, the answers stay none, so an app added by its address, which
+     * a probe never reaches, isn't marked away, though its computer's miss counts as fresh and a
+     * stop forgets it. With a discovered app on a second computer, only that one goes away.
      */
     @Test
     fun testALookNobodyAnsweredLeavesAnAppAddedByAddressAlone() = runTest {
@@ -1513,6 +1518,18 @@ class NodeManagerTests {
         assertTrue(nodes.owner.missedLately(byAddress.host))
         nodes.owner.stop()
         assertFalse("a stop forgets it", nodes.owner.missedLately(byAddress.host))
+
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        val board = WebApp(name = "Board", startURL = URI("https://desk.tailabc123.ts.net/"), discovered = true)
+        nodes.owner.launcherApps = { listOf(byAddress, board) }
+        nodes.owner.start()
+        advanceTimeBy(20_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals("only the computer with a discovered app", mapOf("desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        assertTrue(nodes.isOffline(board))
+        assertTrue(nodes.owner.missedLately(byAddress.host))
+        assertTrue(nodes.owner.missedLately(board.host))
     }
 
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */

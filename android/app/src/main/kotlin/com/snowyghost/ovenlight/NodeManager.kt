@@ -894,7 +894,8 @@ class MembershipNode(
                 // address may open: with no such computer the answers stay none, and the misses
                 // still count as fresh.
                 val away = if (isOwner) {
-                    Discovery.watchedHosts(hosts, mutableStatus.value, mutableDiscovered.value.map { it.host }.toSet(), launcherApps(), seenBefore = hosts.toSet())
+                    val serving = Discovery.connectorHosts(mutableStatus.value, mutableDiscovered.value.map { it.host }.toSet(), launcherApps())
+                    hosts.filter { it in serving }.toSet()
                 } else {
                     hosts.toSet()
                 }

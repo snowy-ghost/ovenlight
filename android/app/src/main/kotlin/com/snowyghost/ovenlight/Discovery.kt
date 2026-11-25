@@ -122,17 +122,22 @@ object Discovery {
     }
 
     /**
-     * Among an owner's probed hosts, those whose silence brings another look in a minute:
-     * shareable app nodes (by their tag), hosts of apps already found (a private app's node is
-     * untagged) or whose tile discovery left on the launcher ([apps]: a miss drops it from
-     * [found]), and hosts this look sees for the first time, which [seenBefore] leaves out until
-     * their sooner looks are under way ([EARLY_LOOKS]). A laptop or TV without a connector misses
-     * those, and then no more.
+     * The owner's computers known to serve a connector's apps: shareable app nodes (by their
+     * tag), hosts of apps already found (a private app's node is untagged), and hosts of tiles
+     * discovery left on the launcher ([apps]: a miss drops a host from [found]).
+     */
+    fun connectorHosts(status: TailnetStatus?, found: Set<String>, apps: List<WebApp>): Set<String> =
+        taggedHosts(status) + found + apps.filter { it.discovered && !it.isShared }.map { normalizedHost(it.host) }
+
+    /**
+     * Among an owner's probed hosts, those whose silence brings another look in a minute: the
+     * [connectorHosts], and hosts this look sees for the first time, which [seenBefore] leaves
+     * out until their sooner looks are under way ([EARLY_LOOKS]). A laptop or TV without a
+     * connector misses those, and then no more.
      */
     fun watchedHosts(hosts: List<String>, status: TailnetStatus?, found: Set<String>, apps: List<WebApp>, seenBefore: Set<String>): Set<String> {
-        val tagged = taggedHosts(status)
-        val tiles = apps.filter { it.discovered && !it.isShared }.map { normalizedHost(it.host) }.toSet()
-        return hosts.filter { it in tagged || it in found || it in tiles || it !in seenBefore }.toSet()
+        val serving = connectorHosts(status, found, apps)
+        return hosts.filter { it in serving || it !in seenBefore }.toSet()
     }
 
     /**
