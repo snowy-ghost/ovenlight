@@ -1628,6 +1628,12 @@ enum PilotLightCopy {
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
     static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
+    /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
+    /// reason to fix.
+    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool) -> String? {
+        if active { return notificationsOff ? "Notifications Off" : alertOn }
+        return lapsing ? "Payment Problem" : nil
+    }
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"

@@ -1056,6 +1056,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(LockManager.lockAfterKey) private var lockAfterSeconds = LockManager.defaultLockAfter
     @ObservedObject private var pilotLight = PilotLightStore.shared
+    @ObservedObject private var push = PushRegistration.shared
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Stop Using My Own Computers with apps to remove asks first.
     @State private var confirming = false
@@ -1133,7 +1134,10 @@ struct SettingsView: View {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
-                                if pilotLight.isActive { Text("On") }
+                                if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive, lapsing: pilotLight.isLapsing,
+                                                                          notificationsOff: push.denied) {
+                                    Text(value)
+                                }
                             } label: {
                                 Label { Text("Pilot Light") } icon: {
                                     SettingsSymbol(systemName: "flame.fill", color: .orange)

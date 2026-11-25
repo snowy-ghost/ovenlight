@@ -506,6 +506,56 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(SettingsView.computersSummary(node), "Not Connected")
     }
 
+    /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
+    /// through, which turned it off, or the phone's notifications turned off while it's on.
+    /// Nothing without it, as before.
+    func testSettingsPilotLightRowSaysWhatIsWrong() throws {
+        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
+        let rows: [Row] = [
+            (false, false, false, nil), (false, false, true, nil),
+            (false, true, false, "Payment Problem"), (false, true, true, "Payment Problem"),
+            (true, false, false, "On"), (true, true, false, "On"),
+            (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
+        ]
+        for row in rows {
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff),
+                           row.value, "\(row)")
+        }
+
+        // On Settings itself, as each changes.
+        let store = PilotLightStore.shared, push = PushRegistration.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        _ = try pretendOwner()
+        let denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(settings(dir))
+        func row(_ name: String) throws -> String {
+            settle()
+            let found = elements(in: host.view)
+            let row = try XCTUnwrap(found.first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }, "\(found.compactMap(\.accessibilityLabel))")
+            let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            })
+            shot.name = "settings-pilot-light-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            return said(row)
+        }
+        push.authorizationRead(.authorized)
+        XCTAssertEqual(try row("none"), "Pilot Light")
+        store.pretend(purchase: nil, lapsing: true)
+        XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
+        store.pretend(purchase: "apple:test", lapsing: false)
+        XCTAssertEqual(try row("on"), "Pilot Light, On")
+        push.authorizationRead(.denied)
+        XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")
+    }
+
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
     /// iPhone waits for it, Reconnect with what it's for, and Sign Out last. Signed out, it
     /// goes back by itself.
