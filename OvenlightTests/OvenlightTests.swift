@@ -4403,6 +4403,14 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertTrue(offline(answers: [:]), "what a node records when nothing was left to probe")
         XCTAssertFalse(offline(answers: nil), "nothing before the first probe")
         XCTAssertFalse(offline(node: .connecting, answers: [coach: false]), "the launcher shows the connection itself")
+        // An app with no connector, added by address: a look's answer says nothing of it.
+        let nas = "nas.tailabc123.ts.net"
+        XCTAssertFalse(offline(nas, connector: false, answers: [coach: true]), "its computer missing from the look")
+        XCTAssertFalse(offline(nas, connector: false, answers: [coach: true, nas: false]), "its computer silent on the connector's port")
+        XCTAssertFalse(offline(nas, connector: false, answers: nil))
+        XCTAssertTrue(offline(nas, connector: false, answers: [coach: true], listed: true), "the network lists its computer offline")
+        XCTAssertTrue(offline(nas, connector: false, answers: [coach: true], online: false), "the phone is offline")
+        XCTAssertFalse(offline(nas, connector: false, node: .connecting, listed: true), "the launcher shows the connection itself")
     }
 
     /// A phone with no network reaches none of its apps, though the node still reads ready and
@@ -5906,6 +5914,24 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertFalse(node.isOffline(added, online: true), "the look's silence dimmed an app added by address")
         XCTAssertTrue(node.isOffline(chores, online: true))
         XCTAssertTrue(node.missedLately(mac))
+    }
+
+    /// The owner's look where another computer's connector answers and the computer of an app
+    /// added by address doesn't, on the connector's port: that app's tile stays bright.
+    @MainActor
+    func testAnAppAddedByAddressStaysBrightWhenAnotherComputerAnswers() {
+        let node = MembershipNode(id: Membership.ownerID) { nil }
+        let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
+        let added = WebApp(name: "Grafana", startURL: URL(string: "https://\(mac):8443/")!)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true)
+        node.launcherApps = { [added, chores] }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(looked: Discovery.Outcome(reachable: true, answered: [pi: true]), probed: [mac, pi])
+        XCTAssertEqual(node.state, .ready)
+        XCTAssertEqual(node.answers, [mac: false, pi: true])
+        XCTAssertFalse(node.isOffline(added, online: true), "another computer's answer dimmed an app added by address")
+        XCTAssertFalse(node.isOffline(chores, online: true))
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
