@@ -3782,6 +3782,19 @@ final class SupportMailTests: XCTestCase {
         XCTAssertEqual(MailDraft.connection(.ready, lockedOut: false, listedOffline: false), "\(NodeState.ready.summary(lockedOut: false)) (ready)")
     }
 
+    /// Tell Us Why opens on its question, as Report a Problem does, over Contact Us's lines.
+    func testLeavingDraftStartsWithItsQuestion() {
+        let draft = MailDraft.leaving(.contactUs(version: "1.1.0 (50)", iOS: "26.5", computers: nil))
+        XCTAssertEqual(draft.subject, "Pilot Light")
+        XCTAssertEqual(draft.body, """
+            Why I’m leaving:
+
+
+            Ovenlight: 1.1.0 (50)
+            iOS: 26.5
+            """)
+    }
+
     /// Settings' Version row gives the version alone until five taps ask for the build, which
     /// the mails always carry.
     func testVersionRowLeavesOutTheBuildUntilAsked() {
