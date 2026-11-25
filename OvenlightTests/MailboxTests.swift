@@ -3955,6 +3955,46 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
     }
 
+    /// While its computer isn't among the owner's online ones, the row says it can't be reached,
+    /// ahead of On and quiet hours, so a tap on that alert lands on a screen that says so. Off
+    /// stays Off, and the row reads as before once it's back or while that isn't known.
+    @MainActor
+    func testTheAlertRowSaysWhenItsComputerCantBeReached() async throws {
+        let quiet = try status(["alerts": true, "alertsDefault": false, "checkedIn": "2026-11-02T15:04:05Z", "quiet": ["from": "23:00", "to": "07:00"]])
+        XCTAssertEqual(SleepAlert(quiet).row(watched: true, reachable: false, locale: us), "Can’t Be Reached")
+        XCTAssertEqual(SleepAlert(quiet).row(watched: false, reachable: false, locale: us), "Can’t Be Reached")
+        XCTAssertEqual(SleepAlert(quiet).row(watched: true, reachable: true, locale: us), "Quiet 11\u{202F}PM to 7\u{202F}AM")
+        XCTAssertEqual(SleepAlert(try status(["alerts": false])).row(reachable: false, locale: us), "Off")
+
+        let host = "away.tailabc123.ts.net"
+        let computers = [host: PilotLightStore.Computer.status(quiet)]
+        func row(online: Set<String>?) async throws -> String {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                PilotLightComputers(computers: computers, apps: [], covered: true, online: online)
+            })
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            func find(_ object: NSObject) -> NSObject? {
+                if object.isAccessibilityElement, object.accessibilityLabel?.hasPrefix(PilotLightCopy.sleepAlert) == true { return object }
+                for case let element as NSObject in object.accessibilityElements ?? [] { if let found = find(element) { return found } }
+                return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find($0) }.first
+            }
+            var row: NSObject?
+            for _ in 0..<40 where row == nil {
+                row = find(window)
+                if row == nil { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            let found = try XCTUnwrap(row, "no sleep alert row")
+            return [found.accessibilityLabel, found.accessibilityValue].compactMap { $0 }.joined(separator: ", ")
+        }
+        let away = try await row(online: []), back = try await row(online: [host]), unknown = try await row(online: nil)
+        XCTAssertTrue(away.contains("Can’t Be Reached"), away)
+        XCTAssertFalse(back.contains("Can’t Be Reached"), back)
+        XCTAssertFalse(unknown.contains("Can’t Be Reached"), "not known while the owner isn't connected: \(unknown)")
+    }
+
     /// While the Pilot Light screen is open, a computer whose sleep alert is on but not watched
     /// yet is looked at again, soon and then each `lookEvery`, until it is: it checks in within
     /// seconds of taking a purchase. The looks end with the screen.

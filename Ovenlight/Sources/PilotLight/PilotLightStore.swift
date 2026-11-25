@@ -920,9 +920,11 @@ struct SleepAlert: Equatable {
     }
 
     /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
-    /// isn't `watched`, that it isn't yet.
-    func row(watched: Bool = true, locale: Locale = .current) -> String {
+    /// isn't `watched`, that it isn't yet. Ahead of those, while the computer isn't `reachable`,
+    /// that it can't be reached, as the alert itself says.
+    func row(watched: Bool = true, reachable: Bool = true, locale: Locale = .current) -> String {
         guard on else { return PilotLightCopy.alertOff }
+        guard reachable else { return PilotLightCopy.alertCantBeReached }
         guard watched else { return PilotLightCopy.alertNotWatched }
         guard let quiet, let from = QuietHours.minutes(quiet.from), let to = QuietHours.minutes(quiet.to) else { return PilotLightCopy.alertOn }
         return PilotLightCopy.quietRow(from: QuietHours.shown(from, locale: locale), to: QuietHours.shown(to, locale: locale))
@@ -1182,7 +1184,8 @@ struct PilotLightView: View {
         case .computers:
             // Two parts of the page, not one, so neither leaves a gap when it shows nothing.
             if Self.showsStore(offer, purchasing: purchasing) { lookingLine }
-            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered, inset: inset)
+            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered,
+                                online: node.ownerIsConnected ? node.ownersOnlineHosts : nil, inset: inset)
         case .pitch: PilotLightPitch(inset: inset)
         case .terms: terms(inset: inset)
         case .howItWorks: PilotLightHowItWorks()
@@ -1306,6 +1309,8 @@ struct PilotLightComputers: View {
     let apps: [WebApp]
     /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
     let covered: Bool
+    /// The owner's computers online now, or nil while that isn't known.
+    var online: Set<String>? = nil
     /// The page's side margin (`PilotLightView.group`).
     var inset: CGFloat = 24
     /// The computer whose sleep alert page is pushed, by admin host.
@@ -1435,7 +1440,7 @@ struct PilotLightComputers: View {
 
     private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
         let label = Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
-        let value = Text(SleepAlert(status).row(watched: status.watched)).foregroundStyle(Color.secondaryText)
+        let value = Text(SleepAlert(status).row(watched: status.watched, reachable: online?.contains(host) ?? true)).foregroundStyle(Color.secondaryText)
         let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
             .accessibilityHidden(true)
         return Button { alertPage = host } label: {
@@ -1650,6 +1655,7 @@ enum PilotLightCopy {
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
+    static let alertCantBeReached = "Can’t Be Reached"
     static let quietHours = "Quiet Hours"
     static let quietFrom = "From"
     static let quietTo = "To"
