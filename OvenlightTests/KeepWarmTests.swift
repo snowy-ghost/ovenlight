@@ -4545,6 +4545,20 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.gate, .ready, "the app didn't open once the computer answered")
     }
 
+    /// A node that failed, short of stuck, won't come back by itself: the app's copy shows at
+    /// once, rather than after `nodeWait`, and goes live once the node is back.
+    func testAFailedNodeShowsTheCopyAtOnce() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        node.pretend(.error(ConnectionCopy.stopped))
+        XCTAssertTrue(node.state.isOff)
+        let (coordinator, _, took) = try await openToItsCopy(app, through: node, within: .seconds(KeepWarm.nodeWait + 5))
+        XCTAssertLessThan(took, .seconds(KeepWarm.nodeWait), "it waited out the node")
+        computerBack(node)
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]

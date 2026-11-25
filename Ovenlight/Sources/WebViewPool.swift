@@ -679,7 +679,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
-                if nodeIsConnectingOrFailed, Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
+                // A node that failed, short of stuck, won't come back by itself: no wait for it.
+                if nodeIsConnectingOrFailed, node.state.isOff || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
                     return await retryQuietly(through: node)
                 }
                 let deadline = AppLoadGate.nodeDeadline(busySince: &busySince, state: node.state, now: .now)
