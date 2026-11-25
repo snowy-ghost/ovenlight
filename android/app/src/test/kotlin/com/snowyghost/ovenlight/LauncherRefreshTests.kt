@@ -80,7 +80,7 @@ class LauncherRefreshTests {
         assertTrue(refresh.refreshing.value)
         advanceTimeBy(2)
         assertFalse(refresh.refreshing.value)
-        assertEquals(10_000L, LauncherRefresh.LIMIT_MILLIS)
+        assertEquals(5_000L, LauncherRefresh.LIMIT_MILLIS)
         gate.complete(Unit)
         runCurrent()
         assertTrue("the look goes on past the indicator", done)

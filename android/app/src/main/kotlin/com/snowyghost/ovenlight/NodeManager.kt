@@ -1633,7 +1633,7 @@ class NodeManager(
     /** Every node looks again ([MembershipNode.rediscover]), [pulled] on a pull down. */
     suspend fun rediscover(pulled: Boolean = false) = coroutineScope {
         if (pulled) owner.pollNow()
-        launch { owner.rediscover() }
+        launch { owner.rediscover(pulled) }
         for (node in mutableGuests.value.values) launch { node.rediscover(pulled) }
     }
 
