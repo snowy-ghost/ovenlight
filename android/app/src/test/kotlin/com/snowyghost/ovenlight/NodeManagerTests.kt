@@ -1492,7 +1492,7 @@ class NodeManagerTests {
         advanceTimeBy(18_000)
         assertEquals(NodeState.Ready, guest.state.value)
         assertEquals(mapOf(board to false), guest.answers.value)
-        assertTrue(NodeManager.isOffline(board, guest.state.value, guest.answers.value))
+        assertTrue(NodeManager.isOffline(board, hasConnector = true, guest.state.value, guest.answers.value, listedOffline = false))
         assertTrue(guest.missedLately(board))
     }
 

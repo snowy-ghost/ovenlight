@@ -12,7 +12,7 @@ class ConnectionStateTests {
             host: String = coach,
             node: NodeState = NodeState.Ready,
             answers: Map<String, Boolean>? = mapOf(coach to true),
-        ) = NodeManager.isOffline(host, node, answers)
+        ) = NodeManager.isOffline(host, hasConnector = true, node, answers, listedOffline = false)
         assertFalse(tile())
         assertFalse("hosts compare normalized", tile("Interview-Coach.tailabc123.ts.net"))
         assertTrue(tile(answers = mapOf(coach to false)))
@@ -26,9 +26,11 @@ class ConnectionStateTests {
     @Test
     fun testTilesFlagEveryAppWhileThePhoneIsOffline() {
         val coach = "interview-coach.tailabc123.ts.net"
-        assertTrue(NodeManager.isOffline(coach, NodeState.Ready, mapOf(coach to true), phoneOnline = false))
-        assertTrue("nothing probed yet", NodeManager.isOffline(coach, NodeState.Ready, null, phoneOnline = false))
-        assertTrue("nor before the node is up", NodeManager.isOffline(coach, NodeState.Connecting, null, phoneOnline = false))
-        assertFalse(NodeManager.isOffline(coach, NodeState.Ready, mapOf(coach to true), phoneOnline = true))
+        fun tile(node: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean) =
+            NodeManager.isOffline(coach, hasConnector = true, node, answers, listedOffline = false, phoneOnline)
+        assertTrue(tile(NodeState.Ready, mapOf(coach to true), phoneOnline = false))
+        assertTrue("nothing probed yet", tile(NodeState.Ready, null, phoneOnline = false))
+        assertTrue("nor before the node is up", tile(NodeState.Connecting, null, phoneOnline = false))
+        assertFalse(tile(NodeState.Ready, mapOf(coach to true), phoneOnline = true))
     }
 }

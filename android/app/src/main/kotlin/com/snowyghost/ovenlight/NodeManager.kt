@@ -1687,7 +1687,7 @@ class NodeManager(
     /** Whether an app's tile shows its computer offline, as every one does while the phone itself has no network ([phoneOnline]). */
     fun isOffline(app: WebApp, phoneOnline: Boolean = true): Boolean {
         val node = node(app) ?: return false
-        return isOffline(app.host, node.state.value, node.answers.value, phoneOnline)
+        return isOffline(app.host, app.hasConnector, node.state.value, node.answers.value, node.isListedOffline(app.host), phoneOnline)
     }
 
     // Keep Warm
@@ -1793,10 +1793,16 @@ class NodeManager(
          * Tiles only speak up when something is wrong: a computer that didn't answer the last
          * probe, or wasn't online to be probed, or a phone with no network, which reaches none of
          * them whatever the node last heard. Otherwise nothing before the node is ready (the
-         * launcher shows that) or before the first probe.
+         * launcher shows that) or before the first probe. A look asks a connector's port, so its
+         * answer, or silence, speaks only for apps a connector serves: one without dims only on a
+         * computer the network lists offline, and a refused tap shows Can't Reach on its own.
          */
-        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean = true): Boolean =
-            !phoneOnline || nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
+        fun isOffline(host: String, hasConnector: Boolean, nodeState: NodeState, answers: Map<String, Boolean>?, listedOffline: Boolean, phoneOnline: Boolean = true): Boolean = when {
+            !phoneOnline -> true
+            nodeState != NodeState.Ready -> false
+            !hasConnector -> listedOffline
+            else -> answers != null && answers[Discovery.normalizedHost(host)] != true
+        }
 
         /**
          * The name the tailnet gave this node, which is the one it asked for ([hostName]) unless

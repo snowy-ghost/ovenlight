@@ -497,9 +497,9 @@ class GuestCleanupTests {
         )
 
         val answers = mutableMapOf<String, Boolean>() // what a node records when nothing was left to probe
-        assertTrue(NodeManager.isOffline(echo, NodeState.Ready, answers))
+        assertTrue(NodeManager.isOffline(echo, hasConnector = true, NodeState.Ready, answers, listedOffline = false))
         answers[echo] = true
-        assertFalse(NodeManager.isOffline(echo, NodeState.Ready, answers))
+        assertFalse(NodeManager.isOffline(echo, hasConnector = true, NodeState.Ready, answers, listedOffline = false))
     }
 
     @Test
