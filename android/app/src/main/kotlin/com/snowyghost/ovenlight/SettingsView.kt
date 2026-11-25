@@ -584,8 +584,8 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
                     if (heading != null) {
                         Text(heading, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).semantics { heading() })
                     } else {
-                        // Each line its own paragraph, indented by its spaces, so a line too long for the
-                        // screen wraps under its own text. A paragraph style starts a new line by itself.
+                        // Each line, or lines run on (Acknowledgements.reflow), its own paragraph, indented by its
+                        // spaces, so it wraps under its own text. A paragraph style starts a new line by itself.
                         val texts = remember(paragraph, space) {
                             Acknowledgements.stops(paragraph).map { lines ->
                                 buildAnnotatedString {
