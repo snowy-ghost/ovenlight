@@ -989,6 +989,8 @@ final class MembershipNode: ObservableObject {
             return true
         }
         send(.unreachable)
+        // Out of retries with nobody answering: each probed computer counts as away.
+        if state == .ready { record(outcome, probed: hosts, noneAnswering: true) }
         if state == .ready, isOwner, discovered != outcome.apps { discovered = outcome.apps }
         looked()
         return false
@@ -1016,9 +1018,10 @@ final class MembershipNode: ObservableObject {
         Task { await restart() }
     }
 
-    private func record(_ outcome: Discovery.Outcome, probed hosts: [String]) {
-        // Only a working path, or no machine online at all, says anything about them.
-        guard outcome.reachable || hosts.isEmpty else { return }
+    private func record(_ outcome: Discovery.Outcome, probed hosts: [String], noneAnswering: Bool = false) {
+        // Only a working path, no machine online at all, or a node that settled with nobody
+        // answering (`settle`) says anything about them.
+        guard outcome.reachable || hosts.isEmpty || noneAnswering else { return }
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
         heard(answers)
         if answers != self.answers { self.answers = answers }
