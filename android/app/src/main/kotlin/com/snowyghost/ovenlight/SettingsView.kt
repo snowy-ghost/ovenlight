@@ -209,7 +209,8 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val noScreenLock by model.lock.noPasscode.collectAsState()
     // Read in every recomposition, not remembered, since the grace window moves with the clock.
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
-    for (input in listOf(model.pilotLight.purchase, model.pilotLight.computerStates, model.pilotLight.onHold)) input.collectAsState().value
+    for (input in listOf(model.pilotLight.purchase, model.pilotLight.computerStates)) input.collectAsState().value
+    val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
     val pilotLightOn = model.pilotLight.coverage() != Coverage.None
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     // The store isn't observable, and only this screen changes it.
@@ -263,7 +264,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         notices = { withContext(Dispatchers.IO) { Acknowledgements.notices { context.assets.open(it) } } },
         pilotLightOn = pilotLightOn,
         notificationsOff = !notificationsEnabled,
-        pilotLightOnHold = model.pilotLight.onHold.value,
+        pilotLightOnHold = pilotLightOnHold,
         pilotLight ={ onBack -> PilotLightPage(model, alertHost, onBack) },
     )
     SettingsScreen(state, onClose, pages)
