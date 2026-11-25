@@ -868,7 +868,7 @@ final class PushRegistration: NSObject, ObservableObject {
     #endif
 
     /// The Keychain can't read the binding now, or this install's binding is in it while
-    /// defaults read without its mark: they can't be read yet, and with them the hosts the
+    /// defaults read without its mark: they can't be read yet, nor the file of the hosts the
     /// grants come from. No step reaches the relay or writes the binding, which would take a
     /// smaller set or a claim afresh, until both can.
     private var untrusted: Bool {
