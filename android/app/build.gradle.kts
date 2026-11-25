@@ -123,13 +123,17 @@ val debugCa = tasks.register<DebugCa>("debugCa") {
 }
 // Acknowledgements (decision 17): every license the app ships, written at build time. The
 // Android libraries come from their POMs, grouped by license, and one the build doesn't
-// recognize fails it; the Go core's notices come from scripts/build-android-core.sh.
+// recognize fails it; then the notices Google packs into its own libraries for the code they
+// bundle (third_party_licenses.txt); the Go core's notices come from scripts/build-android-core.sh.
 abstract class Acknowledgements : DefaultTask() {
     @get:Input
     abstract val modules: MapProperty<String, String>
 
     @get:InputFiles
     abstract val poms: ConfigurableFileCollection
+
+    @get:InputFiles
+    abstract val aars: ConfigurableFileCollection
 
     @get:InputFile
     abstract val apacheLicense: RegularFileProperty
@@ -192,6 +196,20 @@ abstract class Acknowledgements : DefaultTask() {
             )
             append("Apache License 2.0\n------------------\n\n")
             append(apacheLicense.get().asFile.readText())
+            // Each text once, under the names of everything it covers: a name can come with a different text in another library.
+            // start and length are byte offsets into the .txt.
+            val covered = mutableMapOf<String, java.util.SortedSet<String>>()
+            for (aar in aars.files) ZipFile(aar).use { zip ->
+                val index = zip.getEntry("third_party_licenses.json") ?: return@use
+                val text = zip.getInputStream(zip.getEntry("third_party_licenses.txt")).readBytes()
+                @Suppress("UNCHECKED_CAST")
+                val entries = groovy.json.JsonSlurper().parse(zip.getInputStream(index)) as Map<String, Map<String, Int>>
+                for ((name, at) in entries) covered.getOrPut(String(text, at.getValue("start"), at.getValue("length"), Charsets.UTF_8).trim()) { sortedSetOf() } += name
+            }
+            for ((text, names) in covered.entries.sortedBy { it.value.joinToString() }) {
+                val heading = names.joinToString()
+                append("\n\n$heading\n${"=".repeat(heading.length)}\n\n$text\n")
+            }
         })
         coreNotices.get().asFile.copyTo(folder.resolve("go-core.txt"), overwrite = true)
     }
@@ -209,6 +227,13 @@ val acknowledgements = tasks.register<Acknowledgements>("acknowledgements") {
             .resolvedComponents.flatMap { component ->
                 component.getArtifacts(MavenPomArtifact::class.java).mapNotNull { (it as? ResolvedArtifactResult)?.file }
             }
+    })
+    // The Android libraries themselves, as published: a JAR has no such notices.
+    aars.from(runtime.map { configuration ->
+        configuration.incoming.artifactView {
+            lenient(true)
+            attributes { attribute(Attribute.of("artifactType", String::class.java), "aar") }
+        }.files
     })
     apacheLicense = rootProject.layout.projectDirectory.file("../LICENSE")
     coreNotices = layout.projectDirectory.file("libs/THIRD_PARTY_NOTICES.txt")

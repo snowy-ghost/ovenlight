@@ -27,6 +27,7 @@ class AcknowledgementsTests {
         assertTrue("CameraX's camera-core links it in", notices.contains("The LibYuv Project Authors"))
         assertTrue(notices.contains("PublicSuffixDatabase.list"))
         assertTrue("Firebase Cloud Messaging's datastore links it in", notices.contains("Copyright 2008 Google Inc."))
+        assertTrue("Play services bundle it, and say so inside their AARs", notices.contains("Checker Framework Annotations"))
         assertFalse("a BOM ships no code", notices.contains("compose-bom"))
     }
 
