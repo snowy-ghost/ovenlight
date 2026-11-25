@@ -709,6 +709,27 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.ALERT_CANT_BE_REACHED)
     }
 
+    /** Off by the connector's default reads as for a laptop, as the sheet says why; off by the owner's choice, plain Off. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun testTheAlertRowSaysWhyALaptopsAlertIsOff() {
+        var state by mutableStateOf(decoded("""{"active": true, "alerts": false, "alertsDefault": true, "checkedIn": "2026-11-02T15:04:05Z"}"""))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP) }
+        assertOneLine(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP)
+        assertLacks(PilotLightCopy.ALERT_OFF)
+        val laptop = state
+        state = state.copy(computers = alerting(SleepAlert(on = false)))
+        assertShows(PilotLightCopy.ALERT_OFF)
+        assertLacks(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP)
+        state = state.copy(computers = alerting(SleepAlert(on = true, byDefault = true)))
+        assertShows(PilotLightCopy.ALERT_ON)
+        // The sheet the row opens says why.
+        state = laptop
+        openSheet()
+        assertShows(PilotLightCopy.DEFAULT_OFF)
+    }
+
     private fun decoded(json: String, apps: List<String> = listOf("Chores")) =
         PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus.decode(json.toByteArray()))), appsOn = { apps }, phoneOffset = -300)
 
