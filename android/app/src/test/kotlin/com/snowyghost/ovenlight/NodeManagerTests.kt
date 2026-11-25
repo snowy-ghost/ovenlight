@@ -1464,7 +1464,8 @@ class NodeManagerTests {
 
     /**
      * A node that comes up to find none of its computers answering, through all its retries,
-     * marks every one as not answering, so each tile says so, until a look hears from one.
+     * marks each that serves a connector's apps as not answering, so its tile says so, until a
+     * look hears from one. Every miss counts as fresh.
      */
     @Test
     fun testALookNobodyAnsweredMarksEveryComputerAway() = runTest {
@@ -1479,7 +1480,7 @@ class NodeManagerTests {
         assertNull("nothing said while it retries", nodes.owner.answers.value)
         advanceTimeBy(15_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
-        assertEquals(mapOf("laptop.tailabc123.ts.net" to false, "desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        assertEquals("only the app node", mapOf("desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
         for (host in listOf("laptop.tailabc123.ts.net", "desk.tailabc123.ts.net")) {
             assertTrue(NodeManager.isOffline(host, nodes.owner.state.value, nodes.owner.answers.value))
             assertTrue(nodes.owner.missedLately(host))
@@ -1489,6 +1490,29 @@ class NodeManagerTests {
         clients.respond = null
         nodes.owner.rediscover()
         assertEquals(mapOf("laptop.tailabc123.ts.net" to true, "desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+    }
+
+    /**
+     * When none of the computers that didn't answer serves a connector's apps, the answers stay
+     * none, so an app added by its address, which a probe never reaches, isn't marked away. Its
+     * computer's miss still counts as fresh, and a stop forgets it.
+     */
+    @Test
+    fun testALookNobodyAnsweredLeavesAnAppAddedByAddressAlone() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        clients.respond = { null }
+        nodes.enableOwner()
+        advanceTimeBy(20_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertTrue(nodes.owner.looked.value)
+        assertNull(nodes.owner.answers.value)
+        val byAddress = WebApp(name = "Notes", startURL = URI("https://laptop.tailabc123.ts.net:8443/"))
+        assertFalse(nodes.isOffline(byAddress))
+        assertTrue(nodes.owner.missedLately(byAddress.host))
+        nodes.owner.stop()
+        assertFalse("a stop forgets it", nodes.owner.missedLately(byAddress.host))
     }
 
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
@@ -1943,7 +1967,7 @@ class NodeManagerTests {
         assertFalse(nodes.owner.looked.value)
         advanceTimeBy(30_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
-        assertEquals("no computer answered", mapOf("laptop.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        assertNull("no computer answered", nodes.owner.answers.value)
         assertTrue(nodes.owner.looked.value)
 
         launch { nodes.restart() }
