@@ -5838,6 +5838,41 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(pages[1].0.copyMade, "the untouched page kept its place")
     }
 
+    /// A live page back on screen whose computer doesn't answer gives way after one missed
+    /// probe when the computer missed a moment ago, and after `liveReachTimeout` of probes
+    /// when nothing is known, rather than `reachTimeout`.
+    func testALivePageGivesWayAfterFewerMisses() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        for answers in [[appHost: false], nil] as [[String: Bool]?] {
+            let (app, node) = try await guestApp()
+            computerAway(node, answering: answers)
+            let (coordinator, webView, _) = page(of: app, through: node)
+            defer { coordinator.stop() }
+            webView.loadHTMLString("<p>Live</p>", baseURL: app.startURL)
+            for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+            coordinator.pretend(gate: .ready)
+            let before = RefusedProtocol.refused
+            var probes: Int?
+            let watch = coordinator.$copyMade.sink { if $0 != nil, probes == nil { probes = RefusedProtocol.refused - before } }
+            defer { watch.cancel() }
+            let start = ContinuousClock.now
+            coordinator.appeared()
+            await (try XCTUnwrap(coordinator.liveCheck)).value
+            let took = ContinuousClock.now - start
+            XCTAssertNotNil(coordinator.copyMade, "the page didn't give way")
+            if answers != nil {
+                XCTAssertEqual(probes, 1, "a computer that just missed got more than one probe")
+            } else {
+                XCTAssertGreaterThanOrEqual(try XCTUnwrap(probes), 2, "one probe gave up on a computer nothing was known of")
+                XCTAssertGreaterThanOrEqual(took, .seconds(AppLoadGate.liveReachTimeout))
+                XCTAssertLessThan(took, .seconds(AppLoadGate.reachTimeout), "it probed as long as the gate")
+            }
+        }
+    }
+
     /// A touch that comes as the copy gets ready, after the check found the page untouched,
     /// keeps the live page all the same, even one that comes while the page is still answering
     /// whether the person is typing in it.

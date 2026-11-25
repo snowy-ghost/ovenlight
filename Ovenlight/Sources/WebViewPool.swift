@@ -1373,9 +1373,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// A live page back on screen whose computer no longer answers gives way to its copy,
     /// when there is one: the page could only fail to change anything. The page stays on
-    /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
-    /// seconds to connect, or the phone to come online, and the computer 10 seconds of
-    /// probes, from a second in, as Ovenlight checks that the node outlived the time away
+    /// screen meanwhile, so the node gets 30 seconds to connect, or the phone to come online.
+    /// The computer gets one probe when it missed a moment ago (`missedLately`), else 5 seconds
+    /// of probes, from a second in, as Ovenlight checks that the node outlived the time away
     /// (see `NodeManager.didBecomeActive`). A page the person has touched since it came back,
     /// or is typing in, stays: they're using it. The check ends as the page leaves the screen,
     /// under the lock screen and the app switcher too, where its copy would replace a page the
@@ -1388,6 +1388,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
+            var knownAway = false
             checking: while true {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
                       isOnScreen else { return }
@@ -1396,9 +1397,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     return
                 case .probe:
                     let since = probingSince ?? .now
+                    // Read before the probe, whose own miss would count.
+                    if probingSince == nil { knownAway = node.missedLately(app.host) }
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
-                    if ContinuousClock.now - since >= .seconds(AppLoadGate.reachTimeout) { break checking }
+                    if knownAway || ContinuousClock.now - since >= .seconds(AppLoadGate.liveReachTimeout) { break checking }
                 case .wait:
                     probingSince = nil
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }

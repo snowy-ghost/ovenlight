@@ -47,6 +47,9 @@ enum AppLoadGate: Equatable {
 
     /// How long the app's host may take to answer once the node is ready.
     static let reachTimeout: TimeInterval = 10
+    /// How long a live page back on screen probes its computer before giving way to its copy:
+    /// two probes, the second after WireGuard resends a lost handshake (`checkStillLive`).
+    static let liveReachTimeout: TimeInterval = 5
     /// How long to wait for the node itself before giving up on this app.
     static let nodeTimeout: TimeInterval = 30
     /// When an app waiting on a node that isn't ready gives up: `nodeTimeout` after the node
