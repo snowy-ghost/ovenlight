@@ -709,7 +709,7 @@ class AppChromeTests {
      */
     @Test
     @Config(qualifiers = "w360dp-h640dp")
-    fun testASpelledOutTagFitsANarrowPhone() {
+    fun testACopysLabelSpelledOutFitsASmallPhone() {
         val zone = ZoneId.systemDefault()
         val now = LocalDate.now().atTime(9, 0).atZone(zone).toInstant()
         val yesterday = LocalDate.now().minusDays(1).atTime(22, 47).atZone(zone).toInstant()
