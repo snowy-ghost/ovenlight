@@ -9,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +74,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -159,6 +162,7 @@ data class SettingsState(
     /** Null until the owner chose Use my own computers. */
     val owner: OwnerSettings? = null,
     val version: String = "",
+    val build: Int = 0,
     val setLockAfter: (Int) -> Unit = {},
     /** The screen lock again, before the lock is turned off (see UnlockPrompt.confirm). */
     val confirm: suspend (reason: String) -> Boolean = { true },
@@ -183,6 +187,9 @@ data class SettingsState(
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
 
+/** The Version row's text: the version, and its build too once the row has had five taps. */
+internal fun versionRowText(version: String, build: Int, taps: Int) = if (taps < 5) version else "$version ($build)"
+
 /** Settings (SettingsView in LauncherView.swift, and SharedSettings.swift). */
 @Composable
 fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertHost: MutableState<String?>, onClose: () -> Unit) {
@@ -204,7 +211,6 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val pilotLightOn = model.pilotLight.coverage() != Coverage.None
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
-    val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val state = SettingsState(
         lockAfterSeconds = lockAfter,
         noScreenLock = noScreenLock,
@@ -227,7 +233,8 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             hasFoundApps = apps.any { !it.isShared && it.discovered },
             signInPending = signInStage != NodeManager.SignInStage.None,
         ),
-        version = version,
+        version = BuildConfig.VERSION_NAME,
+        build = BuildConfig.VERSION_CODE,
         setLockAfter = { seconds ->
             model.lock.lockAfterSeconds = seconds
             lockAfter = seconds
@@ -265,10 +272,12 @@ enum class SettingsPage { List, Shared, Computers, Acknowledgements, PilotLight 
 fun SettingsScreen(state: SettingsState, onClose: () -> Unit, pages: SnapshotStateList<SettingsPage> = remember { mutableStateListOf(SettingsPage.List) }) {
     // Outlives the slide to Acknowledgements, so coming back keeps the place in the list.
     val scroll = rememberScrollState()
+    // Here for the same reason, so the build stays shown until Settings closes.
+    val versionTaps = remember { mutableIntStateOf(0) }
     val back: () -> Unit = { if (pages.size > 1) pages.removeAt(pages.lastIndex) else onClose() }
     PageStack(pages) { page ->
         when (page) {
-            SettingsPage.List -> SettingsList(state, scroll, onClose, open = { next ->
+            SettingsPage.List -> SettingsList(state, scroll, versionTaps, onClose, open = { next ->
                 // A quick second tap doesn't push it twice.
                 if (pages.last() == SettingsPage.List) pages += next
             })
@@ -292,7 +301,7 @@ private val lockDelays = listOf(
 )
 
 @Composable
-private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () -> Unit, open: (SettingsPage) -> Unit) {
+private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps: MutableIntState, onClose: () -> Unit, open: (SettingsPage) -> Unit) {
     var choosingDelay by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     /** The row asking first, by its name, which the dialog's button repeats. */
@@ -351,7 +360,12 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                     row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
                 }
                 SettingsGroup {
-                    row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
+                    row { shape ->
+                        // Taps with no click action and no ripple, so TalkBack reads the row as text, not a button.
+                        Box(Modifier.pointerInput(Unit) { detectTapGestures { versionTaps.intValue++ } }) {
+                            SettingsRow(shape, stringResource(R.string.settings_version), supporting = versionRowText(state.version, state.build, versionTaps.intValue))
+                        }
+                    }
                 }
             }
         }

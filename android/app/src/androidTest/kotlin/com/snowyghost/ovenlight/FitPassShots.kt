@@ -164,7 +164,7 @@ class FitPassShots {
 
     @Test
     fun testSettingsOwner() {
-        show { SettingsScreen(SettingsState(version = "1.1.0 (40)", owner = owner), onClose = {}) }
+        show { SettingsScreen(SettingsState(version = "1.1.0", build = 40, owner = owner), onClose = {}) }
         shot("settings-owner")
         composeRule.onNodeWithText("Acknowledgements").performScrollTo()
         shot("settings-owner-end")
@@ -197,13 +197,13 @@ class FitPassShots {
 
     @Test
     fun testSettingsGuest() {
-        show { SettingsScreen(SettingsState(shared = listOf(riley), version = "1.1.0 (40)"), onClose = {}) }
+        show { SettingsScreen(SettingsState(shared = listOf(riley), version = "1.1.0", build = 40), onClose = {}) }
         shot("settings-guest")
     }
 
     @Test
     fun testSettingsGuestOfThree() {
-        show { SettingsScreen(SettingsState(shared = three, version = "1.1.0 (40)"), onClose = {}) }
+        show { SettingsScreen(SettingsState(shared = three, version = "1.1.0", build = 40), onClose = {}) }
         shot("settings-guest-of-three")
     }
 
@@ -215,7 +215,7 @@ class FitPassShots {
 
     @Test
     fun testSettingsBeforeSignIn() {
-        show { SettingsScreen(SettingsState(version = "1.1.0 (40)"), onClose = {}) }
+        show { SettingsScreen(SettingsState(version = "1.1.0", build = 40), onClose = {}) }
         shot("settings-before-sign-in")
     }
 
@@ -223,7 +223,7 @@ class FitPassShots {
     @Test
     fun testSettingsLanded() {
         var pending by mutableStateOf(true)
-        show { SettingsScreen(SettingsState(version = "1.1.0 (40)", owner = OwnerSettings(NodeState.NeedsLogin(null), hasNoAccount = true, deviceName = "pixel-9", signInPending = pending)), onClose = {}) }
+        show { SettingsScreen(SettingsState(version = "1.1.0", build = 40, owner = OwnerSettings(NodeState.NeedsLogin(null), hasNoAccount = true, deviceName = "pixel-9", signInPending = pending)), onClose = {}) }
         shot("settings-landed-busy")
         pending = false
         shot("settings-landed-past-mark")

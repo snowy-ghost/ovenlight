@@ -173,14 +173,14 @@ class SettingsViewTests {
     fun testAFreshInstallOffersTheLockAndYourOwnComputers() {
         var used = false
         var rated = false
-        show { SettingsState(version = "1.0.0 (12)", useMyOwnComputers = { used = true }, rate = { rated = true }) }
+        show { SettingsState(version = "1.0.0", build = 12, useMyOwnComputers = { used = true }, rate = { rated = true }) }
         inEveryLook {
             assertShows(
                 "Require screen lock", "How long Ovenlight can stay in the background before it locks, if at all.",
                 "Use my own computers", "Open apps that run on your own computers. You’ll sign in once to connect them.",
-                "Support", "Contact us", "Rate Ovenlight", "Privacy policy", "Acknowledgements", "Version", "1.0.0 (12)",
+                "Support", "Contact us", "Rate Ovenlight", "Privacy policy", "Acknowledgements", "Version", "1.0.0",
             )
-            assertLacks("Shared with you", "Your computers", "Sign in to your computers", "Advanced", "Set screen lock")
+            assertLacks("1.0.0 (12)", "Shared with you", "Your computers", "Sign in to your computers", "Advanced", "Set screen lock")
             assertLockChoice("After 1 minute")
             shownText().forEach(CopyRules::assertNeutral)
         }
@@ -188,6 +188,14 @@ class SettingsViewTests {
         assertTrue(used)
         row("Rate Ovenlight").performClick()
         assertTrue(rated)
+    }
+
+    @Test
+    fun testVersionRowLeavesOutTheBuildUntilAsked() {
+        assertEquals("1.1.0", versionRowText("1.1.0", 35, taps = 0))
+        assertEquals("1.1.0", versionRowText("1.1.0", 35, taps = 4))
+        assertEquals("1.1.0 (35)", versionRowText("1.1.0", 35, taps = 5))
+        assertEquals("1.1.0 (35)", versionRowText("1.1.0", 35, taps = 9))
     }
 
     @Test
@@ -434,7 +442,7 @@ class SettingsViewTests {
     /** Signed in, Settings has one row for the computers, saying who's connected, and the rest is on its page. */
     @Test
     fun testASignedInOwnersComputersAreOneRow() {
-        show { SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, tailnet = "example.com", deviceName = "pixel-9"), version = "1.0.0 (12)") }
+        show { SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, tailnet = "example.com", deviceName = "pixel-9"), version = "1.0.0") }
         inEveryLook {
             val node = composeRule.onNode(hasClickAction() and hasText("Your computers")).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
             assertEquals(listOf("Your computers", "Connected as Dimitri"), node.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
