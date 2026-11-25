@@ -374,8 +374,9 @@ final class MembershipNode: ObservableObject {
     private var lastWord: [String: (missed: Bool, at: ContinuousClock.Instant)] = [:]
     /// How long a miss stays fresh (`missedLately`).
     nonisolated static let freshMiss: Duration = .seconds(90)
-    /// A look came back with the node ready since it last started, whatever it found: one whose
-    /// computers never answer (Tailscale, no connector yet) leaves `answers` nil and still counts.
+    /// A look came back with the node ready since it last started, whatever it found: an owner's
+    /// node whose computers never answer (Tailscale, no connector yet) leaves `answers` nil
+    /// (`recordNoneAnswering`) and still counts.
     @Published private(set) var hasLooked = false
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
@@ -989,8 +990,7 @@ final class MembershipNode: ObservableObject {
             return true
         }
         send(.unreachable)
-        // Out of retries with nobody answering: each probed computer counts as away.
-        if state == .ready { record(outcome, probed: hosts, noneAnswering: true) }
+        if state == .ready { recordNoneAnswering(hosts) }
         if state == .ready, isOwner, discovered != outcome.apps { discovered = outcome.apps }
         looked()
         return false
@@ -1018,12 +1018,24 @@ final class MembershipNode: ObservableObject {
         Task { await restart() }
     }
 
-    private func record(_ outcome: Discovery.Outcome, probed hosts: [String], noneAnswering: Bool = false) {
-        // Only a working path, no machine online at all, or a node that settled with nobody
-        // answering (`settle`) says anything about them.
-        guard outcome.reachable || hosts.isEmpty || noneAnswering else { return }
+    private func record(_ outcome: Discovery.Outcome, probed hosts: [String]) {
+        // Only a working path, or no machine online at all, says anything about them.
+        guard outcome.reachable || hosts.isEmpty else { return }
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
         heard(answers)
+        if answers != self.answers { self.answers = answers }
+    }
+
+    /// A node out of retries with nobody answering: each probed host's miss is fresh, and those
+    /// known to serve a connector's apps count as away. A computer that runs none, with apps
+    /// added by address, never answers a look, so with no other host `answers` stays as it was.
+    private func recordNoneAnswering(_ hosts: [String]) {
+        heard(Dictionary(uniqueKeysWithValues: hosts.map { ($0, false) }))
+        let away = isOwner
+            ? Set(hosts).intersection(Discovery.appHosts(in: status, found: Set(discovered.map(\.host)), apps: launcherApps()))
+            : Set(hosts)
+        guard !away.isEmpty else { return }
+        let answers = Dictionary(uniqueKeysWithValues: away.map { ($0, false) })
         if answers != self.answers { self.answers = answers }
     }
 
