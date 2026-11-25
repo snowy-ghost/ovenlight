@@ -2983,10 +2983,56 @@ class WebViewPoolTests {
                 touch.recycle()
             }
         }
-        waitFor("the check's 10 seconds of probes", 20_000) { onMain { !page.checksStillLive } }
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A live page back on screen whose computer goes gives way after two probes, the second after
+     * 5 seconds, when nothing is known of its computer, and after one when it missed a moment
+     * ago. Each probe takes 3 seconds to miss, as one through a frozen computer's path does: two
+     * end about 8 seconds after the return, where the old 10 seconds of probes ended after 12 or
+     * more, and one about 4 seconds after it.
+     */
+    @Test
+    fun testALivePageGivesWayAfterFewerMisses() {
+        for (known in listOf(false, true)) {
+            // A miss from the round before is long past.
+            clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain {
+                val answer = clients.respond!!
+                clients.answering = { request ->
+                    if (reachable.get()) {
+                        answer(request)
+                    } else {
+                        delay(3_000)
+                        null
+                    }
+                }
+            }
+            reachable.set(false)
+            if (known) assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+            assertEquals(known, onMain { nodes.owner.missedLately(app.host) })
+            val back = SystemClock.elapsedRealtime()
+            onMain { page.appeared() }
+            waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+            val took = SystemClock.elapsedRealtime() - back
+            if (known) {
+                assertTrue("one probe, took $took ms", took < 6_500)
+            } else {
+                assertTrue("two probes, took $took ms", took in 6_500 until 11_000)
+            }
+            onMain {
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
     }
 
     /**

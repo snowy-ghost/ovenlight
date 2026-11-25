@@ -1185,10 +1185,12 @@ class AppPage(
     /**
      * A live page back on screen whose computer no longer answers gives way to its copy, when
      * there is one: the page could only fail to change anything. The page stays on screen
-     * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
-     * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
-     * in. A page the person has touched since it came back stays, and so does one they're acting
-     * in ([actingScript]), until the next return checks again.
+     * meanwhile, so the node gets 30 seconds to connect, or the phone to come online. The
+     * computer gets one probe when it missed a moment ago ([MembershipNode.missedLately]), else
+     * 5 seconds of probes, from a second in. A page carrying a share gets the gate's 10 seconds
+     * whatever is known, since the copy would drop the share. A page the person has touched since
+     * it came back stays, and so does one they're acting in ([actingScript]), until the next
+     * return checks again.
      */
     private fun checkStillLive() {
         val node = node ?: return
@@ -1198,15 +1200,20 @@ class AppPage(
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
+            var knownAway = false
             while (true) {
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
                 when (AppLoadGate.liveLook(node.state.value, TailnetCore.online.value)) {
                     LiveLook.Stop -> return@launch
                     LiveLook.Probe -> {
+                        // Read before the first probe, whose own miss would count.
+                        if (probingSince == null) knownAway = node.missedLately(app.host)
                         val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                         if (node.canReach(app) != Reach.Unreachable) return@launch
-                        if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
+                        val carriesShare = pendingShare != null
+                        val limit = if (carriesShare) AppLoadGate.reachTimeout else AppLoadGate.liveReachTimeout
+                        if ((knownAway && !carriesShare) || since.elapsedNow() >= limit) break
                     }
                     LiveLook.Wait -> {
                         probingSince = null
