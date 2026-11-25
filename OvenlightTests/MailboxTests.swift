@@ -2633,14 +2633,14 @@ final class PilotLightActivationTests: XCTestCase {
 
         // Signing out of the owner's computers, or stopping using them, forgets them all.
         let store = PilotLightStore.shared
-        UserDefaults.standard.set(try JSONEncoder().encode(saved(["a.ts.net": expires])), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(saved(["a.ts.net": expires])))
         store.ownerForgotten()
         XCTAssertEqual(store.remembered, [:])
         XCTAssertTrue(store.computers.isEmpty)
-        XCTAssertNil(UserDefaults.standard.object(forKey: "pilotLightOn"))
+        XCTAssertNil(PilotLightStore.rememberedFile.read())
     }
 
-    /// A launch prewarmed before the first unlock reads no defaults, so the computers
+    /// A launch prewarmed before the first unlock can't read the saved file, so the computers
     /// remembered are read again at the next refresh, and what's kept goes into what's saved,
     /// never over it: else an owner covered elsewhere would be offered a second subscription.
     @MainActor
@@ -2657,11 +2657,11 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
         // What the disk holds, which the launch read as nothing.
-        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]))
         store.remember()
         XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "kept, not written over")
         store.ownerForgotten()
-        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]))
         await store.refresh()
         XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "read again")
         if store.transaction == nil { XCTAssertEqual(store.coverage, .elsewhere) }
@@ -3206,10 +3206,10 @@ final class PilotLightActivationTests: XCTestCase {
                 case let step where step.hasSuffix("Remembered") || step.hasSuffix("Expired"):
                     let host = hosts.first { step.hasPrefix($0.prefix(2)) }!
                     let live = step.hasSuffix("Remembered")
-                    var saved = UserDefaults.standard.data(forKey: "pilotLightOn")
+                    var saved = PilotLightStore.rememberedFile.read()
                         .flatMap { try? JSONDecoder().decode([String: PilotLightStore.Remembered].self, from: $0) } ?? [:]
                     saved[host] = PilotLightStore.Remembered(until: live ? Date.now + 86_400 : Date.now - PilotLightStore.grace - 60)
-                    UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "pilotLightOn")
+                    PilotLightStore.rememberedFile.write(try? JSONEncoder().encode(saved))
                     store.remember()
                     if live { remembered.insert(host) } else { remembered.remove(host) }
                 case "launcher":

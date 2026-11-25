@@ -3224,7 +3224,7 @@ extension PushGrantTests {
         let defaults = UserDefaults.throwaway(for: self), folder = URL.throwaway(for: self)
         let group = try XCTUnwrap(UserDefaults(suiteName: PushRendering.pinsGroup))
         let keys = ["pilotLight.off", "pilotLight.notifies", "pilotLight.registered", "pilotLight.pendingOff", "keepWarm.misses",
-                    "ownerComputerListings"]
+                    "ownerComputerListings", "pilotLightOn", "pilotLight.testSent"]
         func left() -> [String] {
             keys.filter { defaults.object(forKey: $0) != nil } + (group.object(forKey: "pilotLight.nodePins") == nil ? [] : ["pilotLight.nodePins"])
         }
@@ -3246,6 +3246,9 @@ extension PushGrantTests {
         let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         XCTAssertTrue(Set(saved).isSuperset(of: [PushRegistration.offFile, PushRegistration.notifiesFile, PushRegistration.registeredFile,
                                                  PushRegistration.pendingFile, "owner-listings.json"]), "\(saved)")
+        // Pilot Light's coverage and its test keep the purchase's transaction, beside an app's host.
+        XCTAssertEqual(Set([PilotLightStore.rememberedFile, PilotLightTest.sentFile].map { $0.file.deletingLastPathComponent() }),
+                       [SavedJSON.directory])
     }
 
     /// A notification delivered under a key that was renewed, or went, opens nothing when

@@ -479,7 +479,7 @@ final class PushRegistration: NSObject, ObservableObject {
         let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
         // Test builds of 1.1.0 kept these in preferences, which a backup carries.
         ["pilotLight.off", "pilotLight.notifies", "pilotLight.registered", "pilotLight.pendingOff", "keepWarm.misses",
-         "ownerComputerListings"].forEach { defaults.removeObject(forKey: $0) }
+         "ownerComputerListings", "pilotLightOn", "pilotLight.testSent"].forEach { defaults.removeObject(forKey: $0) }
         UserDefaults(suiteName: PushRendering.pinsGroup)?.removeObject(forKey: "pilotLight.nodePins")
         // A read that failed is no word of which keys are gone: what's kept of each host
         // stays, so the next sweep can still tell its connector.
