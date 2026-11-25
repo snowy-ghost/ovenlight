@@ -506,6 +506,60 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(SettingsView.computersSummary(node), "Not Connected")
     }
 
+    /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
+    /// through, which turned it off once the computers have been read, or the phone's
+    /// notifications turned off while it's on. Nothing without it, as before.
+    func testSettingsPilotLightRowSaysWhatIsWrong() throws {
+        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
+        let rows: [Row] = [
+            (false, false, false, nil), (false, false, true, nil),
+            (false, true, false, "Payment Problem"), (false, true, true, "Payment Problem"),
+            (true, false, false, "On"), (true, true, false, "On"),
+            (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
+        ]
+        for row in rows {
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff),
+                           row.value, "\(row)")
+        }
+
+        // On Settings itself, as each changes.
+        let store = PilotLightStore.shared, push = PushRegistration.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        _ = try pretendOwner()
+        let denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            store.pretend(awaitingApproval: false, looking: false)
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(settings(dir))
+        func row(_ name: String) throws -> String {
+            settle()
+            let found = elements(in: host.view)
+            let row = try XCTUnwrap(found.first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }, "\(found.compactMap(\.accessibilityLabel))")
+            let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            })
+            shot.name = "settings-pilot-light-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            return said(row)
+        }
+        push.authorizationRead(.authorized)
+        XCTAssertEqual(try row("none"), "Pilot Light")
+        store.pretend(purchase: nil, lapsing: true)
+        store.pretend(awaitingApproval: false, looking: true)
+        XCTAssertEqual(try row("payment-problem-looking"), "Pilot Light", "a computer being read may cover")
+        store.pretend(awaitingApproval: false, looking: false)
+        XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
+        store.pretend(purchase: "apple:test", lapsing: false)
+        XCTAssertEqual(try row("on"), "Pilot Light, On")
+        push.authorizationRead(.denied)
+        XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")
+    }
+
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
     /// iPhone waits for it, Reconnect with what it's for, and Sign Out last. Signed out, it
     /// goes back by itself.
@@ -653,6 +707,58 @@ final class TapAndVoiceOverTests: XCTestCase {
         let tryAgain = try element(TailnetBanner.couldNotConnect.button, in: banner)
         XCTAssertTrue(tryAgain.accessibilityActivate())
         XCTAssertEqual(retried, 1)
+    }
+
+    /// The Connect card with no sign-in page yet shows its tap taken, as the welcome does: the
+    /// starting words beside a spinner, the slow line under them, and Try Again with why once
+    /// it gives up. With a page, Connect opens it at once, so it stays a plain button.
+    func testTheConnectCardShowsASignInInProgress() throws {
+        func said(_ url: URL?, _ signIn: SignInShown) throws -> [String] {
+            let card = TailnetBanner(card: .connect(url), signedInBefore: false, connect: { _ in }, approve: {}, signIn: signIn)
+            return elements(in: try show(card).view).compactMap(\.accessibilityLabel)
+        }
+        let connect = TailnetBanner.signIn(before: false).button
+        XCTAssertTrue(try said(nil, .idle).contains(connect))
+        let starting = try said(nil, .starting)
+        XCTAssertTrue(starting.contains { $0.contains(SignInCopy.starting) }, "\(starting)")
+        XCTAssertFalse(starting.contains(connect), "\(starting)")
+        let slow = try said(nil, .slow)
+        XCTAssertTrue(slow.contains { $0.contains(SignInCopy.slow) }, "\(slow)")
+        let failed = try said(nil, .failed)
+        XCTAssertTrue(failed.contains(SignInCopy.tryAgain), "\(failed)")
+        XCTAssertTrue(failed.contains { $0.contains(SignInCopy.failed) }, "\(failed)")
+        let page = try said(URL(string: "https://login.tailscale.com/a/test"), .starting)
+        XCTAssertTrue(page.contains(connect), "\(page)")
+        XCTAssertFalse(page.contains { $0.contains(SignInCopy.starting) }, "\(page)")
+    }
+
+    /// While a removal runs on a person's page, their rows offer nothing more, as the app's
+    /// page does: no second removal or move can start beside the first. A touch and hold is
+    /// what a hosted list shows; the swipe actions sit behind the same check.
+    func testAPersonsRowsWaitWhileARemovalRuns() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let apps = ["Book Club", "Budget"].map { WebApp(name: $0, startURL: URL(string: "https://\($0.lowercased().replacingOccurrences(of: " ", with: "-")).tailabc123.ts.net/")!, discovered: true) }
+        let sharing = OwnerSharing.shared
+        sharing.useFixture(SharingFixture.machines(for: apps))
+        defer { sharing.forget() }
+        let machine = try XCTUnwrap(sharing.machines.first)
+        // The rows that open a menu on a touch and hold.
+        func menus(working: Bool) throws -> Int {
+            let page = SharingPersonView(machineID: machine.id, personID: "p1", working: working)
+                .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            let host = try show(NavigationStack { page })
+            settle()
+            func list(in view: UIView) -> UICollectionView? {
+                view as? UICollectionView ?? view.subviews.lazy.compactMap { list(in: $0) }.first
+            }
+            let rows = try XCTUnwrap(list(in: host.view)), delegate = try XCTUnwrap(rows.delegate)
+            return (0..<rows.numberOfSections).flatMap { section in
+                (0..<rows.numberOfItems(inSection: section)).map { IndexPath(item: $0, section: section) }
+            }.filter { delegate.collectionView?(rows, contextMenuConfigurationForItemsAt: [$0], point: .zero) != nil }.count
+        }
+        XCTAssertGreaterThan(try menus(working: false), 0, "Remove from Book Club")
+        XCTAssertEqual(try menus(working: true), 0)
     }
 
     /// With no network the pill says the phone is offline, though the node still reads ready, a

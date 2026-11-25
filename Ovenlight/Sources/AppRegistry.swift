@@ -343,9 +343,10 @@ final class AppRegistry: ObservableObject {
     /// Fetches the app's page and manifest to fill in its name, theme color and icon. A
     /// connector's ovenlight.json comes first when the app has one, and is all it needs: the
     /// connector already looked in the page for an icon. Saves only a change. `keepingIcon`
-    /// leaves an icon the app has as it is.
-    func refreshMetadata(for id: UUID, keepingIcon: Bool = false) async {
-        guard let app = apps.first(where: { $0.id == id }), let session = session(app) else { return }
+    /// leaves an icon the app has as it is. False when the app couldn't be read.
+    @discardableResult
+    func refreshMetadata(for id: UUID, keepingIcon: Bool = false) async -> Bool {
+        guard let app = apps.first(where: { $0.id == id }), let session = session(app) else { return false }
         if app.hasConnector, let url = URL(string: "https://\(app.host)\(OvenlightManifest.path)"),
            let data = await Self.body(from: url, in: session), let manifest = OvenlightManifest.parse(data),
            let index = apps.firstIndex(where: { $0.id == id }) {
@@ -360,9 +361,9 @@ final class AppRegistry: ObservableObject {
                let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {
                 await saveIcon(from: iconURL, for: id)
             }
-            return
+            return true
         }
-        guard let data = await Self.body(from: app.startURL, in: session) else { return }
+        guard let data = await Self.body(from: app.startURL, in: session) else { return false }
         // Off the main actor: a page can run to megabytes.
         let (links, title) = await Task.detached { [startURL = app.startURL] in
             let html = String(decoding: data, as: UTF8.self)
@@ -379,7 +380,7 @@ final class AppRegistry: ObservableObject {
             meta.shareTarget = fromManifest.shareTarget
             readTarget = true
         }
-        guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = apps.firstIndex(where: { $0.id == id }) else { return false }
         var updated = apps[index]
         // Keep a name the user typed; only replace the placeholder host name.
         if let name = InviteLink.label(meta.name), updated.hasDefaultName, !updated.hasConnector {
@@ -391,6 +392,7 @@ final class AppRegistry: ObservableObject {
         if !(keepingIcon && app.iconFile != nil), let iconURL = meta.iconURL ?? links.touchIcon {
             await saveIcon(from: iconURL, for: id)
         }
+        return true
     }
 
     private func saveIcon(from url: URL, for id: UUID) async {

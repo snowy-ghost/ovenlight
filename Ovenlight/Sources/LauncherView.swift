@@ -12,6 +12,9 @@ struct LauncherView: View {
     @State private var removing: WebApp?
     /// Counts removals the person confirmed, for their haptic; apps a share takes away don't.
     @State private var removals = 0
+    /// Counts Clear App Data and Refresh Icon done, and Refresh Icon failed, for their haptics.
+    @State private var finished = 0
+    @State private var failed = 0
     @State private var isEditing = false
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
@@ -76,7 +79,8 @@ struct LauncherView: View {
                                   connect: { url in if let url { router.present(.login(url)) } else { node.signIn() } },
                                   approve: { router.present(.approve) },
                                   setUp: { router.present(.setUpComputer) }, wayBack: connectWayBack,
-                                  retry: { Task { await node.owner.restart() } })
+                                  retry: { Task { await node.owner.restart() } },
+                                  signIn: SignInShown.of(node.signInIntent, offline: !network.isSatisfied))
                     PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
@@ -125,7 +129,12 @@ struct LauncherView: View {
         .alert(clearing.map { "Clear \($0.name)’s Data?" } ?? "", isPresented: isPresent($clearing),
                presenting: clearing) { app in
             Button("Cancel", role: .cancel) {}
-            Button("Clear App Data", role: .destructive) { Task { await registry.clearData(app.id) } }
+            Button("Clear App Data", role: .destructive) {
+                Task {
+                    await registry.clearData(app.id)
+                    finished += 1
+                }
+            }
         } message: { _ in
             Text("This deletes everything the app stored on this \(ConnectionCopy.device), including any sign-in. The app stays.")
         }
@@ -142,6 +151,8 @@ struct LauncherView: View {
                  + (app.discovered ? " It won’t come back on its own. Add it again with Add App." : ""))
         }
         .sensoryFeedback(.success, trigger: removals)
+        .sensoryFeedback(.success, trigger: finished)
+        .sensoryFeedback(.error, trigger: failed)
         // The owner's first app arrives: the card gives way to its tile.
         .modifier(OwnerArrival.Said(arrival: OwnerArrival(apps: registry.apps, readInFull: registry.readInFull), shown: shown))
         .onChange(of: registry.apps.isEmpty) { _, empty in if empty { isEditing = false } }
@@ -158,7 +169,9 @@ struct LauncherView: View {
         Section {
             Button { router.open(app) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
             Button { renameText = app.name; renaming = app } label: { Label("Rename", systemImage: "pencil") }
-            Button { Task { await registry.refreshMetadata(for: app.id) } } label: {
+            Button {
+                Task { if await registry.refreshMetadata(for: app.id) { finished += 1 } else { failed += 1 } }
+            } label: {
                 Label("Refresh Icon", systemImage: "arrow.clockwise")
             }
         }
@@ -353,6 +366,8 @@ struct TailnetBanner: View {
     var wayBack: (label: String, action: () -> Void)?
     /// Locked out's Try Again.
     var retry: () -> Void = {}
+    /// Where a Connect with no sign-in page yet has got to, as the welcome shows it.
+    var signIn: SignInShown = .idle
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Half a headline capital: a badge's middle sits that far above the title's first baseline.
     @ScaledMetric(relativeTo: .headline) private var halfCap = 6.0
@@ -387,7 +402,15 @@ struct TailnetBanner: View {
                     Text(copy.message)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    prominent(copy.button) { connect(url) }
+                    if url == nil {
+                        // The tap starts the sign-in, which takes a moment to open Tailscale's page.
+                        SignInButton(title: copy.button, shown: signIn, prominent: true) { connect(nil) }
+                            .font(.body.weight(.semibold))
+                            .controlSize(.large)
+                        if let line = signIn.line { SignInLine(line: line, shown: signIn) }
+                    } else {
+                        prominent(copy.button) { connect(url) }
+                    }
                     if let wayBack {
                         Button(action: wayBack.action) { Text(wayBack.label).frame(maxWidth: .infinity).minimumHitArea() }
                             .buttonStyle(.borderless)
@@ -588,6 +611,8 @@ struct TailscaleSheet: View {
     @State private var latest: URL?
     /// No clear under way, so the page shows (`SafariData.whenSettled`).
     @State private var settled = false
+    /// The wait for a clear has run long enough to show a spinner, which a quick one never does.
+    @State private var waitShown = false
 
     /// Sign-in and Machines pages on screen. A page's Safari view never opens meanwhile (`SafariData`).
     static var shown = 0
@@ -598,9 +623,17 @@ struct TailscaleSheet: View {
         // it would clear the sign-in the new page carries on from.
         ZStack {
             Color.clear
-            if settled { SafariView(url: page, keepsSession: signIn != nil).id(page) }
+            if settled {
+                SafariView(url: page, keepsSession: signIn != nil).id(page)
+            } else if waitShown {
+                ProgressView()
+            }
         }
         .ignoresSafeArea()
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            waitShown = true
+        }
         .onAppear {
             Self.shown += 1
             SafariData.whenSettled { settled = true }
@@ -1045,6 +1078,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(LockManager.lockAfterKey) private var lockAfterSeconds = LockManager.defaultLockAfter
     @ObservedObject private var pilotLight = PilotLightStore.shared
+    @ObservedObject private var push = PushRegistration.shared
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Stop Using My Own Computers with apps to remove asks first.
     @State private var confirming = false
@@ -1122,7 +1156,12 @@ struct SettingsView: View {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
-                                if pilotLight.isActive { Text("On") }
+                                // A payment problem waits for the computers' read, as the screen's does.
+                                if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive,
+                                                                          lapsing: pilotLight.isLapsing && !pilotLight.looking,
+                                                                          notificationsOff: push.denied) {
+                                    Text(value)
+                                }
                             } label: {
                                 Label { Text("Pilot Light") } icon: {
                                     SettingsSymbol(systemName: "flame.fill", color: .orange)

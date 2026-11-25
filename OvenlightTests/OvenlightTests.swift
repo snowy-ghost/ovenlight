@@ -3107,7 +3107,9 @@ final class AppRegistryTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let registry = AppRegistry(directory: dir, session: { _ in session })
 
-        for app in apps { await registry.refreshMetadata(for: app.id) }
+        var read: [Bool] = []
+        for app in apps { read.append(await registry.refreshMetadata(for: app.id)) }
+        XCTAssertEqual(read, [false, false, true, true], "Refresh Icon's haptic says which")
         XCTAssertEqual(registry.apps.map(\.name), ["moved.tailabc123.ts.net", "moved-connector.tailabc123.ts.net", "Notes", "Notes App"])
         XCTAssertEqual(registry.apps.map(\.themeColorHex), [nil, nil, nil, "#e05a00"])
         XCTAssertEqual(registry.apps.map { $0.iconFile != nil }, [false, false, false, true])

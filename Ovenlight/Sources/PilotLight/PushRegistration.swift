@@ -237,6 +237,10 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether the app's computer has Pilot Light, as its connector last answered.
     func hasPilotLight(_ host: String) -> Bool { notifies.contains(PushKeys.normalized(host)) }
 
+    /// Whether the app's menu offers its Notifications switch: only with Pilot Light, which
+    /// delivers them. A mute set before stays as it is while the switch is away.
+    func showsSwitch(for app: WebApp) -> Bool { app.hasConnector && hasPilotLight(app.host) }
+
     /// Ovenlight came to the front, so past the first unlock, where defaults read what they
     /// hold: a binding the Keychain and this install's folder both have, with no mark in
     /// defaults, lost only that write (`binding`), and is trusted again. Then each
@@ -740,6 +744,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// The relay's grants follow, as only these computers' apps have the address.
     private func remember(notifies hosts: Set<String>) {
         guard hosts != notifies else { return }
+        // An open menu's Notifications switch follows the answer.
+        objectWillChange.send()
         record(Self.notifiesFile).hosts = hosts
         syncRelay()
     }

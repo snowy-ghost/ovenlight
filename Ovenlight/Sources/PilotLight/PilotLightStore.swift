@@ -295,8 +295,13 @@ final class PilotLightStore: ObservableObject {
             await transaction.finish()
             // Asked at once, so the test that refresh sends arrives as alerts will.
             await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
-            await refresh()
-            await loadComputers(apps: apps)
+            // On as soon as StoreKit says so. The computers hear of it after, without holding
+            // the screen: one that's slow to answer would leave it on the plans.
+            await refresh(handingOff: false)
+            Task {
+                await handOn()
+                await loadComputers(apps: apps)
+            }
         case .success(.success(.unverified(_, let error))):
             return error.localizedDescription
         case .failure(let error):
@@ -323,7 +328,9 @@ final class PilotLightStore: ObservableObject {
         } catch {
             problem = error.localizedDescription
         }
-        await refresh()
+        await refresh(handingOff: false)
+        // As after a purchase: what was found shows at once, and the computers hear after.
+        Task { await handOn() }
         return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
@@ -346,11 +353,16 @@ final class PilotLightStore: ObservableObject {
         }
         refreshing = section
         await section.value
-        if handingOff { await forward() }
         coverageChanged()
+        if handingOff { await handOn() }
+    }
+
+    /// The purchase sent on to the computers, then this phone's test.
+    private func handOn() async {
+        await forward()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
-        if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
 
     /// The latest refresh's reads and applies, which the next refresh waits for: reads never
@@ -464,6 +476,27 @@ final class PilotLightStore: ObservableObject {
         let read = await readComputers(apps: apps, fresh: true)
         if look == looks { looking = false }
         if read { await forward() }
+    }
+
+    /// A row reads not watching yet (`SleepAlert.row`) for a computer that's online to ask:
+    /// covered, its sleep alert on, and the relay not hearing from it.
+    static func awaitsWatch(_ computers: [String: Computer], covered: Bool, online: Set<String>) -> Bool {
+        PilotLightComputers.withSleepAlert(computers, covered: covered).contains { host in
+            guard online.contains(host), case .status(let status) = computers[host] else { return false }
+            return SleepAlert(status).on && !status.watched
+        }
+    }
+
+    /// The Pilot Light screen's looks while a row reads not watching yet: soon, since a
+    /// computer checks in within seconds of taking a purchase, then each `lookEvery`, until
+    /// every row is watched or the screen goes.
+    func lookWhileUnwatched(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
+        var wait = first
+        while Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) {
+            do { try await Task.sleep(for: wait) } catch { return }
+            await look(apps: apps)
+            wait = every
+        }
     }
 
     /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
@@ -888,9 +921,12 @@ struct SleepAlert: Equatable {
     }
 
     /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
-    /// isn't `watched`, that it isn't yet.
-    func row(watched: Bool = true, locale: Locale = .current) -> String {
-        guard on else { return PilotLightCopy.alertOff }
+    /// isn't `watched`, that it isn't yet. Ahead of those, while the computer isn't `reachable`,
+    /// that it can't be reached, as the alert itself says. Off while nobody has set it says
+    /// why, as `defaultNote` does.
+    func row(watched: Bool = true, reachable: Bool = true, locale: Locale = .current) -> String {
+        guard on else { return isDefault ? PilotLightCopy.alertOffForALaptop : PilotLightCopy.alertOff }
+        guard reachable else { return PilotLightCopy.alertCantBeReached }
         guard watched else { return PilotLightCopy.alertNotWatched }
         guard let quiet, let from = QuietHours.minutes(quiet.from), let to = QuietHours.minutes(quiet.to) else { return PilotLightCopy.alertOn }
         return PilotLightCopy.quietRow(from: QuietHours.shown(from, locale: locale), to: QuietHours.shown(to, locale: locale))
@@ -1003,6 +1039,15 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
+        // A computer that took the purchase checks in within seconds, so its row isn't left
+        // reading not watching yet.
+        .task(id: awaitsWatch) {
+            if awaitsWatch { await store.lookWhileUnwatched(apps: registry.apps) }
+        }
+    }
+
+    private var awaitsWatch: Bool {
+        PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: node.ownerIsConnected ? node.ownersOnlineHosts : [])
     }
 
     /// The store, with its plans and purchase controls, shows only while nothing covers the
@@ -1141,7 +1186,8 @@ struct PilotLightView: View {
         case .computers:
             // Two parts of the page, not one, so neither leaves a gap when it shows nothing.
             if Self.showsStore(offer, purchasing: purchasing) { lookingLine }
-            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered, inset: inset)
+            PilotLightComputers(computers: store.computers, apps: registry.apps, covered: covered,
+                                online: node.ownerIsConnected ? node.ownersOnlineHosts : nil, inset: inset)
         case .pitch: PilotLightPitch(inset: inset)
         case .terms: terms(inset: inset)
         case .howItWorks: PilotLightHowItWorks()
@@ -1265,6 +1311,8 @@ struct PilotLightComputers: View {
     let apps: [WebApp]
     /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
     let covered: Bool
+    /// The owner's computers online now, or nil while that isn't known.
+    var online: Set<String>? = nil
     /// The page's side margin (`PilotLightView.group`).
     var inset: CGFloat = 24
     /// The computer whose sleep alert page is pushed, by admin host.
@@ -1394,7 +1442,7 @@ struct PilotLightComputers: View {
 
     private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
         let label = Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
-        let value = Text(SleepAlert(status).row(watched: status.watched)).foregroundStyle(Color.secondaryText)
+        let value = Text(SleepAlert(status).row(watched: status.watched, reachable: online?.contains(host) ?? true)).foregroundStyle(Color.secondaryText)
         let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
             .accessibilityHidden(true)
         return Button { alertPage = host } label: {
@@ -1581,6 +1629,12 @@ enum PilotLightCopy {
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
     static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
+    /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
+    /// reason to fix.
+    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool) -> String? {
+        if active { return notificationsOff ? "Notifications Off" : alertOn }
+        return lapsing ? "Payment Problem" : nil
+    }
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
@@ -1609,6 +1663,8 @@ enum PilotLightCopy {
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
+    static let alertCantBeReached = "Can’t Be Reached"
+    static let alertOffForALaptop = "Off for a Laptop"
     static let quietHours = "Quiet Hours"
     static let quietFrom = "From"
     static let quietTo = "To"

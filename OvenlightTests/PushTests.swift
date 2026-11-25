@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import UIKit
 import UserNotifications
@@ -659,6 +660,34 @@ final class PushRegistrationTests: XCTestCase {
 
         let removal = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(key: "k")) as? NSDictionary)
         XCTAssertEqual(removal, ["key": "k", "remove": true])
+    }
+
+    /// The app menu's Notifications switch shows only for an app whose computer has Pilot
+    /// Light, as its connector last said, and follows that answer as it comes. The mute a
+    /// person set stays as it was while the switch is away.
+    func testTheNotificationsSwitchShowsOnlyWithPilotLight() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let typed = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.ts.net/")!)
+        let registration = PushRegistration(defaults: defaults, directory: .throwaway(for: self))
+        XCTAssertFalse(registration.showsSwitch(for: app), "no answer yet")
+        var changes = 0
+        let watching = registration.objectWillChange.sink { changes += 1 }
+        defer { watching.cancel() }
+        registration.answered(.registered(notifies: true), for: app.host, body: Data(), misses: nil)
+        XCTAssertTrue(registration.showsSwitch(for: app))
+        XCTAssertGreaterThan(changes, 0, "an open menu hears the answer")
+        registration.answered(.registered(notifies: true), for: typed.host, body: Data(), misses: nil)
+        XCTAssertFalse(registration.showsSwitch(for: typed), "no connector")
+        registration.setOn(false, for: app)
+        registration.answered(.registered(notifies: false), for: app.host, body: Data(), misses: nil)
+        XCTAssertFalse(registration.showsSwitch(for: app), "Pilot Light lapsed")
+        registration.answered(.registered(notifies: true), for: app.host, body: Data(), misses: nil)
+        XCTAssertTrue(registration.showsSwitch(for: app))
+        XCTAssertFalse(registration.isOn(app), "the mute kept")
     }
 
     /// An iPhone with no token still registers its key, so its connector seals copies for it.
