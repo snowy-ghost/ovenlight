@@ -127,15 +127,15 @@ class PushRegistration(
         get() = preferences.getString(WANTED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(WANTED_KEY, json.encodeToString(value.sorted()))
 
-    private val withPilotLight = MutableStateFlow(preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty())
-
     /** The hosts whose connector's last reply said it has Pilot Light (`notifies`), so the app can send this phone notifications. */
     private var notifying: Set<String>
-        get() = withPilotLight.value
+        get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) {
             preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
             withPilotLight.value = value
         }
+
+    private val withPilotLight = MutableStateFlow(notifying)
 
     /** [notifying] as it changes, so an app's open menu shows its Notifications switch as the reply comes ([showsSwitch]). */
     val pilotLightHosts: StateFlow<Set<String>> = withPilotLight
