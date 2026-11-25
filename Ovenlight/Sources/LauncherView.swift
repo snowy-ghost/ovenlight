@@ -1156,7 +1156,9 @@ struct SettingsView: View {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
-                                if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive, lapsing: pilotLight.isLapsing,
+                                // A payment problem waits for the computers' read, as the screen's does.
+                                if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive,
+                                                                          lapsing: pilotLight.isLapsing && !pilotLight.looking,
                                                                           notificationsOff: push.denied) {
                                     Text(value)
                                 }

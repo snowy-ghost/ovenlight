@@ -507,8 +507,8 @@ final class TapAndVoiceOverTests: XCTestCase {
     }
 
     /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
-    /// through, which turned it off, or the phone's notifications turned off while it's on.
-    /// Nothing without it, as before.
+    /// through, which turned it off once the computers have been read, or the phone's
+    /// notifications turned off while it's on. Nothing without it, as before.
     func testSettingsPilotLightRowSaysWhatIsWrong() throws {
         typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
         let rows: [Row] = [
@@ -529,6 +529,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         let denied = push.denied
         addTeardownBlock { @MainActor in
             store.pretend(purchase: nil, lapsing: false)
+            store.pretend(awaitingApproval: false, looking: false)
             push.authorizationRead(denied ? .denied : .authorized)
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -549,6 +550,9 @@ final class TapAndVoiceOverTests: XCTestCase {
         push.authorizationRead(.authorized)
         XCTAssertEqual(try row("none"), "Pilot Light")
         store.pretend(purchase: nil, lapsing: true)
+        store.pretend(awaitingApproval: false, looking: true)
+        XCTAssertEqual(try row("payment-problem-looking"), "Pilot Light", "a computer being read may cover")
+        store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
         store.pretend(purchase: "apple:test", lapsing: false)
         XCTAssertEqual(try row("on"), "Pilot Light, On")
