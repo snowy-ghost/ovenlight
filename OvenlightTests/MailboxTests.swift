@@ -3954,6 +3954,42 @@ final class PilotLightSleepAlertTests: XCTestCase {
             XCTAssertNil(QuietHours(from: from, to: to).problem, "\(from) to \(to): 23 hours at most")
         }
     }
+
+    /// While the Pilot Light screen is open, a computer whose sleep alert is on but not watched
+    /// yet is looked at again, soon and then each `lookEvery`, until it is: it checks in within
+    /// seconds of taking a purchase. The looks end with the screen.
+    @MainActor
+    func testAnUnwatchedComputerIsLookedAtAgainWhileTheScreenIsOpen() async throws {
+        let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .alerting(watched: false))
+        await store.look(apps: [])
+        let online = NodeManager.shared.ownersOnlineHosts
+        XCTAssertTrue(PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: online))
+        XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: []), "one asleep is asked nothing")
+        XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: false, online: online), "no row without Pilot Light")
+        _ = ComputersProtocol.take()
+
+        let looking = Task { await store.lookWhileUnwatched(apps: [], first: .milliseconds(100), every: .milliseconds(200)) }
+        var reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 2
+        }
+        XCTAssertGreaterThanOrEqual(reads, 2, "looked at again, and again")
+        ComputersProtocol.set(host, .alerting(watched: true))
+        await looking.value
+        XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: online), "watched now, so the looks end")
+
+        ComputersProtocol.set(host, .alerting(watched: false))
+        await store.look(apps: [])
+        _ = ComputersProtocol.take()
+        let closed = Task { await store.lookWhileUnwatched(apps: [], first: .milliseconds(300)) }
+        closed.cancel()
+        await closed.value
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(ComputersProtocol.take().filter(\.get).count, 0, "the screen went, and its looks with it")
+    }
 }
 
 fileprivate extension XCTestCase {
@@ -4322,7 +4358,8 @@ private func signedTransaction(_ original: String) -> String {
 /// now, or, while slow, holding its answers until the test lets one land, with each Pilot
 /// Light answer served kept for the test.
 private final class ComputersProtocol: URLProtocol {
-    enum Says: Equatable { case covered(proof: String?), coveredWithoutPeople, notCovered, tooOld, ownerOnly, twoOwners, unavailable, timesOut, fails }
+    /// `alerting`: covered, with the sleep alert on, and checking in with the relay once `watched`.
+    enum Says: Equatable { case covered(proof: String?), coveredWithoutPeople, notCovered, tooOld, alerting(watched: Bool), ownerOnly, twoOwners, unavailable, timesOut, fails }
     /// A Pilot Light answer: the computer's, or its connector too old for Pilot Light.
     enum Read: Equatable { case status(active: Bool, proof: String?), tooOld }
     /// One answer to `/v1/pilot-light`: asked in the test's `era` (its sign-outs so far), by a
@@ -4408,7 +4445,7 @@ private final class ComputersProtocol: URLProtocol {
         case .timesOut, .fails:
             Self.lock.withLock { Self.events += 1 }
             client?.urlProtocol(self, didFailWithError: URLError(says == .timesOut ? .timedOut : .notConnectedToInternet))
-        case .covered, .coveredWithoutPeople, .notCovered, .tooOld:
+        case .covered, .coveredWithoutPeople, .notCovered, .tooOld, .alerting:
             switch url.path {
             case "/v1/apps": answer(200, #"[{"slug":"app","name":"App","url":"https://\#(host)/","online":true}]"#)
             case "/v1/guests" where says == .coveredWithoutPeople, "/v1/feedback" where says == .coveredWithoutPeople:
@@ -4418,6 +4455,11 @@ private final class ComputersProtocol: URLProtocol {
             case "/v1/pilot-light" where says == .tooOld: answer(404, #"{"error":"404 page not found","code":"not_found"}"#, .tooOld)
             case "/v1/pilot-light":
                 let proof: String?
+                if case .alerting(let watched) = says {
+                    let expires = ISO8601DateFormatter().string(from: .now + 30 * 86_400)
+                    return answer(200, #"{"active":true,"refused":false,"apps":[],"expires":"\#(expires)","alerts":true,"sleepWatchedElsewhere":\#(watched)}"#,
+                                  .status(active: true, proof: nil))
+                }
                 switch says {
                 case .covered(let covering): proof = covering
                 case .coveredWithoutPeople: proof = nil

@@ -478,6 +478,27 @@ final class PilotLightStore: ObservableObject {
         if read { await forward() }
     }
 
+    /// A row reads not watching yet (`SleepAlert.row`) for a computer that's online to ask:
+    /// covered, its sleep alert on, and the relay not hearing from it.
+    static func awaitsWatch(_ computers: [String: Computer], covered: Bool, online: Set<String>) -> Bool {
+        PilotLightComputers.withSleepAlert(computers, covered: covered).contains { host in
+            guard online.contains(host), case .status(let status) = computers[host] else { return false }
+            return SleepAlert(status).on && !status.watched
+        }
+    }
+
+    /// The Pilot Light screen's looks while a row reads not watching yet: soon, since a
+    /// computer checks in within seconds of taking a purchase, then each `lookEvery`, until
+    /// every row is watched or the screen goes.
+    func lookWhileUnwatched(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
+        var wait = first
+        while Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) {
+            do { try await Task.sleep(for: wait) } catch { return }
+            await look(apps: apps)
+            wait = every
+        }
+    }
+
     /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
     /// whether its connector is too old for Pilot Light. Each answer counts as it lands. False
     /// when nothing could be asked or a Sign Out came meanwhile.
@@ -1014,6 +1035,15 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
+        // A computer that took the purchase checks in within seconds, so its row isn't left
+        // reading not watching yet.
+        .task(id: awaitsWatch) {
+            if awaitsWatch { await store.lookWhileUnwatched(apps: registry.apps) }
+        }
+    }
+
+    private var awaitsWatch: Bool {
+        PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: node.ownerIsConnected ? node.ownersOnlineHosts : [])
     }
 
     /// The store, with its plans and purchase controls, shows only while nothing covers the
