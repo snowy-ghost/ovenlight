@@ -82,7 +82,11 @@ class AcknowledgementsTests {
             listOf(0 to "(a) You must give any other recipients;", 0 to "(b) You must cause", 0 to "1. Grant. Subject to", 0 to "2) Two", 0 to "- Dash item running on"),
             Acknowledgements.reflow(Acknowledgements.lines(items)),
         )
-        assertEquals("a rule stays its own line", listOf(0 to "Apache License 2.0", 0 to "------------------"), Acknowledgements.reflow(Acknowledgements.lines("Apache License 2.0\n------------------")))
+        assertEquals(
+            "a rule stands alone",
+            listOf(0 to "-----", 0 to "SIL OPEN FONT LICENSE", 0 to "-----", 0 to "PREAMBLE"),
+            Acknowledgements.reflow(Acknowledgements.lines("-----\nSIL OPEN FONT LICENSE\n-----\nPREAMBLE")),
+        )
         assertEquals("trailing spaces go", listOf(0 to "one two"), Acknowledgements.reflow(Acknowledgements.lines("one  \ntwo ")))
         val title = "                                 Apache License\n                           Version 2.0, January 2004\n   TERMS AND CONDITIONS\n   FOR USE"
         assertEquals(

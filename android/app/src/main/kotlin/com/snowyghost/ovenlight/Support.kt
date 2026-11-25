@@ -179,19 +179,26 @@ object Acknowledgements {
 
     /**
      * Lines wrapped for 80 columns, rejoined so they wrap to the screen (reflow in
-     * Support.swift): each runs on from the one before, except a rule of dashes and a list
-     * item's first line, which start a line of their own at their indent, and a line centered
-     * in the 80 columns, which stands alone at the margin.
+     * Support.swift): each runs on from the one before, except a list item's first line, which
+     * starts a line of its own at its indent. A rule of dashes stands alone at its indent, and a
+     * line centered in the 80 columns stands alone at the margin.
      */
-    fun reflow(lines: List<Pair<Int, String>>): List<Pair<Int, String>> = lines.fold(mutableListOf<Pair<Int, String>>()) { runs, (indent, line) ->
-        val text = line.trimEnd()
-        if (runs.isEmpty() || indent >= CENTERED || runs.last().first < 0 || text.all { it == '-' } || text.startsWith("* ") || text.startsWith("- ") || listItem.containsMatchIn(text)) {
-            runs += (if (indent >= CENTERED) -1 else indent) to text
-        } else {
-            runs[runs.lastIndex] = runs.last().let { (at, before) -> at to "$before $text" }
+    fun reflow(lines: List<Pair<Int, String>>): List<Pair<Int, String>> {
+        val runs = mutableListOf<Pair<Int, String>>()
+        var alone = true
+        for ((indent, line) in lines) {
+            val text = line.trimEnd()
+            val centered = indent >= CENTERED
+            val rule = text.all { it == '-' }
+            if (alone || centered || rule || text.startsWith("* ") || text.startsWith("- ") || listItem.containsMatchIn(text)) {
+                runs += (if (centered) 0 else indent) to text
+            } else {
+                runs[runs.lastIndex] = runs.last().let { (at, before) -> at to "$before $text" }
+            }
+            alone = centered || rule
         }
-        runs
-    }.map { (indent, text) -> indent.coerceAtLeast(0) to text }
+        return runs
+    }
 
     /** An indent this deep centers a title, such as the Apache License's, in 80 columns. */
     private const val CENTERED = 20
