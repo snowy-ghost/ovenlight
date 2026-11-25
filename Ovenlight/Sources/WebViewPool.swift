@@ -685,13 +685,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // still connecting, or failed, shows the app's copy after a moment.
                 guard let node else { return }
                 // A node retrying is up, waiting only for a computer to answer: one the network
-                // lists offline is asleep, and gets the ready branch's answer at once.
-                if node.state.isRetrying, !hasLoadedOnce, node.isListedOffline(app.host) {
+                // lists offline is asleep, and gets the ready branch's answer at once. An open
+                // carrying a share keeps the waits below, which `giveUp` would cut short.
+                if node.state.isRetrying, !hasLoadedOnce, pendingShare == nil, node.isListedOffline(app.host) {
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
-                // A node that failed, short of stuck, won't come back by itself: no wait for it.
-                if nodeIsConnectingOrFailed, node.state.isOff || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
+                // A node that failed, short of stuck, won't come back by itself: no wait for it,
+                // unless a share waits, which the copy would drop (`failShare`) before its moment.
+                // Logged once the copy shows: with none, this runs at each wake of the wait below.
+                if nodeIsConnectingOrFailed, (node.state.isOff && pendingShare == nil) || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait,
+                   await showCopy() {
+                    logGivingUp(AppLoadGate.nodeGiveUp(node.state))
                     return await retryQuietly(through: node)
                 }
                 let deadline = AppLoadGate.nodeDeadline(busySince: &busySince, state: node.state, now: .now)

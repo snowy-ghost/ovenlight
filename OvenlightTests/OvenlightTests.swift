@@ -3900,6 +3900,32 @@ private final class SizedProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// Answers each request after a moment, refusing it while `refuses`, as a check still under
+/// way when its node stops.
+private final class HeldProtocol: URLProtocol {
+    static var refuses = true
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let refused = Self.refuses
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { [self] in
+            guard let url = request.url else { return }
+            if refused {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                return
+            }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
 /// Serves every host a connector's manifest (with no icon) at once, except `host`, which fails
 /// after `delay`.
 private final class SlowHostProtocol: URLProtocol {
@@ -4394,8 +4420,9 @@ final class AppLoadGateTests: XCTestCase {
 final class ConnectionStateTests: XCTestCase {
     func testTilesFlagOnlyTailnetAppsThatDidNotAnswer() {
         let coach = "interview-coach.tailabc123.ts.net"
-        func offline(_ host: String = coach, node: NodeState = .ready, answers: [String: Bool]? = [coach: true]) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node, answers: answers, online: true)
+        func offline(_ host: String = coach, connector: Bool = true, node: NodeState = .ready, answers: [String: Bool]? = [coach: true],
+                     listed: Bool = false, online: Bool = true) -> Bool {
+            NodeManager.isOffline(host: host, hasConnector: connector, nodeState: node, answers: answers, listedOffline: listed, online: online)
         }
         XCTAssertFalse(offline())
         XCTAssertFalse(offline("Interview-Coach.tailabc123.ts.net"), "hosts compare normalized")
@@ -4404,14 +4431,24 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertTrue(offline(answers: [:]), "what a node records when nothing was left to probe")
         XCTAssertFalse(offline(answers: nil), "nothing before the first probe")
         XCTAssertFalse(offline(node: .connecting, answers: [coach: false]), "the launcher shows the connection itself")
+        // An app with no connector, added by address: a look's answer says nothing of it.
+        let nas = "nas.tailabc123.ts.net"
+        XCTAssertFalse(offline(nas, connector: false, answers: [coach: true]), "its computer missing from the look")
+        XCTAssertFalse(offline(nas, connector: false, answers: [coach: true, nas: false]), "its computer silent on the connector's port")
+        XCTAssertFalse(offline(nas, connector: false, answers: nil))
+        XCTAssertTrue(offline(nas, connector: false, answers: [coach: true], listed: true), "the network lists its computer offline")
+        XCTAssertTrue(offline(nas, connector: false, answers: [coach: true], online: false), "the phone is offline")
+        XCTAssertFalse(offline(nas, connector: false, node: .connecting, listed: true), "the launcher shows the connection itself")
     }
 
     /// A phone with no network reaches none of its apps, though the node still reads ready and
     /// every computer answered its last probe: each tile shows it before the tap.
     func testTilesFlagEveryAppWhileThePhoneIsOffline() {
         let coach = "interview-coach.tailabc123.ts.net"
-        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .ready, answers: [coach: true], online: false))
-        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
+        XCTAssertTrue(NodeManager.isOffline(host: coach, hasConnector: true, nodeState: .ready, answers: [coach: true], listedOffline: false,
+                                            online: false))
+        XCTAssertTrue(NodeManager.isOffline(host: coach, hasConnector: true, nodeState: .connecting, answers: nil, listedOffline: false,
+                                            online: false), "nor before the node is up")
     }
 
     /// A tile that can't be reached dims with no dot, and one that opens as its copy keeps its
@@ -5870,7 +5907,7 @@ final class OwnerEmptyStateTests: XCTestCase {
             node.pretend(looked: Discovery.Outcome(answered: [mac: false]), probed: [mac])
         }
         XCTAssertEqual(node.state, .ready)
-        XCTAssertNil(node.answers, "a computer that serves no app it knows of never counts as away")
+        XCTAssertEqual(node.answers, [mac: false], "out of retries, nobody answered: the computer counts as away")
         XCTAssertEqual(card(), .signedIn(account: "riley@example.com"))
         node.pretend(.start)
         XCTAssertFalse(node.hasLooked, "a node started again waits for its own first look")
@@ -5893,7 +5930,8 @@ final class OwnerEmptyStateTests: XCTestCase {
         node.pretend(.backend(state: "Running", authURL: nil))
         let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
         func away(_ host: String) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node.state, answers: node.answers, online: true) && node.missedLately(host)
+            node.isOffline(WebApp(name: "App", startURL: URL(string: "https://\(host)/")!, discovered: true), online: true)
+                && node.missedLately(host)
         }
         node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
         XCTAssertEqual(node.state, .retrying(attempt: 1))
@@ -5911,31 +5949,66 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertTrue(away(pi))
     }
 
-    /// The owner's look nobody answered marks away only the computers known to serve a
-    /// connector's apps. An app added by address on a computer with no connector keeps its
-    /// tile, which no look would ever bring back, while the gate still knows its fresh miss.
+    /// The owner's look nobody answered marks every computer away, which dims a found app's
+    /// tile but not one added by address: a look asks the connector's port, which such an app's
+    /// computer may never answer. The gate still knows its fresh miss.
     @MainActor
     func testALookNobodyAnsweredLeavesAnAppAddedByAddressAlone() {
         let node = MembershipNode(id: Membership.ownerID) { nil }
         let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
-        let added = WebApp(name: "Grafana", startURL: URL(string: "http://\(mac):3000/")!)
-        var apps = [added]
-        node.launcherApps = { apps }
-        func lookNobodyAnswers() {
-            node.pretend(.start)
-            node.pretend(.backend(state: "Running", authURL: nil))
-            for _ in 0...NodeMachine.maxRetries where node.state != .ready {
-                node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
-            }
-            XCTAssertEqual(node.state, .ready)
+        let added = WebApp(name: "Grafana", startURL: URL(string: "https://\(mac):8443/")!)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true)
+        node.launcherApps = { [added, chores] }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        for _ in 0...NodeMachine.maxRetries where node.state != .ready {
+            node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
         }
-        lookNobodyAnswers()
-        XCTAssertNil(node.answers)
-        XCTAssertFalse(NodeManager.isOffline(host: added.host, nodeState: node.state, answers: node.answers, online: true))
+        XCTAssertEqual(node.state, .ready)
+        XCTAssertEqual(node.answers, [mac: false, pi: false])
+        XCTAssertFalse(node.isOffline(added, online: true), "the look's silence dimmed an app added by address")
+        XCTAssertTrue(node.isOffline(chores, online: true))
         XCTAssertTrue(node.missedLately(mac))
-        apps.append(WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true))
-        lookNobodyAnswers()
-        XCTAssertEqual(node.answers, [pi: false], "a computer serving a found app counts as away")
+    }
+
+    /// The owner's look where another computer's connector answers and the computer of an app
+    /// added by address doesn't, on the connector's port: that app's tile stays bright.
+    @MainActor
+    func testAnAppAddedByAddressStaysBrightWhenAnotherComputerAnswers() {
+        let node = MembershipNode(id: Membership.ownerID) { nil }
+        let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
+        let added = WebApp(name: "Grafana", startURL: URL(string: "https://\(mac):8443/")!)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true)
+        node.launcherApps = { [added, chores] }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(looked: Discovery.Outcome(reachable: true, answered: [pi: true]), probed: [mac, pi])
+        XCTAssertEqual(node.state, .ready)
+        XCTAssertEqual(node.answers, [mac: false, pi: true])
+        XCTAssertFalse(node.isOffline(added, online: true), "another computer's answer dimmed an app added by address")
+        XCTAssertFalse(node.isOffline(chores, online: true))
+    }
+
+    /// A check under way as its node stops writes nothing for the next node, neither the host's
+    /// answer nor a miss, and its caller still hears what it found.
+    @MainActor
+    func testACheckThatOutlivesItsNodeWritesNothing() async {
+        let node = MembershipNode(id: Membership.ownerID) { nil }
+        let mac = "mac.tail0000.ts.net"
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://\(mac)/")!, discovered: true)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldProtocol.self]
+        for refused in [true, false] {
+            HeldProtocol.refuses = refused
+            node.pretend(readyWith: URLSession(configuration: configuration), answering: [mac: true])
+            let check = Task { await node.canReach(app) }
+            try? await Task.sleep(for: .milliseconds(100))
+            node.pretend(.stop)
+            let reach = await check.value
+            XCTAssertEqual(reach, refused ? .unreachable : .reached, "not the check's own answer")
+            XCTAssertEqual(node.answers, [mac: true], "the check wrote its answer for the next node")
+            XCTAssertFalse(node.missedLately(mac), "the check stamped a miss for the next node")
+        }
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.

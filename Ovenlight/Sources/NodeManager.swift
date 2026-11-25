@@ -374,9 +374,8 @@ final class MembershipNode: ObservableObject {
     private var lastWord: [String: (missed: Bool, at: ContinuousClock.Instant)] = [:]
     /// How long a miss stays fresh (`missedLately`).
     nonisolated static let freshMiss: Duration = .seconds(90)
-    /// A look came back with the node ready since it last started, whatever it found: an owner's
-    /// node whose computers never answer (Tailscale, no connector yet) leaves `answers` nil
-    /// (`recordNoneAnswering`) and still counts.
+    /// A look came back with the node ready since it last started, whatever it found: one whose
+    /// computers never answer (Tailscale, no connector yet) still counts.
     @Published private(set) var hasLooked = false
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
@@ -932,6 +931,12 @@ final class MembershipNode: ObservableObject {
         onlineReported && !Discovery.offlineHosts([host], in: status).isEmpty
     }
 
+    /// Whether `app`'s tile shows its computer offline, by `NodeManager.isOffline`'s rule.
+    func isOffline(_ app: WebApp, online: Bool) -> Bool {
+        NodeManager.isOffline(host: app.host, hasConnector: app.hasConnector, nodeState: state, answers: answers,
+                              listedOffline: isListedOffline(app.host), online: online)
+    }
+
     /// Whether a peer's Online in the status can be believed: always for the owner, whose
     /// discovery has always read it, and for a guest once its network has listed a peer
     /// online (see `GuestProbe.reportsOnline`), remembered across launches.
@@ -990,7 +995,9 @@ final class MembershipNode: ObservableObject {
             return true
         }
         send(.unreachable)
-        if state == .ready { recordNoneAnswering(hosts) }
+        // Out of retries with nobody answering: each probed computer counts as away, which dims
+        // only the tiles of apps a connector serves (`NodeManager.isOffline`).
+        if state == .ready { record(outcome, probed: hosts, noneAnswering: true) }
         if state == .ready, isOwner, discovered != outcome.apps { discovered = outcome.apps }
         looked()
         return false
@@ -1018,24 +1025,12 @@ final class MembershipNode: ObservableObject {
         Task { await restart() }
     }
 
-    private func record(_ outcome: Discovery.Outcome, probed hosts: [String]) {
-        // Only a working path, or no machine online at all, says anything about them.
-        guard outcome.reachable || hosts.isEmpty else { return }
+    private func record(_ outcome: Discovery.Outcome, probed hosts: [String], noneAnswering: Bool = false) {
+        // Only a working path, no machine online at all, or a node that settled with nobody
+        // answering (`settle`) says anything about them.
+        guard outcome.reachable || hosts.isEmpty || noneAnswering else { return }
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
         heard(answers)
-        if answers != self.answers { self.answers = answers }
-    }
-
-    /// A node out of retries with nobody answering: each probed host's miss is fresh, and those
-    /// known to serve a connector's apps count as away. A computer that runs none, with apps
-    /// added by address, never answers a look, so with no other host `answers` stays as it was.
-    private func recordNoneAnswering(_ hosts: [String]) {
-        heard(Dictionary(uniqueKeysWithValues: hosts.map { ($0, false) }))
-        let away = isOwner
-            ? Set(hosts).intersection(Discovery.appHosts(in: status, found: Set(discovered.map(\.host)), apps: launcherApps()))
-            : Set(hosts)
-        guard !away.isEmpty else { return }
-        let answers = Dictionary(uniqueKeysWithValues: away.map { ($0, false) })
         if answers != self.answers { self.answers = answers }
     }
 
@@ -1067,6 +1062,8 @@ final class MembershipNode: ObservableObject {
         }
         // A probe cut short says nothing about the host.
         guard !Task.isCancelled else { return .unreachable }
+        // One that outlived its node's readiness records nothing, though its caller still hears it.
+        guard state == .ready else { return reach }
         answers?[host] = reach != .unreachable
         heard([host: reach != .unreachable])
         // Look again in a minute, as after any look that missed a host.
@@ -2222,17 +2219,21 @@ final class NodeManager: ObservableObject {
 
     /// Whether an app's tile shows its machine offline.
     func isOffline(_ app: WebApp) -> Bool {
-        guard let node = node(for: app) else { return false }
-        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers, online: NetworkPath.shared.isSatisfied)
+        node(for: app)?.isOffline(app, online: NetworkPath.shared.isSatisfied) ?? false
     }
 
     /// Tiles only speak up when something is wrong: a machine that didn't answer the last
     /// probe, or wasn't online to be probed, or a phone with no network, which reaches none of
     /// them whatever the node last heard. Otherwise nothing before the node is ready (the
-    /// launcher shows that) or before the first probe.
-    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?, online: Bool) -> Bool {
+    /// launcher shows that) or before the first probe. A look asks a connector's port, so its
+    /// answer, or silence, speaks only for apps a connector serves: one without dims only on a
+    /// computer the network lists offline, and a refused tap shows Can't Reach on its own.
+    nonisolated static func isOffline(host: String, hasConnector: Bool, nodeState: NodeState, answers: [String: Bool]?,
+                                      listedOffline: Bool, online: Bool) -> Bool {
         guard online else { return true }
-        guard nodeState == .ready, let answers else { return false }
+        guard nodeState == .ready else { return false }
+        guard hasConnector else { return listedOffline }
+        guard let answers else { return false }
         return answers[Discovery.normalizedHost(host)] != true
     }
 
