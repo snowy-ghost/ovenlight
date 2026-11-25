@@ -398,6 +398,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`CopyLabel.liveAgain`).
     @Published private(set) var liveAgain = false
     private var liveAgainTask: Task<Void, Never>?
+    /// A copy's page just showed: for four seconds the handle spells out when the copy was
+    /// saved (`CopyLabel.spelledOut`), then shortens to its tag.
+    @Published private(set) var spellsOutCopy = false
+    private var spellOutTask: Task<Void, Never>?
+    /// The copy just opened and its first page hasn't shown yet.
+    private var spellOutDue = false
     /// The share sheet up, whichever page presented it, from presenting until it closes.
     private(set) static weak var sheet: ShareSheet?
     /// A sheet that never showed has had its one retry; the next trigger allows another,
@@ -1084,6 +1090,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         copyLooksForLive = lookingForLive
+        spellOutDue = true
         advance(.showCopy)
         // A link the copy opens for, else a notification's page.
         let landing = landing ?? firstPage
@@ -1139,6 +1146,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyMade = nil
         lookingForLive = false
         copyLanding = nil
+        spellOutDue = false
+        spellOutTask?.cancel()
+        spellsOutCopy = false
         return true
     }
 
@@ -1356,6 +1366,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         liveAgainTask = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
             self?.liveAgain = false
+        }
+    }
+
+    /// The copy's first page shows: on screen, the handle says the label in full for four seconds.
+    private func spellOutCopy() {
+        spellOutDue = false
+        guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
+        spellsOutCopy = true
+        spellOutTask?.cancel()
+        spellOutTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            self?.spellsOutCopy = false
         }
     }
 
@@ -1731,8 +1753,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 start(.page(page), own: false)
             }
             keepWarm?.refreshIfDue()
-        } else if copyLanding == nil {
-            copyLanding = webView.url
+        } else {
+            if copyLanding == nil { copyLanding = webView.url }
+            if spellOutDue { spellOutCopy() }
         }
         let unloads = unloads
         Self.readCover(of: webView) { [weak self] cover in

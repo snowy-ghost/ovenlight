@@ -319,7 +319,7 @@ private struct ChromeHandle: View {
                 ZStack(alignment: band == 0 ? .bottom : .center) {
                     Color.clear
                     if let tag, band > 0 {
-                        CopyTag(tag: tag.tag, symbol: tag.symbol)
+                        CopyTag(tag: tag.handleTag, symbol: tag.symbol)
                     } else if tag == nil {
                         // 3:1 or more against any band, at its worst a mid grey: the threshold
                         // where dark and light marks contrast equally.
@@ -335,7 +335,7 @@ private struct ChromeHandle: View {
                 .contentShape(Rectangle())
                 ZStack(alignment: .top) {
                     Color.clear
-                    if let tag, band == 0 { CopyTag(tag: tag.tag, symbol: tag.symbol) }
+                    if let tag, band == 0 { CopyTag(tag: tag.handleTag, symbol: tag.symbol) }
                 }
                 .frame(width: 120, height: AppChrome.handleReach)
                 .contentShape(Rectangle())
@@ -343,9 +343,9 @@ private struct ChromeHandle: View {
         }
         .buttonStyle(.plain)
         .offset(y: band - AppChrome.handleHeight)
-        .accessibilityLabel(tag.map { "\($0.tag). Show App Menu" } ?? "Show App Menu")
+        .accessibilityLabel(tag.map { "\($0.handleTag). Show App Menu" } ?? "Show App Menu")
         .accessibilityShowsLargeContentViewer {
-            if let tag { Label(tag.tag, systemImage: tag.symbol) } else { Text("Show App Menu") }
+            if let tag { Label(tag.handleTag, systemImage: tag.symbol) } else { Text("Show App Menu") }
         }
     }
 }

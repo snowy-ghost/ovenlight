@@ -14,15 +14,23 @@ struct CopyLabel: Equatable {
     var hint = "Says what the copy is, and offers Try Again."
     /// Whether tapping it does anything: a button in the capsule, or plain text.
     var isButton = true
+    /// The handle says it in full, as a copy first shows (`WebCoordinator.spellsOutCopy`).
+    var spelledOut = false
 
     static let copySymbol = "clock.arrow.circlepath"
 
+    /// What the handle says: the tag, or the label in full while `spelledOut`.
+    var handleTag: String { spelledOut ? text : tag }
+
     /// `downApp` names the app when the computer answers and the app on it is what doesn't.
-    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, downApp: String? = nil, now: Date = .now) {
+    /// `spelledOut` holds only for the copy's time: Looking and Not saved already say more.
+    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, downApp: String? = nil, spelledOut: Bool = false, now: Date = .now) {
         switch true {
         case looking: (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
         case notSaved: (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
-        default: (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
+        default:
+            (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
+            self.spelledOut = spelledOut
         }
     }
 

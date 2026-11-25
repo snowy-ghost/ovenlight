@@ -902,6 +902,26 @@ final class FitTests: XCTestCase {
         let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
         try await assertInside(SignInCopy.connect, welcome)
     }
+
+    /// A copy's handle spelling its label out as the copy first shows, at its longest, fits the
+    /// smallest screen Ovenlight runs on, inside the margins. The tag keeps to the default text
+    /// size at any larger one.
+    func testACopysLabelSpelledOutFitsASmallPhone() throws {
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: now))
+        let made = try XCTUnwrap(calendar.date(bySettingHour: 21, minute: 47, second: 0, of: yesterday))
+        let words = ConnectionCopy.copyFrom(made, now: now)
+        // The time's space is a narrow one.
+        XCTAssertEqual(words.replacingOccurrences(of: "\u{202F}", with: " "), "Saved copy from yesterday, 9:47 PM")
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let tag = UIHostingController(rootView: CopyTag(tag: words).environment(\.dynamicTypeSize, size))
+                .sizeThatFits(in: CGSize(width: 1000, height: 1000))
+            print("\(words) at \(size): \(tag.width) by \(tag.height)")
+            XCTAssertLessThanOrEqual(tag.width, 375 - 2 * 16, "\(size)")
+            XCTAssertLessThanOrEqual(tag.height, AppChrome.handleHeight, "\(size)")
+        }
+    }
 }
 
 /// The launcher's corner controls, hosted in a window with a phone's safe insets and read from

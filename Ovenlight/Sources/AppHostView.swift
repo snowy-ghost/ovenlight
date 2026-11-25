@@ -248,6 +248,7 @@ private struct AppPage: View {
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
         .animation(.easeOut(duration: 0.25), value: coordinator.liveAgain)
+        .animation(.easeOut(duration: 0.25), value: coordinator.spellsOutCopy)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
         .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
@@ -335,7 +336,7 @@ private struct AppPage: View {
         guard let made = coordinator.copyMade, coordinator.pageShows else { return nil }
         // Offline, the phone is what can't reach the computer, as Try Again's alert just said.
         return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
-                         downApp: coordinator.copyLooksForLive ? nil : app.name)
+                         downApp: coordinator.copyLooksForLive ? nil : app.name, spelledOut: coordinator.spellsOutCopy)
     }
 
     /// What the chrome says of a live page whose calls can't reach its computer (see `CallWatch`).

@@ -4175,6 +4175,34 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(window.rootViewController?.presentedViewController, "the alert stayed up after the calls recovered")
     }
 
+    /// As a copy first shows, the handle says when it was saved in full for four seconds, then
+    /// its short tag. Looking and Not saved keep their own tags.
+    func testACopysTagSpellsItselfOutAtFirst() async throws {
+        let (webView, coordinator, window, _) = try await openScreen(body: "<p>Recipes</p>")
+        try await showDownAppsCopy(coordinator, in: webView)
+        let made = try XCTUnwrap(coordinator.copyMade)
+        let shown = ContinuousClock.now
+        func handle() -> String? {
+            func find(_ object: NSObject) -> String? {
+                if object.isAccessibilityElement, let label = object.accessibilityLabel, label.hasSuffix("Show App Menu") { return label }
+                for element in object.accessibilityElements ?? [] { if let element = element as? NSObject, let found = find(element) { return found } }
+                for view in (object as? UIView)?.subviews ?? [] { if let found = find(view) { return found } }
+                return nil
+            }
+            return find(window)
+        }
+        let full = "\(ConnectionCopy.copyFrom(made)). Show App Menu", short = "\(ConnectionCopy.copyTag(made)). Show App Menu"
+        for _ in 0..<20 where handle() != full { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(handle(), full, "the handle didn't spell the copy out")
+        try await Task.sleep(until: shown + .milliseconds(2500))
+        XCTAssertEqual(handle(), full, "the full label went too soon")
+        for _ in 0..<40 where handle() != short { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(handle(), short, "the handle kept the full label")
+        XCTAssertLessThan(ContinuousClock.now - shown, .seconds(6))
+        XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: true, notSaved: false, spelledOut: true).handleTag, ConnectionCopy.lookingTag)
+        XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: false, notSaved: true, spelledOut: true).handleTag, ConnectionCopy.notSavedTag)
+    }
+
     /// Loads a live page of the app at `path`, as its computer would answer.
     private func simulateLive(_ path: String, _ body: String, in webView: WKWebView) async throws {
         webView.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(appHost)\(path)")!), responseHTML: body)
