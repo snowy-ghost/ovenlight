@@ -385,7 +385,8 @@ class MembershipNode(
 
     /**
      * The node has looked at its computers once ready, whatever came back: [answers] stays null
-     * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
+     * through the retries as it comes up, which reach no computer at one with Tailscale and no
+     * connector yet.
      */
     private val mutableLooked = MutableStateFlow(false)
     val looked: StateFlow<Boolean> = mutableLooked
@@ -887,19 +888,10 @@ class MembershipNode(
             val state = mutableState.value
             if (state == NodeState.Ready) {
                 mutableLooked.value = true
-                // Out of retries with none answering: each computer that serves a connector's apps
-                // counts as not answering, so its tile says so, until a look hears from one. A
-                // laptop or TV without one never answers the probe, though an app added by its
-                // address may open: with no such computer the answers stay none, and the misses
-                // still count as fresh.
-                val away = if (isOwner) {
-                    val serving = Discovery.connectorHosts(mutableStatus.value, mutableDiscovered.value.map { it.host }.toSet(), launcherApps())
-                    hosts.filter { it in serving }.toSet()
-                } else {
-                    hosts.toSet()
-                }
-                stamp(hosts.associateWith { false })
-                if (away.isNotEmpty()) keep(away.associateWith { false })
+                // Out of retries with none answering: each computer counts as not answering, which
+                // dims only the tiles of apps a connector serves ([NodeManager.isOffline]), until a
+                // look hears from one.
+                keep(hosts.associateWith { false })
             }
             if (state is NodeState.Retrying) {
                 delay(min(500.0 * 2.0.pow(state.attempt - 1), 4_000.0).toLong())
@@ -937,13 +929,9 @@ class MembershipNode(
     }
 
     private fun keep(answers: Map<String, Boolean>) {
-        stamp(answers)
-        if (answers != mutableAnswers.value) mutableAnswers.value = answers
-    }
-
-    private fun stamp(answers: Map<String, Boolean>) {
         val at = now()
         for ((host, answered) in answers) heard[host] = Heard(at, answered)
+        if (answers != mutableAnswers.value) mutableAnswers.value = answers
     }
 
     /**
@@ -962,8 +950,9 @@ class MembershipNode(
         } else {
             GuestProbe.whoami(host, fetch, ::heard)
         }
-        // A check the node's own stop cut short says nothing of the computer.
-        if (current == generation) heard[host] = Heard(now(), reach != Reach.Unreachable)
+        // A check that outlived its node, by a stop or a restart, or that ended once it was no longer ready, writes nothing.
+        if (current != generation || mutableState.value != NodeState.Ready) return reach
+        heard[host] = Heard(now(), reach != Reach.Unreachable)
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()
@@ -1686,7 +1675,7 @@ class NodeManager(
     /** Whether an app's tile shows its computer offline, as every one does while the phone itself has no network ([phoneOnline]). */
     fun isOffline(app: WebApp, phoneOnline: Boolean = true): Boolean {
         val node = node(app) ?: return false
-        return isOffline(app.host, node.state.value, node.answers.value, phoneOnline)
+        return isOffline(app.host, app.hasConnector, node.state.value, node.answers.value, node.isListedOffline(app.host), phoneOnline)
     }
 
     // Keep Warm
@@ -1792,10 +1781,16 @@ class NodeManager(
          * Tiles only speak up when something is wrong: a computer that didn't answer the last
          * probe, or wasn't online to be probed, or a phone with no network, which reaches none of
          * them whatever the node last heard. Otherwise nothing before the node is ready (the
-         * launcher shows that) or before the first probe.
+         * launcher shows that) or before the first probe. A look asks a connector's port, so its
+         * answer, or silence, speaks only for apps a connector serves: one without dims only on a
+         * computer the network lists offline, and a refused tap shows Can't Reach on its own.
          */
-        fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?, phoneOnline: Boolean = true): Boolean =
-            !phoneOnline || nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
+        fun isOffline(host: String, hasConnector: Boolean, nodeState: NodeState, answers: Map<String, Boolean>?, listedOffline: Boolean, phoneOnline: Boolean = true): Boolean = when {
+            !phoneOnline -> true
+            nodeState != NodeState.Ready -> false
+            !hasConnector -> listedOffline
+            else -> answers != null && answers[Discovery.normalizedHost(host)] != true
+        }
 
         /**
          * The name the tailnet gave this node, which is the one it asked for ([hostName]) unless
