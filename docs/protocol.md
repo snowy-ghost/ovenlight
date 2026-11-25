@@ -612,24 +612,29 @@ one someone shared, when its host is a `ts.net` name:
   and otherwise keeps the one it has. An entry it can't read costs only that entry. The
   computer's 404 `not_found` deletes the copy it had, and any other failure (the
   mailbox's 404 included) keeps it.
-- When the app opens, it shows the copy at once if the phone has no network or the
-  node's network lists the computer as offline, after 5 seconds if its node is still
-  connecting or has failed, after the load gate's 10 seconds if the computer doesn't
-  answer, and once the load's tries run out if the computer answers but the app on it is
-  down or its pages won't load. A page already open gives way to its copy when a tapped
-  link or Reload can't reach the computer, and when it comes back on screen, from the
-  launcher or another app, and the computer hasn't answered 10 seconds of probes, or its
-  node or the phone hasn't been online for 30 seconds. One the person has touched since
-  it came back, or is typing in, stays. When the owner's own node then needs a sign-in or
-  the phone's approval in Tailscale, that screen shows over the copy. The copy opens on
-  the page the person was on, or was going to, when it holds that page, and otherwise on
-  the start page. A copy without the app's start page isn't shown. The copy is served on
-  the phone at the app's own address: on iPhone by a copy server, on Android by the app's
-  own web view ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top
-  says "Copy from 2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear
-  when a copy opens and when a live page has loaded again. In the launcher, an app whose
-  computer doesn't answer keeps its icon, with a clock badge, when it has a copy, and
-  dims when it doesn't.
+- When the app opens, it shows the copy at once if the phone has no network, the node's
+  network lists the computer as offline, the computer missed a look or a tap in the last
+  90 seconds, or its node has failed. It shows it after 5 seconds if its node is still
+  connecting, after the first probe the computer misses, and once the load's tries run
+  out if the computer answers but the app on it is down or its pages won't load. An open
+  carrying a share doesn't take its copy early on a recent miss, a failed node or a first
+  missed probe. It waits 5 seconds for its node and the load gate's 10 seconds for the
+  computer, since the copy would drop the share. A page already open gives way to its
+  copy when a tapped link or Reload can't reach the computer, and when it comes back on
+  screen, from the launcher or another app, and the computer hasn't answered 5 seconds of
+  probes (one probe when it missed in the last 90 seconds, and 10 seconds for a page
+  carrying a share), or its node or the phone hasn't been online for 30 seconds. One the
+  person has touched since it came back, or is typing in, stays. When the owner's own
+  node then needs a sign-in or the phone's approval in Tailscale, that screen shows over
+  the copy. The copy opens on the page the person was on, or was going to, when it holds
+  that page, and otherwise on the start page. A copy without the app's start page isn't
+  shown. The copy is served on the phone at the app's own address: on iPhone by a copy
+  server, on Android by the app's own web view ([security.md](security.md#keep-warm)).
+  Ovenlight's capsule at the top says "Saved copy from 2:14 PM". Its handle says the same
+  for 4 seconds as the copy first shows, then "Saved 2:14 PM", and VoiceOver and TalkBack
+  hear when a copy opens and when a live page has loaded again. In the launcher, an app
+  whose computer doesn't answer keeps its icon, with a clock badge, when it has a copy,
+  and dims, with no badge, when it doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen (on Android, also after Ovenlight
   leaves, while its node is still up). A copy shown because the app is down, or its pages
