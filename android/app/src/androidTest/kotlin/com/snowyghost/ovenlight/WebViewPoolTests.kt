@@ -1764,6 +1764,37 @@ class WebViewPoolTests {
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(made, null, looking = false, notSaved = true, hours24 = false, spelledOut = true).handleTag)
     }
 
+    /**
+     * A first load that reached the computer and failed reopens the gate, and a miss then doesn't
+     * open the copy at once: the gate probes on, as it would for an app without one.
+     */
+    @Test
+    fun testAMissAfterAFailedLoadDoesntOpenTheCopyAtOnce() {
+        val app = recipes()
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        // The gate's first probe answers, and every probe after it is refused at once.
+        val probes = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (request.url.toString().endsWith(OvenlightManifest.path) && probes.getAndIncrement() > 0) null else answer(request)
+            }
+        }
+        // The page's load goes to a proxy nobody listens on: a connection error, which reopens the gate.
+        val closed = ServerSocket(0).use { it.localPort }
+        useProxy("http://127.0.0.1:$closed")
+        try {
+            val page = onMain { pool.page(app).apply { testAnswers = { null } } }
+            waitFor("two refused probes after the failed load", millis = 15_000) { probes.get() >= 3 }
+            Thread.sleep(500)
+            assertNull("no copy at once", onMain { page.copyMade.value })
+            assertEquals(AppLoadGate.Probing, onMain { page.gate.value })
+        } finally {
+            useProxy("http://${TailnetCore.proxyAddress}")
+        }
+    }
+
     /** An app without a copy probes on to the reach limit, then says it can't reach the computer. */
     @Test
     fun testAnAppWithoutACopyKeepsProbingToItsLimit() {

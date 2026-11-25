@@ -703,16 +703,18 @@ class AppChromeTests {
     }
 
     /**
-     * Spelled out, the longest copy label, from yesterday at a two-digit hour on the 12-hour
-     * clock, fits the handle whole on a 360 dp phone at the default text size.
+     * Spelled out, the widest copy labels, from yesterday at a two-digit hour on the 12-hour
+     * clock and from a date that shows its year, fit the handle whole on a 360 dp phone at the
+     * default text size.
      */
     @Test
     @Config(qualifiers = "w360dp-h640dp")
     fun testASpelledOutTagFitsANarrowPhone() {
         val zone = ZoneId.systemDefault()
-        val made = LocalDate.now().minusDays(1).atTime(12, 55).atZone(zone).toInstant()
         val now = LocalDate.now().atTime(9, 0).atZone(zone).toInstant()
-        val label = CopyLabel.of(made, owner = null, looking = false, notSaved = false, now = now, hours24 = false, spelledOut = true)
+        val yesterday = LocalDate.now().minusDays(1).atTime(22, 47).atZone(zone).toInstant()
+        val lastYear = LocalDate.now().minusDays(400).withDayOfMonth(28).atTime(22, 47).atZone(zone).toInstant()
+        var label by mutableStateOf(CopyLabel.of(yesterday, owner = null, looking = false, notSaved = false, now = now, hours24 = false, spelledOut = true))
         composeRule.setContent {
             Looked(look.value) {
                 AppChrome(
@@ -721,11 +723,15 @@ class AppChromeTests {
                 )
             }
         }
-        node("${label.text}. Show app menu").assertIsDisplayed()
-        val text = composeRule.onNodeWithText(label.text, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val width = text.right - text.left
-        // Clipped, the text would take every point it was given and end at the screen's edge.
-        assertTrue("${label.text}: ${width.value} dp wide, ends at ${text.right.value} dp", text.right < 360.dp - 16.dp)
+        for (made in listOf(yesterday, lastYear)) {
+            label = CopyLabel.of(made, owner = null, looking = false, notSaved = false, now = now, hours24 = false, spelledOut = true)
+            composeRule.waitForIdle()
+            node("${label.text}. Show app menu").assertIsDisplayed()
+            val text = composeRule.onNodeWithText(label.text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val width = text.right - text.left
+            // Clipped, the text would take every point it was given and end at the screen's edge.
+            assertTrue("${label.text}: ${width.value} dp wide, ends at ${text.right.value} dp", text.right < 360.dp - 16.dp)
+        }
     }
 
     /** Beside a label the pill shows the app's icon alone, and the label in full where it fits, else as its tag. */
