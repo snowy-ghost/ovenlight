@@ -317,6 +317,45 @@ class AppChromeTests {
     }
 
     /**
+     * The band, and the status bar's icons and the buttons that read on what is painted, take the
+     * page's colors only once the page shows. Before that every cover is up, the node's card among
+     * them, and all are the covers' background; a node's card over the page covers them again.
+     */
+    @Test
+    fun testTheBandTakesThePagesColorsOnlyOnceThePageShows() {
+        val plain = Color.Black
+        val header = Color(0xFF1B3A2B)
+        val background = Color(0xFFF2E6C8)
+        val own = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"))
+        fun of(loaded: Boolean, gate: AppLoadGate = AppLoadGate.Ready, node: NodeState = NodeState.Ready, error: String? = null) =
+            Cover.of(error, loaded, copyShown = false, gate, node, own, ownerEnabled = true) { "asleep" }
+        var cover by mutableStateOf(of(loaded = false, AppLoadGate.Waiting))
+        lateinit var colors: CoverColors
+        composeRule.setContent { colors = coverColors(cover.covers, header, background, plain) }
+        fun assertColors(what: String, top: Color, bottom: Color) {
+            composeRule.waitForIdle()
+            assertEquals("$what: under the status bar", top, colors.top)
+            assertEquals("$what: at the bottom", bottom, colors.bottom)
+        }
+        for ((what, before) in listOf(
+            "the placeholder" to Cover.Placeholder,
+            "You're offline" to of(loaded = false, AppLoadGate.Offline),
+            "Can't reach" to of(loaded = false, AppLoadGate.Unreachable),
+            "the node's card" to of(loaded = false, node = NodeState.AwaitingApproval),
+            "a load error" to of(loaded = false, error = "x"),
+        )) {
+            cover = before
+            assertColors("$what before the page shows ($before)", plain, plain)
+        }
+        cover = of(loaded = true)
+        assertEquals(Cover.None, cover)
+        assertColors("the page shown", header, background)
+        cover = of(loaded = true, node = NodeState.AwaitingApproval)
+        assertTrue("the node's card over the page: $cover", cover is Cover.Node)
+        assertColors("the node's card over the page", plain, plain)
+    }
+
+    /**
      * Until the page shows, the cover covers the band too. As it leaves in its one fade, the band
      * beneath is already the page's header and holds it on every frame, while what the status
      * bar's icons and the handle sit on goes from the cover's color to the band's. Between two
