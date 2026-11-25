@@ -1793,6 +1793,49 @@ class WebViewPoolTests {
     }
 
     /**
+     * A node still retrying, since another computer listed online doesn't answer, with this app's
+     * computer listed offline: the app says at once that it can't reach the computer, and opens
+     * once the computer answers.
+     */
+    @Test
+    fun testARetryingNodeGivesUpAtOnceForAComputerListedOffline() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val answering = AtomicBoolean(false)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","Online":true,"UserID":1}"""
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1},$desk""",
+            )
+            clients.respond = { request ->
+                if (answering.get() && request.url.toString() == "${app.startURL}.well-known/ovenlight.json") {
+                    FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+                } else {
+                    null
+                }
+            }
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node retrying", millis = 15_000) { onMain { nodes.owner.state.value is NodeState.Retrying } }
+        assertTrue(onMain { nodes.owner.isListedOffline(app.host) })
+        val opened = SystemClock.elapsedRealtime()
+        // On screen, where Can't Reach shows and its quiet retries go on.
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } }.also { pool.onScreen = app.id } }
+        waitFor("Can't Reach", millis = 3_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        assertTrue("before the node's wait", SystemClock.elapsedRealtime() - opened < KeepWarm.nodeWait.inWholeMilliseconds)
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1},$desk""",
+            )
+        }
+        answering.set(true)
+        waitFor("the live page", millis = 30_000) { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
      * A live page back on screen checks that its computer is still there, and Ovenlight leaving
      * ends the check, which would count the time away: the return starts a new one.
      */
