@@ -5844,7 +5844,7 @@ final class OwnerEmptyStateTests: XCTestCase {
             node.pretend(looked: Discovery.Outcome(answered: [mac: false]), probed: [mac])
         }
         XCTAssertEqual(node.state, .ready)
-        XCTAssertNil(node.answers, "a computer that serves no app it knows of never counts as away")
+        XCTAssertEqual(node.answers, [mac: false], "out of retries, nobody answered: the computer counts as away")
         XCTAssertEqual(card(), .signedIn(account: "riley@example.com"))
         node.pretend(.start)
         XCTAssertFalse(node.hasLooked, "a node started again waits for its own first look")
@@ -5886,31 +5886,26 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertTrue(away(pi))
     }
 
-    /// The owner's look nobody answered marks away only the computers known to serve a
-    /// connector's apps. An app added by address on a computer with no connector keeps its
-    /// tile, which no look would ever bring back, while the gate still knows its fresh miss.
+    /// The owner's look nobody answered marks every computer away, which dims a found app's
+    /// tile but not one added by address: a look asks the connector's port, which such an app's
+    /// computer may never answer. The gate still knows its fresh miss.
     @MainActor
     func testALookNobodyAnsweredLeavesAnAppAddedByAddressAlone() {
         let node = MembershipNode(id: Membership.ownerID) { nil }
         let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
-        let added = WebApp(name: "Grafana", startURL: URL(string: "http://\(mac):3000/")!)
-        var apps = [added]
-        node.launcherApps = { apps }
-        func lookNobodyAnswers() {
-            node.pretend(.start)
-            node.pretend(.backend(state: "Running", authURL: nil))
-            for _ in 0...NodeMachine.maxRetries where node.state != .ready {
-                node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
-            }
-            XCTAssertEqual(node.state, .ready)
+        let added = WebApp(name: "Grafana", startURL: URL(string: "https://\(mac):8443/")!)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true)
+        node.launcherApps = { [added, chores] }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        for _ in 0...NodeMachine.maxRetries where node.state != .ready {
+            node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
         }
-        lookNobodyAnswers()
-        XCTAssertNil(node.answers)
-        XCTAssertFalse(node.isOffline(added, online: true))
+        XCTAssertEqual(node.state, .ready)
+        XCTAssertEqual(node.answers, [mac: false, pi: false])
+        XCTAssertFalse(node.isOffline(added, online: true), "the look's silence dimmed an app added by address")
+        XCTAssertTrue(node.isOffline(chores, online: true))
         XCTAssertTrue(node.missedLately(mac))
-        apps.append(WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true))
-        lookNobodyAnswers()
-        XCTAssertEqual(node.answers, [pi: false], "a computer serving a found app counts as away")
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
