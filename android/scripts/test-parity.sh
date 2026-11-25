@@ -184,6 +184,8 @@ testANewWindowDuringATapLeavesItsOtherNodeCounted # iPhone only: WebKit's respon
 testASecondRemovalWaitsForTheFetchTheFirstEnded # iPhone only: nothing holds an iPhone commit, so the fetch runs on through its cancellation and the test waits on removing itself. Android holds the commit and pins the same wait through two revocations (testASecondRevocationWaitsForTheFetchTheFirstEnded)
 testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send comes back with no answer, while Android's post rethrows the cancellation (fetchOrNull), so no send cut short reaches the look
 testSettingsRowsMeetUnderTheirHeaders  # SwiftUI only: a List lays a section's first row out at a rounded offset under a header a fraction of a point tall, which leaves a pixel's gap. Compose measures and places in whole pixels
+testTheConnectCardShowsASignInInProgress        # Android's cards already show a sign-in under way (LauncherView.kt OwnerCard)
+testAPurchaseShowsOnBeforeItsHandOffs           # iPhone only: Android's take sets the purchase at once and forward runs after it (PilotLight.updated)
 EOF
 }
 
