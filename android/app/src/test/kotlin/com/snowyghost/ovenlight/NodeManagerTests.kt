@@ -1579,6 +1579,34 @@ class NodeManagerTests {
         assertEquals(mapOf("laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
     }
 
+    /** A check that ends after its node stopped and started again writes nothing the next node shows, and still returns what it found. */
+    @Test
+    fun testACheckThatOutlivesItsNodeWritesNothing() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.pages["https://desk.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Board","version":1}""".toByteArray())
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        val held = CompletableDeferred<Unit>()
+        clients.beforeAnswer = { if (clients.requests.last().url.host != "laptop.tailabc123.ts.net") held.await() }
+        val reached = async { nodes.owner.canReach(WebApp(name = "Board", startURL = URI("https://desk.tailabc123.ts.net/"))) }
+        val missed = async { nodes.owner.canReach(WebApp(name = "Notes", startURL = URI("https://pi.tailabc123.ts.net/"))) }
+        runCurrent()
+        nodes.owner.stop()
+        nodes.owner.start()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        held.complete(Unit)
+        assertEquals(Reach.Reached, reached.await())
+        assertEquals(Reach.Unreachable, missed.await())
+        assertEquals(mapOf("laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
+        assertFalse(nodes.owner.missedLately("pi.tailabc123.ts.net"))
+    }
+
     /** A host's last miss, from an app's check or a look, counts as fresh for 90 seconds, an answer ends it, and a sign-out forgets it. */
     @Test
     fun testAMissCountsAsFreshForNinetySeconds() = runTest {
