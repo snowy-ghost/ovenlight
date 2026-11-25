@@ -3956,6 +3956,44 @@ final class PilotLightSleepAlertTests: XCTestCase {
     }
 }
 
+fileprivate extension XCTestCase {
+    /// The owner's node, pretended up through `ComputersProtocol` with `hosts` listed online,
+    /// the question already asked, and the store and sharing forgotten: all put back after.
+    @MainActor
+    func computersOnline(_ hosts: [String]) throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        let peers = hosts.enumerated().map { #""p\#($0)":{"DNSName":"\#($1).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}"# }
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{\#(peers.joined(separator: ","))}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+    }
+
+    /// Waits until `done`, for at most `seconds`.
+    @MainActor
+    func until(_ seconds: Double = 10, _ done: () -> Bool) async throws {
+        let end = Date.now + seconds
+        while !done(), Date.now < end { try await Task.sleep(for: .milliseconds(20)) }
+    }
+}
+
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
     /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
@@ -3998,6 +4036,56 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(failed, offline.localizedDescription)
         let cancelled = await pilot.restore(sync: { throw StoreKitError.userCancelled })
         XCTAssertNil(cancelled, "the person cancelled")
+    }
+
+
+    /// A purchase shows Pilot Light on as soon as the store reads it, so the plans go: the
+    /// hand-off to a computer owed it goes on after, however long that computer takes.
+    @MainActor
+    func testAPurchaseShowsOnBeforeItsHandOffs() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if store.transaction == nil { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        // A computer without Pilot Light, handed some other purchase: this one is owed to it.
+        let without = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
+        store.took([host: .status(without)], proof: "play:other", asked: store.alertAnswers)
+        ComputersProtocol.set(host, .notCovered)
+        ComputersProtocol.set(host, slow: true)
+        let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
+        // A purchase through the session shows in StoreKit's reads a moment after it returns.
+        for _ in 0..<300 where store.transaction == nil {
+            await store.refresh(handingOff: false)
+            if store.transaction == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertNotNil(store.transaction)
+
+        let began = ContinuousClock.now
+        let failure = await store.purchased(.success(.success(.verified(transaction))), apps: [])
+        XCTAssertNil(failure)
+        XCTAssertLessThan(began.duration(to: .now), .seconds(20), "not held for the hand-off's 30 s")
+        XCTAssertTrue(store.isActive)
+        // The hand-off still goes, and lands when the computer answers.
+        try await until { ComputersProtocol.progress().holding > 0 }
+        ComputersProtocol.set(host, slow: false)
+        var served: [ComputersProtocol.Served] = []
+        try await until {
+            while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
+            served += ComputersProtocol.take()
+            return served.contains { !$0.get && $0.host == host }
+        }
+        XCTAssertTrue(served.contains { !$0.get && $0.host == host }, "\(served)")
     }
 
     @MainActor

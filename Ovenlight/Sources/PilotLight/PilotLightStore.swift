@@ -295,8 +295,13 @@ final class PilotLightStore: ObservableObject {
             await transaction.finish()
             // Asked at once, so the test that refresh sends arrives as alerts will.
             await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
-            await refresh()
-            await loadComputers(apps: apps)
+            // On as soon as StoreKit says so. The computers hear of it after, without holding
+            // the screen: one that's slow to answer would leave it on the plans.
+            await refresh(handingOff: false)
+            Task {
+                await handOn()
+                await loadComputers(apps: apps)
+            }
         case .success(.success(.unverified(_, let error))):
             return error.localizedDescription
         case .failure(let error):
@@ -346,11 +351,16 @@ final class PilotLightStore: ObservableObject {
         }
         refreshing = section
         await section.value
-        if handingOff { await forward() }
         coverageChanged()
+        if handingOff { await handOn() }
+    }
+
+    /// The purchase sent on to the computers, then this phone's test.
+    private func handOn() async {
+        await forward()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
-        if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
 
     /// The latest refresh's reads and applies, which the next refresh waits for: reads never
