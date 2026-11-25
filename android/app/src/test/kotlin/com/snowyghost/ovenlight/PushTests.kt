@@ -1496,6 +1496,30 @@ class PushTests {
     }
 
     /**
+     * An app's menu has its Notifications switch only while its computer's last reply said it
+     * has Pilot Light, as each reply changes it, and the app's choice is kept while it's hidden.
+     * An app with no connector never has one.
+     */
+    @Test
+    fun testTheNotificationsSwitchShowsOnlyWithPilotLight() {
+        val push = registration()
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val bookmark = WebApp("Docs", URI("https://docs.example.com/"))
+        assertFalse("no reply yet", push.showsSwitch(chores))
+        push.replied(chores.host, push = true, notifies = true)
+        assertTrue(push.showsSwitch(chores))
+        assertEquals("an open menu hears of it", setOf(chores.host), push.pilotLightHosts.value)
+        push.setOn(false, chores)
+        push.replied(chores.host, push = false, notifies = false)
+        assertFalse(push.showsSwitch(chores))
+        assertEquals(emptySet<String>(), push.pilotLightHosts.value)
+        push.replied(chores.host, push = false, notifies = true)
+        assertTrue(push.showsSwitch(chores))
+        assertFalse("its choice as it was", push.isOn(chores))
+        assertFalse(push.showsSwitch(bookmark))
+    }
+
+    /**
      * Each return to the front registers every app again at its computer's next answer, so what
      * changed there since (Pilot Light bought on another phone) reaches this phone's
      * registration in the same process, not at its next launch.

@@ -1126,6 +1126,8 @@ fun AppChromeHost(
     @SuppressLint("StateFlowValueCalledInComposition")
     val calls by remember(page) { page.calls.map { it.shown }.distinctUntilChanged() }.collectAsState(page.calls.value.shown)
     val online by TailnetCore.online.collectAsState()
+    // Read so the menu redraws as the computer's reply says it has Pilot Light or not.
+    model.push.pilotLightHosts.collectAsState().value
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
     var aboutCalls by remember { mutableStateOf(false) }
@@ -1214,7 +1216,7 @@ fun AppChromeHost(
             leave = membership?.let { owner -> AppChromeActions.Leave(owner.ownerName) { leaving = owner } },
             lock = model.lock::lock,
             aboutLabel = { if (copyMade != null) aboutCopy = true else aboutCalls = true },
-            notifications = if (app.hasConnector) {
+            notifications = if (model.push.showsSwitch(app)) {
                 AppChromeActions.Notifications({ model.push.alerts(app) }) { model.setNotifications(it, app, context) }
             } else {
                 null

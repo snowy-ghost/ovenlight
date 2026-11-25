@@ -127,10 +127,18 @@ class PushRegistration(
         get() = preferences.getString(WANTED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(WANTED_KEY, json.encodeToString(value.sorted()))
 
+    private val withPilotLight = MutableStateFlow(preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty())
+
     /** The hosts whose connector's last reply said it has Pilot Light (`notifies`), so the app can send this phone notifications. */
     private var notifying: Set<String>
-        get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
-        set(value) = preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
+        get() = withPilotLight.value
+        set(value) {
+            preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
+            withPilotLight.value = value
+        }
+
+    /** [notifying] as it changes, so an app's open menu shows its Notifications switch as the reply comes ([showsSwitch]). */
+    val pilotLightHosts: StateFlow<Set<String>> = withPilotLight
 
     /** The hosts whose connector took this phone's registration at least once, so it holds one until it's told to forget it. */
     private var registered: Set<String>
@@ -356,6 +364,9 @@ class PushRegistration(
      * computer is down.
      */
     fun hasPilotLight(host: String): Boolean = Discovery.normalizedHost(host) in notifying
+
+    /** The app's menu has its Notifications switch only while its computer has Pilot Light: without it, nothing comes. Its choice is kept meanwhile. */
+    fun showsSwitch(app: WebApp): Boolean = app.hasConnector && hasPilotLight(app.host)
 
     /** The app's menu: turns its notifications on or off for this phone, and tells its connector now if it can, else the next time it answers. */
     fun setOn(on: Boolean, app: WebApp) {
