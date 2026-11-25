@@ -664,8 +664,9 @@ class AppPage(
                 val connectingOrFailed = state is NodeState.Failed || state.isBusy
                 // A node retrying is up, and its computer listed offline won't answer the retries:
                 // its copy or Can't Reach at once, as with a ready node, and the app opens as soon
-                // as the computer answers.
-                if (state is NodeState.Retrying && !loaded.value && node.isListedOffline(app.host)) {
+                // as the computer answers. An open carrying a share keeps the waits below, which
+                // the share would lose with the copy.
+                if (state is NodeState.Retrying && !loaded.value && pendingShare == null && node.isListedOffline(app.host)) {
                     giveUp()
                     return retryQuietly()
                 }

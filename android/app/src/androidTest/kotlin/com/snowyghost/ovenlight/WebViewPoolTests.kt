@@ -75,6 +75,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -1889,6 +1890,38 @@ class WebViewPoolTests {
         }
         answering.set(true)
         waitFor("the live page", millis = 30_000) { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A node still retrying, with this app's computer listed offline, and an open carrying a
+     * share: the share keeps waiting, where the copy or Can't Reach at once would drop it.
+     */
+    @Test
+    fun testARetryingNodeKeepsAWaitingShareForAComputerListedOffline() {
+        val app = recipes()
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","Online":true,"UserID":1}"""
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1},$desk""",
+            )
+            clients.respond = { null }
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node retrying", millis = 15_000) { onMain { nodes.owner.state.value is NodeState.Retrying } }
+        assertTrue(onMain { nodes.owner.isListedOffline(app.host) })
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { live() }
+                share(shareTo(app))
+            }.also { pool.onScreen = app.id }
+        }
+        Thread.sleep(1_500)
+        assertTrue("still retrying", onMain { nodes.owner.state.value is NodeState.Retrying })
+        assertNotNull("the share still waiting", onMain { page.pendingShare })
+        assertNull("no copy", onMain { page.copyMade.value })
+        assertNotEquals("no Can't Reach", AppLoadGate.Unreachable, onMain { page.gate.value })
     }
 
     /** A node that failed to start, and isn't stuck: the app's copy shows at once, without the node's wait. */
