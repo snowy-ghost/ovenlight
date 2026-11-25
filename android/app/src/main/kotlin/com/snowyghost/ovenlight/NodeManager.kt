@@ -386,7 +386,8 @@ class MembershipNode(
 
     /**
      * The node has looked at its computers once ready, whatever came back: [answers] stays null
-     * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
+     * through the retries as it comes up, which reach no computer at one with Tailscale and no
+     * connector yet.
      */
     private val mutableLooked = MutableStateFlow(false)
     val looked: StateFlow<Boolean> = mutableLooked
@@ -888,19 +889,10 @@ class MembershipNode(
             val state = mutableState.value
             if (state == NodeState.Ready) {
                 mutableLooked.value = true
-                // Out of retries with none answering: each computer that serves a connector's apps
-                // counts as not answering, so its tile says so, until a look hears from one. A
-                // laptop or TV without one never answers the probe, though an app added by its
-                // address may open: with no such computer the answers stay none, and the misses
-                // still count as fresh.
-                val away = if (isOwner) {
-                    val serving = Discovery.connectorHosts(mutableStatus.value, mutableDiscovered.value.map { it.host }.toSet(), launcherApps())
-                    hosts.filter { it in serving }.toSet()
-                } else {
-                    hosts.toSet()
-                }
-                stamp(hosts.associateWith { false })
-                if (away.isNotEmpty()) keep(away.associateWith { false })
+                // Out of retries with none answering: each computer counts as not answering, which
+                // dims only the tiles of apps a connector serves ([NodeManager.isOffline]), until a
+                // look hears from one.
+                keep(hosts.associateWith { false })
             }
             if (state is NodeState.Retrying) {
                 delay(min(500.0 * 2.0.pow(state.attempt - 1), 4_000.0).toLong())
@@ -938,13 +930,9 @@ class MembershipNode(
     }
 
     private fun keep(answers: Map<String, Boolean>) {
-        stamp(answers)
-        if (answers != mutableAnswers.value) mutableAnswers.value = answers
-    }
-
-    private fun stamp(answers: Map<String, Boolean>) {
         val at = now()
         for ((host, answered) in answers) heard[host] = Heard(at, answered)
+        if (answers != mutableAnswers.value) mutableAnswers.value = answers
     }
 
     /**
