@@ -566,6 +566,20 @@ final class PushMessageTests: XCTestCase {
         guard case .newer(_, let newest) = seen.present(late, key: "k1", now: now) else { return XCTFail("the file still says what is newer") }
         XCTAssertEqual(newest.title, "Riley’s Mac can’t be reached")
     }
+
+    /// A record saved but unreadable, as every file is before the first unlock, is neither
+    /// written over nor removed: the launch would read it as nothing and lose it.
+    func testAnUnreadableRecordIsNeverReplaced() throws {
+        let record = UnbackedRecord(file: URL.throwaway(for: self).appendingPathComponent("record.json"))
+        let saved = Data(#"["chores.t.ts.net"]"#.utf8), files = FileManager.default
+        record.write(saved)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: record.file.path)
+        XCTAssertNil(record.read())
+        record.write(Data("[]".utf8))
+        record.write(nil)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: record.file.path)
+        XCTAssertEqual(record.read(), saved)
+    }
 }
 
 @MainActor
